@@ -37,7 +37,7 @@ test('an applied registration becomes the saved position, preserving a later loc
   host.moveScan('a', proposed)
   assert.equal(root.position.x, 2)
   assert.equal(tracker.isDirty(root), false)
-  assert.deepEqual(calls, [[body, undefined, true]])
+  assert.deepEqual(calls, [[body]])
   await host.postPatch(body)
   root.position.x = 4
   host.moveScan('a', new THREE.Matrix4().makeTranslation(3, 0, 0).toArray())

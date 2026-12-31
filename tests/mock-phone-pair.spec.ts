@@ -1,6 +1,6 @@
 /** Real QR renderer and decoder with a synthetic camera. All pairing responses and sessions are local stand-ins. */
 import { expect, test, type Page } from '@playwright/test'
-import { PORTAL_ADDRESS_KEY, PORTAL_SESSION_KEY, SCAN_SERVER_KEY, SHELL_SESSION_KEY } from '../src/shared/storage-keys'
+import { ANDROID_SCAN_MODE_KEY, PORTAL_ADDRESS_KEY, PORTAL_SESSION_KEY, SCAN_SERVER_KEY, SHELL_SESSION_KEY } from '../src/shared/storage-keys'
 import { qrCodeSvg } from '../src/ui/qr-code'
 
 const SERVER = 'https://scan.example.invalid:18443'
@@ -295,9 +295,11 @@ test.describe('PICO 4 Ultra sign-in', () => {
       if (url.pathname === '/authenticate/whoami') return route.fulfill({ json: { sub: 'test', name: 'Ada' } })
       return route.fulfill({ status: 404, json: {} })
     })
+    // A new Android app opens in Local mode, which asks for no server. In Hybrid mode, Home's Connect opens Welcome.
+    if (launch === 'Home') await page.addInitScript(key => localStorage.setItem(key, 'hybrid'), ANDROID_SCAN_MODE_KEY)
     await page.goto('https://localhost/?ar=webxr' + (launch === 'Home' ? '&onboarding=0' : ''))
-    if (launch === 'Welcome') await page.locator('.fp-welcome').getByRole('button', { name: 'Enter code or scan QR', exact: true }).tap()
-    else await page.locator('.fp-home-banner').getByRole('button', { name: 'Enter code or scan QR', exact: true }).tap()
+    if (launch === 'Home') await page.locator('.fp-home-banner').getByRole('button', { name: 'Connect', exact: true }).tap()
+    await page.locator('.fp-welcome').getByRole('button', { name: 'Enter code or scan QR', exact: true }).tap()
     await expect(check(page)).toBeInViewport()
     await expect(check(page)).toBeEnabled()
     await expect(page.getByRole('button', { name: 'Use code' })).toHaveClass(/cs-btn-primary/)

@@ -1,6 +1,6 @@
 import '../shared/shell-sign-in.ts'
 import { formatLength, formatArea } from '../viewer/measure-area.ts'
-import { apiCredentials, apiUrl, appHasNoServer, editorPath } from '../shared/api-base.ts'
+import { apiCredentials, apiUrl, appHasNoServer, editorPath, isCapacitorShell } from '../shared/api-base.ts'
 import { inspectRoom, readRoomResponse, roomByteLimit } from './room-model.ts'
 import { processingPanel } from './processing.ts'
 import {
@@ -21,7 +21,8 @@ import { planMap, locateCamera } from './map'
 import type { Scene, Section, Shading } from './scene'
 import { timeline, type TimelineState } from './timeline'
 import { openTour } from './tour'
-import { formats } from './exports'
+import { formats, TOO_LARGE } from './exports'
+import { giveFile } from './give-file.ts'
 import { loadingNotice, sceneFailureNotice } from './view-notice.ts'
 import type { FieldPosition } from './field'
 
@@ -57,6 +58,16 @@ const media = el('media'),
 const stage = el('stage'),
   editor = el('editor') as HTMLAnchorElement,
   download = el('download') as HTMLAnchorElement
+// A phone app gives a blob: link to nobody (../shared/save-file.ts), so the open room goes to its share sheet.
+let sharing: AbortController | undefined
+download.addEventListener('click', async (event) => {
+  if (!isCapacitorShell() || !current || download.href !== current.url) return
+  event.preventDefault()
+  if (sharing) return
+  const mine = (sharing = new AbortController())
+  await giveFile(download.download, current.space.file ?? new Blob([current.bytes], { type: 'model/gltf-binary' }), el('shareStatus'), TOO_LARGE, mine.signal)
+  if (sharing === mine) sharing = undefined
+})
 const categories = el('categories'),
   inventory = el('inventory')
 let data: Space[] = [],
@@ -78,6 +89,10 @@ const processing = processingPanel((s) => {
 function discardBundle() {
   if (current) URL.revokeObjectURL(current.url)
   current = undefined
+  // What became of this room's file isn't said of the next one.
+  sharing?.abort()
+  sharing = undefined
+  el('shareStatus').textContent = ''
   formats()
   download.removeAttribute('href')
   download.hidden = true

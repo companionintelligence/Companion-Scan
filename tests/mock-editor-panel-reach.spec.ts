@@ -387,6 +387,8 @@ test.describe('editor side panels', () => {
   })
 })
 
+/** How browsers write a colour that lets nothing through. Newer ones keep color-mix() as color(srgb …). See-through ones have a fourth number. */
+const OPAQUE = /^(rgb\(\d+, \d+, \d+\)|color\(srgb [\d.]+ [\d.]+ [\d.]+\))$/
 /** The top bar's menus. Show is beside the tools, where nothing clips it. */
 const MENUS = ['place-menu', 'help-menu', 'account-menu']
 /** These two are behind More where the bar has no room for them. */
@@ -427,8 +429,8 @@ test.describe('the top bar\'s menus', () => {
         expect(open.y, `${id} is under the bar, not over it`).toBeGreaterThanOrEqual(56)
         expect(open.bottom, `${id} fits the screen`).toBeLessThanOrEqual(844)
         await expect(page.locator(`#${id} > :not(summary)`)).toBeVisible()
-        // Nothing of the 3D view shows through the panel: an opaque colour reads as rgb(), never as rgba().
-        await expect(page.locator(`#${id} > :not(summary)`)).toHaveCSS('background-color', /^rgb\(\d+, \d+, \d+\)$/)
+        // Nothing of the 3D view shows through the panel: its colour is opaque.
+        await expect(page.locator(`#${id} > :not(summary)`)).toHaveCSS('background-color', OPAQUE)
         await tapClosed(page, id)
         await expect(page.locator(`#${id}`)).toHaveJSProperty('open', false)
         if (BEHIND_MORE.includes(id)) await tapClosed(page, 'rest-menu')
@@ -534,7 +536,7 @@ test.describe('the top bar\'s menus', () => {
     for (const id of MENUS) {
       await page.locator(`#${id} > summary`).click()
       await expect(page.locator(`#${id} > :not(summary)`)).toBeVisible()
-      await expect(page.locator(`#${id} > :not(summary)`)).toHaveCSS('background-color', /^rgb\(\d+, \d+, \d+\)$/)
+      await expect(page.locator(`#${id} > :not(summary)`)).toHaveCSS('background-color', OPAQUE)
       expect(await panelState(page, id), id).toMatchObject({ popover: false, attribute: null })
       await page.locator(`#${id} > summary`).click()
     }

@@ -238,8 +238,11 @@ html:has(> body.page-scan),
         width: 100%;
         height: 100%;
         /* XR8 does NOT resize the canvas itself; eighthwall.ts sets canvas.width/
-           height to the physical pixel size before XR8.run(), so the canvas
-           intrinsic size matches the viewport and no object-fit scaling is needed. */
+           height to the physical pixel size before XR8.run(), so during a walk
+           the picture has the canvas's own shape. Once the engine has stopped, the
+           canvas fills the screen again behind Finish: its last picture is cropped
+           there, not stretched. */
+        object-fit: cover;
         touch-action: none;
       }
 
@@ -2373,6 +2376,8 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-btn.is-text.is-flush { margin-left: -12px; }
 .page-scan .fp-nowrap { white-space: nowrap; }
 .page-scan .fp-sheet-text { margin: 0; font: var(--scan-type-body); letter-spacing: 0.2pt; text-wrap: pretty; }
+/* What goes to Companion Memory, a line for each part, in the question that turns it on (src/ui/fp/memory-keep.ts). */
+.page-scan .fp-memory-goes { display: grid; gap: 4px; margin: 8px 0 12px; padding-left: 20px; font: var(--scan-type-body); letter-spacing: 0.2pt; }
 /* The error card's buttons are the small size (40 px, with a 48 px target). */
 .page-scan .fp-error-actions .fp-btn.is-secondary { min-height: 40px; padding: 0 14px; font: 600 15px/20px var(--font-sans); }
 .page-scan .fp-error-actions .fp-btn.is-secondary::after { content: ""; position: absolute; inset: -4px 0; }
@@ -2720,8 +2725,8 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-cant-start-tried { margin-top: -4px; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
 .page-scan .fp-cant-start-tried > span { display: block; }
 
-/* Share is long: it grows past the other sheets' 60%. So does a code, on a short phone. */
-.page-scan :is(.fp-share, .fp-share-code) { max-height: calc(var(--vv-h, 100dvh) * 0.92); }
+/* Share is long: it grows past the other sheets' 60%. So do a code and the question about Memory, on a short phone. */
+.page-scan :is(.fp-share, .fp-share-code, .fp-memory-ask) { max-height: calc(var(--vv-h, 100dvh) * 0.92); }
 .page-scan .fp-share-heading { margin: 0; }
 .page-scan .fp-share .fp-seg { margin-top: 8px; }
 .page-scan .fp-share-role { margin-top: 12px; }
@@ -4637,6 +4642,7 @@ body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #
 .page-scan .fp-film-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: var(--scan-stage); }
 .page-scan .fp-film-video.is-filmed { position: static; flex: 1; min-height: 0; height: auto; object-fit: contain; }
 .page-scan .fp-film .fp-film-hint { margin: 0; font: var(--scan-type-coach); letter-spacing: 0; text-wrap: balance; background: var(--scan-hud-glass); }
+.page-scan .fp-film-cut { margin: 0; padding: 0 16px 12px; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--foreground); }
 .page-scan .fp-film-timer { position: absolute; z-index: 1; top: calc(env(safe-area-inset-top, 0px) + 10px); right: 12px; }
 .page-scan .fp-film-timer .fp-pill-label { font-variant-numeric: tabular-nums; }
 .page-scan .fp-film .fp-pinned { position: relative; z-index: 1; border-top: 0; background: transparent; padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
@@ -5450,6 +5456,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 @keyframes ed-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .page-viewer .ed-spin { animation: none; } }
 .page-viewer #rest-menu { display: none; }
+@media (min-width: 721px) { .page-viewer #rest-menu [data-presses="scan-room-guide"] { display: none; } }
 
 /* ---- the menus, under their buttons */
 .page-viewer #top-toolbar > details, .page-viewer #show-menu { position: relative; flex: none; }
@@ -6127,6 +6134,8 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   /* min-width: 0, or a long name is as wide as it runs and pushes Find, More and Share off the screen instead of ending in "..." */
   .page-viewer #bar-place { flex: 1 1 auto; min-width: 0; max-width: none; padding: 0 0 0 8px; }
   .page-viewer #bar-place > .editor-symbol { display: none; }
+  /* Guide is behind More here, so the place's name has its room. */
+  .page-viewer #scan-room-guide { display: none; }
   /* The apps' way back to scanning is its arrow alone here, so the place's name has the room, and it takes the edge. */
   .page-viewer #bar-place:has(> #shell-scan-link) { gap: 0; max-width: none; padding-left: 0; }
   /* Find is an icon beside More and Share, so the place's name has the row. Used, it takes the whole bar with Cancel beside

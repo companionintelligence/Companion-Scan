@@ -55,6 +55,9 @@ put('setInterval', (fn: () => void, ms: number) => intervals.push([fn, ms]))
 
 const server = { status: 200, sent: [] as string[], signals: [] as AbortSignal[], gate: null as Promise<void> | null }
 put('fetch', async (url: string, init: RequestInit) => {
+  // Who is signed in is asked before anything is sent: nobody, on a server with no accounts.
+  if (url === '/authenticate/whoami?optional=1') return new Response(null, { status: 204 })
+  if (url === '/authenticate/status') return Response.json({ enabled: false })
   server.sent.push(url)
   server.signals.push(init.signal!)
   if (server.gate) await server.gate
@@ -271,6 +274,44 @@ test('a read-only page sends nothing, deletes nothing and gives the streamer now
   assert.equal(port.held, undefined)
 })
 
+test('a page that opened in Local mode starts sending and keeping once it connects its first server', async (t) => {
+  const page = dom(t)
+  await fresh()
+  await keep(0)
+  const { port } = streamer()
+  let local = true
+  let starts = 0
+  port.start = async () => { starts += 1 }
+  const frames = mountKeyframeFrames({
+    streamer: port,
+    get footer() { return local ? null : page.footer as unknown as HTMLElement },
+    get readOnly() { return local },
+    finalizePayload: () => ({}),
+    canStreamNow: () => true,
+  })
+  await settle()
+  assert.equal(frames.autoStart(), false, 'Local mode sends nothing, whatever was answered for a server')
+  assert.deepEqual([server.sent, port.held, page.byId('keyframe-consent-switch')], [[], undefined, null])
+
+  local = false
+  emit(SCAN_SERVER_CHANGE_EVENT)
+  await settle()
+  assert.ok(port.held, 'the streamer has somewhere to keep what it cannot send')
+  assert.deepEqual(server.sent, ['/sessions/sess-a/keyframes'])
+  assert.equal(page.byId('keyframe-consent-switch')!.getAttribute('aria-checked'), 'true')
+  assert.equal(frames.autoStart(), true)
+  assert.equal(starts, 1)
+
+  // A later change of server mounts nothing twice.
+  const { held } = port
+  const timers = intervals.length
+  emit(SCAN_SERVER_CHANGE_EVENT)
+  await settle()
+  assert.equal(port.held, held)
+  assert.equal(intervals.length, timers)
+  assert.equal(page.footer.children.length, 1)
+})
+
 test('the editor sends what is kept with the yes, and nothing without it', async () => {
   await fresh()
   answer('unset')
@@ -352,6 +393,36 @@ test('"Delete frames this phone sent" asks with the number of frames still waiti
   assert.equal((await store.keys()).length, 2, 'a no deletes nothing')
 })
 
+test('Delete photos this phone sent, from Settings on Home, deletes the photos still waiting here first', async () => {
+  await fresh()
+  // A second copy of the module: no scanner has mounted in it, as on Home.
+  const home = '../../../src/ui/keyframe-consent-ui.ts?home'
+  const { settingsPhotos } = await import(home) as typeof import('../../../src/ui/keyframe-consent-ui.ts')
+  const ledger = new KeyframeSessionLedger()
+  ledger.remove(ledger.ids())
+  await keep(0)
+  await keep(1)
+  await settingsPhotos().deleteSent()
+  assert.equal((await store.keys()).length, 2, 'with no walk to name, Settings asked nothing and deletes nothing')
+
+  ledger.add('sess-11111111-1111-4111-8111-111111111111')
+  let waiting: number | undefined
+  const { fetch } = globalThis
+  put('fetch', async () => {
+    waiting = (await store.keys()).length
+    return Response.json({ ok: true, scans: [] })
+  })
+  try {
+    assert.equal(
+      await settingsPhotos().deleteSent(),
+      'Deleted the frames and saved scans from 1 scan session on your server. 2 camera frames still waiting on this phone were deleted, unsent.',
+    )
+  } finally {
+    put('fetch', fetch)
+  }
+  assert.equal(waiting, 0, 'before the server is asked, so that none is sent once it has deleted the rest')
+})
+
 test('frames that are given up are said, on the start screen too', async (t) => {
   const page = dom(t)
   const said = () => [page.text('status-text'), page.text('upload-video-progress')]
@@ -380,6 +451,43 @@ test('a device that keeps no more says so', async (t) => {
   await settle()
   assert.equal(await port.held!.holdFrame({ sessionId: 'sess-a', index: MAX_HELD_FRAMES, image: new Blob(['jpeg']), meta: {} }), 'full')
   assert.equal(page.text('status-text'), 'This device keeps no more camera frames\n• New ones are not kept until these are sent')
+})
+
+test('photos turned off in Settings on Home are deleted there, whoever they were kept for: nobody is signed in', async () => {
+  await fresh()
+  // A second copy of the module: no scanner has mounted in it, as on Home.
+  const home = '../../../src/ui/keyframe-consent-ui.ts?home'
+  const { settingsPhotos } = await import(home) as typeof import('../../../src/ui/keyframe-consent-ui.ts')
+  await keep(0)
+  await store.put({ id: `${Date.now()}|frame|sess-b.0|${RUN}|${ORIGIN}|${encodeURIComponent('["anna",null]')}`, sessionId: 'sess-b', index: 0, image: new ArrayBuffer(4), meta: '{}' })
+  await settingsPhotos().set(true)
+  assert.equal((await store.keys()).length, 2)
+  // A server with accounts, and nobody signed in to it.
+  const { fetch } = globalThis
+  put('fetch', async (url: string) => url === '/authenticate/status' ? Response.json({ enabled: true }) : new Response(null, { status: 204 }))
+  try {
+    await settingsPhotos().set(false)
+  } finally {
+    put('fetch', fetch)
+  }
+  assert.deepEqual(await store.keys(), [])
+})
+
+test('"Delete photos this phone sent" in Settings on Home deletes those that still wait too, and says so', async (t) => {
+  await fresh()
+  const home = '../../../src/ui/keyframe-consent-ui.ts?home'
+  const { settingsPhotos } = await import(home) as typeof import('../../../src/ui/keyframe-consent-ui.ts')
+  const ledger = new KeyframeSessionLedger()
+  const walk = 'sess-11111111-1111-4111-8111-111111111111'
+  t.after(() => ledger.remove([walk]))
+  await keep(0)
+  await keep(1)
+  answer('granted')
+  ledger.add(walk)
+  const said = await settingsPhotos().deleteSent()
+  assert.deepEqual(await store.keys(), [])
+  assert.match(said, /^Deleted the frames .*from 1 scan session on your server\./)
+  assert.match(said, / 2 camera frames still waiting on this phone were deleted, unsent\.$/)
 })
 
 test('the sign-in link over the editor opens a tab that starts with this run', (t) => {
@@ -469,6 +577,7 @@ test('while kept frames are sent, the row and the streamer hear after each one h
   const holds = [0, 1].map(() => new Promise<void>((resolve) => turns.push(resolve)))
   let asked = 0
   put('fetch', async (url: string, init: RequestInit) => {
+    if (url.startsWith('/authenticate/')) return real(url, init)
     server.sent.push(url)
     server.signals.push(init.signal!)
     await holds[asked++]

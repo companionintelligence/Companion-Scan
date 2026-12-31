@@ -9,7 +9,9 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
 import { GeoTracker, PLACE_FIX_MAX_AGE_MS, type GeoFix } from '../../../src/geo/geo-tracker.ts'
+import { LOCATION_COPY } from '../../../src/ui/fp/settings-copy.ts'
 
 const NOW = Date.parse('2026-12-25T10:00:00.000Z')
 
@@ -132,9 +134,10 @@ test('both walk ends drop an earlier walk\'s fix first, then mark the end New pl
   const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
   assert(main.includes('newPlaceFix = () => (locationGranted ? geoTracker.placeFix(readWalkEndedHere()) : geoTracker.snapshot())'))
   assert(main.includes('  const markWalkEnded = (): void => {\n    geoTracker.forgetEarlierWalkFix(readWalkEndedHere())\n    markScanEnded()\n    markWalkEndedHere()\n  }\n'))
-  // Keeping a walk (closeWalk) and discarding one both end it here. Nothing else marks a walk ended.
+  // Keeping a walk (closeWalk) and discarding one both end it here. Only a walk kept before Apple's room screen marks the scan
+  // ended earlier (captureRoomForScan), for the next start: the app can end there.
   assert.equal(main.match(/if \(!readOnlyScanner\) markWalkEnded\(\)\n/g)?.length, 2)
-  assert.equal(main.match(/\bmarkScanEnded\(\)/g)?.length, 2, 'its definition and markWalkEnded')
+  assert.equal(main.match(/\bmarkScanEnded\(\)/g)?.length, 3, 'its definition, markWalkEnded and captureRoomForScan')
   assert.equal(main.match(/\bmarkWalkEndedHere\(\)/g)?.length, 2, 'its definition and markWalkEnded')
 })
 
@@ -153,6 +156,38 @@ test('the kept fix places a new place only while location is still allowed, the 
   assert(main.includes("const read = (): void => { locationGranted = status.state === 'granted' }"))
   assert(main.includes("status.addEventListener('change', read)"))
   assert(main.includes('(locationGranted ? geoTracker.placeFix(readWalkEndedHere()) : geoTracker.snapshot())'))
+})
+
+test('in the Android app New place uses the kept fix while Android allows location, though the web view says it was never asked', async () => {
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  const from = main.indexOf('  let locationGranted = false\n')
+  const watcher = stripTypeScriptTypes(main.slice(from, main.indexOf("  // Counted from this tab's last walk", from)))
+  const doc = Object.assign(new EventTarget(), { hidden: false })
+  let android = true
+  const granted = new Function('document', 'navigator', 'isAndroidShell', 'locationAllowed', `${watcher}\nreturn () => locationGranted`)(
+    doc, { permissions: { query: async () => Object.assign(new EventTarget(), { state: 'prompt' }) } }, () => true, async () => android,
+  ) as () => boolean
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
+  await settle()
+  assert.equal(granted(), true)
+  // Taken away in Android's settings, which hides the page.
+  android = false
+  doc.dispatchEvent(new Event('visibilitychange'))
+  await settle()
+  assert.equal(granted(), false)
+})
+
+test('the phone check for location turns on what a walk and New place need, and expects no question from the walk (#967)', () => {
+  const rows = readFileSync(new URL('../../../docs/testing/DEVICE_TESTING.md', import.meta.url), 'utf8').split('\n')
+  const row = rows.find((line) => line.includes('`geoLat`') && line.includes('`geoPose`'))
+  assert.ok(row, 'the row for location after a walk')
+  // A walk starts positions only where location is allowed already (locationAllowed), so the row allows it first.
+  const allowed = row.indexOf("in Android's settings")
+  assert.ok(allowed > 0 && allowed < row.indexOf('**Scan a room**'))
+  // Off at first, and without it New place has no position (newPlacePose).
+  const suggest = row.indexOf(`**Settings > Location > ${LOCATION_COPY.suggest}**`)
+  assert.ok(suggest > 0 && suggest < row.indexOf('**New place**'))
+  assert.ok(row.includes(`Within ${LIMIT_MINUTES} minutes`))
 })
 
 test('a fix of this page wins over the kept one', async (t) => {

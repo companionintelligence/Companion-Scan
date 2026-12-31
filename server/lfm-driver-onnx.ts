@@ -10,25 +10,28 @@
  * `MODEL_DIR` / `TOKENIZER_DIR` moved here unchanged from inference.ts; they
  * still read the same env vars with the same defaults (.env.example:64-65).
  */
-import { REPO_ROOT } from './repo-root.ts'
+import { fromRepoRoot } from './repo-root.ts'
 import type { LfmPort } from '../src/inference/lfm-driver.ts'
 import * as fs from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
+import { sep } from 'node:path'
+
+/** With a separator at the end, because the readers below put a file name right behind it. */
+function modelFolder(setting: string): string {
+  const path = fromRepoRoot(setting)
+  return path.endsWith('/') || path.endsWith(sep) ? path : path + sep
+}
 
 /**
  * Where the ONNX model and its tokenizer are read from: MODEL_DIR and
  * TOKENIZER_DIR, resolved against the repo root. A function of the env reader
  * so server/capabilities.ts can report the same directory this driver opens.
- *
- * fileURLToPath, not `.pathname`: the latter yields "/C:/…" on Windows, which
- * onnxruntime/Jimp then fail to open.
  */
 export function onnxModelPaths(
   env: (name: string) => string | undefined = (name) => process.env[name],
 ): { modelDir: string; tokenizerDir: string } {
   return {
-    modelDir: fileURLToPath(new URL(env('MODEL_DIR') ?? './public/models/LiquidAI/LFM2.5-VL-1.6B-ONNX/onnx/', REPO_ROOT)),
-    tokenizerDir: fileURLToPath(new URL(env('TOKENIZER_DIR') ?? './public/models/LiquidAI/LFM2.5-VL-1.6B-ONNX/', REPO_ROOT)),
+    modelDir: modelFolder(env('MODEL_DIR') ?? './public/models/LiquidAI/LFM2.5-VL-1.6B-ONNX/onnx/'),
+    tokenizerDir: modelFolder(env('TOKENIZER_DIR') ?? './public/models/LiquidAI/LFM2.5-VL-1.6B-ONNX/'),
   }
 }
 

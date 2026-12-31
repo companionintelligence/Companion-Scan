@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Nothing of the app goes into Android's cloud backup or a device-to-device transfer (Android 12
-  and later; AndroidManifest.xml also sets allowBackup="false" for older versions). The WebView's
+  and later; AndroidManifest.xml also sets allowBackup="false" for older versions). The app's
   storage holds the Companion session token, valid for seven days, and the person's scans. Both
   stay on this phone. With no <include>, everything would be copied, so every domain is excluded.
 -->

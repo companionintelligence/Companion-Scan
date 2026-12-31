@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { test, type TestContext } from 'node:test'
+import { after, test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import sharp from 'sharp'
 import { questDigest, sampleQuestFrames } from '../../../server/quest_enrichment.ts'
@@ -25,6 +25,19 @@ async function until(test: () => Promise<boolean> | boolean, server: RunningServ
     await sleep(25)
   }
   assert.fail(server.log())
+}
+
+/**
+ * Folders that several servers run in, one after the other. They go after the last test. A test's own hooks run in the
+ * order they were added, so there the folder would go before the server in it has stopped, which Windows refuses.
+ */
+const appDirs: string[] = []
+after(() => Promise.all(appDirs.map(dir => rm(dir, { recursive: true, force: true }))))
+
+async function appFolder(prefix: string) {
+  const dir = await mkdtemp(tmpdir() + prefix)
+  appDirs.push(dir)
+  return dir
 }
 
 async function fixture(t: TestContext, enabled = true, appDir?: string, slots = '4', listing: { remote_host?: string } = {}) {
@@ -177,8 +190,7 @@ test('deleting a walk during parallel recognition drops late results and prevent
 })
 
 test('an old open walk and a new non-Quest walk remain private after opt-in', async t => {
-  const appDir = await mkdtemp(tmpdir() + '/quest-eligibility-')
-  t.after(() => rm(appDir, { recursive: true, force: true }))
+  const appDir = await appFolder('/quest-eligibility-')
   const old = await fixture(t, false, appDir)
   await old.upload(await image(), 0)
   assert.equal(JSON.parse(await readFile(old.dir + '/keyframes.jsonl', 'utf8')).questSha256, undefined)
@@ -264,8 +276,7 @@ test('malformed JPEG stays local and leaves all native tags, with a partial stat
 })
 
 test('restart resumes only a pending registered Quest walk and never runs the same completed walk again', async t => {
-  const appDir = await mkdtemp(tmpdir() + '/quest-restart-')
-  t.after(() => rm(appDir, { recursive: true, force: true }))
+  const appDir = await appFolder('/quest-restart-')
   const before = await fixture(t, true, appDir)
   const releaseFirst = before.hold(1)
   await before.upload(await image(), 0)

@@ -148,6 +148,13 @@ test('the native camera canvas is placed by a rule that outranks the scan page\'
   }
 })
 
+test('the last camera picture keeps its shape when the canvas fills the screen again after the walk', () => {
+  const canvas = RULES.filter((rule) => rule.selectors.includes('.page-scan #camerafeed'))
+  assert.equal(canvas.length, 1)
+  assert.match(canvas[0]!.body, /width:\s*100%/)
+  assert.match(canvas[0]!.body, /object-fit:\s*cover/)
+})
+
 test('the classes the code sets where it used to write an inline style have the rules that style had', () => {
   // src/viewer/job-row.ts: min-width 0, so a long outcome is cut off in the row's column, not the row.
   assert.match(declarationsOf('.page-viewer .viewer-job-row-main'), /min-width:\s*0\b/)

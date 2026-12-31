@@ -372,6 +372,35 @@ test('the iOS plugin has the methods the bridge types name, and refuses while AR
   }
 })
 
+/** A method of a Swift source, from its signature to the brace that closes it. */
+function swiftMethod(source: string, signature: string): string {
+  const at = source.indexOf(signature)
+  assert.notEqual(at, -1, `the source has ${signature}`)
+  const indent = source.slice(source.lastIndexOf('\n', at) + 1, at).match(/^ */)![0]
+  return source.slice(at, source.indexOf(`\n${indent}}`, at))
+}
+
+test('a call or another app ends a capture: nothing ARKit does afterwards reaches the splat, and what was taken is kept', () => {
+  const session = read('mobile/ios/SplatKit/Sources/Capture/ARKitCaptureSession.swift')
+  assert.match(swiftMethod(session, 'func sessionWasInterrupted(_ session: ARSession)'), /stretch\.interrupt\(\)\s+if stretch\.cutShort \{ stateChange\?\(\.interrupted\) \}/)
+  assert.match(session, /private var capturing: Bool \{ stretch\.takesFrames \}/)
+  assert.match(swiftMethod(session, 'func session(_ session: ARSession, didUpdate frame: ARFrame)'), /guard capturing else \{ return \}[^]*pending\.append\(PendingFrame\(/)
+  // ARKit removes the old anchors when it starts over, and a frame whose anchor is gone is left out of the solve.
+  for (const change of ['didUpdate anchors', 'didRemove anchors']) {
+    assert.match(swiftMethod(session, `func session(_ session: ARSession, ${change}: [ARAnchor])`), /\{\s+guard stretch\.takesAnchors else \{ return \}/, change)
+  }
+  const failed = swiftMethod(session, 'func session(_ session: ARSession, didFailWithError error: Error)')
+  assert.match(failed, /stretch\.interrupt\(\)/)
+  assert.doesNotMatch(failed, /resume\(throwing:/, 'a failed session does not throw away a stop that is under way')
+
+  const model = read('mobile/ios/SplatKit/Sources/SplatSolve/UI/SplatSolveModel.swift')
+  const poll = swiftMethod(model, 'private func pollCapture()')
+  assert.match(poll, /if snapshot\.interrupted && captureEnded == nil \{/)
+  assert.match(poll, /if let reason = captureEnded, UIApplication\.shared\.applicationState == \.active \{ return endCapture\(because: reason\) \}/, 'the check after it works on the GPU')
+  assert.doesNotMatch(swiftMethod(model, 'func captureFailed(_ message: String)'), /discardCapture\(\)/, 'a failed session keeps the frames too')
+  assert.match(swiftMethod(model, 'private func endCapture(because reason: String)'), /if diagnostics\.keptFrameCount > 0 \{ return stopCapture\(because: reason\) \}/)
+})
+
 test('the Xcode project links SplatKit, targets iOS 18 and carries the increased memory limit', () => {
   const project = read('mobile/ios/App/App.xcodeproj/project.pbxproj')
   assert.match(project, /relativePath = \.\.\/SplatKit;/)

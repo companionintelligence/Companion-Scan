@@ -81,9 +81,9 @@ test('V3-7: a failed share-link fetch from a Place that was left does not write 
   )
 })
 
-test('V3-8: an HTML error page carries no HTTP status, so a pending edit keeps retrying through an outage', () => {
+test('V3-8: an HTML error page or a proxy\'s own 404 carries no HTTP status, so a pending edit keeps retrying through an outage', () => {
   const body = fnBody('httpError')
-  const htmlLine = body.split('\n').find(line => line.includes('if (isHtml)'))
+  const htmlLine = body.split('\n').find(line => line.includes('if (isHtml || await isProxyRefusal(response))'))
   assert.ok(htmlLine, 'the HTML branch is in httpError')
   assert.match(htmlLine, /return new Error\(/)
   assert.doesNotMatch(htmlLine, /\{ status:/)

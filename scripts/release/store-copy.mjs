@@ -68,6 +68,9 @@ export function reviewFields(listings) {
   return checks
 }
 
+/** Stores an app must not go to yet. release.yml leaves the Quest app out of a release while Meta Horizon is one. */
+export const STORE_HOLDS = { meta_horizon: '18+ audience required. Keep private.' }
+
 export function exportDrafts(directory) {
   assert.deepEqual(versionProblems(), [])
   const checks = reviewFields(drafts)
@@ -77,7 +80,7 @@ export function exportDrafts(directory) {
     build: androidVersionCode(),
     locale: 'en-US',
     budgets: 'Internal UTF-8 byte limits. Verify against the destination before use.',
-    holds: { meta_horizon: '18+ audience required. Keep private.' },
+    holds: STORE_HOLDS,
     checks,
   }
   // Never replace an existing handoff, even if its version number matches.

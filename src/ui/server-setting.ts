@@ -170,7 +170,7 @@ export const CHECK_TEXT: Record<ServerCheck, string> = {
   // A redirect alone doesn't say whose page it is, so neither do the words.
   'redirected': 'This address sends the app to another page first. A Companion Hub does that until you sign in with your Companion Account.',
   'not-scan': 'Something answered, but not a Scan server.',
-  'no-answer': 'No answer. Check the address, the network, and that the server is up to date.',
+  'no-answer': 'No answer. Check the address, the network, that the server is up to date, and that this device trusts its certificate.',
 }
 
 /** What the form says after a test, or after a save that was then tested. */

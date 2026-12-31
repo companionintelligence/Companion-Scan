@@ -134,6 +134,8 @@ export interface HomeState {
   problem: ServerProblem | null
   /** The server's address, for Not answering's Details. */
   serverAddress: string
+  /** False when a scan made now, with no answer from the server, could not be sent later. */
+  sendsLater?: boolean
   /** This phone can scan as you walk (a live method can run). */
   live: boolean
   /** The server builds rooms from Tripod, Video and Photos: 'no' adds the line saying it can't. */
@@ -245,7 +247,7 @@ function serverCard(doc: Document, problem: ServerProblem, state: HomeState, han
       : headset ? 'No server yet. Connect to use object labels and 3D reconstruction.' : HOME_COPY.noServer
     return fpErrorCard(doc, { message, actions, icon: 'info', banner: true, tone: 'neutral' })
   }
-  const message = serverProblemText(problem, state.serverName, headsetGuidance(doc) ? 'headset' : 'phone')
+  const message = serverProblemText(problem, state.serverName, headsetGuidance(doc) ? 'headset' : 'phone', state.sendsLater !== false)
   switch (problem.kind) {
     case 'site-without-server':
       return fpErrorCard(doc, { message, actions: [action('home-set-up-server', SERVER_PROBLEM_COPY.setUpServer, () => handlers.setUpServer())], icon: 'info', banner: true, tone: 'neutral' })
@@ -788,7 +790,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   let bannerSaid = ''
   const drawBanner = (state: HomeState): void => {
     const problem = state.problem
-    const said = problem ? JSON.stringify([problem, state.serverName, state.serverAddress]) : ''
+    const said = problem ? JSON.stringify([problem, state.serverName, state.serverAddress, state.sendsLater !== false]) : ''
     if (said === bannerSaid) return
     bannerSaid = said
     banner.replaceChildren(...(problem ? [serverCard(doc, problem, state, handlers)] : []))

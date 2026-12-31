@@ -639,6 +639,8 @@ test('on any headset Scan knows, Home says headset where it would say phone, and
     home.update(state({ offline: true, problem: { kind: 'offline' } }))
     const device = headset ? 'headset' : 'phone'
     assert.equal(text(container.querySelector('.fp-home-banner')), `You're offline. Scans save on this ${device} and send when you're back online.`, name)
+    home.update(state({ offline: true, problem: { kind: 'offline' }, sendsLater: false }))
+    assert.equal(text(container.querySelector('.fp-home-banner')), `You're offline. Scans made now stay on this ${device}.`, name)
     home.update(state({ problem: { kind: 'site-without-server' } }))
     assert.ok(text(container.querySelector('.fp-home-banner')).startsWith(`No server here. Scans stay on this ${device} and nothing gets named.`), name)
     home.update(state({ live: false }))

@@ -9,9 +9,14 @@ import java.net.InetAddress
 
 /** A MockWebServer speaking HTTPS with a throwaway certificate, and a client of the app's kind that trusts it. */
 class HttpsTestServer {
+    private val address = InetAddress.getByName("localhost")
+
+    // MockWebServer's url() names the server as this computer's hosts file names the address, which is not always
+    // localhost: Docker Desktop adds kubernetes.docker.internal for 127.0.0.1.
     private val certificate = HeldCertificate.Builder()
         .addSubjectAlternativeName("localhost")
         .addSubjectAlternativeName("127.0.0.1")
+        .addSubjectAlternativeName(address.canonicalHostName)
         .build()
     val server = MockWebServer()
     val client: OkHttpClient
@@ -19,7 +24,7 @@ class HttpsTestServer {
     init {
         val serverCertificates = HandshakeCertificates.Builder().heldCertificate(certificate).build()
         server.useHttps(serverCertificates.sslSocketFactory(), false)
-        server.start(InetAddress.getByName("localhost"), 0)
+        server.start(address, 0)
         val clientCertificates = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
         client = ScanServerClient.httpsOnlyClientBuilder()
             .sslSocketFactory(clientCertificates.sslSocketFactory(), clientCertificates.trustManager)

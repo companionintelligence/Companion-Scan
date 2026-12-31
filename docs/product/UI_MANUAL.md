@@ -320,8 +320,9 @@ The Export actions are off until there is an object, and say why (`tests/mock-ux
 
 ![Past scans](ui-manual/history-drawer.png)
 
-A bottom sheet like the scan sheet (`#history-drawer`, `src/ui/history.ts`). Nothing opens it on the phone since the
-Room page's **Scans** took its place (wave 29's 0011); the code is still there. The sessions come first, each with **Load** and **Delete** (Delete asks first); a header tap
+A bottom sheet like the scan sheet (`#history-drawer`, `src/ui/history.ts`). Since the Room page's **Scans** took its
+place (wave 29's 0011), only **Past scans** on Home's card about an earlier scan opens it on the phone. Back closes it, as
+it closes the other sheets (`wp-ar-run-views.test.ts`, `mock-session-reload.spec.ts`). The sessions come first, each with **Load** and **Delete** (Delete asks first); a header tap
 expands the session's objects. The map of scan locations sits under the list: a basemap only when the Scan server names
 one (`MAP_TILE_SOURCE`), otherwise pins on a blank canvas.
 

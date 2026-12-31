@@ -8,6 +8,7 @@
  */
 import * as fs from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
+import { replaceFile } from '../fs_util.ts'
 import {
   isScanLayerRecord,
   layersIndexName,
@@ -121,7 +122,7 @@ export async function writeFileAtomically(path: string, bytes: Uint8Array): Prom
   const tmp = `${path}.${randomUUID()}.tmp`
   try {
     await fs.writeFile(tmp, bytes)
-    await fs.rename(tmp, path)
+    await replaceFile(tmp, path)
   } catch (err) {
     await fs.rm(tmp, { force: true })
     throw err

@@ -72,7 +72,7 @@ test('a made certificate is a server certificate for those names, kept, and made
   assert.equal(x509.ca, false)
   const days = (Date.parse(x509.validTo) - Date.parse(x509.validFrom)) / 86_400_000
   assert.equal(Math.round(days), SELF_SIGNED_DAYS)
-  assert.equal((await fs.stat(path.join(settings.dir, 'key.pem'))).mode & 0o777, 0o600)
+  if (process.platform !== 'win32') assert.equal((await fs.stat(path.join(settings.dir, 'key.pem'))).mode & 0o777, 0o600)
 
   const again = await httpsCredentials(settings, { names: ['localhost', '10.0.0.9'] })
   assert.equal(again.source, 'self-signed (kept)', 'an address that changed does not undo a phone\'s exception')

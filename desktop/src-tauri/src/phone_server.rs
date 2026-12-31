@@ -16,8 +16,8 @@ use std::convert::Infallible;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tokio::sync::Mutex;
 use std::time::{Duration, SystemTime};
+use tokio::sync::Mutex;
 
 use http_body_util::{combinators::BoxBody, BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
@@ -135,7 +135,7 @@ fn host_allowed(host: &str, names: &[String]) -> bool {
 
 /// A request that names its page must name this server's own, at the very address it asked.
 fn origin_allowed(origin: Option<&str>, host: &str) -> bool {
-    origin.map_or(true, |origin| origin.eq_ignore_ascii_case(&format!("https://{host}")))
+    origin.is_none_or(|origin| origin.eq_ignore_ascii_case(&format!("https://{host}")))
 }
 
 // ── The app's own pages ────────────────────────────────────────────────────
@@ -291,9 +291,9 @@ fn forwarded_headers(mut headers: HeaderMap, upstream: &Url, host: &str, peer: I
     // name X-Forwarded-For and X-Real-IP there, drop them here and pass for this machine.
     // Every line of the caller's list, in order, joined as one list.
     let sent: Vec<&[u8]> = headers.get_all("x-forwarded-for").iter().map(HeaderValue::as_bytes).collect();
-    let caller = HeaderValue::from_bytes(&sent.join(&b", "[..])).ok().filter(|list| {
-        list.as_bytes().iter().any(|byte| !byte.is_ascii_whitespace())
-    });
+    let caller = HeaderValue::from_bytes(&sent.join(&b", "[..]))
+        .ok()
+        .filter(|list| list.as_bytes().iter().any(|byte| !byte.is_ascii_whitespace()));
     let named: Vec<(&'static str, Vec<HeaderValue>)> =
         NAMES_THE_CLIENT.iter().map(|&name| (name, headers.get_all(name).iter().cloned().collect())).collect();
     remove_hop_by_hop(&mut headers);
@@ -417,18 +417,44 @@ fn lan_order(address: &Ipv4Addr) -> Option<u8> {
     }
 }
 
+/// The addresses offered, from each adapter's address and whether it has a hardware address. The first one goes into the QR
+/// code. By its range alone that could be a virtual switch's (Hyper-V, VirtualBox), which no phone reaches, so the adapter
+/// this machine goes online with comes before the rest. A VPN's tunnel has no hardware address, and keeps its place. A VPN
+/// whose adapter has one (OpenVPN's TAP, AnyConnect) cannot be told from a card, and comes first while all traffic takes it.
+fn offered(adapters: &[(Ipv4Addr, bool)], online: Option<Ipv4Addr>) -> Vec<Ipv4Addr> {
+    let mut found: Vec<(u8, Ipv4Addr)> =
+        adapters.iter().filter_map(|(address, _)| lan_order(address).map(|order| (order, *address))).collect();
+    found.sort();
+    found.dedup();
+    let mut addresses: Vec<Ipv4Addr> = found.into_iter().map(|(_, address)| address).collect();
+    let card = online.filter(|address| adapters.contains(&(*address, true)));
+    if let Some(at) = addresses.iter().position(|address| Some(*address) == card) {
+        addresses[..=at].rotate_right(1);
+    }
+    addresses
+}
+
+/// The address this machine goes online from. Connecting a UDP socket only looks up the route: nothing is sent, and
+/// 192.0.2.1 is an address kept for examples (RFC 5737).
+fn online_address() -> Option<Ipv4Addr> {
+    let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(address) => Some(address),
+        IpAddr::V6(_) => None,
+    }
+}
+
 fn lan_addresses() -> Vec<Ipv4Addr> {
-    let mut found: Vec<(u8, Ipv4Addr)> = if_addrs::get_if_addrs()
+    let adapters: Vec<(Ipv4Addr, bool)> = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
         .filter_map(|interface| match interface.ip() {
-            IpAddr::V4(address) => lan_order(&address).map(|order| (order, address)),
+            IpAddr::V4(address) => Some((address, interface.mac_addr.is_some())),
             IpAddr::V6(_) => None,
         })
         .collect();
-    found.sort();
-    found.dedup();
-    found.into_iter().map(|(_, address)| address).collect()
+    offered(&adapters, online_address())
 }
 
 fn machine_names() -> Vec<String> {
@@ -465,8 +491,9 @@ fn seconds(time: SystemTime) -> u64 {
     time.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// The self-signed certificate kept in `dir`, made again when it is near its end or lacks a name. Kept so that a phone's
-/// exception for it holds from one run to the next.
+/// The self-signed certificate kept in `dir`, made again when it is near its end, lacks a name or cannot be used: the three
+/// files are written one after another, and an app that ends in between leaves a certificate without its key. Kept so that a
+/// phone's exception for it holds from one run to the next.
 fn certificate(dir: &Path, names: &BTreeSet<String>, now: SystemTime) -> Result<(String, String), String> {
     let (cert_file, key_file, kept_file) = (dir.join("cert.pem"), dir.join("key.pem"), dir.join("certificate.json"));
     let kept = std::fs::read(&kept_file).ok().and_then(|bytes| serde_json::from_slice::<Kept>(&bytes).ok());
@@ -474,7 +501,9 @@ fn certificate(dir: &Path, names: &BTreeSet<String>, now: SystemTime) -> Result<
         let fresh = kept.expires > seconds(now) + RENEW_WITHIN_DAYS * 86_400;
         if fresh && names.is_subset(&kept.names) {
             if let (Ok(cert), Ok(key)) = (std::fs::read_to_string(&cert_file), std::fs::read_to_string(&key_file)) {
-                return Ok((cert, key));
+                if acceptor(&cert, &key).is_ok() {
+                    return Ok((cert, key));
+                }
             }
         }
     }
@@ -489,6 +518,11 @@ fn certificate(dir: &Path, names: &BTreeSet<String>, now: SystemTime) -> Result<
     let cert = params.self_signed(&key).map_err(|e| problem(&e))?;
     let (cert, key) = (cert.pem(), key.serialize_pem());
     std::fs::create_dir_all(dir).map_err(|e| problem(&e))?;
+    // The names go first and come back last: they must never describe another pair than the one beside them.
+    match std::fs::remove_file(&kept_file) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(problem(&e)),
+        _ => {}
+    }
     std::fs::write(&cert_file, &cert).map_err(|e| problem(&e))?;
     write_private(&key_file, &key).map_err(|e| problem(&e))?;
     let kept = Kept { names: names.clone(), expires: seconds(expires) };
@@ -542,9 +576,9 @@ fn upstream_client() -> Result<Upstream, String> {
 /// Whether something else already answers `port` at one of these addresses, as `tailscale serve` does at a
 /// tailnet's. Listening on every address still succeeds beside it, and the address offered would reach it.
 fn held(addresses: &[Ipv4Addr], port: u16) -> bool {
-    addresses.iter().any(|address| {
-        matches!(std::net::TcpListener::bind((*address, port)), Err(e) if e.kind() == std::io::ErrorKind::AddrInUse)
-    })
+    addresses.iter().any(
+        |address| matches!(std::net::TcpListener::bind((*address, port)), Err(e) if e.kind() == std::io::ErrorKind::AddrInUse),
+    )
 }
 
 async fn bind(first: u16, addresses: &[Ipv4Addr]) -> Result<TcpListener, String> {
@@ -855,6 +889,32 @@ mod tests {
     }
 
     #[test]
+    fn the_first_address_is_one_a_phone_can_reach() {
+        let ip = |text: &str| text.parse::<Ipv4Addr>().unwrap();
+        let order = |adapters: &[(&str, bool)], online: Option<&str>| {
+            let adapters: Vec<_> = adapters.iter().map(|(address, hardware)| (ip(address), *hardware)).collect();
+            offered(&adapters, online.map(ip)).iter().map(Ipv4Addr::to_string).collect::<Vec<_>>()
+        };
+        // Hyper-V's switch and VirtualBox's host-only network have hardware addresses, and 192.168 ones by default.
+        let office = [("192.168.224.1", true), ("10.20.0.7", true), ("127.0.0.1", false)];
+        assert_eq!(order(&office, Some("10.20.0.7")), ["10.20.0.7", "192.168.224.1"]);
+        let home = [("192.168.56.1", true), ("172.30.96.1", true), ("192.168.178.20", true)];
+        assert_eq!(order(&home, Some("192.168.178.20")), ["192.168.178.20", "192.168.56.1", "172.30.96.1"]);
+        // A VPN that all traffic goes through: phones are not on it.
+        let vpn = [("100.79.1.2", false), ("192.168.1.4", true), ("10.8.0.6", false)];
+        for online in ["100.79.1.2", "10.8.0.6"] {
+            assert_eq!(order(&vpn, Some(online)), ["192.168.1.4", "10.8.0.6", "100.79.1.2"], "{online}");
+        }
+        // A VPN whose adapter has a hardware address passes for a card. The home network's address must still be offered.
+        let tap = [("10.8.0.6", true), ("192.168.1.4", true)];
+        assert_eq!(order(&tap, Some("10.8.0.6")), ["10.8.0.6", "192.168.1.4"]);
+        assert_eq!(order(&tap, Some("192.168.1.4")), ["192.168.1.4", "10.8.0.6"], "only some traffic takes the VPN");
+        // No way online, or by an address that is not one of the adapters': the range decides, as before.
+        assert_eq!(order(&home, None), ["192.168.56.1", "192.168.178.20", "172.30.96.1"]);
+        assert_eq!(order(&home, Some("203.0.113.9")), ["192.168.56.1", "192.168.178.20", "172.30.96.1"]);
+    }
+
+    #[test]
     fn the_certificate_is_kept_until_it_lacks_a_name_or_nears_its_end() {
         let dir = std::env::temp_dir().join(format!("phone-server-cert-{}", std::process::id()));
         let names = |extra: &str| certificate_names(&["box".into()], &[extra.parse().unwrap()]);
@@ -866,6 +926,38 @@ mod tests {
         let later = now + Duration::from_secs((CERTIFICATE_DAYS - 10) * 86_400);
         assert_ne!(certificate(&dir, &names("10.0.0.2"), later).unwrap().0, moved.0, "near its end");
         assert!(acceptor(&first.0, &first.1).is_ok(), "rustls takes it");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_certificate_without_its_key_is_made_again() {
+        let dir = std::env::temp_dir().join(format!("phone-server-halves-{}", std::process::id()));
+        let names = certificate_names(&["box".into()], &["192.168.1.4".parse().unwrap()]);
+        let now = SystemTime::now();
+        // What an app that ended between two of the files leaves: a certificate of one pair beside the key of another, and a
+        // file cut short.
+        let other = certificate(&dir.join("other"), &names, now).unwrap();
+        for half in [other.0.as_str(), &other.0[..other.0.len() / 2], ""] {
+            certificate(&dir, &names, now).unwrap();
+            std::fs::write(dir.join("cert.pem"), half).unwrap();
+            let (cert, key) = certificate(&dir, &names, now).unwrap();
+            assert!(acceptor(&cert, &key).is_ok(), "left with {} bytes of another certificate", half.len());
+            assert_eq!(certificate(&dir, &names, now).unwrap(), (cert, key), "and the new pair is kept");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_pair_is_never_described_by_the_names_of_the_old_one() {
+        let dir = std::env::temp_dir().join(format!("phone-server-names-{}", std::process::id()));
+        let names = |address: &str| certificate_names(&["box".into()], &[address.parse().unwrap()]);
+        let now = SystemTime::now();
+        certificate(&dir, &names("192.168.1.4"), now).unwrap();
+        // The app stops while it makes the pair for another network: a folder in the key's place makes the write fail there.
+        std::fs::remove_file(dir.join("key.pem")).unwrap();
+        std::fs::create_dir(dir.join("key.pem")).unwrap();
+        assert!(certificate(&dir, &names("10.20.0.7"), now).is_err());
+        assert!(!dir.join("certificate.json").exists(), "the names of the old pair would be taken for the new one's");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

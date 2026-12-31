@@ -238,16 +238,30 @@ export function innerBackStack(root: HTMLElement): BackStack {
 /** The part of Capacitor's App plugin (8.1.2) that hands over Android's Back. */
 export interface BackButtonSource {
   addListener?(event: 'backButton', listener: (event: { canGoBack?: boolean }) => void): unknown
+  /** Puts the app in the background, as the Home button does: it goes on running. */
+  minimizeApp?(): Promise<unknown>
 }
+
+/** The stacks each App plugin's Back is for. One press is one Back, so they share one listener. */
+const heard = new WeakMap<BackButtonSource, BackStack[]>()
 
 /**
  * Android's Back in the app. Left to itself the App plugin asks the WebView to go back and Chromium passes over an entry
  * that was added with no touch on the page since the one before it. So Back did nothing on a layer that opened by itself:
  * a page opened when the server answered, the room's page after a save, a second sheet after a first Back (seen on a
- * Fold7). Going back from the page passes over nothing. With no layer open Back goes where the WebView could, or nowhere.
+ * Fold7). Going back from the page passes over nothing. With no layer open Back goes where the WebView could. With nowhere left to
+ * go, on Home or the first screen, it leaves the app as Android expects, and the app keeps running: nothing is closed.
  */
 export function handleBackButton(stack: BackStack, history: Pick<HistoryLike, 'back'>, app: BackButtonSource | undefined, doc?: Document): void {
-  app?.addListener?.('backButton', ({ canGoBack }) => {
+  if (!app?.addListener) return
+  const others = heard.get(app)
+  if (others) {
+    others.push(stack)
+    return
+  }
+  const stacks = [stack]
+  heard.set(app, stacks)
+  app.addListener('backButton', ({ canGoBack }) => {
     // A shell dialog can be above the current page without a history entry, even on Home. Give only the
     // top dialog the equivalent of its Close button. In particular, closing a Delete question means Keep.
     const top = doc && topDialog(doc)
@@ -255,8 +269,12 @@ export function handleBackButton(stack: BackStack, history: Pick<HistoryLike, 'b
       top.close()
       return
     }
-    if (stack.depth > 0) stack.back()
+    const open = stacks.filter(({ depth }) => depth > 0)
+    // The page's own layers stand above the sheets in a part of it.
+    const next = open.find(({ root }) => !root) ?? open[0]
+    if (next) next.back()
     else if (canGoBack) history.back()
+    else app.minimizeApp?.().catch((error: unknown) => console.warn('[back] could not leave the app:', error))
   })
 }
 

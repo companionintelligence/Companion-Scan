@@ -1041,7 +1041,7 @@ export async function runColmapPoses(opts: ColmapPosesRunOptions): Promise<Colma
     status: 'error',
     createdAt: new Date().toISOString(),
     sessionDir,
-    sessionId: sessionDir.split('/').filter(Boolean).pop(),
+    sessionId: sessionDir.split(/[\\/]/).filter(Boolean).pop(),
     params,
   }
 

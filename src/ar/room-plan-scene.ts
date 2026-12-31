@@ -8,6 +8,7 @@
  * - Furniture becomes volumes, which src/scene/scene-objects.ts turns into things with measured sizes.
  * - Inside the room RoomPlan's surfaces take the place of ARKit's, which are patches of the same walls and floor. ARKit's
  *   ceilings stay (RoomPlan reports none), and so does what ARKit saw of the rooms RoomPlan was not walked through.
+ * - ARKit's floor stays whole, and RoomPlan's is left out, where it lies under other rooms too or RoomPlan gave none.
  * - The scene's own `source` stays the runtime's: the sync point and the phone's plans are matched by it.
  *
  * Only a room in the scan's frame is used (`frame: 'scan'`). Nothing says where any other one is.
@@ -156,6 +157,37 @@ function median(values: number[]): number | null {
   return sorted.length === 0 ? null : sorted[Math.floor(sorted.length / 2)]!
 }
 
+/** Points along each side of the room in which coveredShare looks for the floor. */
+const COVER_STEPS = 20
+
+/** How much of `area` has `floor` under it, from 0 to 1. */
+function coveredShare(floor: readonly Pair[], area: readonly Pair[]): number {
+  const xs = area.map((p) => p[0])
+  const zs = area.map((p) => p[1])
+  const [x0, z0] = [Math.min(...xs), Math.min(...zs)]
+  const [dx, dz] = [(Math.max(...xs) - x0) / COVER_STEPS, (Math.max(...zs) - z0) / COVER_STEPS]
+  let inRoom = 0
+  let covered = 0
+  for (let i = 0.5; i < COVER_STEPS; i++) {
+    for (let j = 0.5; j < COVER_STEPS; j++) {
+      const [x, z] = [x0 + i * dx, z0 + j * dz]
+      if (!pointInPolygon(x, z, area)) continue
+      inRoom++
+      if (pointInPolygon(x, z, floor)) covered++
+    }
+  }
+  return inRoom === 0 ? 0 : covered / inRoom
+}
+
+/** The most floor a patch of the measured room can have beyond the room itself: SAME_ROOM_M more on every side. */
+function marginOf(area: readonly Pair[]): number {
+  const round = area.reduce((sum, [x, z], i) => {
+    const [nextX, nextZ] = area[(i + 1) % area.length]!
+    return sum + Math.hypot(nextX - x, nextZ - z)
+  }, 0)
+  return round * SAME_ROOM_M + 4 * SAME_ROOM_M ** 2
+}
+
 /** The measured room's extent on the floor: its floors, or the rectangle its walls span when RoomPlan gave no floor. */
 function extentOf(floors: readonly ScenePlane[], walls: readonly ScenePlane[]): Pair[][] {
   if (floors.length > 0) return floors.map((floor) => onFloor(floor.outline))
@@ -180,29 +212,43 @@ export function sceneWithRoomPlan(
   if (walls.length === 0) return { ...scene, volumes }
   const floors = kept(room.floors.map((floor) => planeOf(floor, 'floor', 'floor', epoch)))
   const extent = extentOf(floors, walls)
+  const inEpoch = (plane: ScenePlane): boolean => plane.epoch === undefined || plane.epoch === epoch
+  const underRoom = (floor: ScenePlane): boolean => extent.some((area) => {
+    const [x, z] = centreOf(area)
+    const outline = onFloor(floor.outline)
+    // A bed or a table leaves a hole in a tracked floor, often right in the middle of the room.
+    return pointInPolygon(x, z, outline) || coveredShare(outline, area) >= 0.5
+  })
+  // Someone can walk RoomPlan through more rooms than one, so what lies under any of them is not floor of another room.
+  const margin = Math.max(...extent.map(marginOf))
+  const beyondRoom = (floor: ScenePlane): boolean => {
+    const outline = onFloor(floor.outline)
+    return floor.areaM2 - extent.reduce((sum, area) => sum + coveredShare(outline, area) * polygonArea(area), 0) > margin
+  }
+  const own = scene.planes.filter((plane) => plane.semanticLabel === 'floor' && inEpoch(plane))
+  // ARKit often grows one floor under several rooms, and RoomPlan measures one of them. Without ARKit's the other rooms would
+  // have no floor, and beside it RoomPlan's would count this room twice.
+  const ownFloor = keepFloor || (own.length > 0 && (floors.length === 0 || own.some((floor) => underRoom(floor) && beyondRoom(floor))))
   const stays = (plane: ScenePlane): boolean => {
-    if (plane.epoch !== undefined && plane.epoch !== epoch) return false
-    if (plane.semanticLabel === 'ceiling' || (keepFloor && plane.semanticLabel === 'floor')) return true
+    if (!inEpoch(plane)) return false
+    if (plane.semanticLabel === 'ceiling') return true
+    if (plane.semanticLabel === 'floor' && (ownFloor || beyondRoom(plane))) return true
     const outline = onFloor(plane.outline)
     if (outline.length === 0) return false
     if (extent.some((area) => inOrNear(centreOf(outline), area))) return false
-    // ARKit often grows one floor under several rooms: beside RoomPlan's it would count this room twice.
-    return plane.semanticLabel !== 'floor' || !extent.some((area) => {
-      const [x, z] = centreOf(area)
-      return pointInPolygon(x, z, outline)
-    })
+    return plane.semanticLabel !== 'floor' || !underRoom(plane)
   }
   const heights = (pick: (...ys: number[]) => number): number | null =>
     median(walls.map((wall) => pick(...wall.outline.map(([, y]) => y))))
   const largest = floors.reduce<ScenePlane | null>((best, floor) => !best || floor.areaM2 > best.areaM2 ? floor : best, null)
   return {
     ...scene,
-    floorY: keepFloor && scene.floorY !== null ? scene.floorY : largest?.pose.position.y ?? heights(Math.min),
+    floorY: ownFloor && scene.floorY !== null ? scene.floorY : largest?.pose.position.y ?? heights(Math.min),
     // RoomPlan has no ceiling, but its walls reach it.
     ceilingY: scene.ceilingY ?? heights(Math.max),
     planes: [
       ...walls,
-      ...(keepFloor ? [] : floors),
+      ...(ownFloor ? [] : floors),
       ...kept(room.doors.map((door) => planeOf(door, 'door', 'door', epoch))),
       ...kept(room.openings.map((opening) => planeOf(opening, 'door', 'opening', epoch))),
       ...kept(room.windows.map((window) => planeOf(window, 'window', 'window', epoch))),

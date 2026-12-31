@@ -78,7 +78,7 @@ public class KeptModelsTest {
         KeptModels store = open();
         File outside = files.newFile("private");
         File link = new File(files.getRoot(), "scans/" + MODEL);
-        Files.createSymbolicLink(link.toPath(), outside.toPath());
+        TestLinks.symbolicLink(link, outside);
         assertTrue(store.list().isEmpty());
         assertThrows(IOException.class, () -> store.existing(Arrays.asList(MODEL)));
         assertThrows(IOException.class, () -> store.delete(Arrays.asList(MODEL)));
@@ -88,7 +88,7 @@ public class KeptModelsTest {
         Files.delete(link.toPath());
         File root = link.getParentFile();
         Files.delete(root.toPath());
-        Files.createSymbolicLink(root.toPath(), files.newFolder("elsewhere").toPath());
+        TestLinks.symbolicLink(root, files.newFolder("elsewhere"));
         assertThrows(IOException.class, this::open);
         assertThrows(IOException.class, () -> store.write(MODEL, "AQ==", 0, true));
     }

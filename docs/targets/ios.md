@@ -125,15 +125,21 @@ is [mobile/README.md](../../mobile/README.md).
   device.
 - **Room outline (RoomPlan)** (`ScanARPlugin+RoomPlan.swift`), on by default. On an iPhone or iPad with LiDAR, where the plugin reports `capabilities().roomPlan` (`RoomCaptureSession.isSupported`),
   the scanner's More sheet has a **Room outline** row for a room or whole-home walk (`src/ui/fp/walk-sheets.ts`); on the
-  web, on Android and on a device without LiDAR there is none. Turning it off there is remembered. With it on, **Save room** on the finish sheet first opens Apple's RoomPlan screen on the
-  scan's own ARKit session (`captureRoomForScan` in `src/main.ts`). The person walks the
+  web, on Android and on a device without LiDAR there is none. Turning it off there is remembered. With it on, **Save room** on the finish sheet first keeps the whole scan on the device,
+  with its 3D points, camera path and planes, and then opens Apple's RoomPlan screen on the
+  scan's own ARKit session (`captureRoomForScan` in `src/main.ts`). The save that follows takes the kept copy's place. If the
+  app is closed on RoomPlan's screen, that copy is sent without the room when the app is next opened, or, with no Scan server,
+  is under **3D models on this phone**. A scan the device has no space for is saved without opening RoomPlan
+  (`tests/unit/node/scan_outbox_page.test.ts`, `tests/unit/node/scan_outbox.test.ts`). The person walks the
   walls and taps **Done**, and the finished room is sent without another tap. **Skip** before that saves the scan without it. When RoomPlan stops with an error, or does not
   finish within 30 s, the room as far as it had got is sent if it has a wall. The scan's `roomOutline` extra says what came of it and why
   (`tests/unit/node/native_ar_room_plan.test.ts`). The room goes up with the scan as the upload's `roomPlan` part: its walls,
   doors, windows, openings and floors, each with RoomPlan's dimensions, transform and confidence, and RoomPlan's data
   version, and its furniture as boxes with RoomPlan's category. The page also puts the room in the scan's own room scene
   (`src/ar/room-plan-scene.ts`), so the floor plan has its walls, doors, open doorways and windows, the furniture becomes
-  things with measured sizes, and Companion Memory and the assistant's tools get both as they get any scan's
+  things with measured sizes, and Companion Memory and the assistant's tools get both as they get any scan's. A piece a photo
+  already named stays that one thing, and one the person removed is not added again. RoomPlan measures one room: where the
+  phone's own floor lies under others too, or RoomPlan gives no floor, the phone's floor is the one the plan keeps
   (`tests/unit/node/room_plan_scene.test.ts`). A room that is not in the scan's frame is only stored. When RoomPlan takes the session the scan's events stop and a named Place's map is saved
   first, and the page ends the session after the room, however the person left RoomPlan's screen. The room says
   `frame: "scan"` only when an anchor placed before RoomPlan ran is still where it was and tracking never started again,
@@ -260,8 +266,8 @@ From [mobile/README.md](../../mobile/README.md#not-done):
   started (ADR 0010).
 - Room outline (RoomPlan) has not run on a device: whether RoomPlan keeps the scan's frame, how long it takes to build a
   room and how its walls compare with a tape measure are Checklist D row 23's. It takes one room for each saved walk, so a
-  whole-home walk measures the room the person ends in and keeps ARKit's planes for the others. The scan is sent after
-  RoomPlan's screen: if the app is closed there, the photos and things are still on the device, and the 3D points are not.
+  whole-home walk measures the room the person ends in and keeps ARKit's planes for the others. The furniture
+  RoomPlan adds goes up with the scan, and no screen shows it to the person first.
 - The keyframe upload sends LiDAR depth only in a build made with `VITE_ENABLE_KEYFRAME_DEPTH=true` (off by
   default; [mobile/README.md](../../mobile/README.md#depth-in-keyframes-opt-in-off-by-default)). Not run on a device. The
   server's `depth-reconstruct` job fuses a registered grid into the scan's LiDAR layer (`server/layers/lidar_layer.ts`,

@@ -471,7 +471,7 @@ export async function runSpirulaTrain(opts: SpirulaTrainRunOptions): Promise<Spi
     ...baseManifest,
     status: 'ok',
     ...(exitWarning ? { exitWarning } : {}),
-    plyPath: opts.outputPlyPath.split('/').pop(),
+    plyPath: opts.outputPlyPath.split(/[\\/]/).pop(),
     gaussianCount,
     ...(quality
       ? {

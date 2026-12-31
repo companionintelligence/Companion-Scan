@@ -210,7 +210,7 @@ export async function runSplatKitTrain(opts: SplatKitTrainRunOptions): Promise<S
     ...base,
     status: 'ok',
     ...(shDegree === null ? {} : { params: { ...base.params, shDegree } }),
-    plyPath: opts.outputPlyPath.split('/').pop(),
+    plyPath: opts.outputPlyPath.split(/[\\/]/).pop(),
     gaussianCount,
     ...(Number.isFinite(frames) ? { frameCount: frames } : {}),
     ...(solveLog ? { solveLog } : {}),

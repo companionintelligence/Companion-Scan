@@ -11,6 +11,7 @@
  * the device by src/shared/api-base.ts.
  */
 import { apiBase, isNativeShell } from '../shared/api-base.ts'
+import { leavePage } from '../shared/portal-session.ts'
 import { initShellSignIn } from '../shared/shell-sign-in.ts'
 import { h, iconEl } from '../ui/fp/dom.ts'
 import { openHelp } from '../ui/help-page.ts'
@@ -21,6 +22,13 @@ import { ensureShellStyles } from '../ui/shell-dialog.ts'
 
 /** How long a successful test stays on screen before the editor reloads from the new server. */
 const RELOAD_AFTER_MS = 900
+
+/** With no server set, in the Account menu and in the view, where nothing can open (showWorldLoadFailure in ./viewer.ts). */
+export const NO_SERVER_COPY = {
+  title: 'No Scan server set',
+  body: 'Places and scans live on one.',
+  set: 'Set a Scan server',
+} as const
 
 /**
  * Opens the server dialog. A saved address reloads the page when the dialog closes,
@@ -118,10 +126,13 @@ function wireAccountChip(doc: Document): void {
   resumePortalSignIn(reloadAfter())
 }
 
-/** Where the way back to scanning goes, and whether the page may be left. The editor gives both as they stand at the press. */
+/**
+ * Where the way back to scanning goes, and whether the page may be left: `leave` with nothing to ask about, `answered` when
+ * the person was asked and said yes, `stay` when they said no. The editor gives both as they stand at the press.
+ */
 export interface ScanAgain {
   href: () => string
-  mayLeave: () => boolean
+  mayLeave: () => Promise<'leave' | 'answered' | 'stay'>
 }
 
 /**
@@ -139,13 +150,18 @@ function addScanLink(doc: Document, again: ScanAgain): void {
     if (answered) leaving.stopImmediatePropagation()
     answered = false
   })
-  link.addEventListener('click', (event) => {
-    if (!again.mayLeave()) {
-      event.preventDefault()
-      return
-    }
-    answered = true
-    link.setAttribute('href', again.href())
+  link.addEventListener('click', async (event) => {
+    // The editor may wait for a save first, so the page goes by itself afterwards. Until then a second press does nothing.
+    event.preventDefault()
+    if (link.getAttribute('aria-busy') === 'true') return
+    link.setAttribute('aria-busy', 'true')
+    const answer = await again.mayLeave().finally(() => link.removeAttribute('aria-busy'))
+    if (answer === 'stay') return
+    const href = again.href()
+    leavePage(() => {
+      answered = answer === 'answered'
+      location.assign(href)
+    })
   })
   const bar = doc.getElementById('bar-place')
   bar?.querySelector('.editor-symbol')?.remove()
@@ -169,8 +185,8 @@ export function mountShellMenu(doc: Document = document, { askForServer = true, 
   const origin = apiBase()
   doc.querySelector('#account-menu .ed-menu')?.append(
     h(doc, 'hr'),
-    h(doc, 'p', 'ed-say', {}, [origin ? `Scan server: ${new URL(origin).host}` : 'No Scan server set. Places and scans live on one.']),
-    menuButton(doc, 'shell-server-link', origin ? 'Change the Scan server' : 'Set a Scan server', changeServer),
+    h(doc, 'p', 'ed-say', {}, [origin ? `Scan server: ${new URL(origin).host}` : `${NO_SERVER_COPY.title}. ${NO_SERVER_COPY.body}`]),
+    menuButton(doc, 'shell-server-link', origin ? 'Change the Scan server' : NO_SERVER_COPY.set, changeServer),
     h(doc, 'hr'),
     menuLink(doc, 'shell-privacy-link', 'Privacy policy', PRIVACY_POLICY_URL),
     menuLink(doc, 'shell-account-delete-link', 'Manage or delete your account', ACCOUNT_MANAGEMENT_URL),

@@ -22,6 +22,7 @@ import {
   WALK_COPY,
   addedToast,
   discardBody,
+  discardSavedLine,
   isItA,
   notSureLine,
   photosWaiting,
@@ -63,9 +64,11 @@ test('the walk\'s words are the design\'s, its counts in the singular too', () =
   assert.equal(sendingBody('beta-red', 214), 'Sending photos to beta-red to build the room in 3D. 214 sent.')
   assert.equal(sendingStopped('beta-red'), 'Stopped. Photos already sent stay on beta-red until you delete them.')
   assert.equal(discardBody(14, 'beta-red'), 'The walk and its 14 things are deleted from this phone. Photos already sent for 3D stay on beta-red until you delete them in Settings.')
-  assert.equal(discardBody(0, ''), 'The walk and its 0 things are deleted from this phone.', 'no server, so no photos were sent')
+  assert.equal(discardBody(3, ''), 'The walk and its 3 things are deleted from this phone.', 'it sent no photos, so none stay anywhere (#959)')
+  assert.equal(discardBody(0, ''), 'The walk is deleted from this phone.', 'it found nothing, so no things are named (#959)')
+  assert.equal(discardBody(0, 'beta-red'), 'The walk is deleted from this phone. Photos already sent for 3D stay on beta-red until you delete them in Settings.')
   assert.equal(discardBody(1, '127.0.0.1', 'headset'), 'The walk and its 1 thing are deleted from this headset. Photos already sent for 3D stay on 127.0.0.1 until you delete them in Settings.')
-  assert.equal(discardBody(0, '', 'headset'), 'The walk and its 0 things are deleted from this headset.')
+  assert.equal(discardBody(0, '', 'headset'), 'The walk is deleted from this headset.')
   assert.equal(addedToast('toy box'), 'Toy box added.')
   assert.equal(removedToast('Curtain'), 'Curtain removed.')
   assert.equal(notSureLine(0.54), 'Not sure (54%)')
@@ -78,7 +81,29 @@ test('the walk\'s words are the design\'s, its counts in the singular too', () =
 test('Discard scan names the headset on any headset Scan knows, not only on a PICO', () => {
   const main = readFileSync(join(resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), 'src/main.ts'), 'utf8')
   const ask = main.slice(main.indexOf('async function askDiscard(): Promise<void> {'), main.indexOf('async function discardScan('))
-  assert.match(ask, /body: discardBody\(walkDetections\(\)\.size, walkServerName\(\), headsetGuidance\(\) \? 'headset' : 'phone'\)/)
+  assert.match(ask, /body: discardBody\(walkDetections\(\)\.size, walkSentPhotos \? walkServerName\(\) : '', headsetGuidance\(\) \? 'headset' : 'phone'\)/)
+})
+
+test('Discard scan says photos for 3D stay on the server once this walk has sent one, and not before (#959)', () => {
+  const main = readFileSync(join(resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), 'src/main.ts'), 'utf8')
+  const status = main.slice(main.indexOf('kfStreamer.onStatus = (s) => {'), main.indexOf('kfStreamer.onSessionId = '))
+  assert.match(status, /\n\s+if \(s\.sent > 0\) walkSentPhotos = true\n/)
+  // The stream's own count starts again with each session, and an autosave opens a new one in the middle of a walk.
+  assert.equal(main.match(/walkSentPhotos = /g)?.length, 2, 'false as the page loads, true from the first photo, and never taken back')
+})
+
+test('Discard scan says what the app saved of the walk stays on the server, once it has saved some or is sending it', () => {
+  assert.equal(discardSavedLine('beta-red'), 'Copies of the walk already saved on beta-red stay there until you delete them.')
+  const main = readFileSync(join(resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), 'src/main.ts'), 'utf8')
+  const ask = main.slice(main.indexOf('async function askDiscard(): Promise<void> {'), main.indexOf('async function discardScan('))
+  // The entry has its file name only once the server has answered. Until then the save on its way is pendingAutosaveEntry.
+  assert.match(ask, /const saved = Boolean\(sessionScanEntry\?\.scanFilename \|\| pendingAutosaveEntry\)\n/)
+  assert.match(ask, /also: saved \? discardSavedLine\(walkServerName\(\)\) : undefined,/)
+  // No save starts under the open sheet, which would make it untrue. One that came due goes once the person keeps scanning.
+  const save = main.slice(main.indexOf('async function runAutoSave('), main.indexOf('pendingAutosaveEntry = ensureSessionScanEntry()'))
+  assert.match(save, /if \(discardAsks\) \{\n +discardAsks = 'due'\n[^}]*return\n +\}/)
+  assert.match(ask, /if \(discardAsks === 'due'\) autoSaveQueued = true\n +discardAsks = null\n/)
+  assert.match(ask, /else if \(autoSaveQueued && !autoSaveInFlight\) queueAutoSave\(\)/)
 })
 
 test('the question on an unsure find takes a or an, and a name in capitals keeps them', () => {

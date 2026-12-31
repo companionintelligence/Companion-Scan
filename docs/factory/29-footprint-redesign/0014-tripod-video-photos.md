@@ -95,15 +95,21 @@ nothing can be cancelled and nothing marks a room made from an upload.
   room from another side, then send again." The spots stay.
 - **Not answering** (A27e3; no answer, or a 502 to 504): "beta-red isn't answering. Scans save on this phone and send
   when it's back." with Try again and Details (the error, as A33's Details). The spots are kept with the room and the
-  place; the page sends again by itself when the phone comes back online while it is open.
+  place; the page sends again by itself when the phone comes back online while it is open. The second sentence is left
+  out while the phone hasn't stored the scan.
 - **Sign-in ended**, in an app at a login in front of the server: "beta-red asks you to sign in again." with Sign in, in
   Send's place. The spots stay. Send is back after the sign-in.
 - **Discard** (A27c3): the confirm sheet "Discard spot 2?" / "Its 6 photos are deleted from this phone." / Discard spot
   / Keep it (`dropSpot`).
 - **Continue later** (Back and Android Back too): a turn under way ends first as Spot done does when it took photos.
-  The capture is kept (`tripod-persistence.ts`), the page closes and Home says "Saved. Open Tripod to carry on."
-  Home shows "Tripod scan, 2 of 3 spots" with Carry on (A27f) under Look around in 3D while a capture is kept, and
-  "Tripod scan, 4 spots" once it has enough to send.
+  The capture is kept (`tripod-persistence.ts`), the page closes and Home says "Saved. Open Tripod to carry on." once
+  the phone has stored all of it. Home shows "Tripod scan, 2 of 3 spots" with Carry on (A27f) under Look around in 3D
+  while a capture is kept, and "Tripod scan, 4 spots" once it has enough to send.
+- **Not stored** (the phone's storage is full, blocked or silent for 10 seconds, or another tab has the scanner): "This
+  scan isn't saved on this phone. Send it before you close this page or the app, or it is lost." (or "Part of this
+  scan") stands on the page until a later write stores everything. Continue later, Back and Sign in then ask "Leave
+  without saving?" / "This scan isn't saved on this phone. Leaving deletes it." / Leave / Stay here, and so does the
+  browser when the tab is closed. Home doesn't say Saved.
 - **Server can't build**: when the server's report says its `colmap-poses` stage isn't ready (`serverStages`), "beta-red
   can't build rooms from tripod photos yet." under the head and Start turning is off. Not known: as ready.
 - **Sent**: the kept capture is cleared and the room's page opens (A18) with "Building the room's shape on beta-red."
@@ -142,7 +148,10 @@ nothing can be cancelled and nothing marks a room made from an upload.
   Record button, a tabular timer "0:48" and "Walk slowly round the room. Keep the phone level." Record turns into
   Stop. Stopped: the video plays back with Use this video (primary) and Film again. Use this video makes it the
   chosen video, named after the room (`living-room.webm`, or `.mp4` where the phone records that). Back on the stage
-  closes it without a video.
+  closes it without a video, and asks "Discard this video?" first when there is one. So does the browser when the tab is
+  closed before a filmed video is sent. A recording that ends without Stop (the phone gave the camera to another app)
+  plays back too, under "The recording stopped by itself. This is what was filmed." With nothing recorded: "Nothing was
+  filmed. Film again." and the camera opens again. A camera the phone took before Record is opened again by Record.
 - **Server can't build**: when the report says no stage of `RECONSTRUCTION_STAGES` is ready (`serverBuilds3d() === 'no'`),
   "beta-red can't build rooms from a video yet." and Film now and Choose a video are off (Photos: "from photos"). Before
   you send it and Saves as are left out: nothing can be sent and the first line wouldn't be true.
@@ -193,6 +202,8 @@ nothing can be cancelled and nothing marks a room made from an upload.
   Photos keeps the walk line. OPEN for the owner.
 - Q: Continue later while turning. A: The turn ends as Spot done when it took photos, so nothing is lost; a running
   turn was never stored before.
+- Q: The words the design doesn't give for a scan the phone didn't store, and for a film that stops by itself. A: As
+  written above. OPEN for the owner.
 - Q: A tripod room with a measured distance (decision 21). A: As written above. OPEN for the owner.
 - Q: The room's photo for a shape-only room. A: The first keyframe of the scan it stands on. OPEN for the owner.
 - Q: A shape-only room once its shape is built (A18b draws it being built). A: Look around in 3D, Make more and the
@@ -246,9 +257,9 @@ before this keeps its `source` when its meta has one; one with none reads as wal
 ## Tests
 
 - [x] Unit (`footprint_tripod.test.ts`): the words; the stepper's tiles; the step line and the counts; the distance
-  field's reading; what Continue later keeps.
+  field's reading; what Continue later keeps, and what it says and asks when the phone stored none or part of it.
 - [x] Unit (`footprint_upload.test.ts`): the words; the chosen line ("1 min 48 s. 310 MB."); the multipart body; the
-  answer's kinds (sent, refused, too big, busy, not answering); shape only.
+  answer's kinds (sent, refused, too big, busy, not answering); a film that stops by itself; shape only.
 - [x] Server unit: the world's scan entries carry `source` and a measured tripod's `measured`.
 - [x] Browser at 411 x 960: Tripod through three spots with a fake camera, the distance, Discard, Continue later and
   Carry on, Send to the Room page, refused and not answering; Video chosen, Cancel, too big, offline, Film now with a

@@ -49,7 +49,9 @@ test('the list names every control the editor had, once', () => {
 
 test('each control that waits for something is still in the source', () => {
   const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8')
-  const source = [read('../viewer.html'), ...readdirSync(new URL('../src/viewer', import.meta.url)).map((name) => read(`../src/viewer/${name}`))].join('\n')
+  // The editor's files, those in its folders too. A folder's own name has no dot.
+  const files = readdirSync(new URL('../src/viewer', import.meta.url), { encoding: 'utf8', recursive: true }).filter((name) => name.includes('.'))
+  const source = [read('../viewer.html'), ...files.map((name) => read(`../src/viewer/${name}`))].join('\n')
   // Its id, the name of its data attribute or its words.
   const mark = (control: string): string => (control.startsWith('summary: ') ? control.slice(9).replace('&', '&amp;') : /#([\w-]+)/.exec(control)?.[1] ?? /\[([\w-]+)/.exec(control)![1]!)
   expect(Object.values(NEEDS).flat().flatMap(pair).map(([, now]) => now).filter((control) => !source.includes(mark(control)))).toEqual([])

@@ -135,11 +135,11 @@ test('Save room takes the room before the save, only with Room on and a provider
   const main = read('src/main.ts')
   // Finish's Save room (wave 29, 0009): a read-only tab has no Save room, so it never gets here.
   const save = main.slice(main.indexOf('async function saveWalk('), main.indexOf('/** What a save needs once it has ended'))
-  const room = save.indexOf('await captureRoomForScan()')
+  const room = save.indexOf('await captureRoomForScan(review, answer.partialRoom)')
   assert.ok(room > 0, 'Save room asks for the room')
   assert.ok(room < save.indexOf('await sendWalk('), 'before the save, so the save carries it')
-  const capture = main.slice(main.indexOf('async function captureRoomForScan(): Promise<void> {'), main.indexOf('// Set once AR has stopped under the scan'))
-  assert.match(capture, /^async function captureRoomForScan\(\): Promise<void> \{\n\s*if \(!canOutlineRoom\(\) \|\| !roomModelWanted\(\) \|\| !\(provider instanceof NativeARProvider\) \|\| !provider\.canCaptureRoom\(\)\) return\n/,
+  const capture = main.slice(main.indexOf('async function captureRoomForScan('), main.indexOf('// Set once AR has stopped under the scan'))
+  assert.match(capture, /^async function captureRoomForScan\(review\?: SaveReview, partialRoom = false\): Promise<void> \{\n\s*if \(!canOutlineRoom\(\) \|\| !roomModelWanted\(\) \|\| !\(provider instanceof NativeARProvider\) \|\| !provider\.canCaptureRoom\(\)\) return\n/,
     'nothing runs unless this walk allows an outline, Room is on and the native provider can')
   assert.match(capture, /roomForUpload = room\.room/)
   assert.match(capture, /const room = await provider\.captureRoom\(\)[\s\S]{0,200}roomOutline = \{ outcome: room\.outcome/, 'the scan says what came of it, whatever it was')
@@ -154,6 +154,13 @@ test('Save room takes the room before the save, only with Room on and a provider
   assert.equal(carrying.length, 1, 'one export carries the room')
   assert.match(carrying[0] ?? '', /, roomPlan: roomForUpload, roomOutline,/)
   assert.match(main, /exportScan: async \(\) => \{[\s\S]{0,400}?exportToGLB\(\s*\{[^}]*roomPlan: roomForUpload, /, 'and it is the save Stop makes (scanHost.exportScan)')
+})
+
+// What the phone holds before RoomPlan opens is ./scan_outbox_page.test.ts's.
+test('a scan that is only to be kept is never sent, also where there is no outbox to keep it in', async () => {
+  lastForm = null
+  const { upload: outcome, keptOnDevice } = await exportToGLB({ store, pointCloud: cloud, poseHistory: [pose] }, { download: false, upload: true, hold: true })
+  assert.deepEqual([outcome, keptOnDevice, lastForm], ['skipped', false, null])
 })
 
 // ── The provider: captureRoom() over the fake plugin ─────────────────────────────────────────────────────

@@ -15,7 +15,8 @@
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { startArScan } from './support/start-scan'
 import { finishSheet, keepScanning, openFinish, saveFrom } from './support/finish'
-import { PLACE_SELECTION_SESSION_KEY, PROJECTS_DB_NAME, SCAN_DB_NAME } from '../src/shared/storage-keys'
+import { PLACE_SELECTION_SESSION_KEY, SCAN_DB_NAME, SCAN_OUTBOX_DB_NAME } from '../src/shared/storage-keys'
+import { FINISH_COPY, noCopyTitle } from '../src/ui/fp/finish-copy'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -242,7 +243,7 @@ test.describe('Finish, saving and sending', () => {
     await expect(page.locator('#room-page'), 'a reload shows Home').toHaveCount(0)
   })
 
-  test('a failed Place write offers recovery, and Discard drops the offline autosave before reloading', async ({ page }) => {
+  test('a walk nothing could keep offers recovery, and Discard drops the offline autosave before reloading', async ({ page }) => {
     await places(page, [])
     const uploads: string[] = []
     await page.route('**/upload-scan', (route) => {
@@ -252,22 +253,22 @@ test.describe('Finish, saving and sending', () => {
     await startArScan(page)
     await place(page, [{ label: 'bed', x: 0, y: 0.6, z: -8 }])
     const sheet = await openFinish(page)
-    await page.evaluate((dbName) => {
-      const put = IDBObjectStore.prototype.put
-      IDBObjectStore.prototype.put = function (...args) {
-        if (this.transaction.db.name === dbName && this.name === 'scans') {
-          IDBObjectStore.prototype.put = put
-          throw new DOMException('No space', 'QuotaExceededError')
-        }
-        return put.apply(this, args)
+    // A full phone still sends its walk to the server. One that is offline too has nowhere to put it. This page is offline;
+    // the reload can reach the dev server again.
+    await page.evaluate((outbox) => {
+      Object.defineProperty(navigator, 'onLine', { value: false, configurable: true })
+      const transaction = IDBDatabase.prototype.transaction
+      IDBDatabase.prototype.transaction = function (...args) {
+        if (this.name === outbox && args[1] === 'readwrite') throw new DOMException('No space', 'QuotaExceededError')
+        return transaction.apply(this, args)
       }
-    }, PROJECTS_DB_NAME)
+      Object.assign(window, { roomAgain: () => { IDBDatabase.prototype.transaction = transaction } })
+    }, SCAN_OUTBOX_DB_NAME)
     await saveFrom(sheet)
     await expect(sheet.locator('.fp-sheet-actions button')).toHaveText(['Try again', 'Keep the scan open'])
-    await expect(sheet.locator('.fp-sheet-title')).toHaveText('Could not save on this device')
-    await expect(sheet).toContainText('Check free space')
-    // This page is offline. The reload can reach the dev server again.
-    await page.evaluate(() => Object.defineProperty(navigator, 'onLine', { value: false, configurable: true }))
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText(noCopyTitle('localhost'))
+    await expect(sheet).toContainText(FINISH_COPY.noCopyLine)
+    await page.evaluate(() => (window as unknown as { roomAgain(): void }).roomAgain())
     await sheet.getByRole('button', { name: 'Keep the scan open' }).click()
     await expect(page.locator('#things-btn')).toHaveAttribute('aria-label', 'Things, 1')
     const stored = () => page.evaluate(async (module) => {
@@ -495,3 +496,39 @@ test('a first walk from a linked room keeps its verified Place and area', async 
   expect(metadataOf(upload!)).toMatchObject({ projectId: 'flat-1', areaId: 'k-1' })
   expect(server.created).toHaveLength(0)
 })
+
+for (const { how, picked, early } of [
+  { how: 'the place that was picked', picked: true, early: false },
+  { how: 'the place that was picked, with Start tapped before the places are read', picked: true, early: true },
+  { how: "the server's only place", picked: false, early: false },
+]) {
+  test(`a first walk goes into ${how}, and makes no Home (#964)`, async ({ page }) => {
+    test.setTimeout(60_000)
+    const server = await places(page, [placeOf('flat-1', 'Test flat'), ...(picked ? [placeOf('work-1', 'Workshop')] : [])])
+    if (picked) await remember(page, 'flat-1')
+    let answer = (): void => {}
+    if (early) {
+      const tapped = new Promise<void>((resolve) => { answer = resolve })
+      await page.route(/\/projects(\?[^/]*)?$/, async (route) => {
+        await tapped
+        return route.fallback()
+      })
+    }
+    let upload: Buffer | null = null
+    await page.route('**/upload-scan', route => {
+      upload = route.request().postDataBuffer()
+      return route.fulfill({ json: { filename: 'first-room.glb' } })
+    })
+    await page.goto('/?mock=xr8&firstrun=1')
+    await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
+    await page.getByRole('button', { name: 'Start without them' }).click()
+    answer()
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 20_000 })
+    const sheet = await openFinish(page)
+    await expect(sheet.locator('.fp-finish-place .fp-row-title')).toHaveText('Test flat')
+    await saveFrom(sheet)
+    await expect.poll(() => upload !== null, { timeout: 20_000 }).toBe(true)
+    expect(metadataOf(upload!)).toMatchObject({ projectId: 'flat-1' })
+    expect(server.created).toHaveLength(0)
+  })
+}

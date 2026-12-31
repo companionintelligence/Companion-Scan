@@ -67,6 +67,8 @@ async function drag(page: Page, on: Locator, dx: number, dy: number): Promise<vo
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
   for (let i = 1; i <= 8; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx * i / 8, y: y + dy * i / 8 }] })
+  // The finger rests before it lifts. Lifted on the move it starts a fling, and the next tap only stops that.
+  await page.waitForTimeout(200)
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
 }
@@ -132,7 +134,7 @@ for (const [name, size] of Object.entries({ 'a phone': { width: 393, height: 852
       await drag(page, sheet.locator('.fp-footprint'), 60, 0)
       const first = await sheet.locator('.fp-turned').getAttribute('transform')
       await sheet.getByRole('button', { name: 'Turn map' }).tap()
-      expect(await sheet.locator('.fp-turned').getAttribute('transform')).not.toBe(first)
+      await expect(sheet.locator('.fp-turned')).not.toHaveAttribute('transform', first!)
       await page.screenshot({ path: test.info().outputPath('map-only.png') })
     })
   })

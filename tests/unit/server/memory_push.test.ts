@@ -548,6 +548,49 @@ test('push: re-push of the same scan is reported as duplicate, not an error', as
   }
 })
 
+test('push: a push that brings a 3D file the last one went without is a new event, and one that brings none is a duplicate', async () => {
+  const dir = await makeTempDir()
+  try {
+    await fs.writeFile(`${dir}/room.glb`, 'glb')
+    await fs.writeFile(`${dir}/room.sog`, 'splat')
+    const refused = new Set(['room.glb', 'room.sog'])
+    const known = new Set<string>()
+    const push = async (scan = SCAN) => {
+      const { eventDuplicate, leftOut } = await pushScanToMemory(cfgFor('http://memory.invalid'), scan, {
+        scansDir: dir,
+        fetch: async (input, init) => {
+          if (String(input).endsWith('/files/upload')) {
+            const [file] = (init!.body as FormData).getAll('files') as File[]
+            return refused.has(file!.name) ? new Response('too big', { status: 413 }) : Response.json([{ id: file!.name }])
+          }
+          if (!String(input).endsWith('/v1/events')) return Response.json({})
+          const [event] = JSON.parse(String(init?.body)).events as { source_id: string }[]
+          const duplicate = known.has(event!.source_id)
+          known.add(event!.source_id)
+          return Response.json(duplicate ? { ingested: 0, duplicate: 1, rejected: [] } : { ingested: 1, duplicate: 0, rejected: [] })
+        },
+      })
+      return [eventDuplicate === 0 ? 'new' : 'duplicate', ...leftOut]
+    }
+    assertDeepEquals(await push(), ['new', 'glb', 'splat'])
+    assertDeepEquals(await push(), ['duplicate', 'glb', 'splat'])
+    refused.delete('room.glb')
+    assertDeepEquals(await push(), ['new', 'splat'])
+    refused.delete('room.sog')
+    assertDeepEquals(await push(), ['new'])
+    // What Memory has whole stays whole when a repeat of it is refused.
+    refused.add('room.glb')
+    assertDeepEquals(await push(), ['duplicate'])
+    // A walk that ended with no file of its own has no 3D model to leave out. The one a solve makes later still goes.
+    const walk = { ...SCAN, scanId: 'scan-walk', sessionId: 'walk', filename: 'walk.glb' }
+    assertDeepEquals([await push(walk), await push(walk)], [['new'], ['duplicate']])
+    await fs.writeFile(`${dir}/walk.glb`, 'glb')
+    assertDeepEquals([await push(walk), await push(walk)], [['new'], ['duplicate']])
+  } finally {
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
 test('push: a missing GLB still records the memory, with a skip reason', async () => {
   const srv = await stubServer()
   const dir = await makeTempDir({ prefix: 'memory-push-empty-' })
@@ -1070,6 +1113,25 @@ test('push: every splat encoding is referenced, exactly one is uploaded', async 
     )
     assertEquals(result.splatArtifactCount, 3)
     assertEquals(JSON.stringify(result.splatFileIds), JSON.stringify(['file-uuid-2']))
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('push: a splat manifest that recorded a path is read as its file name, whichever system wrote it', async () => {
+  const srv = await stubServer()
+  const dir = await tempScans('none', {
+    files: { 'walk.splat.ply': 9, 'walk.sog': 5 },
+    sidecars: {
+      'room.splat-train.manifest.json': { ...TRAIN_MANIFEST, plyPath: 'D:\\scans\\.fit-a1b2c3\\walk.splat.ply' },
+      'room.splat-finish.manifest.json': { ...FINISH_MANIFEST, sogPath: '/srv/scans/walk.sog' },
+    },
+  })
+  try {
+    await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir })
+    const artifacts = (payloadOf(srv.seen).splat as Record<string, unknown>).artifacts as Array<Record<string, unknown>>
+    assertEquals(artifacts.map((a) => a.filename).join(','), 'walk.sog,walk.splat.ply')
   } finally {
     await srv.close()
     await fs.rm(dir, { recursive: true })

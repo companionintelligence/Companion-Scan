@@ -1689,6 +1689,8 @@ export interface ScanManifest {
   keyframeCount?: number
   /** How many of the photos sent the server left out as blurry. Absent when none were. */
   droppedBlurry?: number
+  /** Set by a world read, never stored: the server will still build this walk by itself (server/auto_build.ts). */
+  buildsSoon?: true
   qualitySummary?: ScanQualitySummary | null
   status: ScanManifestStatus
 }
@@ -2105,9 +2107,18 @@ export interface WorldProject {
   memorySpace?: {source: string; revision: number; id?: string}
   /**
    * Server-private. A person said yes to each scan of this Place going to Companion Memory by itself (server/memory_keep.ts):
-   * who (null with sign-in off), when, and the version of each scan Memory has. Absent when nobody has, or it was turned off.
+   * who (null with sign-in off), when, to which words (`MEMORY_KEEP_TERMS`) and for which Memory (`memoryId`). Then the version
+   * of each scan that Memory got, and of each it got without one of its 3D files. Absent when nobody has, or it was turned
+   * off. A yes from before the words had a number has no `terms` and no `to`.
    */
-  memoryKeep?: { by: { sub: string; email: string } | null; at: string; sent: Record<string, string> }
+  memoryKeep?: {
+    by: { sub: string; email: string } | null
+    at: string
+    terms?: number
+    to?: string
+    sent: Record<string, string>
+    incomplete?: Record<string, string>
+  }
   /** Operator decisions. Geometry is rebuilt from current, visible observations. */
   sceneGraph?: import('./scene-graph.ts').SceneGraphState
   /** Lightweight hint on world reads. Fetch the graph separately with the current role. */

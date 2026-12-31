@@ -274,7 +274,7 @@ export type PlanSpot = readonly [number, number]
 export interface RoomShape {
   walls: PlanWall[]
   openings: Array<{ kind: 'door' | 'window', line: PlanWall }>
-  /** The floor's own outline, only where the walls were found to close round it. */
+  /** The floor's own outline, only where the walls were found to close round it, or RoomPlan measured it. */
   floor: PlanSpot[][] | null
   /** The footprints of the furniture that was measured. */
   furniture: PlanSpot[][]

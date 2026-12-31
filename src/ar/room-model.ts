@@ -1,8 +1,8 @@
 /**
- * The Room outline setting. With it on, on an iPhone or iPad with LiDAR, saving a room or whole-home walk first opens Apple's
- * RoomPlan on the scan's own ARKit session. What it measures (walls, doors, windows, open doorways, floors and furniture)
- * becomes part of the scan's room scene (./room-plan-scene.ts), and goes up as RoomPlan gave it too (the upload's `roomPlan`
- * part, src/export/gltf.ts).
+ * The Room outline setting. With it on, on an iPhone or iPad with LiDAR, saving a room or whole-home walk first keeps the
+ * whole scan on the device, and then opens Apple's RoomPlan on the scan's own ARKit session. What it measures (walls, doors,
+ * windows, open doorways, floors and furniture) becomes part of the scan's room scene (./room-plan-scene.ts), and goes up as
+ * RoomPlan gave it too (the upload's `roomPlan` part, src/export/gltf.ts).
  *
  * On by default, so one scan gives a measured plan, and offered only where the plugin says RoomPlan runs
  * (`capabilities().roomPlan`, which is RoomCaptureSession.isSupported): never on the web, on Android or on a device without

@@ -55,7 +55,7 @@ class ObjectCardArtTest {
         val bitmap = Bitmap.createBitmap(CARD_PIXELS_WIDE, CARD_PIXELS_HIGH, Bitmap.Config.ARGB_8888)
         fun cut(body: String) = drawCard(Canvas(bitmap), TextPaint(TextPaint.ANTI_ALIAS_FLAG), ObjectCard(1, "Not identified", body))
         val words = CropRefusal.entries.map { PinchIdentify.message(it) } + PinchIdentify.BUSY +
-            listOf(ObjectDescriber.SIGN_IN_ENDED, ObjectDescriber.UNREACHABLE).map { it.message }
+            listOf(ObjectDescriber.SIGN_IN_ENDED, ObjectDescriber.UNREACHABLE).map { it.message } + ObjectDescriber.SIGN_IN_WAITS
         for (body in words) assertFalse(body, cut(body))
         assertTrue("the check itself sees a cut", cut("Too long to show. ".repeat(20)))
     }
@@ -74,10 +74,10 @@ class ObjectCardArtTest {
         identify.clear()
         val replies = listOf(200 to "[]", 200 to "{}", 400 to "{}", 401 to "{}", 403 to "{}", 404 to "{}", 500 to "{}",
             501 to """{"code":"cloud-model"}""", 501 to "{}", 503 to """{"code":"model-failed"}""", 503 to "{}", 504 to "{}")
-        replies.forEachIndexed { index, (code, raw) ->
-            val failed = ObjectDescriber.reply(code, raw, "cup") as Described.Failed
+        val messages = replies.map { (code, raw) -> (ObjectDescriber.reply(code, raw, "cup") as Described.Failed).message }
+        (messages + ObjectDescriber.SIGN_IN_WAITS).forEachIndexed { index, message ->
             ticket = identify.start(index.toLong(), host, 0)!!
-            identify.failed(ticket, failed.message, host)
+            identify.failed(ticket, message, host)
             val card = identify.card(index.toLong())!!
             assertFalse("$card", cut(card))
         }

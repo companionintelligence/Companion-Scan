@@ -49,6 +49,8 @@ final class SplatSolveModel: ObservableObject {
 
     let configuration: SplatSolveConfiguration
     private(set) var captureSession: ARKitCaptureSession?
+    /// Why ARKit ended the capture, once it has: an interruption, or a failed session.
+    private var captureEnded: String?
     private var capturedScene: CapturedScene?
     private var solver: SplatSolver?
     private var timer: Timer?
@@ -131,6 +133,7 @@ final class SplatSolveModel: ObservableObject {
             return
         }
         captureSession = session
+        captureEnded = nil
         captureCoach = SplatCaptureCoach()
         diagnostics = CaptureDiagnostics()
         startedAt = Date()
@@ -148,6 +151,11 @@ final class SplatSolveModel: ObservableObject {
         diagnostics = snapshot
         let seconds = Int(Date().timeIntervalSince(startedAt))
         if seconds != captureSeconds { captureSeconds = seconds }
+        if snapshot.interrupted && captureEnded == nil {
+            captureEnded = "The capture stopped early: Scan was interrupted, for example by a call or another app."
+        }
+        // The check of a capture works on the GPU, so it waits until the app is in front again.
+        if let reason = captureEnded, UIApplication.shared.applicationState == .active { return endCapture(because: reason) }
         let available = os_proc_available_memory()
         if available > 0 && available < Self.lowMemoryBytes {
             stopCapture(because: "The capture stopped early: the phone is low on memory.")
@@ -192,8 +200,14 @@ final class SplatSolveModel: ObservableObject {
     /// The capture session failed while capturing (the camera was taken away, say).
     func captureFailed(_ message: String) {
         guard screen == .capturing else { return }
+        captureEnded = "The capture stopped: \(message)"
+    }
+
+    /// Closes a capture that ARKit ended. Its frames go on to the review. With none there is nothing to review.
+    private func endCapture(because reason: String) {
+        if diagnostics.keptFrameCount > 0 { return stopCapture(because: reason) }
         discardCapture()
-        notice = "The capture stopped: \(message)"
+        notice = reason
     }
 
     func discardCapture() {

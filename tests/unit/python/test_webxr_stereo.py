@@ -9,6 +9,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from file_links import link_or_skip
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
 available = all(importlib.util.find_spec(name) for name in ('cv2', 'numpy', 'scipy', 'PIL'))
 if available:
@@ -208,7 +210,7 @@ class WebXRStereo(unittest.TestCase):
     def test_reject_symlinked_photo(self):
         file = self.root / self.rows[1]['file']
         file.unlink()
-        file.symlink_to(self.rows[2]['file'])
+        link_or_skip(self, file, self.rows[2]['file'])
         with self.assertRaises(ValueError):
             self.load()
 

@@ -24,7 +24,7 @@ import {
   type ConsentStorage,
 } from '../../../src/capture/keyframe-consent.ts'
 import { KeyframeConsentController, type StreamerPort } from '../../../src/capture/keyframe-consent-controller.ts'
-import { askKeyframeConsent, consentDialogParagraphs, mountConsentRow, mountKeyframeFrames } from '../../../src/ui/keyframe-consent-ui.ts'
+import { askKeyframeConsent, consentDialogParagraphs, mountConsentRow, mountKeyframeFrames, settingsPhotos } from '../../../src/ui/keyframe-consent-ui.ts'
 import { SCAN_SERVER_CHANGE_EVENT } from '../../../src/shared/api-base.ts'
 import { createBackStack } from '../../../src/ui/fp/back-stack.ts'
 import { asDocument, fake, FakeDocument as KitDocument, FakeHistory } from '../../support/fake-dom.ts'
@@ -494,6 +494,40 @@ test('the confirm says how many sessions this phone remembers, and that sending 
     assert.equal(streamer.active, true, 'a no to the confirm stopped nothing')
     assert.equal(streamer.abandons, 0)
   })
+})
+
+test('Settings deletes the scans this phone has not sent before it asks the server, with and without a scanner on the page', async () => {
+  // A second copy of the module: no scanner has mounted in it, as on Home.
+  const home = '../../../src/ui/keyframe-consent-ui.ts?home'
+  const { settingsPhotos: onHome } = await import(home) as { settingsPhotos: typeof settingsPhotos }
+  const { fetch: before } = globalThis
+  try {
+    for (const scanning of [false, true]) {
+      await onPage(async (page) => {
+        const order: string[] = []
+        globalThis.fetch = async (input, init) => {
+          order.push(`${init?.method} ${new URL(String(input), ORIGIN).pathname}`)
+          return Response.json({ ok: true, scans: [] })
+        }
+        const dropScans = async (sessionIds: readonly string[]) => {
+          order.push(`drop ${sessionIds.join()}`)
+          return 2
+        }
+        if (scanning) {
+          mountKeyframeFrames({
+            streamer: { active: false, isTransitioning: false, start: async () => {}, abandon: async () => {} },
+            footer: null, readOnly: false, finalizePayload: () => ({}) as never, canStreamNow: () => false, dropScans,
+          })
+        }
+        new KeyframeSessionLedger({ storage: page.storage }).add(S1)
+        const said = await (scanning ? settingsPhotos : onHome)().deleteSent(dropScans)
+        assert.deepEqual(order, [`drop ${S1}`, `DELETE /sessions/${S1}`])
+        assert.equal(said, 'Deleted the frames and saved scans from 1 scan session on your server. 2 scans still waiting on this phone were deleted, unsent.')
+      })
+    }
+  } finally {
+    globalThis.fetch = before
+  }
 })
 
 test('when the device is pointed at another Scan server the yes stops counting: sending stops and the row says off', async () => {

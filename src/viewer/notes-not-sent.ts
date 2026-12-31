@@ -2,7 +2,9 @@
  * Notes written in the editor while the server can't be reached. The service worker holds such a note and answers its
  * POST itself, with a 202 that is no note: it has no text and no time (public/sw.js `networkOrQueue`). The editor keeps
  * what was written under the worker's queue id. The Notes tab shows it at once, marked as not sent yet, until the
- * worker says the server has it (`offline-flushed`) or refused it for good (`offline-rejected`).
+ * worker says the server has it (`offline-flushed`) or refused it for good (`offline-rejected`), or that the full queue
+ * let go of it (`offline-dropped`). A note that nothing sends any more is not taken from the person: its words go back in
+ * the box, or stay in the list marked as not added.
  *
  * The editor used to add the worker's reply to the list as if it were the note: an empty row, or, next to a note of the
  * server's, a sort that threw, so the new note never showed.
@@ -13,6 +15,8 @@ import { isQueuedOffline } from '../shared/offline-queue.ts'
 
 /** What the Notes tab says under a note the worker still holds, where a note the server has says when it was written. */
 export const NOT_SENT_YET = 'Not sent yet'
+/** ...and under one that nothing sends any more: the server refused it, or the full queue let go of it. */
+export const NOT_ADDED = 'Not added'
 
 /** A note the worker holds, as it was written. */
 export interface NoteNotSent {
@@ -23,6 +27,8 @@ export interface NoteNotSent {
   readonly body: string
   readonly scanId?: string
   readonly areaId?: string
+  /** What the Notes tab says under it in place of NOT_SENT_YET: NOT_ADDED, once nothing sends it any more. */
+  readonly says?: string
 }
 
 /**
@@ -41,6 +47,11 @@ export class NotesNotSent {
 
   add(note: NoteNotSent): void {
     this.held.unshift(note)
+  }
+
+  /** Keeps the words of a note that nothing sends any more in the list, marked as not added, until the page is left. */
+  addLost(note: NoteNotSent): void {
+    this.add({ ...note, queueId: '', says: NOT_ADDED })
   }
 
   /** The notes still held for the place with this share slug. */

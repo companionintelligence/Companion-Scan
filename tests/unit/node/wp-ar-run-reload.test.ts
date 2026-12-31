@@ -568,6 +568,22 @@ test('a server session opened after the live one was erased is this run\'s, and 
   assert.equal(store.serverSessionOfThisRun, streamed, 'streaming started in this run, so its keyframes are this run\'s')
 })
 
+test('a server session deleted with its scans is not named by what the same walk saves afterwards', async () => {
+  const { store } = await bootPage()
+  store.startArRun('run-1')
+  await store.upsert(new Map([placed('sofa', 0)]), new Map())
+  const streamed = 'sess-11111111-2222-4333-8444-555555555555'
+  await store.adoptServerSession(streamed)
+  store.forgetServerSessions(['sess-99999999-2222-4333-8444-555555555555'])
+  assert.equal(store.serverSessionOfThisRun, streamed, 'another walk\'s deletion changes nothing')
+  store.forgetServerSessions([streamed])
+  assert.equal(store.serverSessionOfThisRun, null, 'its photos are gone and the server refuses a scan of it')
+  assert.equal(store.sessionId, streamed, 'the walk goes on under the record it has')
+  const next = 'sess-66666666-7777-4888-8999-000000000000'
+  await store.adoptServerSession(next)
+  assert.equal(store.serverSessionOfThisRun, next, 'and photos sent from here on are named again')
+})
+
 test('loading a stored server session does not make its keyframes this run\'s either', async () => {
   const first = await bootPage()
   first.store.startArRun('run-1')

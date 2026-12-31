@@ -363,9 +363,21 @@ function runLoader(search: string, buildRuntime: string | null, window: Record<s
   return added
 }
 
+const PICO = 'Mozilla/5.0 (Linux; Android 16; Pico-emulator OS6.3.0; wv) Mobile VR'
+/** The PICO names isPicoHeadset knows, a phone, a Quest, and a word that only begins like the name. */
+const USER_AGENTS = [
+  PICO,
+  'Mozilla/5.0 (Linux; Android 15; Pixel 9) Chrome/140.0 Mobile Safari/537.36',
+  'Mozilla/5.0 (Linux; Android 14; A9210) PicoBrowser/4.0 VR Safari/537.36',
+  'Mozilla/5.0 (Linux; Android 10; Pico4) VR',
+  'Mozilla/5.0 (Linux; Android 10; PicoNeo3) VR',
+  'Mozilla/5.0 (Linux; Android 14; Quest 3) OculusBrowser/34.0 Mobile VR',
+  'Mozilla/5.0 (X11; Linux x86_64) Picosecond/1.0',
+]
+
 /** The scripts the loader asked for, in a browser or a phone app (`tauri` false) or in the desktop app. */
-function loaderRequests(search: string, buildRuntime: string | null, tauri: boolean): string[] {
-  return runLoader(search, buildRuntime, tauri ? { __TAURI_INTERNALS__: {} } : {}).map((element) => String(element.src))
+function loaderRequests(search: string, buildRuntime: string | null, tauri: boolean, userAgent = USER_AGENTS[1]): string[] {
+  return runLoader(search, buildRuntime, tauri ? { __TAURI_INTERNALS__: {} } : {}, { userAgent }).map((element) => String(element.src))
 }
 
 test('simulation never requests xr.js, a SLAM preload or a mock runtime, even when the engine is forced', () => {
@@ -406,16 +418,20 @@ test('the iOS app loads the engine for its fallback but does not preload the SLA
 })
 
 test('engineExpected is the decision index.html makes when it requests xr.js, for every page, app and build', () => {
-  for (const ar of [null, 'webxr', '8thwall']) {
+  for (const ar of [null, '', 'webxr', '8thwall']) {
     for (const build of [null, '8thwall', 'webxr']) {
       for (const tauri of [false, true]) {
-        const requests = loaderRequests(ar ? `?ar=${ar}` : '', build, tauri).includes('/xr.js')
-        const expected = engineExpected(pageForcedRuntime(ar, build), tauri)
-        assert.equal(requests, expected, `?ar=${ar}, build ${build}, ${tauri ? 'desktop app' : 'browser or phone app'}: change engineExpected with index.html`)
+        for (const userAgent of USER_AGENTS) {
+          const requests = loaderRequests(ar === null ? '' : `?ar=${ar}`, build, tauri, userAgent).includes('/xr.js')
+          const expected = engineExpected(pageForcedRuntime(ar, build, isPicoHeadset(userAgent)), tauri)
+          assert.equal(requests, expected, `?ar=${ar}, build ${build}, ${tauri ? 'desktop app' : 'browser or phone app'}, ${userAgent}: change engineExpected with index.html`)
+        }
       }
     }
   }
   assert.deepEqual(loaderRequests('', 'webxr', false), [], 'the WebXR-only build asks for no engine file at all')
+  assert.deepEqual(loaderRequests('', null, false, PICO), [], 'nor does a PICO at the plain address, which runs WebXR alone')
+  assert.deepEqual(loaderRequests('?ar=8thwall', null, false, PICO), ['/xr.js'], 'a PICO whose address names 8th Wall gets it')
   assert.deepEqual(loaderRequests('?mock=xr8', null, false), ['/test-fixtures/xr8-mock.js'], 'control: the stand-ins see what the loader asks for')
 })
 

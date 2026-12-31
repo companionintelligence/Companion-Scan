@@ -15,7 +15,7 @@
  */
 import type { FrameSyncEnv } from '../project/frame-sync.ts'
 import { browserFrameSyncEnv, FRAME_REQUEST_TIMEOUT_MS } from '../project/frame-sync.ts'
-import { isQueuedOffline } from '../shared/offline-queue.ts'
+import { isProxyRefusal, isQueuedOffline } from '../shared/offline-queue.ts'
 import { placeGeorefVersion } from './georef.ts'
 import type { GeoreferenceHistoryEntry, Project, ProjectGeoreference } from './types.ts'
 
@@ -81,8 +81,9 @@ export async function saveGeoreference(
   } catch {
     return offline()
   }
-  // A worker that does not know the no-queue header may have taken the request: a 202 is not delivered.
-  if (isQueuedOffline(response)) return offline()
+  // A worker that does not know the no-queue header may have taken the request: a 202 is not delivered. Nor is what a Hub's
+  // proxy refuses while the Scan app behind it restarts, which is no word on whether the Place is there.
+  if (isQueuedOffline(response) || await isProxyRefusal(response)) return offline()
 
   const body = await readJson(response)
   if (response.status === 200 && typeof body?.['georefVersion'] === 'number' && body['georeference'] && typeof body['georeference'] === 'object') {
@@ -191,7 +192,7 @@ export async function clearGeoreference(
   } catch {
     return { status: 'failed', reason: GEOREFERENCE_NEEDS_CONNECTION, offline: true }
   }
-  if (isQueuedOffline(response)) return { status: 'failed', reason: GEOREFERENCE_NEEDS_CONNECTION, offline: true }
+  if (isQueuedOffline(response) || await isProxyRefusal(response)) return { status: 'failed', reason: GEOREFERENCE_NEEDS_CONNECTION, offline: true }
   const body = await readJson(response)
   if (response.status === 200 && typeof body?.['georefVersion'] === 'number') {
     return { status: 'cleared', georefVersion: body['georefVersion'], unchanged: body['unchanged'] === true }

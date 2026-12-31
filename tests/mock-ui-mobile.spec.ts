@@ -308,7 +308,7 @@ test.describe('the phone\'s screens in order', () => {
 
   test('motion access refused', async ({ page }) => {
     await homeServer(page)
-    // Headless Chromium has DeviceOrientationEvent but not requestPermission, which only iOS Safari has.
+    // This project allows motion (tests/support/walk-permissions.ts), so the refusal is put in here.
     await page.addInitScript(() => {
       const refuse = () => Promise.resolve('denied')
       Object.assign(DeviceOrientationEvent, { requestPermission: refuse })

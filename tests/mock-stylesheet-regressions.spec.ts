@@ -78,9 +78,9 @@ for (const [name, path] of [['scanner', '/'], ['editor', '/viewer.html']] as con
       }
       return { save: read('.cs-btn-primary'), test: read('.cs-btn-quiet'), close: read('.cs-icon-btn') }
     })
-    // .cs-btn is bold and .cs-icon-btn is 18px (the shell dialog's rules); `font: inherit` on the page's buttons is only a default.
-    expect(fonts.save.weight).toBe('700')
-    expect(fonts.test.weight).toBe('700')
+    // .cs-btn is 600 and .cs-icon-btn is 18px (the shell dialog's rules); `font: inherit` on the page's buttons is only a default.
+    expect(fonts.save.weight).toBe('600')
+    expect(fonts.test.weight).toBe('600')
     expect(fonts.close.size).toBe('18px')
   })
 }

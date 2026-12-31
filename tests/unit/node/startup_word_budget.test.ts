@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url'
 import { HOME_COPY, WAYS } from '../../../src/ui/fp/home-copy.ts'
 import {
   APP_FIRST_RUN_WORDS_MAX,
+  HOME_MIRRORS,
   HOME_MOCK,
   ONBOARDING_WORDS_MAX,
   WORDS_BEFORE_CAMERA_MAX,
@@ -67,11 +68,11 @@ test('every Home screen stays under the word budget, with the boot line counted'
   // copy changed on purpose, re-measure and update these literals, and say in
   // WORDS_BEFORE_CAMERA_MAX why the ceiling is still right.
   const browser = cases.find((c) => !c.shell)!
-  assert.equal(browser.words.total, 111, `the worst browser Home is now ${where(browser)} at ${browser.words.total} words, not 111`)
-  assert.equal(browser.words.withBootHelp, 123, 'with the twelve-word no-runtime line')
+  assert.equal(browser.words.total, 113, `the worst browser Home is now ${where(browser)} at ${browser.words.total} words, not 113`)
+  assert.equal(browser.words.withBootHelp, 125, 'with the twelve-word no-runtime line')
   const app = cases.find((c) => c.shell)!
-  assert.equal(app.words.total, 138, `the worst app Home is now ${where(app)} at ${app.words.total} words, not 138`)
-  assert.equal(app.words.withBootHelp, 150, 'with the twelve-word no-runtime line')
+  assert.equal(app.words.total, 140, `the worst app Home is now ${where(app)} at ${app.words.total} words, not 140`)
+  assert.equal(app.words.withBootHelp, 152, 'with the twelve-word no-runtime line')
   // The worst app screen is the iOS app whose address leads to something else: the Wrong server card, a scan waiting to
   // be sent, Photo-real on this iPhone, the LiDAR switch on and the privacy link.
   assert.deepEqual(
@@ -119,8 +120,8 @@ test('A06b1: a phone that can\'t scan as you walk sets Whole home and Object apa
     assert.ok(live.includes(way.line))
   }
   assert.ok(off.includes(HOME_COPY.noLiveScanning))
-  assert.equal(off.at(-1), HOME_COPY.useTripod)
-  assert.equal(live.at(-1), HOME_COPY.scanRoom)
+  assert.deepEqual(off.slice(-2), [HOME_COPY.useTripod, HOME_MIRRORS.quick.words])
+  assert.deepEqual(live.slice(-2), [HOME_COPY.scanRoom, HOME_MIRRORS.quick.words])
   // The second lines go and the reason comes: 18 words out, 7 in.
   const words = (texts: string[]) => texts.reduce((a, t) => a + countWords(t), 0)
   assert.equal(words(live) - words(off), 11)
@@ -278,5 +279,5 @@ test('the mock screen is the one the Playwright spec measures', () => {
   const mock = homeWords(HOME_MOCK.state, HOME_MOCK.device)
   assert.equal(mock.bootHelp, 0, 'a loaded engine gets no boot line')
   // Pinned so it cannot go stale in silence. If the copy changed on purpose, update it.
-  assert.equal(mock.total, 83, `the model now says ${mock.total} for the mock's Home, not 83`)
+  assert.equal(mock.total, 85, `the model now says ${mock.total} for the mock's Home, not 85`)
 })

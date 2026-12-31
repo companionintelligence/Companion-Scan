@@ -7,7 +7,8 @@
  *
  * The photos are kept by spot, beside the counts: `spotFiles[i]` is the photos behind `state.spots[i]` and `pending`
  * the turn under way, committed only where `endSweep` commits its count. They are written to the phone at every spot's
- * end and never during a turn, so a restore never banks a turn nobody watched finish.
+ * end and never during a turn, so a restore never banks a turn nobody watched finish. A write the phone refuses is tried
+ * again with the next one. Until it has gone through the page says that the scan isn't saved, and leaving asks first.
  *
  * Every id it sets starts with `tripod-`.
  */
@@ -52,6 +53,7 @@ import {
   discardSpotBody,
   discardSpotTitle,
   howItWorks,
+  leaveUnsavedBody,
   measuredLine,
   megabytes,
   notAnswering,
@@ -69,8 +71,9 @@ import {
   spotsReady,
   startSpot,
   TRIPOD_COPY,
+  unsavedScan,
 } from './tripod-copy.ts'
-import { busyServer, tooBig } from './upload-copy.ts'
+import { busyServer, noAnswer, tooBig } from './upload-copy.ts'
 
 /** The camera a turn takes its photos with: sweep-camera.ts's `SweepCamera`, or a fake in a test. */
 export interface TripodCamera {
@@ -112,8 +115,11 @@ export interface TripodHost {
   placeById?(projectId: string): Promise<Project | null>
   /** The place switcher over the page (0009's Change). Resolves with the place picked, or null. */
   pickPlace(current: Project | null): Promise<Project | null>
-  /** The room of that name in that place, made now if it has none (0009's save). Null when it couldn't be written. */
-  target(place: Project | null, roomName: string): Promise<SaveTarget | null>
+  /**
+   * The room of that name in that place, made now if it has none (0009's save). Null when it couldn't be written, and
+   * `other-account` when the account signed in now isn't the one that took the photos: the host has said so.
+   */
+  target(place: Project | null, roomName: string): Promise<SaveTarget | 'other-account' | null>
   camera(events: TripodCameraEvents): TripodCamera
   store: TripodStore
   /** One send of the photos. */
@@ -124,8 +130,10 @@ export interface TripodHost {
   wakeLock?: { start(): void, stop(): void }
   /** A read-only page writes nothing to the phone. */
   readOnly?: boolean
-  /** The page closed with spots kept: Home says so and shows Carry on. */
+  /** The page closed and the phone has stored every spot: Home says so and shows Carry on. */
   later(spots: number): void
+  /** The page closed without what the phone has not stored: Home reads again what it does have. */
+  lost?(): void
   /** Sent: the room's page opens. */
   sent(result: TripodSent): void
   /** Whether How this works has been read on this phone, and the mark that it has. */
@@ -141,6 +149,9 @@ export interface TripodPage {
   readonly restored: Promise<void>
   /** Draws again once the server's report has said what it builds. */
   redraw(): void
+  /** Whether the phone has stored all of it, once it has answered. */
+  kept(): Promise<boolean>
+  /** Closes at once, without asking. */
   close(): void
 }
 
@@ -181,6 +192,9 @@ function stepper(doc: Document, done: number, current: number | null): HTMLEleme
   return row
 }
 
+/** How long leaving waits for the phone to store the scan. Storage that hasn't answered by then may never. */
+const STORE_WAIT_MS = 10_000
+
 /** How a send that did not go ended: what the server answered, that it did not answer, or that a login in front of it did. */
 type SendEnding = Exclude<IngestAnswer['kind'], 'sent' | 'cancelled'> | 'sign-in'
 
@@ -198,9 +212,15 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
   let endingDetails = ''
   let distanceSheet: SheetHandle | null = null
   let sentOff = false
+  /** The phone hasn't stored all of it: it refused the last write, or a read-only page took the photos. */
+  let unsaved = false
+  /** Leaving that behind was asked about and chosen. */
+  let leftBehind = false
 
   const title = h(doc, 'h1', 'fp-t-title fp-tripod-title', { id: 'tripod-title' }, [TRIPOD_COPY.title])
   const head = h(doc, 'div', 'fp-tripod-head', { id: 'tripod-head' })
+  const unsavedLine = h(doc, 'p', 'fp-tripod-note is-warn', { id: 'tripod-unsaved', role: 'alert' })
+  unsavedLine.hidden = true
   const content = h(doc, 'div', 'fp-tripod-content', { id: 'tripod-content' })
   const preview = h(doc, 'video', 'fp-tripod-preview', { id: 'tripod-preview', playsinline: '', muted: '', autoplay: '' }) as HTMLVideoElement
   preview.muted = true
@@ -209,10 +229,11 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
 
   const page: PageHandle = openPage(doc, {
     heading: title,
-    body: [title, head, content],
+    body: [title, head, unsavedLine, content],
     pinned: pinnedHost,
     back: { label: TRIPOD_COPY.back },
     className: 'fp-tripod',
+    ask: () => mayLeave(),
     onClose: () => closed(),
   }, stack)
   page.element.id = 'tripod'
@@ -301,18 +322,93 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
   const onVisibility = (): void => {
     if (state.phase === 'sweeping' || !page.open) return
     if (doc.visibilityState === 'hidden') releaseCamera()
-    else syncAim(tripodView(state))
+    else {
+      syncAim(tripodView(state))
+      // The phone may have been given more space meanwhile.
+      if (unsaved) void persist()
+    }
   }
   doc.addEventListener('visibilitychange', onVisibility)
+  // A tab that closes or reloads takes what isn't stored with it. A turn's photos are stored when it ends.
+  const onUnload = (event: BeforeUnloadEvent): void => {
+    if (!unsaved && writing === 0 && pending.length === 0) return
+    event.preventDefault()
+    event.returnValue = ''
+  }
+  doc.defaultView?.addEventListener('beforeunload', onUnload)
 
   // ── Kept on the phone ──────────────────────────────────────────────────────
-  const persist = (spot?: { id: string, files: File[] }): void => {
-    if (host.readOnly || state.spots.length === 0) return
-    const meta = tripodMetaOf(state, spotKeys, Date.now(), { roomName: roomName.trim() || null, projectId: place?.projectId ?? null })
-    void host.store.save(meta, spot)
+  /** The spots whose photos the phone has stored. Those of the others are only on this page. */
+  const stored = new Set<string>()
+  /** One write after another, so no spot's photos are written twice and nothing is written after a clear. */
+  let writes: Promise<unknown> = Promise.resolve()
+  let writing = 0
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+    const done = writes.then(work)
+    writes = done.catch(() => undefined)
+    return done
+  }
+  const save = (spot?: { id: string, files: File[] }): Promise<boolean> =>
+    host.store.save(tripodMetaOf(state, spotKeys, Date.now(), { roomName: roomName.trim() || null, projectId: place?.projectId ?? null }), spot)
+  const write = async (): Promise<boolean> => {
+    if (sentOff) return true
+    const missing = spotKeys.flatMap((id, i) => (stored.has(id) ? [] : [{ id, files: spotFiles[i] ?? [] }]))
+    if (host.readOnly) return missing.length === 0
+    if (missing.length === 0) return save()
+    // The newest first: the phone may refuse an older one again. One it refuses keeps none of the others out.
+    let all = true
+    for (const spot of missing.reverse()) {
+      if (await save(spot)) {
+        stored.add(spot.id)
+        continue
+      }
+      all = false
+      // The room, the place and the distance are still written without it. Refused too, nothing else would go in.
+      if (!await save()) return false
+    }
+    return all
+  }
+  /** Some of the spots are stored, so what is missing is a part. */
+  const partStored = (): boolean => spotKeys.some((key) => stored.has(key))
+  const sayUnsaved = (now: boolean): void => {
+    const changed = now !== unsaved
+    unsaved = now
+    const line = now ? unsavedScan(partStored()) : ''
+    if (unsavedLine.textContent !== line) unsavedLine.textContent = line
+    unsavedLine.hidden = !now
+    // The card for no answer says that scans save on this phone.
+    if (changed && ending === 'not-answering' && page.open && !sending) render()
+  }
+  /** Writes what the phone doesn't have yet. Resolves whether it has all of it now. The page says so while it hasn't. */
+  const persist = async (): Promise<boolean> => {
+    if (state.spots.length === 0) return true
+    writing += 1
+    // A phone that doesn't answer has not stored it: the page says so before anyone tries to leave.
+    const late = setTimeout(() => sayUnsaved(state.spots.length > 0 && !sentOff), STORE_WAIT_MS)
+    const saved = await inTurn(write).catch(() => false)
+    clearTimeout(late)
+    writing -= 1
+    // A line that is up stays while another write waits: that one has what this one didn't.
+    sayUnsaved(state.spots.length > 0 && (!saved || (unsaved && writing > 0)))
+    return saved
   }
   const forget = (): void => {
-    if (!host.readOnly) void host.store.clear()
+    stored.clear()
+    sayUnsaved(false)
+    if (!host.readOnly) void inTurn(() => host.store.clear())
+  }
+  /** Whether the phone has all of it, once it has answered. No answer counts as no. */
+  const kept = async (): Promise<boolean> => {
+    let late: ReturnType<typeof setTimeout> | undefined
+    const noAnswerYet = new Promise<false>((resolve) => {
+      late = setTimeout(() => {
+        sayUnsaved(state.spots.length > 0 && !sentOff)
+        resolve(false)
+      }, STORE_WAIT_MS)
+    })
+    const saved = await Promise.race([persist(), noAnswerYet])
+    clearTimeout(late)
+    return saved
   }
 
   /** The turn under way ends as Spot done does: its photos become a spot, or it took none. */
@@ -325,7 +421,7 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
       const key = newSpotKey(Date.now(), spotSeq++)
       spotFiles = [...spotFiles, pending]
       spotKeys = [...spotKeys, key]
-      persist({ id: key, files: pending })
+      void persist()
       host.seen?.set()
     }
     pending = []
@@ -382,9 +478,10 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
     if (state.phase === 'ready' && state.spots.length >= STATION_MIN) state = { ...state, phase: 'move' }
     spotFiles = spotFiles.filter((_, i) => i !== index)
     spotKeys = spotKeys.filter((_, i) => i !== index)
-    if (key && !host.readOnly) void host.store.deleteSpot(key)
+    if (key) stored.delete(key)
+    if (key && !host.readOnly) void inTurn(() => host.store.deleteSpot(key))
     if (state.spots.length === 0) forget()
-    else persist()
+    else void persist()
     // Too big asks for fewer photos. A discarded spot is fewer, so the line no longer fits what Send would send.
     if (ending === 'too-big') ending = null
     render()
@@ -408,7 +505,7 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
         if (metres === null) return
         answered = true
         state = recordDistance(state, metres)
-        persist()
+        void persist()
         distanceSheet?.close()
       },
     })
@@ -437,7 +534,7 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
         distanceSheet = null
         if (!answered && state.measurement === null) {
           state = skipDistance(state)
-          persist()
+          void persist()
         }
         render()
       },
@@ -452,7 +549,7 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
     const name = roomName.trim()
     if (sending || !name || state.spots.length < STATION_MIN) return
     ending = null
-    persist()
+    void persist()
     const frames = planStationFrames(spotFiles)
     const files = filesFor(frames)
     const request = (areaId: string | null, projectId: string | null): IngestRequest => ({
@@ -475,8 +572,12 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
       showEnding(await loginAsks(0) ? 'sign-in' : 'not-answering', '')
       return
     }
+    if (target === 'other-account') {
+      render()
+      return
+    }
     place = target.place
-    persist()
+    void persist()
     const body = request(target.areaId, target.place?.projectId ?? null)
     sending = host.send(body, (sent, of) => sendingBar(files.length, sent, of))
     const answer = await sending.answer
@@ -598,7 +699,7 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
     if (kind === 'text') b.classList.add('is-flush')
     return b
   }
-  const later = (): HTMLButtonElement => button('tripod-later', TRIPOD_COPY.later, 'text', () => page.close())
+  const later = (): HTMLButtonElement => button('tripod-later', TRIPOD_COPY.later, 'text', () => stack.back())
 
   function render(): void {
     if (sentOff) return
@@ -699,7 +800,7 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
           void host.pickPlace(place).then((picked) => {
             if (!picked) return
             place = picked
-            persist()
+            void persist()
             render()
           })
         })
@@ -710,7 +811,7 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
         if (ending === 'too-big') parts.push(h(doc, 'p', 'fp-tripod-note is-warn', { id: 'tripod-too-big', role: 'alert' }, [tooBig('photos', server)]))
         let errorCard: HTMLElement | null = null
         if (ending === 'not-answering' || ending === 'busy') {
-          const message = ending === 'busy' ? busyServer(server) : notAnswering(server)
+          const message = ending === 'busy' ? busyServer(server) : unsaved ? noAnswer(server) : notAnswering(server)
           const card = fpDetailsCard(doc, {
             message,
             details: endingDetails || message,
@@ -725,10 +826,14 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
           errorCard.id = `tripod-${ending}`
         }
         if (ending === 'sign-in') {
-          errorCard = signInCard(doc, () => host.signIn(() => {
-            ending = null
-            if (page.open) render()
-          }))
+          errorCard = signInCard(doc, async () => {
+            // Signing in closes this page.
+            if (!await kept() && !await leaveBehind(TRIPOD_COPY.leaveToSignIn)) return
+            if (page.open) host.signIn(() => {
+              ending = null
+              if (page.open) render()
+            })
+          })
           errorCard.id = 'tripod-sign-in'
         }
         const sendButton = button('tripod-send', sendTo(server), 'primary', () => { void send() })
@@ -739,7 +844,7 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
           roomName = name.input.value
           sync()
         })
-        name.input.addEventListener('change', () => persist())
+        name.input.addEventListener('change', () => { void persist() })
         sync()
         pins = [sendButton]
         if (spots < STATION_MAX) pins.push(button('tripod-add-spot', TRIPOD_COPY.addSpot, 'secondary', nextOne))
@@ -760,20 +865,38 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
   }
 
   // ── Leaving ────────────────────────────────────────────────────────────────
-  /** Back, Android Back and Continue later: a turn under way becomes a spot, what is done is kept and Home says so. */
+  /** Asks before what the phone hasn't stored is left behind. */
+  async function leaveBehind(action: string): Promise<boolean> {
+    if (!page.open) return true
+    leftBehind = await confirmSheet(doc, { title: TRIPOD_COPY.leaveTitle, body: leaveUnsavedBody(partStored()), action, keep: TRIPOD_COPY.stay }, stack)
+    return leftBehind
+  }
+  /** Back, Android Back and Continue later: a turn under way becomes a spot, and the page closes once the phone has it all. */
+  async function mayLeave(): Promise<boolean> {
+    if (state.phase === 'sweeping') {
+      endTurn()
+      render()
+    }
+    return await kept() || leaveBehind(TRIPOD_COPY.leave)
+  }
+  /** What is done is kept, and Home says so once the phone has stored it. */
   function closed(): void {
     doc.defaultView?.removeEventListener('pagehide', onPageHide)
+    doc.defaultView?.removeEventListener('beforeunload', onUnload)
     doc.removeEventListener('visibilitychange', onVisibility)
     unlisten?.()
     sending?.cancel()
     distanceSheet?.close()
     if (state.phase === 'sweeping') endTurn()
     releaseCamera()
-    if (sentOff) return
-    if (state.spots.length > 0) {
-      persist()
-      host.later(state.spots.length)
-    }
+    if (sentOff || state.spots.length === 0) return
+    void persist().then((saved) => {
+      if (!saved) {
+        // Closed from code, so nobody was asked.
+        if (!leftBehind) showToast(doc, { message: TRIPOD_COPY.lost, kind: 'warn' })
+        host.lost?.()
+      } else if (!host.readOnly) host.later(state.spots.length)
+    })
   }
 
   // ── A kept capture ─────────────────────────────────────────────────────────
@@ -790,6 +913,7 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
     state = back.state
     spotFiles = back.spotFiles
     spotKeys = back.spotKeys
+    for (const key of spotKeys) stored.add(key)
     spotSeq = spotKeys.length
     roomName = back.roomName ?? ''
     if (back.projectId && back.projectId !== place?.projectId) place = (await host.placeById?.(back.projectId).catch(() => null)) ?? place
@@ -809,6 +933,7 @@ export function openTripodPage(doc: Document, host: TripodHost, stack: BackStack
     redraw: () => {
       if (page.open && !sending) render()
     },
+    kept,
     close: () => page.close(),
   }
 }

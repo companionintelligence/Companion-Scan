@@ -95,6 +95,8 @@ export interface CoachLine {
 }
 
 export interface CoachInput {
+  /** The walk is of one object: no line speaks of walls or the floor (#968). */
+  object?: boolean
   /** Guidance can be chosen before a session starts. Only the provider can confirm a tracking-only preview. */
   headset?: boolean
   trackingOnly?: boolean
@@ -135,12 +137,15 @@ export interface CoachInput {
 
 const line = (id: string, text: string, kind: CoachKind, icon: CoachIcon | null = null): CoachLine => ({ id, text, kind, icon })
 
+/** What an object walk says for the walls and floor lines. It is the photo guide's first line, which says more once photos are sent. */
+const OBJECT_LINE = line('sweep-photo-arc', viewHint({ next: 'arc', object: true, count: { down: 0, level: 0, up: 0 } }, false)!, 'guide')
+
 /** The start lines: before the camera is ready, before the first pose and the first seconds after it. */
 function startLine(input: CoachInput): CoachLine {
   const words = input.headset ? HEADSET_COACH : COACH_COPY
   if (input.loading) return line('loading', words.loading, 'start', 'spinner')
   if (input.sinceFirstPoseMs === null) return line('side-to-side', words.sideToSide, 'start')
-  return line('walls', words.walls, 'start')
+  return input.object ? OBJECT_LINE : line('walls', words.walls, 'start')
 }
 
 /** Today's verdict in words, one for one: Sparse is Keep going, Review is Nearly there and Ready is Looks complete. */
@@ -185,7 +190,7 @@ export function coachLine(input: CoachInput): CoachLine {
     const direction = input.sweep === 'ceiling' ? 'ceiling' : 'floor'
     return line(`sweep-${direction}`, SWEEP_HINT[direction], 'guide')
   }
-  if (input.verdict === 'needs-review' && input.trackingUsable && input.gap) {
+  if (!input.object && input.verdict === 'needs-review' && input.trackingUsable && input.gap) {
     return input.directionTrusted
       ? line(`gap-${input.gap}`, gapText(input.gap), 'gap')
       : line('map-gap', COACH_COPY.mapGap, 'gap')
@@ -193,7 +198,7 @@ export function coachLine(input: CoachInput): CoachLine {
   if (input.reflective) return line('mirrors', COACH_COPY.mirrors, 'guide')
   if (input.lighting === 'dim') return line('bit-dark', COACH_COPY.bitDark, 'guide')
   if (input.slipped) return line('slipped', COACH_COPY.slipped, 'guide')
-  if (input.sinceFirstPoseMs < COACH_WALLS_MS) return startLine(input)
+  if (input.sinceFirstPoseMs < COACH_WALLS_MS || (input.object && input.verdict === 'needs-rescan')) return startLine(input)
   return verdictLine((input.sweep || input.photos?.next) && input.verdict === 'ready' ? 'needs-review' : input.verdict)
 }
 

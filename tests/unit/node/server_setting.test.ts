@@ -165,6 +165,11 @@ test('every refusal and every answer has words, and none of them shows a secret'
   assert.match(PROBLEM_TEXT['not-https'], /https:\/\//)
 })
 
+test('no answer names the certificate: the page cannot tell one this device does not trust from silence', () => {
+  assert.equal(CHECK_TEXT['no-answer'],
+    'No answer. Check the address, the network, that the server is up to date, and that this device trusts its certificate.')
+})
+
 test('a save says it saved, and then what the test found', () => {
   assert.equal(checkMessage('ok', false), 'A Scan server answered.')
   assert.equal(checkMessage('ok', true), 'Saved. A Scan server answered.')

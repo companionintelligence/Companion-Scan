@@ -3,6 +3,7 @@
  * (docs/factory/29-footprint-redesign/0011-room-page.md) says which are ours, where the design has none.
  */
 import { UPLOAD_RESULT_NOTE } from '../../capture/upload-expectation.ts'
+import { MEMORY_KEEPS_COPY } from '../../shared/memory-keep.ts'
 import { savedWhen } from './finish-copy.ts'
 import { serverProblemText } from './problem-copy.ts'
 import { isItA } from './walk-copy.ts'
@@ -20,7 +21,7 @@ export const ROOM_COPY = {
   notLinedUp: 'Not lined up',
   lineUp: 'Line up',
   planCaption: 'Rough plan from your walk',
-  planMeasured: 'Drawn from the walls your phone measured',
+  planMeasured: 'Drawn from the measured walls',
   planReading: 'Drawing your map…',
   planWaiting: 'Your map comes here once this scan is on your server.',
   planNone: 'This scan has no floor to draw. Scan the room again to get a map.',
@@ -153,7 +154,7 @@ export function removeRoomBody(place: string): string {
 /** The server deletes the named scan globally, independent of its current filing. */
 export function deleteScanBody(filename: string, things: number | null, server: string): string {
   const thingWords = things ? ` and its ${things} ${things === 1 ? 'thing' : 'things'}` : ''
-  return `This permanently deletes ${filename}${things ? ',' : ' and'} its photos${thingWords} from ${server}, even if the scan moves to another room or place.`
+  return `This permanently deletes ${filename}${things ? ',' : ' and'} its photos${thingWords} from ${server}, even if the scan moves to another room or place. ${MEMORY_KEEPS_COPY}`
 }
 
 export function roomRemoved(name: string): string {

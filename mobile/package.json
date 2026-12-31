@@ -3,7 +3,7 @@
   "version": "0.2.9",
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",
-  "description": "Scan native iOS + Android shell (Capacitor 8). SCAFFOLD, NOT FOR STORE SUBMISSION. Standalone npm project, deliberately NOT a root workspace: it ships the PWA-off web build from www/ via webDir and never imports the web code.",
+  "description": "Scan native iOS + Android shell (Capacitor 8). Standalone npm project, deliberately NOT a root workspace: it ships the PWA-off web build from www/ via webDir and never imports the web code.",
   "scripts": {
     "build:web": "node ../scripts/native/build-web.mjs mobile",
     "build:web:8thwall": "node ../scripts/native/build-web.mjs mobile --ar-runtime=8thwall",

@@ -16,10 +16,10 @@
 import { throws } from 'node:assert/strict'
 import { assert } from './assert.ts'
 import { assertEquals } from './assert.ts'
-import { relative } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 
 import { buildJointPosesJson, buildPosesJson, parseImagesBin } from '../../../server/colmap/colmap_model.ts'
-import { locationOf, runColmapJointPoses } from '../../../server/colmap/colmap_joint.ts'
+import { isWithin, locationOf, runColmapJointPoses } from '../../../server/colmap/colmap_joint.ts'
 import { cameraCentres, listModels, measureSessionBaseline, runColmapPoses } from '../../../server/colmap/colmap_poses.ts'
 import {
   cameraParamsArg,
@@ -48,6 +48,7 @@ import {
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 import { makeTempDir, readBytes } from '../../../server/fs_util.ts'
+import { noFileLinks } from '../../support/links.ts'
 import { colmap411Help, helpListing, helpReader } from './colmap_help_fixtures.ts'
 
 type Spawn = NonNullable<Parameters<typeof runColmapJointPoses>[0]['_spawn']>
@@ -925,6 +926,17 @@ test('a joint solve needs two distinct sessions, a session id for each and a wor
   }
 })
 
+test('isWithin: a folder is within itself and its parents, in the way this system writes a path', () => {
+  const sessions = resolve('scans', 'sessions')
+  assert(isWithin(sessions, sessions))
+  assert(isWithin(join(sessions, 'sess-aaaa', 'joint'), sessions))
+  assert(isWithin(join(sessions, '..joint'), sessions), 'a name that only begins with two dots is no way out')
+  assert(isWithin(sessions, resolve('/')))
+  assert(!isWithin(dirname(sessions), sessions))
+  assert(!isWithin(`${sessions}-old`, sessions), 'a name that only begins the same is another folder')
+  assert(!isWithin(join(dirname(sessions), 'projects', 'joint'), sessions))
+})
+
 test('sessions are solved and reported in session-id order, whatever order they are listed in', async () => {
   const dir = await makeTempDir()
   try {
@@ -1219,7 +1231,7 @@ test('a re-run does not inherit the poses or the models of the run before it', a
 
 // ─── Where the work goes ─────────────────────────────────────────────────────
 
-test('locationOf says where a path really is: absolute, normalised, links resolved, the part not yet made kept as written', async () => {
+test('locationOf says where a path really is: absolute, normalised, links resolved, the part not yet made kept as written', { skip: noFileLinks }, async () => {
   const dir = await makeTempDir()
   try {
     const real = await fs.realpath(dir)
@@ -1251,13 +1263,13 @@ test('outDir may not be a session directory or inside one, however either is spe
   try {
     const a = await writeSession(`${dir}/sessions`, { id: 'sess-aaaa', frames: 5, pose: walk(0) })
     const b = await writeSession(`${dir}/sessions`, { id: 'sess-bbbb', frames: 5, pose: walk(1) })
-    await fs.symlink(a, `${dir}/link-to-a`)
+    await fs.symlink(a, `${dir}/link-to-a`, 'junction') // the link to a folder that every Windows account may make
     // A link named like a session, as a session directory reached through a link would be, and a link into a directory
     // inside a session.
     await fs.mkdir(`${dir}/links`)
-    await fs.symlink(a, `${dir}/links/sess-aaaa`)
+    await fs.symlink(a, `${dir}/links/sess-aaaa`, 'junction')
     await fs.mkdir(`${a}/sub`)
-    await fs.symlink(`${a}/sub`, `${dir}/link-to-sub`)
+    await fs.symlink(`${a}/sub`, `${dir}/link-to-sub`, 'junction')
     const stub = stubColmap()
     const run = (outDir: string, sessions = [a, b]) =>
       runColmapJointPoses({ outDir, sessions: sessions.map((sessionDir) => ({ sessionDir })), colmapBin: process.execPath, _spawn: stub.spawn })

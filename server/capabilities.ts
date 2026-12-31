@@ -55,6 +55,7 @@
 import {
   type EnvReader,
   type ExecPlatform,
+  folderNames,
   hostArch,
   hostPlatform,
   isRunnable,
@@ -1101,7 +1102,7 @@ export function assessPipelines(
  * Probe the host and return the report. Never throws.
  *
  * Every subprocess is optional and bounded: with `versions: false` this is
- * pure `stat` calls, which is the mode a hot HTTP route should use if the
+ * pure filesystem lookups, which is the mode a hot HTTP route should use if the
  * report is ever wired into one.
  */
 export async function probeCapabilities(opts: CapabilityProbeOptions = {}): Promise<CapabilityReport> {
@@ -1113,11 +1114,12 @@ export async function probeCapabilities(opts: CapabilityProbeOptions = {}): Prom
   const wantVersions = opts.versions !== false
   const run = opts._run ?? ((bin, args) => runCapture(bin, args, timeoutMs))
 
+  const folders = folderNames()
   const deps = {
     platform,
     env,
     isRunnable: opts._isRunnable ?? isRunnable,
-    which: opts._whichPath ?? ((bin: string, p: ExecPlatform) => whichPath(bin, { platform: p })),
+    which: opts._whichPath ?? ((bin: string, p: ExecPlatform) => whichPath(bin, { platform: p, folders })),
     isDir: opts._isDir ?? ((p: string) => statKind(p, 'dir')),
     isFile: opts._isFile ?? ((p: string) => statKind(p, 'file')),
   }

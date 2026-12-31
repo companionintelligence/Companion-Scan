@@ -5,6 +5,7 @@ import { mountScanOutbox } from '../../../src/ui/scan-outbox-ui.ts'
 import type { ScanOutbox, ScanOutboxRecord } from '../../../src/capture/scan-outbox.ts'
 import { forgetDestination, primeDestination } from '../../../src/shared/scan-destination.ts'
 import { PLACE_ACCESS_ENDED } from '../../../src/shared/place-access.ts'
+import { OPEN_SERVER_KEY } from '../../../src/shared/storage-keys.ts'
 import { RETRY_HELD_EVENT } from '../../../src/page-upload-queue.ts'
 
 test('the scanner badge counts only this login and cannot reappear after a delayed read across logout', async t => {
@@ -52,6 +53,33 @@ test('the scanner badge counts only this login and cannot reappear after a delay
   account = 'B'
   forgetDestination()
   doc.dispatchEvent(new Event(RETRY_HELD_EVENT))
+  await tick()
+  assert.equal(button.textContent, 'Scans on this phone (1)')
+  assert.equal(button.hidden, false)
+})
+
+test('the badge counts the scans of a server without accounts while that server is away', async t => {
+  const env = globalThis as unknown as { location?: URL, localStorage?: unknown, fetch: typeof fetch }
+  const { fetch: previousFetch, localStorage: previousStorage } = env
+  const kept = new Map([[OPEN_SERVER_KEY, 'https://home.example']])
+  const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value) }, removeItem: (key: string) => { kept.delete(key) } }
+  Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true, writable: true })
+  env.location = new URL('https://home.example')
+  env.fetch = async () => { throw new TypeError('Failed to fetch') }
+  t.after(() => {
+    forgetDestination()
+    env.fetch = previousFetch
+    delete env.location
+    Object.defineProperty(globalThis, 'localStorage', { value: previousStorage, configurable: true, writable: true })
+  })
+  const button = { hidden: true, textContent: '', addEventListener() {} }
+  const ui = { defaultView: new EventTarget(), getElementById: () => button } as unknown as Document
+  const rows = [
+    { state: 'queued', destination: { server: 'https://home.example', subject: null } },
+    { state: 'queued', destination: { server: 'https://home.example', subject: 'A' } },
+    { state: 'queued', destination: { server: 'https://other.example', subject: null } },
+  ] as ScanOutboxRecord[]
+  mountScanOutbox({ list: async () => rows, subscribe: () => () => {} } as unknown as ScanOutbox, () => {}, ui)
   await tick()
   assert.equal(button.textContent, 'Scans on this phone (1)')
   assert.equal(button.hidden, false)

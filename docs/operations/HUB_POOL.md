@@ -99,6 +99,17 @@ SCAN_BURST_MODEL=gemma4:e4b
 SCAN_BURST_MAX_EDGE=960
 ```
 
+On a Windows server the key file's access list may name only the account that runs Scan, `SYSTEM` and
+`Administrators`, and one of these must own the file. Any other file is refused: the log says so, and photos stay on the
+primary Hub. A file in that account's own user folder is normally private already. For a file elsewhere, run both lines
+in PowerShell as that account, with the file's own path. The first takes away the rights given on the file itself, the
+second those that come from its folder ([access tests](../../tests/unit/server/private_file.test.ts)):
+
+```powershell
+icacls C:\scan\scan-inference /reset
+icacls C:\scan\scan-inference /inheritance:r /grant:r "${env:USERDOMAIN}\${env:USERNAME}:F"
+```
+
 The optional `SCAN_BURST_MAX_EDGE` limits the longest side of a recognition copy sent to the extra Hub, in pixels
 (640–2048). Omit it to keep full resolution. Smaller copies can miss small objects. The saved photo, reconstruction
 inputs and close-up descriptions keep their original resolution. Quick hints use the scanner’s 0.45 confidence floor.

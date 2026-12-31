@@ -227,8 +227,9 @@ jobs:
       - name: Rust toolchain (the runner's rustup)
         shell: bash
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          rust="$(sed -n 's/^channel = "\(.*\)"$/\1/p' desktop/src-tauri/rust-toolchain.toml)"
+          rustup toolchain install "$rust" --profile minimal
+          rustup default "$rust"
           rustup target add ${{ matrix.rust-targets }}
       - name: WebKitGTK 4.1 and the other Tauri build dependencies
         if: runner.os == 'Linux'
@@ -237,6 +238,8 @@ jobs:
           sudo apt-get install -y build-essential file libwebkit2gtk-4.1-dev libxdo-dev libssl-dev \
             libayatana-appindicator3-dev librsvg2-dev
       - name: Install dependencies
+        # PowerShell, the default on Windows, would go on after a failed command and report the last one's result.
+        shell: bash
         run: |
           npm ci
           npm ci --prefix desktop

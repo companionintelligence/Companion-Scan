@@ -175,8 +175,19 @@ test('a tap of the shutter on a photo too dark gets no line either: the coach bl
 test('the walk takes its line for every site with no Scan server from NoServerPhotoLines, with its toast, not "Capture failed"', () => {
   const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
   const noServer = main.slice(main.indexOf("case 'no-server':"), main.indexOf("case 'timeout':"))
-  assert.match(noServer, /if \(appHasNoServer\(\) \|\| staticScanSite\(\) \|\| \(e\.status !== undefined && !awayServer\)\) \{[^}]*const said = photoEngine === 'nanodet' \? 'Photo kept · Local detection unavailable' : noServerPhotoLines\.line\(quality, photoTapped\)\n\s+if \(said\) overlay\.setStatus\(said, 'sticky'\)\n/)
+  assert.match(noServer, /if \(appHasNoServer\(\) \|\| staticScanSite\(\) \|\| \(e\.status !== undefined && !awayServer\)\) \{[^}]*const said = noServerPhotoLines\.line\(quality, photoTapped\)\n\s+if \(said\) overlay\.setStatus\(said, 'sticky'\)\n/)
   assert.doesNotMatch(noServer, /Photo kept on this phone/, 'the line is NoServerPhotoLines\'s alone')
+})
+
+test('a photo that detection on the phone fails for is said to be kept, unless it was dropped, and not "Capture failed"', () => {
+  const lines = new NoServerPhotoLines()
+  const local = 'Photo kept · Local detection unavailable'
+  for (const quality of [CLEAR, null]) assert.equal(lines.line(quality, TAPPED, local), local)
+  assert.equal(lines.line(DIM, TAPPED, local), LOW_LIGHT)
+  assert.equal(lines.line(DARK, TAPPED, local), null)
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  const failed = main.slice(main.indexOf('async function captureFailed('), main.indexOf("console.error('[capture]', e)"))
+  assert.match(failed, /\} else if \(e instanceof LocalDetectionError\) \{[^}]*const said = noServerPhotoLines\.line\(quality, photoTapped, 'Photo kept · Local detection unavailable'\)\n\s+if \(said\) overlay\.setStatus\(said, 'sticky'\)\n/)
 })
 
 test('whether the person pressed the shutter is read as the photo is taken, not when it fails', () => {
@@ -186,7 +197,7 @@ test('whether the person pressed the shutter is read as the photo is taken, not 
   // photo fails, it would count as a tap.
   const read = capture.indexOf('const photoTapped = !autoCapture.enabled')
   assert.ok(read > 0 && read < capture.indexOf('await '), 'read before the first await, as the shutter fires')
-  assert.equal(main.match(/photoTapped/g)?.length, 3, 'bound once, and read by the no-server line and by detection on the phone')
+  assert.equal(main.match(/photoTapped/g)?.length, 4, 'bound once, and read by detection on the phone, its line when it fails and the no-server line')
 })
 
 test('a new walk starts NoServerPhotoLines over where the camera\'s walk begins', () => {

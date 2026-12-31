@@ -22,7 +22,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { exportToGLB } from '../../../src/export/gltf.ts'
 import { exportSessionSummary } from '../../../src/export/summary.ts'
@@ -32,6 +32,7 @@ import type { PointCloud } from '../../../src/scene/pointcloud.ts'
 import type { Pose } from '../../../src/ar/provider.ts'
 import type { WorldDetection } from '../../../src/spatial/resolver.ts'
 import type { CaptureResult } from '../../../src/capture/capture.ts'
+import { repoPath } from '../../support/repo-path.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
@@ -304,7 +305,7 @@ function sourceFiles(dir: string): string[] {
 test('source shape: only the store and the history drawer read the whole record; everything else reads the run', () => {
   const readers = sourceFiles('src')
     .filter((path) => /\bstore\.detections\b/.test(code(path)))
-    .map((path) => relative('.', path))
+    .map(repoPath)
     .sort()
   assert.deepEqual(
     readers,

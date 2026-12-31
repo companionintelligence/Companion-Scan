@@ -30,8 +30,8 @@ export interface WalkRecords {
 }
 
 export interface ForgetOptions {
-  /** A scan the person just deleted from Scans on this phone. It was the only copy, so what it carried is let go as if sent. */
-  deleted?: ScanOutboxRecord
+  /** What the person just deleted from this phone. Each was the only copy, so what it carried is let go as if sent. */
+  deleted?: ScanOutboxRecord | readonly ScanOutboxRecord[]
   /** The page's own walk is over (a refused save's Delete, before the page goes back to Home), so its record may go too. */
   walkEnded?: boolean
 }
@@ -46,7 +46,7 @@ export async function forgetWalks(rows: readonly ScanOutboxRecord[], records: Wa
   for (const row of rows) {
     if (row.walk && row.state !== 'synced') waiting.add(row.walk.sessionId)
   }
-  for (const { walk } of [...rows.filter((row) => row.state === 'synced'), ...(options.deleted ? [options.deleted] : [])]) {
+  for (const { walk } of [...rows.filter((row) => row.state === 'synced'), ...[options.deleted ?? []].flat()]) {
     if (walk) done.set(walk.sessionId, (done.get(walk.sessionId) ?? new Set()).add(walk.arRunId))
   }
   if (done.size === 0) return []

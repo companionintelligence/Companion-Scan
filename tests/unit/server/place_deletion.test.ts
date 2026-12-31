@@ -105,7 +105,7 @@ test('a Place\'s media folder that is a link is left, and what it points at is n
     await fs.mkdir(media, { recursive: true })
     await fs.mkdir(`${root}/outside`, { recursive: true })
     await fs.writeFile(`${root}/outside/precious.txt`, 'precious')
-    await fs.symlink(`${root}/outside`, `${media}/proj-1`)
+    await fs.symlink(`${root}/outside`, `${media}/proj-1`, 'junction')
     assertEquals(await removePlaceMedia(media, 'proj-1'), false)
     assert(await exists(`${root}/outside/precious.txt`))
     assert((await fs.lstat(`${media}/proj-1`)).isSymbolicLink())

@@ -35,7 +35,7 @@
  */
 import * as fs from 'node:fs/promises'
 import { isStableObjectId } from '../../src/shared/object-id.ts'
-import { isNotFound } from '../fs_util.ts'
+import { isNotFound, replaceFile } from '../fs_util.ts'
 import { sessionDirPath } from '../session_id.ts'
 import { ROOM_PLAN_SUFFIX } from '../room_plan.ts'
 import { OPTIMIZER_SUFFIXES } from '../scan_deletion.ts'
@@ -370,7 +370,7 @@ export class ScanReplacements {
     const temp = `${path}.${crypto.randomUUID()}.tmp`
     try {
       await fs.writeFile(temp, text)
-      await fs.rename(temp, path)
+      await replaceFile(temp, path)
     } catch (error) {
       await fs.rm(temp, { force: true })
       throw error
@@ -449,12 +449,12 @@ export class ScanReplacements {
           await fs.rm(cropsPath, { recursive: true, force: true })
           if (request.crops.size > 0) await fs.rename(cropsNext, cropsPath)
         }
-        await fs.rename(part, `${this.scansDir}/${filename}`)
+        await replaceFile(part, `${this.scansDir}/${filename}`)
       } catch (error) {
         // Nothing of an upload that did not land is left over the earlier copy.
         await fs.rm(part, { force: true })
-        if (sidecarWritten) await fs.rename(this.aside(sidecarName), `${this.scansDir}/${sidecarName}`).catch(() => undefined)
-        if (roomWritten && room === 'kept') await fs.rename(this.aside(roomName), `${this.scansDir}/${roomName}`).catch(() => undefined)
+        if (sidecarWritten) await replaceFile(this.aside(sidecarName), `${this.scansDir}/${sidecarName}`).catch(() => undefined)
+        if (roomWritten && room === 'kept') await replaceFile(this.aside(roomName), `${this.scansDir}/${roomName}`).catch(() => undefined)
         if (roomWritten && room === 'absent') await fs.rm(`${this.scansDir}/${roomName}`, { force: true })
         if (cropsChanged) {
           await fs.rm(cropsPath, { recursive: true, force: true })
@@ -488,7 +488,7 @@ export class ScanReplacements {
       const sidecarName = `${base}.json`
       const roomName = `${base}${ROOM_PLAN_SUFFIX}`
       if (await isFile(this.aside(sidecarName))) await this.restoreSidecar(sidecarName)
-      if (kept.room === 'kept') await fs.rename(this.aside(roomName), `${this.scansDir}/${roomName}`)
+      if (kept.room === 'kept') await replaceFile(this.aside(roomName), `${this.scansDir}/${roomName}`)
       if (kept.room === 'absent') await fs.rm(`${this.scansDir}/${roomName}`, { force: true })
       const cropsName = cropsDirOf(filename)
       // Looked for first, so that a restore tried again after a later step failed keeps the crops it put back.
@@ -496,7 +496,7 @@ export class ScanReplacements {
         await fs.rm(`${this.scansDir}/${cropsName}`, { recursive: true, force: true })
         if (kept.crops === 'kept') await fs.rename(this.aside(cropsName), `${this.scansDir}/${cropsName}`)
       }
-      await fs.rename(this.aside(filename), `${this.scansDir}/${filename}`)
+      await replaceFile(this.aside(filename), `${this.scansDir}/${filename}`)
       await fs.rm(this.aside(this.recordName(filename)), { force: true })
       await this.removeOptimizerOutputs(base)
       clearTimeout(kept.timer)
@@ -517,7 +517,7 @@ export class ScanReplacements {
       ? PLACE_FIELDS.filter((key) => Object.hasOwn(current, key) && (!Object.hasOwn(restored, key) || restored[key] !== current[key]))
       : []
     if (!restored || !current || moved.length === 0) {
-      await fs.rename(this.aside(sidecarName), `${this.scansDir}/${sidecarName}`)
+      await replaceFile(this.aside(sidecarName), `${this.scansDir}/${sidecarName}`)
       return
     }
     for (const key of moved) restored[key] = current[key]

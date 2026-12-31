@@ -29,6 +29,12 @@ export function autoBuildAfterMs(raw: string | undefined): number | null {
   return Number.isFinite(minutes) && minutes > 0 ? Math.min(minutes, 24 * 60) * 60_000 : AUTO_BUILD_AFTER_MIN * 60_000
 }
 
+/**
+ * The app saved this scan in the middle of a walk (`autoSaved`, src/export/gltf.ts), after a photo or a tag. The finished
+ * walk comes as a scan of its own. Only that one is built here, and sent to Memory (memory_keep.ts), without being asked for.
+ */
+export const savedMidWalk = (sidecar: Record<string, unknown> | null): boolean => sidecar?.['autoSaved'] === true
+
 export interface AutoBuildDeps {
   afterMs: number
   /** Whether a job is running or waits. */
@@ -42,7 +48,8 @@ export interface AutoBuildDeps {
   later?: (run: () => void, ms: number) => () => void
 }
 
-const timer = (run: () => void, ms: number): (() => void) => {
+/** Calls `run` after `ms`; the answer cancels it. */
+export const timer = (run: () => void, ms: number): (() => void) => {
   const set = setTimeout(run, ms)
   // A server that has nothing else to do may end.
   set.unref()
@@ -75,6 +82,11 @@ export class AutoBuild {
     if (!this.waiting.some((walk) => walk.filename === filename)) this.waiting.push({ filename, types: null })
     if (this.waiting.length > MAX_WAITING) this.waiting.shift()
     this.arm(this.deps.afterMs)
+  }
+
+  /** Whether something is still to be made of this walk. */
+  waits(filename: string): boolean {
+    return this.waiting.some((walk) => walk.filename === filename)
   }
 
   private arm(ms: number): void {

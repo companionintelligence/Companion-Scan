@@ -24,6 +24,8 @@ python3 -m pip install -r scripts/requirements-vps-cpu.txt
 npm run test:simulation
 ```
 
+On Windows the environment holds `python`, not `python3`, and is activated with `.runtime\vps-cpu\Scripts\activate`. The npm script finds either.
+
 The client check runs [fixture validation](../scripts/check-simulation.mjs), environment switching, room imports and export checks. The full command also runs [CPU pose recovery](../scripts/check-simulation-poses.py) against a held-out frame per scene. Each query needs at least 20 inliers and must land within 5 cm and 0.5° of the synthetic reference.
 
 Only the full test harness [starts an isolated Scan server](../scripts/simulation-server.mjs). It creates test Places, uploads each export, validates the downloaded bytes, compares inventory tags and checks the corresponding Place GLB. It checks Compass coordinates and [publication to a local Memory fixture](#review-and-publish-a-simulated-place). Neither live service receives test data. Append `-- --out /path/to/empty-directory` to keep screenshots, GLBs and sidecars.

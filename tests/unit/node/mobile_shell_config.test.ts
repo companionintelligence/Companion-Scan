@@ -78,20 +78,36 @@ test('an old Android WebView gets a page that says to update it, not a blank scr
   assert.match(page, /@supports \(color: color-mix\(/)
   assert.equal(config.android?.minWebViewVersion, 111, 'color-mix() came with Chrome 111: a later minimum needs a later feature in the page')
   const [update, again] = ['update', 'again'].map((kind) => page.match(new RegExp(`<div class="${kind}">([\\s\\S]*?)</div>`))?.[1] ?? '')
-  assert.match(update!, /Companion Scan can't run on this phone yet[\s\S]*It needs a newer Android System WebView\. Update it from Google Play, then open the app again\./)
+  assert.match(update!, /Companion Scan can't run on this phone yet[\s\S]*<p class="webview">It needs a newer Android System WebView\. Update it from Google Play, then open the app again\.<\/p>/)
   assert.match(again!, /Companion Scan didn't open[\s\S]*Close it, then open it again\./)
-  assert.match(page, /<div class="foot update">\s*<a href="https:\/\/play\.google\.com\/store\/apps\/details\?id=com\.google\.android\.webview">Open Google Play<\/a>/)
+  assert.match(page, /<div class="foot update">\s*<a class="webview" href="https:\/\/play\.google\.com\/store\/apps\/details\?id=com\.google\.android\.webview">Open Google Play<\/a>/)
+
+  // On most phones with Android 7 to 9 the WebView is Chrome's, and a newer Android System WebView changes nothing there (#966).
+  // The app opens the page at #chrome then, which names Chrome (WebViewUpdatePageTest.java, mock-webview-update.spec.ts).
+  assert.match(update!, /<p class="chrome">It needs a newer version of Chrome\. Update it from Google Play, then open the app again\.<\/p>/)
+  assert.match(page, /<a class="chrome" href="https:\/\/play\.google\.com\/store\/apps\/details\?id=com\.android\.chrome">Open Google Play<\/a>/)
+  assert.match(page, /<div class="page" id="chrome">/)
+  const activity = read('mobile/android/app/src/main/java/com/companionintelligence/scan/MainActivity.java')
+  assert.match(activity, /WebViewUpdatePage\.addressFor\(bridge\.getErrorUrl\(\), bridge\.isMinimumWebViewInstalled\(\), webViewPackage\(\)\)/)
+  assert.ok(activity.indexOf('WebViewUpdatePage.addressFor') > activity.indexOf('super.onCreate'), 'after Capacitor opened its own page')
+  // Back closes the app from that page. Everywhere else the callback steps aside for the web app's own Back.
+  assert.match(activity, /WebViewUpdatePage\.isShown\(bridge\.getWebView\(\)\.getUrl\(\), bridge\.getErrorUrl\(\)\)\) \{\s*finish\(\);\s*return;/)
+  assert.match(activity, /setEnabled\(false\);\s*getOnBackPressedDispatcher\(\)\.onBackPressed\(\);\s*setEnabled\(true\);/)
 
   // Asking for the camera implies a required autofocus, which would hide the app from fixed-focus phones.
   assert.match(read('mobile/android/app/src/main/AndroidManifest.xml'), /<uses-feature android:name="android\.hardware\.camera\.autofocus" android:required="false" \/>/)
 })
 
-test('the Android app stays out of backup and device-to-device transfer, which would copy its session token', () => {
-  const manifest = read('mobile/android/app/src/main/AndroidManifest.xml')
+for (const [app, dir] of [
+  ['the Android app stays out of backup and device-to-device transfer, which would copy its session token', 'mobile/android/app'],
+  ['the Quest app stays out of backup and device-to-device transfer, with its sign-in and unsent walks', 'meta/app'],
+  ['the Android XR scanner stays out of backup and device-to-device transfer, with its walks', 'android-xr/scanner'],
+] as const) test(app, () => {
+  const manifest = read(`${dir}/src/main/AndroidManifest.xml`)
   const application = manifest.match(/<application\b([^>]*)>/)?.[1] ?? ''
   assert.match(application, /android:allowBackup="false"/, 'Android 11 and earlier')
   assert.match(application, /android:dataExtractionRules="@xml\/data_extraction_rules"/, 'Android 12 and later')
-  const rules = read('mobile/android/app/src/main/res/xml/data_extraction_rules.xml').replace(/<!--[\s\S]*?-->/g, '')
+  const rules = read(`${dir}/src/main/res/xml/data_extraction_rules.xml`).replace(/<!--[\s\S]*?-->/g, '')
   assert.doesNotMatch(rules, /<include\b/, 'nothing is opted back in')
   const domains = ['root', 'file', 'database', 'sharedpref', 'external', 'device_root', 'device_file', 'device_database', 'device_sharedpref']
   for (const section of ['cloud-backup', 'device-transfer']) {
@@ -401,11 +417,18 @@ test("the iOS privacy manifest's required-reason APIs are the splat solve's, as 
   assert.match(privacy, /system boot time 35F9\.1, file timestamps C617\.1, disk space E174\.1/)
 })
 
-test('the iOS prompts explain local QR reading, optional depth, geocoding and sound on upload', () => {
+test('the iOS prompts explain local QR reading, optional depth, geocoding, voice notes and sound on upload', () => {
   const info = parsePlist(read('mobile/ios/App/App/Info.plist')) as { [key: string]: PlistValue }
   assert.match(String(info.NSCameraUsageDescription), /QR.*on this device.*LiDAR.*depth points.*server/i)
   assert.match(String(info.NSLocationWhenInUseUsageDescription), /server.*if you agree.*rounded to about 11 m.*OpenCage/i)
-  assert.match(String(info.NSMicrophoneUsageDescription), /upload.*sound.*server/i)
+  // Everything in the app that records sound: Quick capture's Voice (src/ui/fp/observation-media.ts), and a video the person
+  // records in the file picker. A new use belongs in the prompt, and in PRIVACY.md sections 2, 8 and 9.
+  const microphone = String(info.NSMicrophoneUsageDescription)
+  for (const use of [/voice notes in Quick capture/, /videos you record can include sound/, /when you send.*server/i]) assert.match(microphone, use)
+  const privacy = read('docs/operations/PRIVACY.md').replace(/\s+/g, ' ')
+  assert.match(privacy, /The microphone prompt describes voice notes in Quick capture and sound in recorded videos\./)
+  assert.match(privacy, / ### Quick capture .*a voice note: at most 45 seconds, recorded with the microphone once the person taps \*\*Voice\*\*/, 'what it sends')
+  assert.match(privacy, /\| Audio data \([^|]*voice notes in Quick capture\) \|/, 'the App Store answers')
 })
 
 // ── No motion prompt on iOS ──────────────────────────────────────────────────
@@ -537,7 +560,7 @@ test('the Capacitor the app links has no cryptography but the SHA-256 hash of it
 test('Info.plist keeps the purpose strings device:preflight checks, the motion one included', () => {
   const info = parsePlist(read('mobile/ios/App/App/Info.plist')) as { [key: string]: PlistValue }
   const preflight = read('scripts/device-preflight.mjs')
-  for (const key of ['NSCameraUsageDescription', 'NSLocationWhenInUseUsageDescription', 'NSMicrophoneUsageDescription', 'NSMotionUsageDescription']) {
+  for (const key of ['NSCameraUsageDescription', 'NSLocationWhenInUseUsageDescription', 'NSMicrophoneUsageDescription', 'NSPhotoLibraryAddUsageDescription', 'NSMotionUsageDescription']) {
     assert.ok(preflight.includes(`'${key}'`), `device:preflight checks ${key}`)
     const purpose = info[key]
     assert.ok(typeof purpose === 'string' && purpose.trim().length > 0, `${key} is in Info.plist, with words`)
@@ -570,7 +593,7 @@ test('the Android app asks for no motion permission, and the page asks for motio
   // Every permission the manifest asks for, in any form (uses-permission-sdk-23, attributes in any order), comments aside.
   const manifest = read('mobile/android/app/src/main/AndroidManifest.xml').replace(/<!--[\s\S]*?-->/g, '')
   assert.deepEqual([...manifest.matchAll(/<uses-permission[\w-]*\b[^>]*\bandroid:name="([^"]+)"/g)].map((m) => m[1]).sort(),
-    ['android.permission.ACCESS_COARSE_LOCATION', 'android.permission.ACCESS_FINE_LOCATION', 'android.permission.ACCESS_NETWORK_STATE', 'android.permission.CAMERA', 'android.permission.INTERNET', 'android.permission.RECORD_AUDIO'])
+    ['android.permission.ACCESS_COARSE_LOCATION', 'android.permission.ACCESS_FINE_LOCATION', 'android.permission.ACCESS_NETWORK_STATE', 'android.permission.CAMERA', 'android.permission.INTERNET', 'android.permission.MODIFY_AUDIO_SETTINGS', 'android.permission.RECORD_AUDIO'])
   assert.match(manifest, /android:name="android.hardware.microphone" android:required="false"/)
   const main = read('src/main.ts')
   for (const event of ['DeviceOrientationEvent', 'DeviceMotionEvent']) {
@@ -579,6 +602,17 @@ test('the Android app asks for no motion permission, and the page asks for motio
   // And no other request, guarded or not, outside comments.
   const code = main.split('\n').filter((line) => !/^\s*(\/\/|\*)/.test(line)).join('\n')
   assert.deepEqual([...code.matchAll(/\brequestPermission(\?\.)?\(/g)].map((m) => m[1] ?? 'unguarded'), ['?.', '?.'])
+})
+
+// Quick capture's Voice records in the page. On a phone, Android's WebView opens the microphone only for an app that holds
+// both permissions (Chromium's AudioManagerAndroid.java). Without MODIFY_AUDIO_SETTINGS the person allows the microphone and
+// the recording still can't start. Android grants that one at install and asks nothing, so no Java here requests it.
+test('the Android app holds both permissions its WebView needs to record a voice note', () => {
+  assert.match(read('src/ui/fp/observation-media.ts'), /getUserMedia\(\{ audio: true, video: false \}\)/)
+  const manifest = read('mobile/android/app/src/main/AndroidManifest.xml').replace(/<!--[\s\S]*?-->/g, '')
+  for (const name of ['RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS']) {
+    assert.ok(manifest.includes(`<uses-permission android:name="android.permission.${name}" />`), name)
+  }
 })
 
 test('Android dictation requires another tap after granting permission, including a late grant', () => {
@@ -610,6 +644,8 @@ test('the Android app answers the WebView\'s permission questions with its own c
     assert.match(client, new RegExp(`public void ${method}\\(`), method)
     assert.doesNotMatch(client, new RegExp(`super\\.${method}\\(`), `${method} never reaches Capacitor's shared listener`)
   }
+  // Asked for both with approximate location allowed, Android asks to change it to precise, over the walk's camera.
+  assert.match(client, /if \(PermissionHelper\.hasPermissions\(bridge\.getContext\(\), LOCATION\) \|\| approximateAllowed\(\)\) \{\s+callback\.invoke\(origin, true, false\);\s+return;/, 'approximate location alone is answered at once, without another question')
   assert.match(client, /queue\.cancel\(request\)/, 'a question the WebView takes back is not answered')
   assert.match(client, /public void onGeolocationPermissionsHidePrompt\(\)[^}]*queue\.cancel\(locationAsked\)/, 'a location question the WebView takes back is not put to Android')
   // WebView 124 doesn't take the old page's location question back when a new page starts. It shows only its first open

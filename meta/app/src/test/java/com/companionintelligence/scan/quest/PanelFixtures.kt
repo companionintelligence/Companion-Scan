@@ -300,6 +300,12 @@ internal object PanelFixtures {
         message = "Capturing, uploading to scan.example.org",
     )
 
+    /** A walk kept on the headset that the server answers it no longer has, with [queued] photos it never confirmed. */
+    fun lostWalk(queued: Int) = inputs(
+        upload = upload(KeyframeUploader.State.FAILED, sessionId = SESSION_ID, sent = 41, queued = queued)
+            .copy(canRetrySave = true, sessionGone = true),
+    )
+
     /** Just stopped: the last keyframe and the finalize are on their way. */
     fun saving() = inputs(
         capture = capture(framesSeen = 1930, keyframesTaken = 44),

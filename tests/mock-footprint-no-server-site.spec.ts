@@ -230,7 +230,8 @@ for (const status of [404, 405]) test.describe('a site without a server · ' + s
     await staticSite(page, status)
     await page.addInitScript((key) => localStorage.setItem(key, JSON.stringify({ origin: location.origin, at: Date.now() - 60_000 })), SERVER_ANSWERED_KEY)
     await page.goto('/?mock=xr8')
-    await expect(card(page)).toContainText(serverProblemText({ kind: 'not-answering', status, lastAnswerAt: null }, SITE), { timeout: 30_000 })
+    // It never said whose scan one made now would be, so the card doesn't promise to send it.
+    await expect(card(page)).toContainText(serverProblemText({ kind: 'not-answering', status, lastAnswerAt: null }, SITE, 'phone', false), { timeout: 30_000 })
     await expect(card(page).getByRole('button')).toHaveText([SERVER_PROBLEM_COPY.tryAgain, SERVER_PROBLEM_COPY.details])
   })
 })

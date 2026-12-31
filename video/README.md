@@ -208,7 +208,7 @@ indistinguishable from a real UI change in review.
 So the range is gone. Re-pin deliberately when you want the newer browser, and re-capture the whole
 shot set in the same commit.
 
-> **Divergence, on purpose.** This repo's own e2e suite pins `@playwright/test` to `1.59.0`,
+> **Divergence, on purpose.** This repo's own e2e suite pins `@playwright/test` to `1.66.1`,
 > which excludes 1.62.1. The video project pins 1.62.1 because that is the build that produced the
 > shots currently committed here — changing it would invalidate them. The kit treats `playwright`
 > as a peer dependency precisely so the two can differ. If you align them, re-capture.

@@ -20,8 +20,9 @@ for a phone that hasn't finished onboarding.
   Server row, Legal notices and sign-in rows until Settings (0005) takes them.
 - Do not change the sign-in protocol, the device grant or the token stores (`src/shared/portal-device-sign-in.ts`,
   `src/shared/shell-sign-in.ts`). A02 is a new face on today's Companion Account sign-in.
-- Do not change how a walk is recorded. Start on A04 opens the camera as today's Continue without a place does; the
-  place is named at Finish (0009, decision 2).
+- Do not change how a walk is recorded. Start on A04 opens the camera with no question about a place first. The walk
+  goes into the place that was picked, or the one Home opens (0004). With none, the place is named at Finish (0009,
+  decision 2).
 
 ## Pinned conventions
 

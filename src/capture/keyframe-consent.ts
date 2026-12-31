@@ -42,6 +42,7 @@
  * place, so the dialog, the panel row and docs/operations/PRIVACY.md cannot drift apart.
  */
 import { KEYFRAME_DEPTH_ENABLED } from './keyframe-depth-feature.ts'
+import { MEMORY_KEEPS_COPY } from '../shared/memory-keep.ts'
 import { KEYFRAME_ASKED_KEY, KEYFRAME_CONSENT_KEY, KEYFRAME_SESSIONS_KEY } from '../shared/storage-keys.ts'
 import { SESSION_ID_RE } from '../shared/session-id.ts'
 import { apiBase, apiUrl } from '../shared/api-base.ts'
@@ -143,12 +144,19 @@ export function waitingDeletedText(count: number): string {
     : `${count} camera frames still waiting on this phone were deleted, unsent.`
 }
 
+/** The same for the scans made from the frames that were waiting on this phone. */
+export function waitingScansDeletedText(count: number): string {
+  if (count === 0) return ''
+  return count === 1 ? '1 scan still waiting on this phone was deleted, unsent.'
+    : `${count} scans still waiting on this phone were deleted, unsent.`
+}
+
 /**
  * The second question, asked once the person has agreed to delete the frames: whether the scans made from them go too.
  * Withdrawing a photo upload means the saved scan and its object crops go as well, which only the person can choose.
  */
 export const CONFIRM_DELETE_SCANS_TEXT =
-  'Also delete the saved scans made from these frames, with their object photos? This cannot be undone. Choose Cancel to keep the scans.'
+  `Also delete the scans made from these frames, with their object photos? Those still waiting on this phone go too. This cannot be undone. Choose Cancel to keep the scans. ${MEMORY_KEEPS_COPY}`
 
 /** "Server: scan.example.ts.net": where the frames go, in the dialog, so the person can check it. */
 export function serverLine(host: string): string {
@@ -399,6 +407,8 @@ interface LedgerEntry {
   id: string
   /** The origin of the Scan server the session was opened on, or '' for one noted before servers were kept. */
   server: string
+  /** The id this phone gave the session, where a server too old to be told one filed it under `id` (./held-frames.ts). */
+  of?: string
 }
 
 interface LedgerRecord {
@@ -440,7 +450,8 @@ export class KeyframeSessionLedger {
         const entry = item as Partial<LedgerEntry> | null
         if (!entry || typeof entry.id !== 'string' || !SESSION_ID_RE.test(entry.id)) continue
         byId.delete(entry.id)
-        byId.set(entry.id, { id: entry.id, server: typeof entry.server === 'string' ? entry.server : '' })
+        const of = typeof entry.of === 'string' && SESSION_ID_RE.test(entry.of) ? { of: entry.of } : {}
+        byId.set(entry.id, { id: entry.id, server: typeof entry.server === 'string' ? entry.server : '', ...of })
       }
       const forgotten = typeof parsed?.forgotten === 'number' && Number.isFinite(parsed.forgotten) && parsed.forgotten > 0 ? Math.floor(parsed.forgotten) : 0
       return { entries: [...byId.values()], forgotten }
@@ -476,12 +487,15 @@ export class KeyframeSessionLedger {
     return this.read().forgotten
   }
 
-  /** Notes a session this device has opened on the Scan server in use. Not a session id: ignored. Beyond the limit the oldest are let go and counted. */
-  add(sessionId: string): void {
+  /**
+   * Notes a session this device has opened on the Scan server in use, with the walk it is `of` where that server gave it an id
+   * of its own. Not a session id: ignored. Beyond the limit the oldest are let go and counted.
+   */
+  add(sessionId: string, of?: string): void {
     if (!SESSION_ID_RE.test(sessionId)) return
     const record = this.read()
     const entries = record.entries.filter((entry) => entry.id !== sessionId)
-    entries.push({ id: sessionId, server: this.server() })
+    entries.push({ id: sessionId, server: this.server(), ...(of ? { of } : {}) })
     const letGo = Math.max(0, entries.length - this.limit)
     this.write({ entries: entries.slice(letGo), forgotten: record.forgotten + letGo })
   }
@@ -492,9 +506,14 @@ export class KeyframeSessionLedger {
     this.write({ entries: record.entries.filter((entry) => !gone.has(entry.id)), forgotten: record.forgotten })
   }
 
-  /** How many sessions on the Scan server in use this phone remembers. */
+  /** The id a server too old to be told one gave this phone's session `sessionId`, or undefined for one it has under that id. */
+  filedAs(sessionId: string): string | undefined {
+    return this.read().entries.find((entry) => entry.of === sessionId)?.id
+  }
+
+  /** How many sessions on the Scan server in use this phone remembers. One with two ids is one. */
   get count(): number {
-    return this.ids().length
+    return new Set(this.read().entries.filter((entry) => this.isHere(entry)).map((entry) => entry.of ?? entry.id)).size
   }
 }
 
@@ -546,6 +565,22 @@ export interface DeleteSentFramesResult {
   forgotten: number
 }
 
+/** Deletes the scans of these sessions that wait on this phone to be sent (scan-outbox.ts discardSessions). Resolves how many. */
+export type DropScans = (sessionIds: readonly string[]) => Promise<number>
+
+/**
+ * Drops the waiting scans of the sessions `deleteSentFrames` is about to ask for with their scans. When it can't, the rest is
+ * still deleted: the server refuses a scan of a walk it deleted with its scans (server/withdrawn_sessions.ts).
+ */
+export async function dropWaitingScans(ledger: KeyframeSessionLedger, drop: DropScans | undefined): Promise<number> {
+  try {
+    return await drop?.(ledger.ids()) ?? 0
+  } catch (error) {
+    console.warn('[keyframes] could not delete the scans waiting on this phone:', error)
+    return 0
+  }
+}
+
 /**
  * Asks the server in use to delete each session this phone sent to it. A session that is gone is done, and only the delete
  * route's own 404 says so: a server from before the route answers every DELETE with a plain 404 and has removed nothing,
@@ -566,6 +601,8 @@ export async function deleteSentFrames(
   const result: DeleteSentFramesResult = { deleted: 0, alreadyGone: 0, pending: 0, failed: 0, offline: false, elsewhere: ledger.elsewhere, forgotten: ledger.forgotten }
   const done: string[] = []
   for (const sessionId of ledger.ids()) {
+    // Counted under the id the server gave it. Asked for under the phone's own too, which its scan names.
+    const counted = ledger.filedAs(sessionId) === undefined ? 1 : 0
     // ?withScans=1 also removes every scan made from the session's frames, and their object crops (server/main.ts).
     const query = options.withScans ? '?withScans=1' : ''
     const silent = AbortSignal.timeout(DELETE_TIMEOUT_MS)
@@ -582,7 +619,7 @@ export async function deleteSentFrames(
       // Hidden on the server from now on, and deleted when the job reading it has ended: kept, to be asked about again.
       result.pending += 1
     } else if (response.ok) {
-      result.deleted += 1
+      result.deleted += counted
       done.push(sessionId)
       const scans = options.withScans ? (await replyObject(response))?.['scans'] : undefined
       // A server from before ?withScans ignores it: the frames go, the scans stay, and its reply lists no scans.
@@ -593,7 +630,7 @@ export async function deleteSentFrames(
         : 0
       if (others > 0) result.scansOfOthers = (result.scansOfOthers ?? 0) + others
     } else if (response.status === 404 && (await replyObject(response))?.['error'] === SESSION_NOT_FOUND) {
-      result.alreadyGone += 1
+      result.alreadyGone += counted
       done.push(sessionId)
     } else if (response.status === 409) {
       result.failed += 1
@@ -639,7 +676,7 @@ export function deleteResultText(result: DeleteSentFramesResult, hadAny: boolean
     return `This phone does not remember sending frames to this server. Frames sent by another phone, or before this phone kept a list, go when their scan is deleted.${result.elsewhere > 0 ? ` ${ledgerNote({ elsewhere: result.elsewhere, forgotten: 0 })}` : ''}`
   }
   // Not "deleted": the server has only taken these on (202), and says 404 once they are gone.
-  const waiting = result.pending > 0 ? ` ${pendingText(result.pending)}` : ''
+  const waiting = result.pending > 0 ? ` ${pendingText(result.pending, withScans)}` : ''
   const others = result.scansOfOthers ?? 0
   const kept = (result.scansKept ? ' The saved scans are still on your server, which cannot delete them with their frames.' : '') +
     (result.scansRefused ? ` ${refusedText(result.scansRefused)}` : '') +
@@ -651,7 +688,7 @@ export function deleteResultText(result: DeleteSentFramesResult, hadAny: boolean
   }
   const removed = result.deleted + result.alreadyGone
   if (result.failed > 0) return `Deleted ${removed}. ${result.failed} could not be deleted. Try again.${kept}${waiting}${tail}`
-  if (removed === 0 && result.pending > 0) return `${pendingText(result.pending)}${tail}`
+  if (removed === 0 && result.pending > 0) return `${pendingText(result.pending, withScans)}${tail}`
   const what = withScans && !result.scansKept && !result.scansRefused && !others ? 'the frames and saved scans' : 'the frames'
   return (removed === 1 ? `Deleted ${what} from 1 scan session on your server.` : `Deleted ${what} from ${removed} scan sessions on your server.`) + kept + waiting + tail
 }
@@ -663,9 +700,13 @@ function refusedText(scans: number): string {
     : `${scans} saved scans made from them are still on your server: deleting them needs an editor of their Place.`
 }
 
-/** What is said of sessions the server answered 202 for: hidden now, and deleted when the job reading them has ended. */
-function pendingText(pending: number): string {
+/**
+ * What is said of sessions the server answered 202 for: hidden now, and deleted when the job reading them has ended. With their
+ * scans it can also be a scan of them that a job works on, or one that is still arriving.
+ */
+function pendingText(pending: number, withScans: boolean): string {
   const sessions = pending === 1 ? '1 scan session' : `${pending} scan sessions`
+  if (withScans) return `What is left of ${sessions} is hidden on your server and will be deleted as soon as the server has finished with it. Press again to check.`
   return `The frames from ${sessions} are hidden on your server and will be deleted when the job reading them ends. Press again to check.`
 }
 

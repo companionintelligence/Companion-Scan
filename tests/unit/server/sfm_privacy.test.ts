@@ -50,6 +50,7 @@ import {
   MIDDLE,
 } from './sfm_fixtures.ts'
 import * as fs from 'node:fs/promises'
+import { basename, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir, readBytes } from '../../../server/fs_util.ts'
 import { test } from 'node:test'
@@ -279,7 +280,7 @@ test('privacy: deleting a Place takes the work a killed run left in its folder, 
     await fs.mkdir(leftover, { recursive: true })
     await fs.writeFile(`${leftover}/db.db`, 'features of a private room')
     // A link to a whole session, as a mistake or an attack might leave in the folder: removing the Place unlinks it and never follows it.
-    await fs.symlink(await fs.realpath(`${tree.sessions}/${REF}`), `${leftover}/session-link`)
+    await fs.symlink(await fs.realpath(`${tree.sessions}/${REF}`), `${leftover}/session-link`, 'junction')
     await fs.writeFile(`${placeDir}/reference-photos.json`, '{}')
     const before = await readBytes(`${tree.sessions}/${REF}/kf-00001.jpg`)
 
@@ -319,30 +320,30 @@ test('privacy: the work directory is removed with the run however the run ends, 
 
 test('privacy: a run that starts sweeps what an earlier run that was killed left, and a link to a session is removed as a link', async () => {
   await withTree(async (tree) => {
-    const workRoot = `${tree.media}/${PROJECT}/${WORK_ROOT_DIR}`
+    const workRoot = join(tree.media, PROJECT, WORK_ROOT_DIR)
     const killed = workDirFor(workRoot, 'job-killed')
     await fs.mkdir(`${killed}/images`, { recursive: true })
     await fs.writeFile(`${killed}/db.db`, 'features')
     // Something named like a work directory that is a link to a whole session, as a mistake or an attack might leave: removed as a link,
     // never followed.
     const link = workDirFor(workRoot, 'job-link')
-    await fs.symlink(await fs.realpath(`${tree.sessions}/${REF}`), link)
+    await fs.symlink(await fs.realpath(`${tree.sessions}/${REF}`), link, 'junction')
     let ran = ''
     let sawLeftover = true
     await withWorkDir(workRoot, 'job-now', async (dir) => {
       ran = dir
-      sawLeftover = (await listDir(workRoot)).some((name) => `${workRoot}/${name}` !== dir)
+      sawLeftover = (await listDir(workRoot)).some((name) => join(workRoot, name) !== dir)
     })
     assertFalse(sawLeftover, 'the leftovers were swept before the run began')
     assertEquals(await listDir(workRoot), [])
-    assertMatch(ran, /\/run-job-now-[0-9a-f]{8}$/)
+    assertMatch(basename(ran), /^run-job-now-[0-9a-f]{8}$/)
     assertEquals((await listDir(`${tree.sessions}/${REF}`)).filter((name) => name.endsWith('.jpg')).length, 14, 'the session the link named is whole')
   })
 })
 
 test('privacy: every run has a work directory of its own, so a run started again under the same job id never shares one with the attempt before it', async () => {
   await withTree(async (tree) => {
-    const workRoot = `${tree.media}/${PROJECT}/${WORK_ROOT_DIR}`
+    const workRoot = join(tree.media, PROJECT, WORK_ROOT_DIR)
     const seen: string[] = []
     // The earlier attempt is still going (COLMAP outlives a server that was killed), and the job is requeued under its id.
     await withWorkDir(workRoot, 'job-same', async (first) => {
@@ -359,8 +360,8 @@ test('privacy: every run has a work directory of its own, so a run started again
     // A hostile job id is a folder name and nothing else: it cannot name a place outside the Place's work folder.
     for (const id of ['../../x', '/etc/cron.d/x', '..', '', 'a/b/../../../../tmp/y', 'job\u0000x', '....//job']) {
       const dir = workDirFor(workRoot, id)
-      assert(dir.startsWith(`${workRoot}/run-`), `${JSON.stringify(id)} gave ${dir}`)
-      assertFalse(dir.slice(workRoot.length + 1).includes('/'), `${JSON.stringify(id)} gave ${dir}: one folder, directly under the work folder`)
+      assert(dir.startsWith(`${workRoot}${sep}run-`), `${JSON.stringify(id)} gave ${dir}`)
+      assertFalse(dir.slice(workRoot.length + 1).includes(sep), `${JSON.stringify(id)} gave ${dir}: one folder, directly under the work folder`)
       assert(!['.', '..'].includes(dir.slice(workRoot.length + 1)), `${JSON.stringify(id)} gave ${dir}`)
     }
   })
@@ -371,7 +372,7 @@ test('privacy: a sweep removes only what is named like a work directory, and doe
     // The Place's register-work folder is a link to the sessions folder: a mis-made link, a bind mount, a restore from a backup.
     const placeDir = `${tree.media}/${PROJECT}`
     await fs.mkdir(placeDir, { recursive: true })
-    await fs.symlink(await fs.realpath(tree.sessions), `${placeDir}/${WORK_ROOT_DIR}`)
+    await fs.symlink(await fs.realpath(tree.sessions), `${placeDir}/${WORK_ROOT_DIR}`, 'junction')
     const before = await listDir(tree.sessions)
     assert(before.length > 0)
     assertEquals(await sweepAllWorkDirs(tree.media), { removed: 0, failed: 0 })
@@ -386,7 +387,7 @@ test('privacy: a sweep removes only what is named like a work directory, and doe
     await fs.mkdir(`${root}/run-job-a-1111`, { recursive: true })
     await fs.mkdir(`${root}/someone-elses-notes`, { recursive: true })
     await fs.writeFile(`${root}/readme.txt`, 'mine')
-    await fs.symlink(await fs.realpath(`${tree.sessions}/${REF}`), `${root}/run-job-link-2222`)
+    await fs.symlink(await fs.realpath(`${tree.sessions}/${REF}`), `${root}/run-job-link-2222`, 'junction')
     assertEquals(await sweepWorkDirs(root), 2)
     assertEquals(await listDir(root), ['readme.txt', 'someone-elses-notes'])
     assertEquals((await listDir(`${tree.sessions}/${REF}`)).filter((name) => name.endsWith('.jpg')).length, 14)

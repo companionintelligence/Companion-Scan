@@ -95,13 +95,14 @@ test('source shape: MAIN10-2: every tripod clear and spot delete is gated on the
   for (const line of writes) assert.match(line, /host\.readOnly/, 'gated: ' + line.trim())
 })
 
-test('source shape: MAIN10-2: the tripod save sits behind the role check in persist, and is the only save', () => {
+test('source shape: MAIN10-2: the tripod save sits behind the role check in write, and is the only save', () => {
   const tripod = tripodSource()
-  const at = tripod.indexOf('const persist = (spot?')
-  const save = tripod.indexOf('host.store.save(meta, spot)')
-  assert.ok(at > 0 && save > at, 'persist saves the capture')
-  assert.match(tripod.slice(at, save), /if \(host\.readOnly \|\| state\.spots\.length === 0\) return\n/, 'a read-only page returns before it saves')
-  assert.equal(tripod.split('host.store.save(').length - 1, 1, 'the only save is in persist')
+  assert.equal(tripod.split('host.store.save(').length - 1, 1, 'the only save is in save()')
+  const calls = (source: string) => codeLines(source).filter((line) => /(?<!\.)\bsave\(/.test(line)).length
+  const write = between(tripod, '  const write = async (): Promise<boolean> => {', '\n  }\n')
+  assert.ok(calls(write) > 0 && calls(write) === calls(tripod.slice(tripod.indexOf('export function openTripodPage('))), 'and only write() calls it')
+  const role = write.search(/if \(host\.readOnly\) return missing\.length === 0\n/)
+  assert.ok(role > 0 && calls(write.slice(0, role)) === 0, 'a read-only page returns before it saves')
 })
 
 test('source shape: MAIN10-2: restore reads and renders on a read-only page, and clears nothing for an unusable record', () => {
@@ -109,7 +110,7 @@ test('source shape: MAIN10-2: restore reads and renders on a read-only page, and
   const restore = tripod.slice(tripod.indexOf('const restored = (async () => {'), tripod.indexOf('  })()\n'))
   assert.match(restore, /const kept = await host\.store\.load\(\)/, 'restore reads the stored capture')
   assert.match(restore, /if \(!back\) \{\n\s+forget\(\)\n\s+return\n\s+\}/, 'a record with no usable photos is forgotten')
-  assert.match(tripod, /const forget = \(\): void => \{\n    if \(!host\.readOnly\) void host\.store\.clear\(\)\n  \}/, 'and forget is gated')
+  assert.match(between(tripod, 'const forget = (): void => {', '\n  }\n'), /\n    if \(!host\.readOnly\) void inTurn\(\(\) => host\.store\.clear\(\)\)$/, 'and forget is gated')
   assert.doesNotMatch(restore, /host\.store\.(save|deleteSpot)/, 'restore writes no record and no spot')
 })
 

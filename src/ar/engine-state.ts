@@ -33,11 +33,11 @@ export type XR8Load = 'ready' | 'failed' | 'timeout' | 'absent'
  * Whether this page loads the 8th Wall engine at all.
  *
  * It is the decision index.html makes before main() runs, when it chooses whether to request
- * xr.js: no request when the page is forced into WebXR (`?ar=webxr`), and none in the desktop app
+ * xr.js: no request when the page is forced into WebXR (`?ar=webxr`, or a PICO at the plain address), and none in the desktop app
  * (Tauri gives every page `__TAURI_INTERNALS__`, and the desktop app's own bundle leaves the engine out).
  * tests/unit/node/desktop_engine_state.test.ts checks that the two still agree.
  *
- * `forcedMode` is the page's `ar` query value, and `desktopShell` is isDesktopShell().
+ * `forcedMode` is what pageForcedRuntime() (runtime-select.ts) answers, and `desktopShell` is isDesktopShell().
  */
 export function engineExpected(forcedMode: string | null, desktopShell: boolean): boolean {
   return forcedMode !== 'webxr' && !desktopShell

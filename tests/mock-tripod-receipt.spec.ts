@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 
 test('a tripod upload shows skipped photos and the server’s warning when the tripod closes', async ({ page }) => {
   test.setTimeout(60_000)
-  await page.route('**/authenticate/whoami', route => route.fulfill({ status: 404, json: {} }))
+  await page.route(/\/authenticate\/whoami(\?optional=1)?$/, route => route.fulfill({ status: 404, json: {} }))
   await page.route('**/authenticate/status', route => route.fulfill({ json: { enabled: false } }))
   const place = {
     projectId: 'home', name: 'Home', floors: [], areas: [{ areaId: 'study', name: 'Study', kind: 'room' }],
@@ -11,6 +11,10 @@ test('a tripod upload shows skipped photos and the server’s warning when the t
   await page.route('**/projects', route => route.fulfill({ json: [place] }))
   await page.route('**/projects/home', route => route.fulfill({ json: place }))
   await page.route('**/projects/home/world', route => route.fulfill({ json: { scans: [], jobs: [], things: [], editPatches: [], comments: [] } }))
+  // Whether the test server's computer has the tools to build does not matter here.
+  await page.route('**/capabilities?versions=0', route => route.fulfill({
+    json: { pipelines: ['capture-inference', 'colmap-poses'].map(id => ({ id, status: 'ready' })) },
+  }))
   const warning = 'Spots 1 and 2 photographed almost the same view. Depth and size may be unreliable.'
   // Import photos as on a headset where the browser refuses camera access.
   await page.addInitScript(() => {

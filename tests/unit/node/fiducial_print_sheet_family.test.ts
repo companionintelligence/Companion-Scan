@@ -15,7 +15,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildSheet, buildTwoTagSheet, DENSO_WAVE_NOTICE, MAX_SPACING_MM, MIN_SPACING_MM, PAGES, pageByName, pairLayout, sheetLayout } from '../../../scripts/print-fiducial.mjs'
 import { CSCAN5_V1, CSCAN6_V1 } from '../../../src/ar/fiducial/dictionary.ts'
@@ -28,6 +28,7 @@ import { INTRINSICS_1280, INTRINSICS_640, mat3Apply, renderFrame, tagPose } from
 import type { RigidPose } from '../../support/fiducial-render.ts'
 import { assertBalancedSvg, pairArtwork, parsePairSheet, parseSheet, sheetArtwork, stubQrSvg, textLines, unescapeXml } from '../../support/fiducial-sheet.ts'
 import type { Rect } from '../../support/fiducial-sheet.ts'
+import { repoPath } from '../../support/repo-path.ts'
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..')
 
@@ -186,7 +187,7 @@ test('the default family is decided in one place: no module but the family files
   const strip = (code: string) => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1')
   const naming: string[] = []
   for (const file of [...walk(join(ROOT, 'src')), ...walk(join(ROOT, 'scripts'))]) {
-    if (/['"`]cscan-\d+x\d+-v\d+['"`]/.test(strip(readFileSync(file, 'utf8')))) naming.push(relative(ROOT, file))
+    if (/['"`]cscan-\d+x\d+-v\d+['"`]/.test(strip(readFileSync(file, 'utf8')))) naming.push(repoPath(file))
   }
   assert.deepEqual(naming.filter((f) => !allowed.has(f)), [], 'a module names a family in code: read it from families.ts')
   // The default is one constant, in one file.

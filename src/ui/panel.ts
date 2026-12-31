@@ -9,7 +9,7 @@
  * The footer is one element, built once. Each of its controls carries data-tab, and the sheet's CSS shows the ones
  * for the open tab (index.html #side-panel); anything added without one belongs to Settings.
  */
-import { androidMode } from '../shared/api-base.ts'
+import { androidMode, SCAN_SERVER_CHANGE_EVENT } from '../shared/api-base.ts'
 import { modeCopy } from '../inference/android.ts'
 import type { DetectionStore, StoredDetection } from '../scene/store'
 import type { InferMode } from '../inference/router'
@@ -317,12 +317,17 @@ export class SidePanel {
     this.footer.appendChild(clearBtn)
 
     // ── AI Engine settings ─────────────────────────────────────────────────
-    const scanMode = androidMode()
-    if (scanMode) {
+    if (androidMode()) {
       const note = document.createElement('div')
       note.dataset['tab'] = 'settings'
       note.className = 'ui-panel-group'
-      note.textContent = modeCopy[scanMode].title + ' · ' + modeCopy[scanMode].hint + ' Change modes in Home settings.'
+      // A fresh app is in Local mode until it connects its first server, on this same page.
+      const say = (): void => {
+        const mode = androidMode()
+        if (mode) note.textContent = modeCopy[mode].title + ' · ' + modeCopy[mode].hint + ' Change modes in Home settings.'
+      }
+      say()
+      globalThis.addEventListener(SCAN_SERVER_CHANGE_EVENT, say)
       this.footer.appendChild(note)
     } else if (this.onInferMode) {
       const aiWrap = document.createElement('div')

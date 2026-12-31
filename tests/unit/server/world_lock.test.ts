@@ -41,7 +41,15 @@ async function readModifyWrite(path: string, key: string, value: string): Promis
   doc[key] = value
   const tmp = `${path}.${crypto.randomUUID()}.tmp` // atomic, like saveWorld()
   await fs.writeFile(tmp, JSON.stringify(doc))
-  await fs.rename(tmp, path)
+  for (let tries = 1; ; tries++) {
+    try {
+      return await fs.rename(tmp, path)
+    } catch (error) {
+      // Windows refuses to replace a file that the other cycle is reading or replacing at that moment.
+      if (process.platform !== 'win32' || tries === 50) throw error
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+  }
 }
 
 test('withWorldLock: interleaved read-modify-write cycles keep both updates', async () => {

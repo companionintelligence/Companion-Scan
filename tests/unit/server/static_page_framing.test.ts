@@ -53,6 +53,8 @@ async function standInBundle(pages: readonly string[]): Promise<string> {
   await fs.mkdir(`${dir}/assets`)
   await fs.writeFile(`${dir}/assets/index-3f9a1c.js`, 'export {}\n')
   await fs.writeFile(`${dir}/brand-mark.svg`, '<svg xmlns="http://www.w3.org/2000/svg"/>\n')
+  // Stands on every system for a page asked for in capitals, which Windows and macOS find under its own name.
+  await fs.writeFile(`${dir}/CAPITALS.HTML`, '<!doctype html><title>capitals</title>\n')
   return dir
 }
 
@@ -95,6 +97,10 @@ describe('static page framing, sign-in off (the Hub default)', () => {
 
   test('so does every other page of the build', async () => {
     for (const page of pages) assertFramedBySelfOnly(await server.get(`/${page}`), `/${page}`)
+  })
+
+  test('so does a page in capitals, which is answered as a page and not as a download', async () => {
+    assertFramedBySelfOnly(await server.get('/CAPITALS.HTML'), '/CAPITALS.HTML')
   })
 
   test('a HEAD of the editor carries the same headers', async () => {

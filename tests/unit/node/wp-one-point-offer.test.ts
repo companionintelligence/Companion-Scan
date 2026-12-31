@@ -36,6 +36,7 @@ import {
 } from '../../../src/ar/one-point-offer.ts'
 import { MARKS_COPY } from '../../../src/ui/fp/marks-copy.ts'
 import { RECOMMENDED_BASELINE_M } from '../../../src/world/baseline-guidance.ts'
+import { repoPath } from '../../support/repo-path.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
@@ -99,7 +100,7 @@ test('nothing in the app or its specs still carries the retired label', () => {
     for (const name of readdirSync(join(ROOT, dir))) {
       const path = join(dir, name)
       if (statSync(join(ROOT, path)).isDirectory()) walk(path)
-      else if (/\.(ts|html)$/.test(name) && /Use one point instead/.test(read(path))) stale.push(path)
+      else if (/\.(ts|html)$/.test(name) && /Use one point instead/.test(read(path))) stale.push(repoPath(path))
     }
   }
   walk('src')

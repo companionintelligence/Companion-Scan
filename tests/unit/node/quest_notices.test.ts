@@ -22,6 +22,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { crc32, deflateRawSync } from 'node:zlib'
 import {
+  ANDROID_LOCKFILE,
   META_SDK_NOTICES_FILE,
   META_SPATIAL_SDK_NOTICE,
   QUEST_LICENCES,
@@ -51,7 +52,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
 
 type Library = { group: string; artifact: string; version: string }
-type Entry = { match: RegExp; licence: string; source: string | ((library: Library) => string); note?: string | ((library: Library) => string); text?: string; metaSdk?: boolean }
+type Entry = { match: RegExp; licence: string; source: string | ((library: Library) => string); note?: string | ((library: Library) => string); notice?: string; text?: string; metaSdk?: boolean }
 type Component = { group: string; name: string; version?: string; licence: string; source?: string; note?: string; texts: string[] }
 type Notices = { titles: string[]; components: Component[]; texts: Record<string, string> }
 type ReadMetaSdk = (libraries: Library[]) => { licence: string; noticesHtml: Buffer }
@@ -178,6 +179,16 @@ test('the Quest release build takes the locked versions, and each library its bu
   assert.deepEqual(problems, [], 'regenerate the lock: in meta/, ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --write-locks')
 })
 
+test("the Quest app's OkHttp and Okio are no older than the phone app's, so that a security fix in one reaches the other", () => {
+  const phone = lockedLibraries(readFileSync(ANDROID_LOCKFILE, 'utf8')) as Library[]
+  for (const name of ['com.squareup.okhttp3:okhttp', 'com.squareup.okio:okio']) {
+    const version = (libraries: Library[]) => libraries.find((l) => `${l.group}:${l.artifact}` === name)?.version
+    const [quest, android] = [version(locked()), version(phone)]
+    assert.ok(quest && android, `both apps lock ${name}`)
+    assert.ok(compareVersions(quest, android) >= 0, `${name} is locked at ${quest}, below the phone app's ${android}`)
+  }
+})
+
 test('every library the Quest lockfile pins has exactly one licence entry, so the notices can name it', () => {
   const pins = locked()
   assert.ok(pins.length >= 15, 'the lockfile is read')
@@ -193,6 +204,7 @@ test('every library the Quest lockfile pins has exactly one licence entry, so th
   }
   assert.equal(licenceOf('com.microsoft.onnxruntime:onnxruntime-android'), 'MIT')
   assert.equal(licenceOf('com.squareup.okhttp3:okhttp'), 'Apache-2.0')
+  assert.equal(entriesFor('com.squareup.okhttp3:okhttp')[0]?.notice, 'okhttp-publicsuffix-NOTICE.txt', "the NOTICE in OkHttp's JAR goes with it, as in the phone app")
 })
 
 test('a library no entry spells out stops the Quest notices, even one from a family the table lists', () => {
@@ -200,7 +212,7 @@ test('a library no entry spells out stops the Quest notices, even one from a fam
   const lockfile = [
     lockLine('org.jetbrains.kotlinx:kotlinx-coroutines-play-services', '1.10.1'),
     lockLine('com.meta.spatial:meta-spatial-sdk-unreviewed', '0.15.0'),
-    lockLine('com.squareup.okhttp3:okhttp', '4.9.1'),
+    lockLine('com.squareup.okhttp3:okhttp', '4.12.0'),
     '',
   ].join('\n')
   assert.throws(() => build({ lockfile, readMetaSdk }),

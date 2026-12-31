@@ -64,6 +64,12 @@ const things = ROOMS.flatMap((room) => Array.from({ length: COUNTS[room.areaId]!
   observationIds: [], createdAt: at(room.hours), updatedAt: at(room.hours), origin: 'user',
 })))
 
+/** The same things as `GET /worlds/:slug/inventory` lists them, which Home and Home in 3D count. */
+const inventory = things.map((thing) => ({
+  id: `${thing.firstSeenScanId}:${thing.thingId}:lod`, thingId: thing.thingId, label: thing.canonicalLabel, labelSource: 'scan',
+  description: null, confidence: 0.92, position: thing.position, scanId: thing.firstSeenScanId, scanIds: [thing.firstSeenScanId], photos: [],
+}))
+
 async function scanServer(page: Page): Promise<void> {
   const world = {
     worldId: 'w', projectId: 'home', name: 'Home', shareSlug: 'project-home',
@@ -80,7 +86,7 @@ async function scanServer(page: Page): Promise<void> {
   await page.route(/\/projects\/home\/world$/, (route: Route) => route.fulfill({ json: world }))
   await page.route('**/worlds/default', (route: Route) => route.fulfill({ status: 404, json: {} }))
   await page.route('**/worlds/project-home/jobs', (route: Route) => route.fulfill({ json: [] }))
-  await page.route('**/worlds/project-home/inventory', (route: Route) => route.fulfill({ json: [] }))
+  await page.route('**/worlds/project-home/inventory', (route: Route) => route.fulfill({ json: inventory }))
   await page.route(/\/scans\/(s-[a-z]+)\.glb(\?.*)?$/, (route: Route) => {
     const id = /\/scans\/(s-[a-z]+)\.glb/.exec(route.request().url())?.[1] ?? ''
     const glb = GLBS.get(id)

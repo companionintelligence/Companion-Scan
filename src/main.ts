@@ -12,7 +12,7 @@
  */
 import { diagnostics, installDiagnostics, reportFailure } from './shared/diagnostics.ts'
 import { createEighthWallProvider, EighthWallProvider, preloadSlamChunk } from './ar/eighthwall'
-import { createNativeARProvider, NativeARProvider } from './ar/native'
+import { createNativeARProvider, NativeARProvider, type NativeSessionFailure } from './ar/native'
 import { rememberRoomModel, roomModelOffered, roomModelWanted } from './ar/room-model.ts'
 import { LIDAR_TRACKING_STATUS, lidarLayerOffered, lidarLayerWanted, lidarStopLine, rememberLidarLayer } from './ar/lidar-layer.ts'
 import { LidarCloud } from './scene/lidar-cloud.ts'
@@ -133,7 +133,7 @@ import { previousRunNotice } from './ui/previous-run'
 import { renderFtueStatus, SIGN_IN_FAILED } from './ui/ftue-status'
 import { followServerState } from './ui/no-server.ts'
 import { mountStartPrivacyLink, openInAppSheet } from './ui/legal-notices.ts'
-import { canKeepModels, keepModel, keptModelPrefix, mountKeptModels, partialRoom, shareKeptModel } from './ui/kept-models.ts'
+import { canKeepModels, deleteKeptModel, keepModel, keptModelPrefix, mountKeptModels, partialRoom, shareKeptModel } from './ui/kept-models.ts'
 import { mountScanOutbox } from './ui/scan-outbox-ui.ts'
 import { deviceModelSource } from './ui/fp/device-model.ts'
 import { PhotoRecognition } from './capture/photo-recognition.ts'
@@ -162,7 +162,7 @@ import { createHomeScreen, type HomeScreen, type PlacedFirst } from './ui/fp/hom
 import type { WayId } from './ui/fp/home-copy.ts'
 import { serverName } from './ui/fp/sign-in-page.ts'
 import { mountCamera, eventToast, resultTapCloses, walkThings, type CameraHandlers, type CameraHud } from './ui/fp/camera.ts'
-import { WALK_COPY, addedToast, discardBody, removedToast, sendingStopped, serverNotAnswering, signInAfterWalk, thingTitle } from './ui/fp/walk-copy.ts'
+import { WALK_COPY, addedToast, discardBody, discardSavedLine, removedToast, sendingStopped, serverNotAnswering, signInAfterWalk, thingTitle } from './ui/fp/walk-copy.ts'
 import { nameCategory, walkThingGroups } from './ui/fp/walk-things.ts'
 import { askLeaveScan, askThingName, mountWalkMore, openSendingSheet, openThingCard, openThingsSheet, type ThingsSheetDeps, type WalkMore } from './ui/fp/walk-sheets.ts'
 import { showToast } from './ui/fp/toast.ts'
@@ -186,8 +186,9 @@ import type { WaitingScan } from './project/home-model.ts'
 import { roomForSave, type NewRoom } from './project/new-room.ts'
 import { refreshAccountState, watchAccountState } from './ui/account-chip.ts'
 import { HEADSET_STEPS, openHelp } from './ui/help-page.ts'
-import { detectHere, nativeDetection, modeCopy } from './inference/android.ts'
+import { detectHere, LocalDetectionError, nativeDetection, modeCopy } from './inference/android.ts'
 import { androidMode, apiBase, apiUrl, appHasNoServer, staticScanSite, capturePlaceRequest, captureSession, editorPath, isAndroidShell, isCapacitorShell, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT, shellSessionReady } from './shared/api-base.ts'
+import { leavePage } from './shared/portal-session.ts'
 import { signedHref } from './shared/url-token.ts'
 import { announceScanUploaded, exportToGLB, onScanUploaded, type UploadOutcome } from './export/gltf'
 import { fetchPicture } from './shared/server-picture.ts'
@@ -211,7 +212,7 @@ import { walkLiveRoom } from './rtc/live-room.ts'
 import { registerPWA } from './pwa'
 import { installPageUploadQueue, RETRY_HELD_EVENT, type QueueNotice } from './page-upload-queue.ts'
 import { PLACE_ACCESS_ENDED, legacyWalkAccess } from './shared/place-access.ts'
-import { localCaptureOwner, startDestination, verifyDestination, destinationCurrent, captureDestination, primeDestination, placeOwnerHeaders, type ScanDestination } from './shared/scan-destination.ts'
+import { localCaptureOwner, startDestination, verifyDestination, destinationCurrent, destinationKnown, unansweredDestination, captureDestination, primeDestination, placeOwnerHeaders, type ScanDestination } from './shared/scan-destination.ts'
 import { addBoundRoom, openScanOutbox } from './capture/scan-outbox-page.ts'
 import { forgetWalks, type ForgetOptions } from './capture/walk-records.ts'
 import { sayFramesFromBeforeLaunch, showQueueNotice } from './ui/queue-notice.ts'
@@ -223,8 +224,9 @@ import { installRemoteLog } from './debug/remote-log'
 import { iconLabel, type LucideName } from './ui/icons'
 import { thingIsUnsure, detectionPositionText, detectionDistanceText } from './ui/detection-facts.ts'
 import { followTheme } from './ui/theme.ts'
+import { followSystemBars } from './ui/system-bars.ts'
 import { askSheet } from './ui/ask-sheet.ts'
-import { rememberSavedScan, savedNews, syncNews, takeSavedScan, tallyLine, type SavedScan, type ScanTally } from './ui/scan-summary.ts'
+import { readAgainAfter, rememberSavedScan, savedNews, syncNews, takeSavedScan, tallyLine, type SavedScan, type ScanTally } from './ui/scan-summary.ts'
 import { addUploadedScan, problemCopy, readFirstFrame, readPlaceInventory, readPlaces, readScanTiles } from './ui/server-library.ts'
 import { helperPlace } from './shared/place-link.ts'
 import { signInHref } from './shared/sign-in-link.ts'
@@ -397,6 +399,7 @@ async function main() {
   // The redesigned screens follow the phone's light or dark setting, or the choice saved in Settings, while the page
   // is open. The inline script in index.html set the first value before the first paint (src/ui/theme.ts).
   followTheme()
+  followSystemBars()
 
   // Which page may write the scan store is settled first, before anything is wired (MAIN10-1; see
   // src/shared/scanner-lock.ts). The lock decision needs no store, so it runs here. Each write path
@@ -541,6 +544,7 @@ async function main() {
         if (sync) showToast(document, syncNews(sync))
         void clearWalks()
       },
+      withdrawn: (row) => { void clearWalks({ deleted: row }) },
     }).then((outbox) => {
       if (!outbox) return
       mountScanOutbox(outbox, openOutboxPage)
@@ -586,16 +590,15 @@ async function main() {
   let selectedProject: Project | null = null
   let selectedAreaId: string | null = null
   let firstWalkRequested = false
+  /**
+   * The first walk goes into the place that was picked, or the one Home opened, as every walk does (#964). A scan link names
+   * its room too. With no place, the first save makes Home (decision 2).
+   */
   const chooseFirstDestination = (): void => {
-    if (selectedProject && searchParams.get('project') === selectedProject.projectId) {
-      const area = selectedProject.areas?.find(a => a.areaId === searchParams.get('room') && a.kind !== 'site')
-      selectedAreaId = area?.areaId ?? null
-      walkRoomName = area?.name ?? null
-      return
-    }
-    sessionStorage.setItem(PLACE_SELECTION_SESSION_KEY, JSON.stringify({ projectId: null }))
-    selectedProject = null
-    selectedAreaId = null
+    if (!selectedProject || searchParams.get('project') !== selectedProject.projectId) return
+    const area = selectedProject.areas?.find(a => a.areaId === searchParams.get('room') && a.kind !== 'site')
+    selectedAreaId = area?.areaId ?? null
+    walkRoomName = area?.name ?? null
   }
   /** The phone's fix for a new place; none until section 1 builds the location tracker. */
   let newPlaceFix: () => GeoFix | null = () => null
@@ -753,6 +756,8 @@ async function main() {
   let guideGrid: FootprintSnapshot | undefined
   /** When the camera started: the Recording timer's zero. Null until AR runs. */
   let walkStartedAt: number | null = null
+  /** When a WebXR session ended under the walk: the timer stands still from then on. */
+  let walkEndedAt: number | null = null
   let walkCompanion: ReturnType<typeof mountSceneCompanion> | undefined
   let rescanGuide: ReturnType<typeof mountRescanGuide> | undefined
   /** The floor the tiles are seen on, from the scanner tick's ground estimate. */
@@ -884,6 +889,7 @@ async function main() {
       rebuilds: () => (appHasNoServer() ? Promise.resolve('unknown' as const) : serverBuilds3d()),
       serverName: () => serverName(new URL(apiUrl('/'), location.href).href),
       waiting: () => unsentScans(projectStore),
+      sendsLater: () => unansweredDestination() !== null,
       waitingRooms: async () => {
         await outboxOpened
         return waitingRooms()
@@ -972,6 +978,12 @@ async function main() {
       },
     })
     homeScreen.setStore(projectStore)
+    // The server plans the walk's 3D once it has the last photos. Home and the room's page read the Place again for that.
+    for (const ms of saved ? readAgainAfter(saved) : []) {
+      setTimeout(() => {
+        if (homeMayRead && !startPressed && !startSpent && document.getElementById('start-screen')) void homeScreen?.refresh()
+      }, ms)
+    }
     globalThis.addEventListener(PLACE_ACCESS_ENDED, () => {
       // A walk in progress keeps the place and destination it captured at Start.
       if (store.arRunId) return
@@ -1094,7 +1106,7 @@ async function main() {
   // Whether location is allowed now, as locationAllowed reads it, kept current because New place asks without waiting. A fix
   // the last walk kept is not used once the person has taken location away. Unknown counts as no.
   let locationGranted = false
-  if (isAndroidShell() && !navigator.permissions?.query) {
+  if (isAndroidShell()) {
     let check = 0
     const refresh = (): void => {
       const current = ++check
@@ -1105,16 +1117,17 @@ async function main() {
     }
     document.addEventListener('visibilitychange', refresh)
     refresh()
+  } else {
+    void Promise.resolve()
+      .then(() => navigator.permissions?.query({ name: 'geolocation' }))
+      .then((status) => {
+        if (!status) return
+        const read = (): void => { locationGranted = status.state === 'granted' }
+        read()
+        status.addEventListener('change', read)
+      })
+      .catch(() => { locationGranted = false })
   }
-  void Promise.resolve()
-    .then(() => navigator.permissions?.query({ name: 'geolocation' }))
-    .then((status) => {
-      if (!status) return
-      const read = (): void => { locationGranted = status.state === 'granted' }
-      read()
-      status.addEventListener('change', read)
-    })
-    .catch(() => { locationGranted = false })
   // Counted from this tab's last walk: the kept fix is this tab's, while SCAN_ENDED_AT_KEY is written by every tab.
   newPlaceFix = () => (locationGranted ? geoTracker.placeFix(readWalkEndedHere()) : geoTracker.snapshot())
   /** Marks the walk ended. A fix this tab kept from before its last walk ended is an earlier walk's. It goes first. */
@@ -1227,13 +1240,21 @@ async function main() {
       if (epoch !== tripodEpoch) return false
       if (await verifyDestination(owner) && current()) return true
       if (epoch === tripodEpoch && !destinationCurrent(owner)) {
-        tripodPage?.close()
+        // What this device could not store is only on the page, so the page stays and says so.
+        const kept = await tripodPage?.kept() ?? true
+        if (epoch !== tripodEpoch) return false
+        if (kept) tripodPage?.close()
         homeScreen?.forgetAccount()
         void homeScreen?.refresh()
-        showToast(document, { message: 'Sign in with the original account to resume. Photos stayed on this device.', kind: 'warn' })
+        showToast(document, {
+          message: kept ? 'Sign in with the original account to resume. Photos stayed on this device.' : 'Sign in with the original account, then send again.',
+          kind: 'warn',
+        })
       }
       return false
     }
+    /** Why nothing can be sent now: another account, which has been said, or no answer. */
+    const refused = (): 'other-account' | null => (destinationCurrent(owner) ? null : 'other-account')
     tripodPage = openTripodPage(document, {
       ...sendingHost(),
       canBuild: () => tripodStages,
@@ -1243,9 +1264,10 @@ async function main() {
       },
       target: async (place, name) => {
         // Check before filing a room and again before sending photos.
-        if (!await verified()) return null
+        if (!await verified()) return refused()
         const target = await saveTarget(place, name)
-        return target && await verified() ? target : null
+        if (!target) return null
+        return await verified() ? target : refused()
       },
       camera: (events) => new SweepCamera({
         onFrame: (file) => events.onFrame(file),
@@ -1266,6 +1288,7 @@ async function main() {
         showToast(document, { message: TRIPOD_COPY.saved, kind: 'ok' })
         void homeScreen?.refresh()
       },
+      lost: () => { if (current()) void homeScreen?.refresh() },
       sent: ({ place, areaId, answer }) => { void showSent(place, areaId, answer.warning) },
       seen: { get: () => localStorage.getItem(TRIPOD_SEEN_KEY) === '1', set: () => localStorage.setItem(TRIPOD_SEEN_KEY, '1') },
     })
@@ -1333,6 +1356,8 @@ async function main() {
   let autoSaveInFlight = false
   let pendingAutosaveEntry: Promise<ScanEntry> | null = null
   let autoSaveQueued = false
+  /** While Discard asks: a save that comes due waits for the answer, so the sheet stays true. 'due' once one waits. */
+  let discardAsks: 'open' | 'due' | null = null
   let captureInFlight = false
   // The camera can have captured the pixels while its JPEG still has no index.
   let awaitingPhotoIndex = false
@@ -1365,6 +1390,8 @@ async function main() {
   // late status (uploads still draining) must not write the count back; an open
   // stream clears it again.
   let keyframeCountClosed = false
+  // A photo for 3D went out on this walk. The count above is the open session's, and an autosave opens a new one.
+  let walkSentPhotos = false
 
   // The geo indicator and the walk record follow fixes from this walk only.
   geoTracker.onUpdate = (fix) => updateGeoIndicator(fix)
@@ -1418,6 +1445,11 @@ async function main() {
   // Whether the last save waits for a sign-in rather than the network, for what Stop says about it.
   let savedScanNeedsSignIn = false
   let savedPartialRoom = false
+  // The file name of the whole scan as captureRoomForScan kept it before Apple's room screen opened. The save after it takes
+  // its place. A save that fails leaves it, and then it is the scan that was saved (showOutcome).
+  let keptBeforeRoom: string | null = null
+  // What the walk being saved is called, for the list of the models this phone keeps.
+  let keptTitle: string | null = null
 
   // Camera samples continue under Finish. Honor an explicit partial save unless RoomPlan added real surfaces.
   function localRoomIsPartial(partialAtReview = false): boolean {
@@ -1476,8 +1508,9 @@ async function main() {
   })
 
   // One scan, one frame (src/ar/reanchor-flow.ts). The scan half of the flow's host: how this page saves a scan and begins
-  // the next one (src/ar/reanchor-host.ts), on the export, the store and the reset it already has.
-  const makeScanHost = (review?: SaveReview, partialAtReview = false): ReturnType<typeof createScanHost> => createScanHost({
+  // the next one (src/ar/reanchor-host.ts), on the export, the store and the reset it already has. With `hold` the scan is
+  // only kept on this phone, for captureRoomForScan.
+  const makeScanHost = (review?: SaveReview, partialAtReview = false, hold = false): ReturnType<typeof createScanHost> => createScanHost({
     store,
     exclusive: withoutAutosave,
     hasContent: () => pointCloud.count > 0 || store.currentRunDetections().size > 0 || poseHistory.length > 0,
@@ -1491,21 +1524,29 @@ async function main() {
       const partial = noServer && localRoomIsPartial(partialAtReview)
       const result = await exportToGLB(
         { store, pointCloud, poseHistory, scanEntry, reviewedSync: review?.sync, omitPhoneSync: endingScan && nativeActive && !review, ...geoSession.exportFields(geoTracker.snapshot()), ...addressAnswer(geoTracker), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, onUploadProgress: finishUploadProgress, roomPlan: roomForUpload, roomOutline, walkUpload: { destination: walkDestination, send: scanFetch }, ...(store.arRunId ? { walk: { sessionId: store.sessionId, arRunId: store.arRunId } } : {}) },
-        { download: false, upload: !noServer, filenamePrefix: noServer ? keptModelPrefix(partial) : 'room-scan', autoSaved: false },
+        { download: false, upload: !noServer, filenamePrefix: noServer ? keptModelPrefix(partial) : 'room-scan', autoSaved: false, hold },
       ).catch((error: unknown) => {
         if (review && error instanceof SyncReviewChanged) review.invalid = true
         throw error
       })
+      if (hold && !noServer) {
+        if (!result.keptOnDevice) return { upload: 'failed' }
+        keptBeforeRoom = result.filename
+        return { upload: 'kept' }
+      }
       if (review && result.upload === 'uploaded') review.receipt = result.syncPointStatus ?? 'unconfirmed'
       savedScanNeedsSignIn = result.heldForSignIn === true
       if (androidMode() === 'hybrid' && canKeepModels()) {
-        await keepModel(result.glb, result.filename, roomForUpload).catch(() => {
+        await keepModel(result.glb, result.filename, roomForUpload, keptTitle).catch(() => {
           showToast(document, { message: 'Could not keep the local copy. Check phone storage.', kind: 'warn' })
         })
       }
       if (!noServer || !canKeepModels()) return result
-      await keepModel(result.glb, result.filename, roomForUpload)
+      await keepModel(result.glb, result.filename, roomForUpload, keptTitle)
       savedPartialRoom = partial
+      const before = keptBeforeRoom
+      keptBeforeRoom = hold ? result.filename : null
+      if (before) await deleteKeptModel(before).catch((error: unknown) => console.warn('[finish] the scan without its room stays too:', error))
       return { upload: 'kept' }
     },
     recordUploaded: async (filename) => {
@@ -1609,6 +1650,8 @@ async function main() {
     latestKeyframeCount = 0
     keyframeCountClosed = true
     currentSessionGlbFilename = undefined
+    // A copy of the scan being left stays on this phone: the next scan's save does not take its place.
+    keptBeforeRoom = null
     roomSweep.reset()
     roomPhotoViews.reset()
     qualityMonitor.reset()
@@ -1728,13 +1771,13 @@ async function main() {
 
   // One web client for every browser: where the browser has an immersive AR session, WebXR goes first with 8th Wall
   // behind it, and everywhere else 8th Wall goes first (webRuntimeOrder). The URL overrides: /webxr.html redirects here
-  // with ?ar=webxr, which is WebXR alone, and ?ar=8thwall starts on 8th Wall. A build made with
+  // with ?ar=webxr, which is WebXR alone, and ?ar=8thwall starts on 8th Wall. A PICO gets WebXR alone at / too. A build made with
   // VITE_AR_RUNTIME=8thwall forces it too, when the URL names no runtime (the Android 8th Wall APK).
   // A build made with VITE_AR_RUNTIME=webxr (the WebXR-only APK) forces WebXR whatever the URL says:
   // its bundle leaves the 8th Wall engine out, so it has no other runtime. The scanner has no switch between the two
   // since wave 29's 0008 took the rail away: webxr.html is the way to WebXR.
   const buildRuntime = buildForcedRuntime(import.meta.env.VITE_AR_RUNTIME)
-  const forcedMode = pageForcedRuntime(searchParams.get('ar'), import.meta.env.VITE_AR_RUNTIME)
+  const forcedMode = pageForcedRuntime(searchParams.get('ar'), import.meta.env.VITE_AR_RUNTIME, headsetImportsOnly())
 
   // Test hook: ?mock=webxr installs the iwer emulation runtime (Meta's
   // immersive-web-emulator engine) so WebXR flows run in headless browsers.
@@ -2122,6 +2165,7 @@ async function main() {
           imageSize: { width: frameWidth, height: frameHeight },
           viewportSize: captureViewport,
           pointCloud,
+          frameEpoch,
           sessionId: store.sessionId,
           // The time of day the photo was taken: `timestamp` is the camera's clock, which tells this photo's sightings
           // from another's and orders nothing else (WorldDetection.foundAt).
@@ -2263,7 +2307,7 @@ async function main() {
               // why instead, as nothing else on the camera says it (NoServerPhotoLines): once a walk for each reason
               // on auto, every time for a tap of the shutter.
               const quality = frameQuality ? await frameQuality.catch(() => null) : null
-              const said = photoEngine === 'nanodet' ? 'Photo kept · Local detection unavailable' : noServerPhotoLines.line(quality, photoTapped)
+              const said = noServerPhotoLines.line(quality, photoTapped)
               if (said) overlay.setStatus(said, 'sticky')
             } else if (awayServer) {
               const server = new URL(apiUrl('/'), location.href).href
@@ -2311,6 +2355,11 @@ async function main() {
           default:
             overlay.setStatus('✕ This device couldn\'t name things\n• Try again, or use your server in Settings', 'sticky')
         }
+      } else if (e instanceof LocalDetectionError) {
+        // The Android app's own detector gave no answer. The photo is kept, or it says why not, as with no Scan server.
+        const quality = frameQuality ? await frameQuality.catch(() => null) : null
+        const said = noServerPhotoLines.line(quality, photoTapped, 'Photo kept · Local detection unavailable')
+        if (said) overlay.setStatus(said, 'sticky')
       } else {
         const message = e instanceof Error ? e.message : String(e)
         const name = e instanceof Error ? e.name : ''
@@ -2558,6 +2607,11 @@ async function main() {
       }
       if (pointCloud.count === 0 && store.currentRunDetections().size === 0 && poseHistory.length === 0) {
         setAutosaveStatus(onPhoneLine('Autosaved locally', keptOnPhone))
+        return
+      }
+      if (discardAsks) {
+        discardAsks = 'due'
+        setAutosaveStatus('Autosave queued')
         return
       }
       // Only the writer's outbox can cancel an unsent autosave on Discard. Leave the snapshot on the phone if the
@@ -2930,8 +2984,10 @@ async function main() {
   // A scan streams by default only once it has been given. It also owns the panel's "Camera frames" row.
   const cameraFrames = mountKeyframeFrames({
     streamer: kfStreamer,
-    footer: androidMode() === 'local' ? null : document.getElementById('panel-footer'),
-    readOnly: readOnlyScanner || androidMode() === 'local',
+    // Read as they are used: a fresh Android app is in Local mode until it connects its first server, on this same page.
+    get footer() { return androidMode() === 'local' ? null : document.getElementById('panel-footer') },
+    get readOnly() { return readOnlyScanner || androidMode() === 'local' },
+    walkAccount: () => walkDestination,
     finalizePayload: () => ({
       glbFilename: currentSessionGlbFilename,
       pointCount: pointCloud.count,
@@ -2941,7 +2997,18 @@ async function main() {
     }),
     canStreamNow: () => !appHasNoServer() && !document.getElementById('start-screen') && !cameraTimedOut() &&
       !headsetPreview(provider) && activeXR8(provider)?.hasCameraStream !== false,
+    dropScans: (sessionIds) => {
+      // The walk goes on, and what it saves from here on is not one of them.
+      store.forgetServerSessions(sessionIds)
+      return dropUnsentScans(sessionIds)
+    },
   })
+  if (!readOnlyScanner) {
+    deletedWalks?.addEventListener('message', ({ data }: MessageEvent<readonly string[]>) => {
+      store.forgetServerSessions(data)
+      void dropScansHere(data).catch((error: unknown) => console.warn('[main] could not delete the scans waiting on this phone:', error))
+    })
+  }
   kfStreamer.coverageTarget = () => arOverlay.patch
   kfStreamer.onAcceptedView = (view) => {
     if (!keyframeCountClosed) {
@@ -2962,6 +3029,7 @@ async function main() {
     if (refused) overlay.setStatus(refused, 'sticky')
     if (s.active) keyframeCountClosed = false
     if (!keyframeCountClosed) latestKeyframeCount = s.sent
+    if (s.sent > 0) walkSentPhotos = true
     // More's Photos for 3D switch (#stream-btn) and the count beside it, which the headset panel reads, and the Sending sheet.
     walkMore?.refresh()
     const countEl = document.getElementById('stream-count')
@@ -3095,17 +3163,24 @@ async function main() {
 
   /**
    * With Room on, where the native session can (NativeARProvider.canCaptureRoom), RoomPlan takes the room on this scan's own
-   * session before the save, which sends it with the scan. A photo still being taken or read first gets the time the save
-   * gives it, since it needs the session. The session ends with the room capture, however that ends: AR has stopped under the
-   * scan, as after a failure, so a scan kept open after a failed save says so and takes nothing more. With Room off, or where
-   * it is not offered, nothing here runs.
+   * session before the save, which sends it with the scan. The whole scan is kept on this phone first, as the save would send
+   * it: the app can end on Apple's screen, and the 3D dots, the camera path and the surfaces are nowhere else. A scan that
+   * can't be kept is saved without its room. A photo still being taken or read first gets the time the save gives it, since it
+   * needs the session. The session ends with the room capture, however that ends: AR has stopped under the scan, as after a
+   * failure, so a scan kept open after a failed save says so and takes nothing more. With Room off, or where it is not
+   * offered, nothing here runs.
    */
-  async function captureRoomForScan(): Promise<void> {
+  async function captureRoomForScan(review?: SaveReview, partialRoom = false): Promise<void> {
     if (!canOutlineRoom() || !roomModelWanted() || !(provider instanceof NativeARProvider) || !provider.canCaptureRoom()) return
-    const until = Date.now() + END_SCAN_CAPTURE_WAIT_MS
-    while ((captureInFlight || unread > 0) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 100))
-    // The walk is not sent yet. If the app is closed on Apple's screen, its photos and things are still on this device.
-    await keepSnapshot(store)
+    const notMeasured = 'The room was not measured. Saving the scan…'
+    if (await makeScanHost(review, partialRoom, true).finishScan(END_SCAN_CAPTURE_WAIT_MS) === 'failed') {
+      roomOutline = { outcome: 'unavailable', reason: 'The scan could not be kept on this device first.' }
+      overlay.setStatus(notMeasured, 'sticky')
+      return
+    }
+    // The walk is saved from here on. An app that ends on Apple's screen sends it at the next start, which must not take it up
+    // again as a walk that was cut short and say that its things were not exported.
+    markScanEnded()
     overlay.setStatus('Measuring the room…', 'sticky')
     const room = await provider.captureRoom()
     const reason = 'stopped' in room ? room.stopped : 'reason' in room ? room.reason : undefined
@@ -3128,7 +3203,7 @@ async function main() {
     } else {
       console.warn(`[room] no room goes with this scan: ${room.outcome}${'reason' in room ? ` (${room.reason})` : ''}`)
     }
-    const told = room.outcome === 'kept' || room.outcome === 'cancelled' ? 'Saving the scan…' : 'The room was not measured. Saving the scan…'
+    const told = room.outcome === 'kept' || room.outcome === 'cancelled' ? 'Saving the scan…' : notMeasured
     overlay.setStatus(told, 'sticky')
   }
 
@@ -3139,6 +3214,8 @@ async function main() {
   // The WebXR provider releases its camera state before the in-world Finish action.
   let previewAtLastFrame = false
   let timeoutAtLastFrame = false
+  // That session was on a phone's own screen, so Finish doesn't call the device a headset.
+  let xrHandheld = false
   const AR_STOPPED_TEXT = 'AR stopped. Tap Stop to save the scan.'
   /** The bytes of Finish's own upload as they go, for the sheet's bar: exportScan hands it to the outbox. */
   let finishUploadProgress: UploadProgress | undefined
@@ -3159,11 +3236,11 @@ async function main() {
       !pointCloud.count && !lidarCloud.count && !latestKeyframeCount && !store.captureCounts('run').total &&
       !counts?.planes && !counts?.meshes && !counts?.volumes
     return {
-      photos, headset, xrEnded, pathOnly, cameraTimedOut: timedOut, things, kind: walkKind,
+      photos, headset, xrEnded, handheld: xrHandheld, pathOnly, cameraTimedOut: timedOut, things, kind: walkKind,
       partialRoom: !readOnlyScanner && !preview && localRoomIsPartial(),
       sweep: photos || cameraHeld?.verdict || preview ? null : roomSweep.missing,
       ready: !preview && verdictShown === 'ready' && (cameraHeld?.verdict ?? quality.status) === 'ready',
-      walkMs: walkStartedAt === null ? 0 : performance.now() - walkStartedAt,
+      walkMs: walkStartedAt === null ? 0 : (walkEndedAt ?? performance.now()) - walkStartedAt,
       // driftEvents measures fast motion. Only frameShifts counts tracking resets.
       frameShifts: quality.frameShifts ?? 0,
       guidanceCodes: cameraHeld?.verdict ? undefined : quality.guidanceCodes,
@@ -3268,16 +3345,19 @@ async function main() {
     })
     finishSheet = sheet
   }
+  /** The WebXR session is gone. Keep the observed room for review and never resume a camera or a photo stream on it. */
+  function leaveXr(handheld = false): void {
+    xrEnded = true
+    xrHandheld = handheld
+    walkEndedAt = performance.now()
+    arStopped = true
+    locationWatch.end()
+    autoCapture.paused = true
+    disableCaptureControls('AR ended. Choose Finish to review this scan.')
+  }
   endScanBtn.addEventListener('click', () => {
-    if (pressedByXrPanel(endScanBtn)) {
-      // The in-session card has already released WebXR. Keep the observed room
-      // for review and never resume a camera or a photo stream on this stopped session.
-      xrEnded = true
-      arStopped = true
-      locationWatch.end()
-      autoCapture.paused = true
-      disableCaptureControls('AR ended. Choose Finish to review this scan.')
-    }
+    // The in-session card has already released WebXR.
+    if (pressedByXrPanel(endScanBtn)) leaveXr()
     void stopScan()
   })
 
@@ -3349,12 +3429,13 @@ async function main() {
       }
       if (!sameWalk() || (review && !review.current())) return recheck()
       const place = await placeForSave(placeOf(), setPlace)
+      keptTitle = [name, place?.name].filter(Boolean).join(' · ') || null
       const room = await roomForWalk(place, name)
       if (!sameWalk() || (review && !review.current())) return recheck()
       ended.areaId = room?.areaId ?? null
       await fileWalk(place, room, name)
       // With Room on, RoomPlan takes the room first, and the save carries it.
-      await captureRoomForScan()
+      await captureRoomForScan(review, answer.partialRoom)
     } catch (error) {
       // A failed Place write can stop the save before the exporter has a chance to report a failure.
       console.warn('[finish] could not prepare the scan:', error)
@@ -3392,6 +3473,8 @@ async function main() {
     setPlace: (place: Project) => void
     /** The walk's teardown, once started: the stream finalized, AR stopped. */
     closing: Promise<void> | null
+    /** The server had not closed the walk's photo session when the page stopped waiting for it. */
+    stillClosing?: boolean
     /** The phone had no room to keep a copy before sending it: the toast after the reload says so. */
     notKept?: boolean
   }
@@ -3536,6 +3619,7 @@ async function main() {
       areaId: opens ? end.areaId : null,
       name: end.name,
       held: keyframes?.waiting ?? 0,
+      ...(end.stillClosing ? { stillClosing: true } : {}),
       unlabelled: [...store.captures.values()].filter((photo) =>
         photo.sessionId === store.sessionId && photo.arRunId === store.arRunId && photo.status === 'failed',
       ).length,
@@ -3559,11 +3643,14 @@ async function main() {
       scanner.stop()
       try { provider.stop() } catch (e) { console.warn('[end scan] AR', e) }
       if (draining) {
+        let closed = false
+        draining.then(() => { closed = true }, () => {})
         let timer: ReturnType<typeof setTimeout> | undefined
         try {
           await Promise.race([draining, new Promise(resolve => { timer = setTimeout(resolve, 10_000) })])
         } catch (e) { console.warn('[end scan] keyframes', e) }
         finally { clearTimeout(timer) }
+        if (end && !closed) end.stillClosing = true
       }
       if (!readOnlyScanner) markWalkEnded()
     })()
@@ -3620,6 +3707,14 @@ async function main() {
       return
     }
     if (outcome === 'failed') {
+      // What captureRoomForScan kept is still on this phone, so that is saved, without the room.
+      if (keptBeforeRoom !== null) {
+        if (row?.filename === keptBeforeRoom) {
+          void closeWalk(end)
+          return sendAgain(end, row)
+        }
+        if (appHasNoServer()) return showOutcome(end, 'kept')
+      }
       // Nothing was kept, so ending the walk would lose its 3D dots: Try again, or Keep the scan open.
       sheet.ended({
         kind: 'no-copy', failure,
@@ -3962,14 +4057,22 @@ async function main() {
 
   /** A14c2: Discard scan always asks, and the safe answer has the focus. */
   async function askDiscard(): Promise<void> {
-    if (endingScan) return
+    if (endingScan || discardAsks) return
+    discardAsks = 'open'
+    // A save still on its way counts as saved: Discard can't call back an upload the server is taking.
+    const saved = Boolean(sessionScanEntry?.scanFilename || pendingAutosaveEntry)
     const discard = await confirmSheet(document, {
       title: WALK_COPY.discardTitle,
-      body: discardBody(walkDetections().size, walkServerName(), headsetGuidance() ? 'headset' : 'phone'),
+      body: discardBody(walkDetections().size, walkSentPhotos ? walkServerName() : '', headsetGuidance() ? 'headset' : 'phone'),
       action: WALK_COPY.discard,
       keep: xrEnded ? 'Back to review' : WALK_COPY.keepScanning,
+      also: saved ? discardSavedLine(walkServerName()) : undefined,
+    }).finally(() => {
+      if (discardAsks === 'due') autoSaveQueued = true
+      discardAsks = null
     })
     if (discard) await discardScan()
+    else if (autoSaveQueued && !autoSaveInFlight) queueAutoSave()
   }
 
   /**
@@ -3996,6 +4099,7 @@ async function main() {
     const entry = sessionScanEntry ?? await pendingAutosaveEntry?.catch(() => null)
     try {
       if (entry) await scanOutbox?.discardAutosaves(entry.scanId)
+      if (keptBeforeRoom && appHasNoServer()) await deleteKeptModel(keptBeforeRoom)
     } catch (error) {
       // A reload could still send the stored scan. Leave the walk open for a retry.
       console.warn('[discard] could not remove the pending scan:', error)
@@ -4114,33 +4218,33 @@ async function main() {
   // signal (a WebXR runtime with no backing AR service rejects requestSession()
   // instead, which the catch below classifies).
   provider.onPreflightVerdict?.((verdict) => applyPreflightVerdict(verdict, overlay))
-  // ARKit can stop the session under a running scan (NativeARProvider.onSessionFailed): no more poses are coming, and the provider
-  // has stopped. The person is told why, and the scan ends as Stop ends it, saved first. Before the first pose there is no scan to
-  // end, and the verdict above has said why.
-  if (provider instanceof NativeARProvider) {
-    provider.onSessionFailed((failure) => {
-      if (failure.beforeFirstPose) return
-      arStopped = true
-      locationWatch.end()
-      autoCapture.paused = true
-      // The Person button's title, and the line a tap on it writes, now say that AR stopped (src/capture/clip-camera.ts).
-      if (!clipRecorder) setPersonCaptureUI(false, '')
-      // A scan already ending goes on ending, on the Finish sheet. If it stays open ("Keep the scan open"), it says then
-      // that AR stopped (reopenWalk).
-      if (endingScan) return
-      overlay.setStatus(AR_STOPPED_TEXT, 'sticky')
-      // The Finish sheet is up: its Save room ends the scan. Keep scanning goes back to this status line.
-      if (finishSheet?.open) return
-      void askSheet({
-        title: 'AR stopped',
-        lines: [`The phone stopped tracking the room: ${failure.message}`, 'The scan so far is saved when it ends. Start a new scan to go on.'],
-        confirm: 'Save and end',
-        cancel: 'Not now',
-      }).then((end) => {
-        if (end) void stopScan()
-      })
+  // ARKit can stop the session under a running scan (NativeARProvider.onSessionFailed), and 8th Wall's camera can stay off after
+  // the phone was locked (EighthWallProvider.onCameraLost, below): no more poses are coming, and the provider has stopped. The
+  // person is told why, and the scan ends as Stop ends it, saved first. Before the first pose there is no scan to end, and the
+  // verdict above has said why.
+  const onSessionFailed = (failure: Pick<NativeSessionFailure, 'message' | 'beforeFirstPose'>): void => {
+    if (failure.beforeFirstPose) return
+    arStopped = true
+    locationWatch.end()
+    autoCapture.paused = true
+    // The Person button's title, and the line a tap on it writes, now say that AR stopped (src/capture/clip-camera.ts).
+    if (!clipRecorder) setPersonCaptureUI(false, '')
+    // A scan already ending goes on ending, on the Finish sheet. If it stays open ("Keep the scan open"), it says then
+    // that AR stopped (reopenWalk).
+    if (endingScan) return
+    overlay.setStatus(AR_STOPPED_TEXT, 'sticky')
+    // The Finish sheet is up: its Save room ends the scan. Keep scanning goes back to this status line.
+    if (finishSheet?.open) return
+    void askSheet({
+      title: 'AR stopped',
+      lines: [`The phone stopped tracking the room: ${failure.message}`, 'The scan so far is saved when it ends. Start a new scan to go on.'],
+      confirm: 'Save and end',
+      cancel: 'Not now',
+    }).then((end) => {
+      if (end) void stopScan()
     })
   }
+  if (provider instanceof NativeARProvider) provider.onSessionFailed(onSessionFailed)
   // Also before start(): the log must hear every discontinuity from the first frame on.
   scanFrameEpochs.attach(provider)
   reanchor.attach(provider)
@@ -4188,6 +4292,7 @@ async function main() {
     showCantStart(verdict.problem ?? 'didnt-start')
     return
   }
+  activeXR8(provider)?.onCameraLost(() => onSessionFailed({ message: 'the camera did not start again.', beforeFirstPose: false }))
   // A native session that could not start has handed the scan to the web runtime, which leaves the camera to a person clip.
   if (!clipRecorder) setPersonCaptureUI(false, '')
   // This page's SLAM frame begins here. Everything the store saves from now on carries this run's id, and
@@ -4207,6 +4312,14 @@ async function main() {
   noServerPhotoLines.reset()
   walkStartedAt = performance.now()
   cameraHud?.show()
+  // Home, Back or the device can end a WebXR session under the scan. A new one would start a new map, so the scan goes to
+  // the review that Finish & exit opens. A review already open is opened again, without Keep scanning.
+  activeWebXR(provider)?.onSessionLost((handheld) => {
+    leaveXr(handheld)
+    if (endingScan) return
+    finishSheet?.close()
+    void stopScan()
+  })
   const cameraBar = cameraHud?.element.querySelector('.fp-cam-top')
   if (cameraBar && !readOnlyScanner && !helperProjectId && !isGuestLink(document)) {
     const host = document.createElement('span')
@@ -4903,7 +5016,7 @@ async function main() {
     const base = currentQualitySummary()
     const verdict = cameraHeld?.verdict ?? displayedStatus(base.status, heldHint !== null)
     const now = performance.now()
-    const walkMs = walkStartedAt === null ? 0 : now - walkStartedAt
+    const walkMs = walkStartedAt === null ? 0 : (walkEndedAt ?? now) - walkStartedAt
     const stream = sendingWatch.state(now, navigator.onLine)
     // A walk that could send photos for 3D and is not: the camera says so, and a tap turns them on.
     const sending = stream === 'none' && photosCouldGo() ? 'off' : stream
@@ -4917,6 +5030,7 @@ async function main() {
     // hold or a rescan warning, even if every direction has been covered.
     const guidedVerdict = verdict === 'ready' && (photos?.next || sweep) ? 'needs-review' : verdict
     const line = coach.update({
+      object: walkKind === 'object',
       headset,
       trackingOnly,
       cameraTimedOut: timeoutAtLastFrame,
@@ -5291,8 +5405,8 @@ async function resolveInitialProject(projectStore: ProjectStore): Promise<Projec
 }
 
 /**
- * Whether Home may open a place nobody chose. Not on a helper's link. Nor when "no place" is what is kept, by the first
- * run's Start, on a phone back from a helper's link or after the last place was deleted.
+ * Whether Home may open a place nobody chose. Not on a helper's link. Nor when "no place" is what is kept, on a phone back
+ * from a helper's link or after the last place was deleted.
  */
 function mayOpenPlace(): boolean {
   if (helperProjectId !== null) return false
@@ -5630,14 +5744,34 @@ let scanOutbox: Awaited<ReturnType<typeof openScanOutbox>> = null
  */
 let clearWalks: (options?: ForgetOptions) => Promise<void> = async () => {}
 
+/**
+ * Deletes the scans of these walks that this phone still holds unsent, with its records of the walks: Delete photos this
+ * phone sent, in Settings and during a walk, takes the scans made from them. Resolves how many went.
+ */
+async function dropUnsentScans(sessionIds: readonly string[]): Promise<number> {
+  // The scans wait in the tab that keeps them (src/shared/scanner-lock.ts), and a walk may be going on there.
+  deletedWalks?.postMessage(sessionIds)
+  return dropScansHere(sessionIds)
+}
+
+/** Between this browser's tabs: the walks one of them was asked to delete with their scans. */
+const deletedWalks = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('companion-scan-deleted-walks')
+
+async function dropScansHere(sessionIds: readonly string[]): Promise<number> {
+  const dropped = await scanOutbox?.discardSessions(sessionIds) ?? []
+  if (dropped.length > 0) await clearWalks({ deleted: dropped })
+  return dropped.length
+}
+
 /** The room a kept scan saves into, for Scans on this phone: read from its scan entry once the Place store is open. */
 let outboxScanName: (row: ScanOutboxRecord) => Promise<string | null> = async () => null
 
 // Queued scans stay on the device. Only show an account-bound scan under
-// its verified destination. A legacy unbound item may be managed by date
+// its verified destination. One of a server without accounts shows while
+// that server is away too. A legacy unbound item may be managed by date
 // and size, but must not look up a place or reveal a room name.
 function visibleOutboxRow(row: ScanOutboxRecord): boolean {
-  return !row.destination || destinationCurrent(row.destination)
+  return !row.destination || destinationKnown(row.destination)
 }
 
 /**
@@ -5660,7 +5794,7 @@ function openOutboxPage(back = 'Back', closed?: () => void): void {
       return result
     },
     subscribe: (listener) => outbox.subscribe(listener),
-    nameOf: async (row) => row.destination && destinationCurrent(row.destination) ? outboxScanName(row) : null,
+    nameOf: async (row) => row.destination && destinationKnown(row.destination) ? outboxScanName(row) : null,
     server: () => serverName(new URL(apiUrl('/'), location.href).href),
     now: () => Date.now(),
     back,
@@ -5680,7 +5814,7 @@ function scanServerOrigin(): string {
 
 /** The rooms the scans on this phone bring to their places. None before the outbox is open. */
 async function waitingRooms(): Promise<NewRoom[]> {
-  return scanOutbox ? waitingRoomsOf((await scanOutbox.list().catch(() => [])).filter(row => row.destination && destinationCurrent(row.destination))) : []
+  return scanOutbox ? waitingRoomsOf((await scanOutbox.list().catch(() => [])).filter(row => row.destination && destinationKnown(row.destination))) : []
 }
 
 /**
@@ -5690,7 +5824,7 @@ async function waitingRooms(): Promise<NewRoom[]> {
  */
 async function unsentScans(projectStore: ProjectStore): Promise<WaitingScan[]> {
   if (!scanOutbox) return []
-  const rows = (await scanOutbox.list()).filter(row => row.destination && destinationCurrent(row.destination) && rowGoesLater(row))
+  const rows = (await scanOutbox.list()).filter(row => row.destination && destinationKnown(row.destination) && rowGoesLater(row))
   return Promise.all(rows.map(async (row): Promise<WaitingScan> => {
     const entry = row.scanKey ? await projectStore.getScan(row.scanKey).catch(() => null) : null
     return { projectId: rowPlace(row, entry), areaId: rowArea(row, entry), ...(row.state === 'uploading' ? { sending: true } : {}), ...(scanWaits(row) ? { waits: true } : {}) }
@@ -5720,14 +5854,16 @@ function fixToGeoPose(fix: GeoFix | null): NonNullable<Project['geoPose']> {
 
 /** Home after a walk: a fresh page, as it was opened. A helper's goes to this phone's own Home, not back to the question. */
 function reopenHome(): void {
-  if (helperProjectId === null) window.location.reload()
+  if (helperProjectId === null) leavePage(() => window.location.reload())
   else leaveHelper()
 }
 
 /** To this phone's own Home. With no place kept there, "no place" is: Home never opens the one it helped with by itself. */
 function leaveHelper(): void {
-  if (storedPlaceSelection() === null) rememberPlaceSelection(null)
-  window.location.replace('/')
+  leavePage(() => {
+    if (storedPlaceSelection() === null) rememberPlaceSelection(null)
+    window.location.replace('/')
+  })
 }
 
 /**
@@ -5755,10 +5891,14 @@ function rememberPlaceSelection(projectId: string | null): void {
   }
 }
 
-/** Whether location is already allowed, so starting it shows no prompt. Unknown counts as no. */
+/**
+ * Whether location is already allowed, so starting it shows no prompt. Unknown counts as no. In the Android app only
+ * Android's own answer counts: its web view goes on saying 'prompt' after a yes, which the app gives it for that one
+ * question (ScanWebChromeClient).
+ */
 async function locationAllowed(): Promise<boolean> {
   try {
-    if (!navigator.permissions?.query && isAndroidShell()) return androidLocationGranted(scanARPlugin())
+    if (isAndroidShell()) return androidLocationGranted(scanARPlugin())
     const state = await navigator.permissions?.query({ name: 'geolocation' })
     return state?.state === 'granted'
   } catch {
@@ -5778,7 +5918,7 @@ function openEditorOn(projectId: string | null, scanId: string | null = null, ed
   if (scanId) query.set('scan', scanId)
   if (edit) query.set('edit', '1')
   for (const [key, value] of Object.entries(view)) query.set(key, value)
-  location.assign(editorPath(`?${query.toString()}`))
+  leavePage(() => location.assign(editorPath(`?${query.toString()}`)))
 }
 
 /**
@@ -5926,6 +6066,7 @@ function openHomeSettings(): void {
     captureSetup: helperProjectId !== null || isGuestLink(document) ? undefined : () => homeWays.sharedRoom('setup'),
     waiting: async () => (scanOutbox ? (await scanOutbox.list()).filter((row) => row.state !== 'synced' && visibleOutboxRow(row)).length : 0),
     openWaiting: () => openOutboxPage(SETTINGS_COPY.title),
+    dropScans: dropUnsentScans,
     help: () => { void runOnboarding().then(() => refreshAccountState()) },
     // A new server or a sign-in changes what Home and the account controls say.
     changed: () => {
@@ -6290,7 +6431,7 @@ async function reopenAt(request: OpenFirstRequest): Promise<void> {
   // Video and Photos in place of the walk (showCantStart) keep its room.
   const walk = request.open === 'walk' ? { kind: walkKind, ...room } : request.open === 'video' || request.open === 'photos' ? room : {}
   await backStack().clear()
-  location.replace(openFirstHref(location.href, { ...request, ...walk }))
+  leavePage(() => location.replace(openFirstHref(location.href, { ...request, ...walk })))
 }
 
 /** `?open=` as the page loads: read once and off the address before anything else reads it. */

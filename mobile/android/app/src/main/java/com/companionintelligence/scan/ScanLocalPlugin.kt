@@ -24,6 +24,9 @@ class ScanLocalPlugin : Plugin() {
     private val segmenter = lazy { LocalSegmenter.open(context) }
     private val names by lazy { LocalNames.get(context) }
 
+    /** Also clears what a model download left behind when the app ended during it. */
+    override fun load() { LocalNames.get(context) }
+
     @PluginMethod fun state(call: PluginCall) {
         call.resolve(JSObject().put("status", names.status()).put("action", names.action()))
     }

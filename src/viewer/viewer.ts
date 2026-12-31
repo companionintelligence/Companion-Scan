@@ -232,7 +232,7 @@ import { buildOriginDecal, COMMITTED_ORIGIN_NAME } from '../world/origin-decal'
 import { registerPWA } from '../pwa'
 import { mountKeptFrames } from '../ui/keyframe-consent-ui'
 import { forgetFramesFromBeforeLaunch } from '../capture/held-frames.ts'
-import { sayFramesFromBeforeLaunch, type QueueMessage } from '../ui/queue-notice.ts'
+import { lostWriteText, sayFramesFromBeforeLaunch, unstalled, type QueueMessage } from '../ui/queue-notice.ts'
 import { leavingToSignIn } from '../shared/app-launch.ts'
 import { icon, type IconName } from '../ui/icons'
 import { enterCodeLink, pairingEnabled, pairLink } from '../ui/pair-entry.ts'
@@ -265,6 +265,7 @@ import './companion-edits.css'
 import './editor-chrome.css'
 import { beginShellSignIn } from '../shared/shell-sign-in.ts'
 import { noQueueHeaders, readCreatedPlace } from '../project/frame-sync.ts'
+import { isProxyRefusal } from '../shared/offline-queue.ts'
 import { heldNoteId, NOT_SENT_YET, NotesNotSent, type NoteNotSent } from './notes-not-sent.ts'
 import { askSheet } from '../ui/ask-sheet.ts'
 import { askText } from '../ui/ask-text.ts'
@@ -275,7 +276,8 @@ import { conflictCopy, droppedOnReload, readRefusalReply, type RefusalReply } fr
 import { EditBases } from './edit-bases.ts'
 import { dropPicture, fetchPicture, freePicture, pictureUrl, showPicture } from '../shared/server-picture.ts'
 import { signedHref, signedWsUrl } from '../shared/url-token.ts'
-import { mountShellMenu, signInToServer } from './shell-menu'
+import { leavePage } from '../shared/portal-session.ts'
+import { changeServer, mountShellMenu, NO_SERVER_COPY, signInToServer } from './shell-menu'
 import { arrangeEditorLayout, keptSidebarTab, nameSidebarTab, SHEET_LAYOUT_QUERY } from './editor-layout'
 import { createHomePanel, panelTabs, TAB_WORDS, type HomePanel, type HomePanelHost, type PanelNote, type PanelTab } from './home-panel.ts'
 import { createPlaceOpening, type OpeningRoom } from './place-opening.ts'
@@ -310,6 +312,7 @@ import { liveScanPlacementPatches } from '../world/scan-placement.ts'
 import { aboutScanName, ownScanName, shownScanName, type ScanNameAbout } from '../world/scan-name.ts'
 import type { NeighbourMatchAnswer } from '../world/neighbour-match.ts'
 import { followTheme } from '../ui/theme.ts'
+import { followSystemBars } from '../ui/system-bars.ts'
 import { matrixOf } from './stitch-session'
 import { matricesClose, plainServerError } from './transform-tools'
 import { scanARPlugin, type NativeSplat } from '../ar/native-bridge.ts'
@@ -341,6 +344,8 @@ const PREVIEW_JOBS = import.meta.env?.VITE_ENABLE_PLACEHOLDER_JOBS === 'true'
 // The panels first: how wide they are and which are open is how much of the view is free (./editor-layout.ts).
 const panels = arrangeEditorLayout(() => panelsMoved())
 registerPWA()
+// Opened from a pale page, the status bar still has its dark icons.
+followSystemBars()
 // The camera frames the scanner kept: those from before the app was last opened are deleted, and the rest are sent
 // from here too, so that a sign-in made in the editor sends them (src/capture/held-frames.ts).
 void forgetFramesFromBeforeLaunch().then(sayFramesFromBeforeLaunch)
@@ -349,7 +354,7 @@ mountKeptFrames()
 // the phone is shown without a server (./solved-splat.ts).
 mountShellMenu(document, {
   askForServer: solvedSplatIdFrom(location.search) === null,
-  scanAgain: { href: scannerHref, mayLeave: () => leavesUnsaved('Go back to scanning anyway?') },
+  scanAgain: { href: scannerHref, mayLeave: leavesForScanner },
 })
 installDownloadLinks(document, say)
 // Whether sign-in is off is known only once whoami answers, which can be after the share route has answered. Publish to
@@ -928,6 +933,14 @@ let companionLoaded = -1
 let scanDeletionRevision = 0
 let roomGuide: ReturnType<typeof import('./guide/editor.ts').openEditorGuide> | undefined
 const guideButton = document.getElementById('scan-room-guide') as HTMLButtonElement
+// Guide behind More, as Help and Account are, on a phone: its bar keeps the room for the Place's name.
+const guideInMore = document.querySelector<HTMLButtonElement>('#rest-menu [data-presses="scan-room-guide"]')
+guideInMore?.addEventListener('click', () => {
+  const more = document.getElementById('rest-menu') as HTMLDetailsElement
+  more.open = false
+  more.querySelector('summary')?.focus()
+  guideButton.click()
+})
 function closeRoomGuide() {
   roomGuide?.dispose()
   roomGuide = undefined
@@ -958,6 +971,7 @@ function refreshCompanion() {
   const host = document.getElementById('editor-companion')
   if (host) host.hidden = !canEdit() || companionLoaded !== worldGen
   if(guideButton) guideButton.hidden=!guideAvailable()
+  if(guideInMore) guideInMore.hidden=!guideAvailable()
   if(roomGuide && !guideAvailable())closeRoomGuide()
   editorCompanion?.refresh()
   visitMemory?.refresh()
@@ -2411,7 +2425,7 @@ function scannerHref(): string {
 }
 
 function openScanner(): void {
-  location.assign(scannerHref())
+  leavePage(() => location.assign(scannerHref()))
 }
 
 /** True while no Place is open because the one asked for could not be read: the left panel then lists nothing. */
@@ -2442,6 +2456,12 @@ function showWorldLoadFailure(status: number | undefined, gen: number, signInAsk
     roomView?.failed(why, signIn)
     return showPlaceholder(SIGN_IN_TO_OPEN, why, { label: SERVER_PROBLEM_COPY.signIn, run: signIn })
   }
+  // An app with no Scan server asked its own files, so there is nothing to try again.
+  if (isNativeShell() && !apiBase()) {
+    roomView?.failed(`${NO_SERVER_COPY.title}. ${NO_SERVER_COPY.body}`)
+    showPlaceholder(NO_SERVER_COPY.title, NO_SERVER_COPY.body, { label: NO_SERVER_COPY.set, run: changeServer })
+    return offerRoomFile()
+  }
   if (roomView) {
     roomView.failed(status === 401 ? 'This server only shows it to people who are signed in.' : status === 403 ? 'This link cannot open this Place.' : status === 404 ? 'This Place is not on this server.' : status ? `The server answered ${status}.` : 'The Scan server did not answer.')
   }
@@ -2455,6 +2475,18 @@ function showWorldLoadFailure(status: number | undefined, gen: number, signInAsk
   } else if (status === 404) showPlaceholder('This Place is not on this server', 'Check the link, or choose another Place.')
   else if (status) showPlaceholder('This Place could not be loaded', `The server answered ${status}.`, retry)
   else showPlaceholder('The Scan server did not answer', 'Check that it is running and that this device can reach it.', retry)
+}
+
+/** The Places menu's Open a room file under the message too: it needs no server. */
+function offerRoomFile(): void {
+  const placeholder = document.getElementById('viewer-placeholder')
+  if (!placeholder || !openRoomFile) return
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'placeholder-action ed-btn is-line'
+  button.textContent = openRoomFile.textContent
+  button.addEventListener('click', () => openRoomFile.click())
+  placeholderActions(placeholder).append(button)
 }
 
 /** A Sign in button under the message, where the server has sign-in on. */
@@ -2545,6 +2577,41 @@ function leavesUnsaved(question = 'Switch Places anyway?'): boolean {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   const unsaved = unsavedChangeCount()
   return unsaved === 0 || window.confirm(`${unsaved} ${unsaved === 1 ? 'change is' : 'changes are'} not saved. ${question}`)
+}
+
+/** How long the way back to scanning waits for what is on its way to the server. What takes longer is asked about. */
+const LEAVE_WAITS_MS = 3000
+
+/** Whether a change, or the Undo of one, is on its way to the server. */
+function changeOnItsWay(): boolean {
+  return settingSaves > 0 || editSaves.inFlight || objectUndoBusy
+}
+
+/**
+ * Whether the way back to scanning may leave the page (./shell-menu.ts). A switch of places stays in the page, so a save on
+ * its way still arrives. Leaving the page cuts it off, so this waits for it first.
+ */
+async function leavesForScanner(): Promise<'leave' | 'answered' | 'stay'> {
+  const until = Date.now() + LEAVE_WAITS_MS
+  let saving: ToastHandle | null = null
+  let edited = false
+  for (;;) {
+    // A field saves itself when it is left, also one that is typed in while this waits.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    edited ||= editSaves.inFlight
+    if (!changeOnItsWay() || Date.now() >= until) break
+    saving ??= say({ message: 'Saving…', stays: true })
+    await delay(50)
+  }
+  saving?.dismiss()
+  // An edit that lost to somebody else's is dropped, so nothing counts it as unsaved: the page would go before it is read.
+  if (edited && !editSaves.inFlight && editSaveState === 'conflict') {
+    const others = unsavedChangeCount() > 0 ? ' Other changes are not saved yet.' : ''
+    return window.confirm(`Not saved. ${editConflictNote}${others} Go back to scanning anyway?`) ? 'answered' : 'stay'
+  }
+  if (unsavedChangeCount() > 0) return leavesUnsaved('Go back to scanning anyway?') ? 'answered' : 'stay'
+  if (!changeOnItsWay()) return 'leave'
+  return window.confirm('A change is still being saved and may be lost. Go back to scanning anyway?') ? 'answered' : 'stay'
 }
 
 function selectActiveProject(projectId: string): void {
@@ -3129,7 +3196,7 @@ async function saveThingName({ node, row }: PickedThing, label: string | null, p
   const thing = row?.first.originTargetId ? row.first : null
   try {
     if (thing) {
-      await postEditPatch({ scope: 'thing', targetId: thing.id, scanId: thing.scanId, originTargetId: thing.originTargetId!, label }, previewBase, previewBase !== undefined)
+      await postEditPatch({ scope: 'thing', targetId: thing.id, scanId: thing.scanId, originTargetId: thing.originTargetId!, label }, previewBase)
     } else if (node) {
       const saved = await (label === null ? saveObjectFields(node, { label: null }) : renameSelectedObject(node, label))
       if (!saved) {
@@ -3141,7 +3208,7 @@ async function saveThingName({ node, row }: PickedThing, label: string | null, p
         if (!editSaves.has(key) || objectFields.get(key)?.label === undefined) return ROOM_COPY.notSaved
       }
     } else if (row) {
-      await postEditPatch({ scope: 'object', targetId: row.item.id, scanId: row.item.scanId, label }, previewBase, previewBase !== undefined)
+      await postEditPatch({ scope: 'object', targetId: row.item.id, scanId: row.item.scanId, label }, previewBase)
     }
   } catch (error) {
     // A Thing saved by itself is not in editSaves, so refusalCopy can't say it: a sign-in that has ended is named here too.
@@ -3264,7 +3331,7 @@ async function removeScanFromServer(
 ): Promise<void> {
   const moved = stitch?.unsavedCount() ?? 0
   const alsoLost = moved > 0 ? ` ${moved} unsaved ${moved === 1 ? 'move' : 'moves'} in this Place will be lost too.` : ''
-  if (!confirm(`Delete "${displayName}" from your Companion Server? Its GLB, uploaded frames, and derived splats will be permanently deleted.${alsoLost}`)) {
+  if (!confirm(`Delete "${displayName}" from your Companion Server? Its GLB, uploaded frames, and derived splats will be permanently deleted.${alsoLost} Companion Memory keeps any copy sent to it. Delete that there too, on its Memory page.`)) {
     return
   }
   try {
@@ -6578,12 +6645,12 @@ async function saveSelectedTransform(target: THREE.Object3D | null = selectedTra
  * headset, and the Thing's objects in the other scans follow. Saved as a place in the Place frame and as the spot in the
  * scan's own, which carries it when that scan is placed again.
  */
-async function moveThingWith(scanId: string, targetId: string, put: Vec3, gen: number, base: number, immediate = false): Promise<void> {
+async function moveThingWith(scanId: string, targetId: string, put: Vec3, gen: number, base: number): Promise<void> {
   const thing = thingForTarget(targetId, scanId)
   if (!thing || gen !== worldGen) return
   const placement = world?.scans.find((scan) => scan.scanId === scanId)?.localToWorld
   const position = toMm(placement?.length === 16 ? transformPoint(placement, put) : put)
-  await postEditPatch({ scope: 'thing', scanId, targetId: thing.thingId, originTargetId: targetId, transform: { position, scanPosition: put } }, base, immediate)
+  await postEditPatch({ scope: 'thing', scanId, targetId: thing.thingId, originTargetId: targetId, transform: { position, scanPosition: put } }, base)
   if (gen !== worldGen) return
   const edits = resolvedEdits()
   for (const loaded of loadedScans.values()) if (loaded.loaded) standMovedThings(loaded.root, loaded.manifest, edits, thing.thingId)
@@ -7178,14 +7245,16 @@ function takeEditRefusal(body: PatchBody, reply: RefusalReply, fields: string[] 
  * a staged edit's save hands in (editBases.baseOf). Without it, a move is made against the revision its node's move was
  * kept under a redraw at (redrawPatchedScans), and anything else, or a move no redraw went over, against the revision
  * drawn now: a save made at once (Save Transform, a catalogue relabel, a register proposal).
+ * The service worker is asked to keep no copy of it. This page keeps what isn't saved and sends it again (editSaves), and a
+ * copy kept there as well would be stored first and have the person's own later edit refused for it.
  */
-async function postEditPatch(body: PatchBody, base?: number, immediate = false): Promise<void> {
+async function postEditPatch(body: PatchBody, base?: number): Promise<void> {
   if (!world) throw new Error('Place not loaded yet')
   const gen = worldGen
   const deletionRevision = scanDeletionRevision
   const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/patches`), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(immediate ? noQueueHeaders() : {}) },
+    headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
     // The revision of the log this editor had drawn when the edit was made (TAM-7, ./edit-bases.ts): a patch stored
     // after it that changed the same field of the same object was not on screen when the person chose this value, so the
     // server refuses the save rather than write over it. This editor's own answered patches move it on only while no
@@ -7213,7 +7282,7 @@ async function postEditPatch(body: PatchBody, base?: number, immediate = false):
   const payload = await response.json() as PatchResponse
   // The patch is saved either way. Only a Place still on screen takes the returned world.
   if (gen !== worldGen) return
-  // An object edit the server stored can be undone (TAM-14). A save the service worker queued offline has no patch yet.
+  // An object edit the server stored can be undone (TAM-14).
   objectUndo.record(payload.patch)
   // The patch response carries every scan in the world. Scope it the way the
   // loaders do, or a save would pull other places' scans into this view.
@@ -7397,7 +7466,7 @@ function panelNotes(): PanelNote[] {
   const here = (note: { areaId?: string | null; scanId?: string | null }): boolean =>
     room === null || note.areaId === room || (note.scanId ? inRoomHere(note.scanId) : false)
   // A note the worker still holds was written after the server's were read, so it is the newest.
-  const held = world ? notesNotSent.of(world.shareSlug).filter(here).map((note) => ({ body: note.body, who: NOT_SENT_YET })) : []
+  const held = world ? notesNotSent.of(world.shareSlug).filter(here).map((note) => ({ body: note.body, who: note.says ?? NOT_SENT_YET })) : []
   return [...held, ...(world?.comments ?? [])
     .filter(here)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
@@ -7492,8 +7561,7 @@ const registerProposalHost = {
     const gen = worldGen
     const scan = body.scanId && loadedScans.get(body.scanId)
     if (scan && stitch?.isUnsaved(scan.root)) throw new Error('Save or discard your move before applying this alignment.')
-    // The suggested placement needs a live acknowledgement. A queued row cannot confirm it.
-    await postEditPatch(body, undefined, true)
+    await postEditPatch(body)
     if (gen !== worldGen) throw new Error('The Place changed. Reopen the original Place to check its alignment.')
   },
   worldGroup: () => worldGroup,
@@ -8640,9 +8708,9 @@ async function withTransientRetry<T>(op: () => Promise<T>, retries = 3): Promise
  */
 async function httpError(response: Response): Promise<Error> {
   const isHtml = response.headers.get('content-type')?.includes('text/html')
-  // No `status` on an HTML page: that is a host answering for an outage, not the Scan server
+  // No `status` on an HTML page or a proxy's own 404: that is a host answering for an outage, not the Scan server
   // refusing the request, and PendingSaves must keep retrying it (isPermanentEditError reads it).
-  if (isHtml) return new Error(`${response.status}: no Scan server answered`)
+  if (isHtml || await isProxyRefusal(response)) return new Error(`${response.status}: no Scan server answered`)
   // `status` lets a caller tell a refused request from a transient failure (PendingSaves reads it).
   return Object.assign(new Error(`${response.status} ${await response.text()}`), { status: response.status })
 }
@@ -8972,25 +9040,37 @@ document.getElementById('review-comment-form')?.addEventListener('submit', (even
   void addReviewComment()
 })
 
-// A note the service worker held has reached the server, or the server refused it for good (public/sw.js).
+// A write the service worker held has reached the server, was refused for good, or was let go of by the full queue
+// (public/sw.js). This page has no status line, so one that is lost is said here. A note among them is looked for by its id.
 navigator.serviceWorker?.addEventListener('message', (event) => {
   const message = event.data as QueueMessage | undefined
-  if ((message?.type !== 'offline-flushed' && message?.type !== 'offline-rejected') || !message.queueId) return
-  const note = notesNotSent.take(message.queueId)
-  if (note) void takeHeldNote(note, message.type === 'offline-flushed')
+  if (!message) return
+  const lost = lostWriteText(message)
+  if (lost) say({ message: lost, kind: 'err' })
+  else if (message.type !== 'offline-flushed') return
+  const why = !lost ? null : message.type === 'offline-dropped' ? 'too many changes are waiting to be sent' : 'the server refused it'
+  for (const id of message.ids ?? [message.queueId]) {
+    const note = id ? notesNotSent.take(unstalled(id)) : null
+    if (note) void takeHeldNote(note, why)
+  }
 })
 
 /**
- * A held note the worker is done with. Sent, the place's notes are read again, so the note shows with its time. Refused,
- * the line under the box says so. The words go back in the box if it is empty.
+ * A held note the worker is done with. Sent (`lost` is null), the place's notes are read again, so the note shows with its
+ * time. Lost, the line under the box says why. The words go back in the box if it is empty. With other words in it, or
+ * another place, room or scan open than the one it is about, which Add would store it under, they stay in the list of the
+ * place they were written in, marked as not added.
  */
-async function takeHeldNote(note: NoteNotSent, sent: boolean): Promise<void> {
-  if (!sent && world?.shareSlug === note.place) {
+async function takeHeldNote(note: NoteNotSent, lost: string | null): Promise<void> {
+  if (lost !== null) {
     const input = document.getElementById('review-comment-input') as HTMLTextAreaElement | null
-    if (input && !input.value.trim()) input.value = note.body
-    setText('review-comment-status', 'The note wasn\'t added: the server refused it.')
-  }
-  if (sent) {
+    const here = world?.shareSlug === note.place
+    const sameRoom = (note.areaId ?? null) === (homePicked === NO_ROOM_ID ? null : homePicked)
+    const sameScan = (note.scanId ?? null) === (pickedPage() === 'scan' ? selectedScanId : null)
+    if (here && sameRoom && sameScan && input && !input.value.trim()) input.value = note.body
+    else notesNotSent.addLost(note)
+    if (here) setText('review-comment-status', `The note wasn't added: ${lost}.`)
+  } else {
     const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(note.place)}/comments`)).catch(() => null)
     const notes = response?.ok ? await response.json().catch(() => null) as ReviewComment[] | null : null
     if (notes && world?.shareSlug === note.place) world.comments = notes
@@ -9589,7 +9669,7 @@ let agentsHref = '/agents.html'
 /** Share's sheets stand under its button and add nothing to the browser's history, whose Back goes between places. */
 const deskSheets = innerBackStack(document.getElementById('desk-sheets')!)
 // Android's Back closes the top one first, as the bar's Back does: the Ask an AI page too. Left to the WebView it stepped
-// back off the editor from under them. The desk has no other stack that hears it (the room view and Line up have theirs).
+// back off the editor from under them. A question over them stands on the page's own stack, which answers the same Back.
 if (DESK_ON) handleBackButton(deskSheets, window.history, (globalThis as { Capacitor?: { Plugins?: { App?: BackButtonSource } } }).Capacitor?.Plugins?.App, document)
 
 function closeShare(): void {
@@ -11485,7 +11565,7 @@ function lineUpLeave(said: Record<string, string> = {}): void {
   const back = query.get('back') === 'room' ? roomPageHref(projectId, scan?.areaId ?? NO_ROOM_ID) : `/?${new URLSearchParams({ project: projectId }).toString()}`
   const url = new URL(back, location.origin)
   for (const [key, value] of Object.entries(said)) url.searchParams.set(key, value)
-  location.assign(`${url.pathname}${url.search}`)
+  leavePage(() => location.assign(`${url.pathname}${url.search}`))
 }
 
 function lineUpHost(): LineUpHost {
@@ -11878,18 +11958,20 @@ function placeBox(): Box | null {
 /**
  * Goes to a room in the editor, or back to the whole place with null: the view turns to it, the other rooms' dots drop
  * back and the address names it. The room's scan is selected too, for the panels that work on a scan. `remember` adds a
- * step to the browser's history, which Back and a reload leave out.
+ * step to the browser's history, which Back and a reload leave out. `keepPage` leaves Place settings or a photo open.
  */
-function goToRoom(id: string | null, remember = true): void {
+function goToRoom(id: string | null, remember = true, keepPage = false): void {
   endMove('leave')
-  photoInventory.close()
+  if (!keepPage) photoInventory.close()
   const listed = id === null ? null : panelState().rooms.find((room) => room.id === id)
   if (listed === undefined) return
+  // Gone to while the scans are on their way, it wins over the room the address named (deskReady).
+  requestedRoomId = null
   if (listed && listed.floor !== null) showFloor(listed.floor)
   const moved = id !== homePicked
   if (remember && moved) placeHistory.visitRoom(id)
   openedRow = null
-  picked = null
+  if (!keepPage) picked = null
   // Only this room follows navigation in both directions. Redraw before
   // looking up the destination so a hidden room can become the focus.
   if (DESK_ON && moved && scanChoice === 'room') {
@@ -12016,7 +12098,9 @@ async function sendPlace(change: (base: Project) => Project, again: boolean): Pr
   // An explicit share link can work without a Scan account. Otherwise an
   // unknown identity must never authorize a write as a signed-in user.
   const expected: Record<string, string> = owner ? placeOwnerHeaders(owner) : accessToken ? {} : { 'X-Scan-Owner': 'none' }
-  const headers = { 'Content-Type': 'application/json', ...expected }
+  // The worker keeps no copy: this page sends the setting again (settingRetry), and a copy kept there at each try would push
+  // out the notes and scans that wait there.
+  const headers = { 'Content-Type': 'application/json', ...expected, ...noQueueHeaders() }
   const send = async (update: PlaceUpdate): Promise<Response | null> => {
     if (!current()) return null
     return fetch(withAccessToken(`/projects/${encodeURIComponent(place.projectId)}`), {
@@ -12035,7 +12119,7 @@ async function sendPlace(change: (base: Project) => Project, again: boolean): Pr
   if (!saved?.ok) {
     // Taken up, so that the next try is made on it and not refused again for the same stale revision.
     if (changed?.projectId === place.projectId && currentProject?.projectId === place.projectId) showSavedPlace(changed, access, place)
-    return response && refusedForGood(response.status) ? REFUSED_COPY : ROOM_COPY.notSaved
+    return response && refusedForGood(response.status) && !await isProxyRefusal(response) ? REFUSED_COPY : ROOM_COPY.notSaved
   }
   if (currentProject?.projectId !== place.projectId) return null
   showSavedPlace(saved.place, access, place)
@@ -13217,6 +13301,7 @@ async function removePlace(place: Project): Promise<void> {
     say({ message: placeNotDeletedText(place.name, result.reason), kind: 'err' })
     return
   }
+  await store.forgetProjectMirror(place.projectId).catch(() => undefined)
   picked = null
   say({ message: placeDeletedText(place.name), kind: 'ok' })
   const next = projectLocations.find((one) => one.projectId !== place.projectId)
@@ -13224,7 +13309,7 @@ async function removePlace(place: Project): Promise<void> {
     // In the deleted place's entry, so Back doesn't return to it.
     placeHistory.replace(next.projectId)
     openPlace(next.projectId)
-  } else location.assign(location.pathname)
+  } else leavePage(() => location.assign(location.pathname))
 }
 
 /** The panel's own controls: what its forms don't bind themselves. */
@@ -13426,10 +13511,14 @@ function deskReady(kept: string | null, framed: boolean): void {
   showFloor(initialFloor(scan ?? null), true)
   // Framed after the floor, whose switch frames the whole place.
   const box = scan && loadedScans.get(scan.scanId)?.loaded ? scansBox([scan.scanId]) : null
-  // The first view of a place is all of it, at once, rooms or none, unless a scan is picked or the load framed one.
-  if (asked && panelState().rooms.some((room) => room.id === asked)) goToRoom(asked, false)
+  // The first view of a place is all of it, at once, rooms or none, unless a scan is picked or the load framed one. A room
+  // opened while the scans were on their way stays open, and the view goes to it now that they are in.
+  // Place settings or a photo opened meanwhile stays open too.
+  const page = pickedPage()
+  const keepPage = page === 'place' || page === 'photo'
+  if (asked && panelState().rooms.some((room) => room.id === asked)) goToRoom(asked, false, keepPage)
   else if (box) lookAt(box)
-  else if (first && !framed) goToRoom(null, false)
+  else if (first && !framed) goToRoom(homePicked, false, keepPage)
   glide.finish()
   viewSlide.finish()
   onResize()
@@ -13447,7 +13536,7 @@ function openHomeRoom(id: string, lineUp: boolean): void {
   if (!room?.latestScanId || !activeProjectId) return
   const next = new URLSearchParams({ project: activeProjectId, scan: room.latestScanId })
   if (lineUp) next.set('edit', '1')
-  location.assign(`${location.pathname}?${next.toString()}`)
+  leavePage(() => location.assign(`${location.pathname}?${next.toString()}`))
 }
 
 /** The place plan: the drawn rooms' tiles at one scale, each with its things. */
@@ -13604,7 +13693,7 @@ function mountRoomViewHost(): void {
     serverName: roomServerName,
     canEdit,
     // A scan in no room is on the page of the place's scans with no room, as Home lists it. Home in 3D's Back is Home.
-    back: () => location.assign(HOME_VIEW_ON ? '/' : roomPageHref(activeProjectId ?? '', roomArea?.areaId ?? NO_ROOM_ID)),
+    back: () => leavePage(() => location.assign(HOME_VIEW_ON ? '/' : roomPageHref(activeProjectId ?? '', roomArea?.areaId ?? NO_ROOM_ID))),
     share: shareFromView,
     retry: () => void loadWorldProject(),
     recenter: frameRoom,
@@ -14016,7 +14105,7 @@ if (solvedSplatId) {
       }
       try {
         await savingSetting(async () => {
-          await postEditPatch(body, base, true)
+          await postEditPatch(body, base)
           if (key !== target()?.key) return
           if (body.visible === false) clearSelection()
           redrawPatchedScans(item.scanId)
@@ -14024,7 +14113,7 @@ if (solvedSplatId) {
           refreshPanel()
           renderWorldPanel()
           if (body.transform?.scanPosition && item.linked)
-            await moveThingWith(item.scanId, body.targetId, body.transform.scanPosition, gen, base, true)
+            await moveThingWith(item.scanId, body.targetId, body.transform.scanPosition, gen, base)
         })
       } catch {
         if (key === target()?.key) say({ message: before === objectUndo.newest()

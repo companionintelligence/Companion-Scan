@@ -27,7 +27,7 @@
 
 /** The ending of a scan that is still being written. It is not `.glb`, so no listing of scans includes it. */
 import * as fs from 'node:fs/promises'
-import { isNotFound, isAlreadyExists } from '../fs_util.ts'
+import { isNotFound, isAlreadyExists, replaceFile } from '../fs_util.ts'
 import { ROOM_PLAN_SUFFIX } from '../room_plan.ts'
 import { cropsDirOf, isCropFileName } from '../scan_crops.ts'
 import { DERIVED_SCAN_GLB_RE } from '../../src/shared/scan-layers.ts'
@@ -174,16 +174,16 @@ export async function storeUploadedScan(request: StoreRequest): Promise<string> 
     }
     if (sidecar !== null) {
       await fs.writeFile(sidecarTemp, sidecar)
-      await fs.rename(sidecarTemp, sidecarPath)
+      await replaceFile(sidecarTemp, sidecarPath)
       sidecarStored = true
     }
     if (room !== null) {
       await fs.writeFile(roomTemp, room)
-      await fs.rename(roomTemp, roomPath)
+      await replaceFile(roomTemp, roomPath)
       roomStored = true
     }
     await observe?.('sidecar-written')
-    await fs.rename(part, final)
+    await replaceFile(part, final)
     published = true
     await observe?.('published')
     return filename

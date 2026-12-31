@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from file_links import link_or_skip
+
 try:
     import numpy as np
     from PIL import Image
@@ -69,14 +71,15 @@ class WildTrackWorkerTests(unittest.TestCase):
             self.assertEqual(len(mask), 1024)
             self.assertEqual(mask[0], 2 << i)
 
-    def test_rejects_tampered_and_symlinked_images(self):
+    def test_rejects_symlinked_images(self):
         image = self.work / "wt-0001.jpg"
         image.unlink()
-        image.symlink_to(self.work / "wt-0000.jpg")
+        link_or_skip(self, image, self.work / "wt-0000.jpg")
         with self.assertRaisesRegex(ValueError, "Invalid input"):
             worker.run(self.work, self.request, None)
-        image.unlink()
-        image.write_bytes(b"changed")
+
+    def test_rejects_tampered_images(self):
+        (self.work / "wt-0001.jpg").write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "Changed camera image"):
             worker.run(self.work, self.request, None)
 

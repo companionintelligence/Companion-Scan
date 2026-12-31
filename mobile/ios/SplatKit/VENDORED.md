@@ -23,8 +23,9 @@ Not vendored: the app (`App/`), `SplatViewerKit` and its `StepMesh` Rust library
 Every changed line is marked `Companion Scan`. The changes let the app pause a solve while it is not
 on screen (iOS does not allow GPU work then, and MLX ends the process when a command buffer fails)
 and cancel one, which upstream cannot, let the Mac's solve of a server session match frames the
-way bundle adjustment does, and let a capture that cannot be trained fail with a reason, which the
-app shows and keeps the frames for, where upstream ends the process.
+way bundle adjustment does, let a capture that cannot be trained fail with a reason, which the
+app shows and keeps the frames for, where upstream ends the process, and end a capture where ARKit
+is interrupted, where upstream mixes what comes afterwards into it.
 
 | File | Change |
 | --- | --- |
@@ -36,6 +37,8 @@ app shows and keeps the frames for, where upstream ends the process.
 | `Sources/Trainer/GaussianModel.swift`, `Sources/Trainer/Resources/Slang/knn_grid.metal` | The grid neighbour search runs in chunks of 40,000 queries, each its own command buffer: one dispatch over 600k points was stopped by macOS. The `.metal` file is edited by hand (two reserved `grid_dims` entries: first query, query count). |
 | `Sources/Capture/CaptureBA.swift` | `waitWhilePaused()` per frame of the ORB extraction; `fundamentalMatrix` is public, for `ImageFeatureTracks`. |
 | `Sources/Capture/CaptureTrainingError.swift` | Added: why a capture cannot be trained. |
+| `Sources/Capture/CaptureStretch.swift` | Added: which of ARKit's frames and anchor changes still belong to a capture. |
+| `Sources/Capture/ARKitCaptureSession.swift` | `CaptureStretch` in place of the `capturing` flag. From an interruption or a failed session on, no frame is taken and no anchor is moved or removed, and the frames taken before are kept. `CaptureDiagnostics.interrupted` tells the app of an interruption. |
 | `Sources/Capture/CaptureTraining+Intake.swift`, `CaptureGeometry.swift`, `CaptureTraining+Seed.swift`, `CaptureTraining.swift` | Four preconditions that ended the process (a capture with no frames, every frame dropped as a pose outlier, every frame dropped by the quality filter, no seed clouds) throw a `CaptureTrainingError` instead. So `prepareGeometry`, `filterFrames`, `captureLiDAROrSyntheticSeed` and `concatenateSeedClouds` throw, and `train` passes the error on. |
 
 ## Wide-angle loop closure (FlexGlue)

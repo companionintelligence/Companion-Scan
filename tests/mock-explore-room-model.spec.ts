@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { buildGlb } from './unit/server/khr_glb_fixture'
 
 test.use({ serviceWorkers: 'block' })
@@ -11,6 +11,43 @@ const cloud = Buffer.from(
   ]),
 )
 const file = { name: 'test.glb', mimeType: 'model/gltf-binary', buffer: cloud }
+
+/** The page in a phone app: what its share sheet got, and what the sheet answers (nothing when an app took the file). */
+async function inPhoneApp(page: Page) {
+  const phone = { shared: [] as { name: string; data: Buffer }[], answer: '' }
+  await page.exposeFunction('shareSheet', (name: string, base64: string) => {
+    phone.shared.push({ name, data: Buffer.from(base64, 'base64') })
+    return phone.answer
+  })
+  await page.addInitScript(() => {
+    const { shareSheet } = window as unknown as { shareSheet(name: string, base64: string): Promise<string> }
+    const cache = new Map<string, { name: string; base64: string }>()
+    Object.assign(window, {
+      Capacitor: {
+        isNativePlatform: () => true,
+        getPlatform: () => 'android',
+        Plugins: {
+          ScanExport: {
+            async prepare(prepared: { name: string; base64: string }) {
+              const uri = 'file:///cache/' + prepared.name
+              cache.set(uri, prepared)
+              return { uri }
+            },
+          },
+          Share: {
+            async share({ files }: { files: string[] }) {
+              for (const uri of files) {
+                const refused = await shareSheet(cache.get(uri)!.name, cache.get(uri)!.base64)
+                if (refused) throw new Error(refused)
+              }
+            },
+          },
+        },
+      },
+    })
+  })
+  return phone
+}
 
 test('local GLB works without a server and offers only available layers', async ({ page }) => {
   const reads: string[] = []
@@ -473,6 +510,131 @@ test('a local room tour scrubs and saves a PNG without upload, and closes back t
   await expect(dialog).toHaveCount(0)
   await expect(page.locator('#media canvas')).toBeVisible()
   expect(sent).toEqual([])
+})
+
+test('in a phone app the share sheet gets the frame and the video of a tour', async ({ page }) => {
+  const phone = await inPhoneApp(page)
+  await page.clock.install()
+  await page.goto('/explore.html?local=1')
+  await page.locator('#file').setInputFiles(trackedRoom())
+  await page.getByRole('button', { name: 'Tour', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Room tour' })
+  const still = dialog.getByRole('button', { name: 'Save frame' })
+  const video = dialog.getByRole('button', { name: 'Save video' })
+  const status = dialog.locator('p[role=status]')
+  await still.click()
+  await expect.poll(() => phone.shared.map((f) => f.name)).toEqual(['room-tour.png'])
+  expect(phone.shared[0]!.data.toString('latin1', 1, 4)).toBe('PNG')
+  await expect(still).toBeEnabled()
+  await expect(status).toBeEmpty()
+  await expect(dialog.locator('#tour-note')).toContainText('You choose where the file goes.')
+
+  await video.click()
+  await expect(status).toContainText('Rendering on this device.')
+  await expect(dialog.locator('output')).toContainText(/^[1-9]/)
+  await page.clock.fastForward(20_000)
+  await expect.poll(() => phone.shared.length).toBe(2)
+  expect(phone.shared[1]!.name).toMatch(/^room-tour\.(mp4|webm)$/)
+  expect(phone.shared[1]!.data.length).toBeGreaterThan(1000)
+  await expect(video).toBeEnabled()
+  await expect(status).toBeEmpty()
+
+  phone.answer = 'No share target'
+  await still.click()
+  await expect(status).toHaveText('Couldn\'t share the file. Try again.')
+  phone.answer = 'Share canceled'
+  await still.click()
+  await expect(status).toBeEmpty()
+  expect(phone.shared).toHaveLength(4)
+})
+
+test('a phone app records a long tour small enough to share, and says when a video is still too large', async ({ page }) => {
+  const phone = await inPhoneApp(page)
+  await page.addInitScript(() => {
+    class Recorder {
+      static isTypeSupported = () => true
+      static bitsPerSecond = 0
+      state = 'inactive'
+      ondataavailable = (_: { data: Blob }) => {}
+      onstop = () => {}
+      constructor(_: MediaStream, options: { videoBitsPerSecond: number }) { Recorder.bitsPerSecond = options.videoBitsPerSecond }
+      start() { this.state = 'recording' }
+      stop() {
+        this.state = 'inactive'
+        this.ondataavailable({ data: new Blob([new Uint8Array(32 * 1024 * 1024 + 1)]) })
+        this.onstop()
+      }
+    }
+    Object.assign(window, { MediaRecorder: Recorder })
+  })
+  await page.clock.install()
+  await page.goto('/explore.html?local=1')
+  await page.locator('#file').setInputFiles(trackedRoom())
+  await page.getByRole('button', { name: 'Tour', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Room tour' })
+  await dialog.getByLabel('Seconds').fill('60')
+  await dialog.getByLabel('Seconds').blur()
+  await dialog.getByRole('button', { name: 'Save video' }).click()
+  const bitsPerSecond = await page.evaluate(() => (window as unknown as { MediaRecorder: { bitsPerSecond: number } }).MediaRecorder.bitsPerSecond)
+  expect(bitsPerSecond).toBeGreaterThan(3_000_000)
+  expect(bitsPerSecond / 8 * 60).toBeLessThan(32 * 1024 * 1024)
+  await page.clock.fastForward(60_000)
+  await expect(dialog.locator('p[role=status]')).toHaveText('This video is too large to share here. Make the tour shorter.')
+  expect(phone.shared).toEqual([])
+})
+
+test('in a phone app the share sheet gets the 3D file of the open room', async ({ page }) => {
+  const phone = await inPhoneApp(page)
+  await page.goto('/explore.html?local=1')
+  const file = trackedRoom()
+  await page.locator('#file').setInputFiles(file)
+  const save = page.locator('#download')
+  await save.click()
+  await expect.poll(() => phone.shared.length).toBe(1)
+  expect(phone.shared[0]!.name).toMatch(/\.glb$/)
+  expect(phone.shared[0]!.data.equals(file.buffer)).toBe(true)
+  phone.answer = 'No share target'
+  await save.click()
+  await expect(page.locator('#shareStatus')).toHaveText('Couldn\'t share the file. Try again.')
+})
+
+test('in a phone app the share sheet gets the files of a room, except one it cannot take', async ({ page }) => {
+  const phone = await inPhoneApp(page)
+  const job = { jobId: 'a', type: 'room-reconstruct', scanId: 'scan', createdAt: '2026-12-16', status: 'completed', artifacts: [
+    { type: 'room-obj', url: '/scans/sample.glb/room.obj.zip', label: 'OBJ' },
+    { type: 'room-capture', url: '/scans/sample.glb/capture.zip', label: 'Capture' },
+    { type: 'room-model', url: '/scans/sample.glb/room.glb' },
+  ] }
+  await page.route('**/capabilities', (r) => r.fulfill({ status: 503 }))
+  await page.route('**/worlds', (r) => r.fulfill({ json: [{ shareSlug: 'home', name: 'House', scanCount: 1 }] }))
+  await page.route('**/worlds/home', (r) => r.fulfill({ json: { scans: [{ filename: 'sample.glb', scanId: 'scan' }], jobs: [job] } }))
+  await page.route('**/worlds/home/jobs', (r) => r.fulfill({ json: [job] }))
+  await page.route('**/scans/sample.floor-plan.json', (r) => r.fulfill({ json: { rooms: [], walls: [], floorZ: 0 } }))
+  await page.route('**/scans/sample.glb', (r) => r.fulfill({ body: cloud }))
+  await page.route('**/scans/sample.glb/room.glb', (r) => r.fulfill({ body: cloud }))
+  await page.route('**/scans/sample.glb/room.obj.zip', (r) => r.fulfill({ body: 'the mesh', contentType: 'application/zip' }))
+  await page.route('**/scans/sample.glb/capture.zip', (r) => r.fulfill({ body: 'photos', headers: { 'Content-Type': 'application/zip', 'Content-Length': String(32 * 1024 * 1024 + 1) } }))
+  await page.goto('/explore.html?room=scan')
+  await page.locator('#formats').click()
+  const status = page.locator('#exportStatus')
+  const mesh = page.locator('#choices button', { hasText: 'OBJ' })
+  await mesh.click()
+  await expect.poll(() => phone.shared.map((f) => f.name + ' ' + f.data.toString())).toEqual(['sample-room-obj.zip the mesh'])
+  await expect(mesh).toBeEnabled()
+  await expect(status).toBeEmpty()
+  phone.answer = 'No share target'
+  await mesh.click()
+  await expect(status).toHaveText('Couldn\'t share the file. Try again.')
+
+  let question = ''
+  page.once('dialog', (d) => {
+    question = d.message()
+    return d.accept()
+  })
+  await page.locator('#choices button', { hasText: 'Calibrated capture' }).click()
+  await expect(status).toHaveText('This file is too large to share here. Save it in a browser.')
+  expect(question).toContain('You choose where the file goes.')
+  expect(phone.shared).toHaveLength(2)
 })
 
 test('a saved walk accepts its own anchored tour, supports undo and rejects a foreign plan', async ({ page }) => {

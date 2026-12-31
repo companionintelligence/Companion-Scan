@@ -21,7 +21,9 @@ import { scanLabel } from '../../../server/agent_mcp/place_facts.ts'
 import { scanDownloadName } from '../../../server/download_name.ts'
 import { memoryScanName } from '../../../server/memory_push.ts'
 import type { IngestRequest } from '../../../src/capture/ingest-send.ts'
+import { CONFIRM_DELETE_SCANS_TEXT } from '../../../src/capture/keyframe-consent.ts'
 import * as roomModels from '../../../src/project/room-model.ts'
+import { MEMORY_KEEPS_COPY } from '../../../src/shared/memory-keep.ts'
 import { readServerStages } from '../../../src/shared/server-capabilities.ts'
 import { createBackStack } from '../../../src/ui/fp/back-stack.ts'
 import { scanWhen } from '../../../src/ui/fp/room-copy.ts'
@@ -147,6 +149,11 @@ async function deleteQuestion(sent: ScanManifest): Promise<string> {
   assert.equal(asked.length, 1, 'Delete scan asks first')
   return asked[0]!
 }
+
+test('Deleting a scan says that Companion Memory keeps its copy and where to delete it, in the editor and with the photos it was made from', async () => {
+  assert.ok((await deleteQuestion(scan('a'))).endsWith(MEMORY_KEEPS_COPY))
+  assert.ok(CONFIRM_DELETE_SCANS_TEXT.endsWith(MEMORY_KEEPS_COPY))
+})
 
 /** A row of Show's list of scans, from the list in viewer.ts. */
 function showRow(sent: ScanManifest): string {

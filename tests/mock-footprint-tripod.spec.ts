@@ -9,7 +9,7 @@
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { ROOM_COPY } from '../src/ui/fp/room-copy'
-import { TRIPOD_COPY } from '../src/ui/fp/tripod-copy'
+import { TRIPOD_COPY, unsavedScan } from '../src/ui/fp/tripod-copy'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -282,6 +282,49 @@ test.describe('Tripod', () => {
     await expect(page.locator('#tripod-step')).toHaveText('Spot 3 of 5')
   })
 
+  test("a phone that can't store the photos: the page says so, leaving asks first and Home doesn't say Saved", async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { fullPhone: boolean }
+      w.fullPhone = true
+      const put = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+        if (w.fullPhone && this.name === 'tripod') throw new DOMException('The phone is full', 'QuotaExceededError')
+        return put.apply(this, args)
+      }
+    })
+    await scanServer(page)
+    await openTripod(page)
+    await page.locator('#tripod-start').click()
+    await turn(page)
+    const line = page.locator('#tripod-unsaved')
+    await expect(line).toHaveText(unsavedScan(false))
+    await shot(page, 'tripod-not-stored')
+
+    await page.goBack()
+    const asks = page.locator('dialog.fp-confirm')
+    await expect(asks.locator('.fp-sheet-title')).toHaveText(TRIPOD_COPY.leaveTitle)
+    await shot(page, 'tripod-not-stored-leave')
+    await asks.getByRole('button', { name: TRIPOD_COPY.stay }).click()
+    await expect(asks).toHaveCount(0)
+    await expect(line).toBeVisible()
+    await page.locator('#tripod-later').click()
+    await asks.getByRole('button', { name: TRIPOD_COPY.leave, exact: true }).click()
+    await expect(page.locator('#tripod')).toHaveCount(0)
+    await expect(page.getByText(TRIPOD_COPY.saved)).toHaveCount(0)
+    await expect(page.locator('#home-tripod-kept')).toBeHidden()
+
+    // Space again: the next write stores what is there, and leaving is Saved as before.
+    await page.locator('#home-way-tripod').click()
+    await page.locator('#tripod-start').click()
+    await turn(page)
+    await expect(line).toBeVisible()
+    await page.evaluate(() => { (window as unknown as { fullPhone: boolean }).fullPhone = false })
+    await page.locator('#tripod-later').click()
+    await expect(page.locator('#tripod')).toHaveCount(0)
+    await expect(page.locator('.fp-toast')).toContainText(TRIPOD_COPY.saved)
+    await expect(page.locator('#home-tripod-kept .fp-row-title')).toHaveText('Tripod scan, 1 of 3 spots')
+  })
+
   test('A27e3: no answer keeps the spots with Try again, and a refusal says to add a spot', async ({ page }) => {
     const state = await scanServer(page)
     await openTripod(page)
@@ -322,7 +365,7 @@ test('a kept Tripod draft survives sign-out but only its original account can re
   const state = await scanServer(page)
   const places = state.places
   places[0]!.name = 'Room A Private'
-  await page.route('**/authenticate/whoami', route => route.fulfill(user ? { json: { sub: user } } : { status: 401, json: {} }))
+  await page.route(/\/authenticate\/whoami(\?.*)?$/, route => route.fulfill(user ? { json: { sub: user } } : { status: 401, json: {} }))
   await page.route('**/authenticate/logout', route => {
     user = ''
     state.places = []

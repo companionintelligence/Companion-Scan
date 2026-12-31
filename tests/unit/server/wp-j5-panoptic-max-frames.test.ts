@@ -76,7 +76,7 @@ async function runWithCap(envValue: string | undefined) {
     const manifest = await withEnv('PANOPTIC_MAX_FRAMES', envValue, () =>
       runPanopticScan({
         sessionDir: dir,
-        python: '/bin/sh',
+        python: process.execPath, // exists and is executable; the seam runs instead
         panopticDir,
         _spawn: (_bin, args) => {
           seenArgs = args

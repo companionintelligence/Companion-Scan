@@ -173,7 +173,7 @@ test('an unreadable point cloud is skipped, not an error', async () => {
     })
     assertEquals(m.status, 'skipped')
     assertEquals(m.segmentCount, 1)
-    assertStringIncludes(m.skippedReason ?? '', 'no point cloud')
+    assertEquals(m.skippedReason, 'no point cloud in scan.glb')
     assert((m.remediation ?? '').length > 0)
   })
 })

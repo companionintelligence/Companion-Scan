@@ -288,6 +288,12 @@ test('what the server refuses, and a save that never reached it, come back as wo
   // A service worker that queued it anyway answers 202 with its header: not delivered.
   const queuedEnv: ScanGeoClientEnv = { ...env, fetchFn: async () => new Response('{}', { status: 202, headers: { 'X-Companion-Queued-Offline': '1' } }) }
   assert.equal((await saveScanGeoPose('kitchen', 'scan-a', 0, { datum: 'WGS84', ...editor.draft }, queuedEnv)).status, 'failed')
+  // A Hub's proxy answers for itself while the Scan app restarts: not delivered either, and no word that the scan is gone.
+  for (const status of [404, 405]) {
+    const proxyEnv: ScanGeoClientEnv = { ...env, fetchFn: async () => new Response('404 page not found\n', { status }) }
+    assert.deepEqual(await saveScanGeoPose('kitchen', 'scan-a', 0, { datum: 'WGS84', ...editor.draft }, proxyEnv), offline)
+    assert.deepEqual(await saveScanDetails('kitchen', 'scan-a', 0, { name: 'Pantry' }, proxyEnv), offline)
+  }
   assert.equal(held.world.editPatches.length, 0)
 
   // The no-queue header goes only where the page says a worker could queue the save.

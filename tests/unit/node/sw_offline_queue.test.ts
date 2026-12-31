@@ -16,11 +16,18 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { stripTypeScriptTypes } from 'node:module'
 import type { AddressInfo } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
-import { NO_QUEUE_HEADER, QUEUED_OFFLINE_HEADER } from '../../../src/shared/offline-queue.ts'
+import { isProxyRefusal, NO_QUEUE_HEADER, QUEUED_OFFLINE_HEADER } from '../../../src/shared/offline-queue.ts'
+import { EditBases } from '../../../src/viewer/edit-bases.ts'
+import { conflictCopy, readRefusalReply } from '../../../src/viewer/edit-conflict.ts'
+import { PendingSaves } from '../../../src/viewer/editor.ts'
+import { createSaveRetry } from '../../../src/viewer/save-retry.ts'
+import { conflictingFields, newerConflicts, stampPatchRevision } from '../../../src/world/patch-revision.ts'
+import type { EditPatch } from '../../../src/world/types.ts'
 import { redactTokens, TOKEN_PARAMETERS } from '../../../server/wp-a-log.ts'
 import { rewriteEditorPath } from '../../../server/wp-a-static.ts'
 
@@ -728,6 +735,7 @@ test('a /projects write survives thirty queued scan writes, and it is the scans 
   const queue = loadQueue()
   await offlineWrite(queue, PLACE(), T0)
   for (let n = 0; n < 30; n++) await offlineWrite(queue, SCAN(n), T0 + (n + 1) * 1000)
+  const queuedIds = queue.notices.filter((notice) => notice.type === 'offline-queued').map((notice) => notice['queueId'])
 
   const rows = queue.rows()
   assert.equal(rows.length, 24, 'the cap holds')
@@ -740,6 +748,8 @@ test('a /projects write survives thirty queued scan writes, and it is the scans 
   const drops = queue.notices.filter((notice) => notice.type === 'offline-dropped')
   assert.equal(drops.length, 7, 'every eviction is announced')
   for (const drop of drops) assert.equal(drop.message, 'Dropped 1 scan upload — the offline queue is full.')
+  // Each names what it let go of, by the id its 202 gave: the page that wrote it can say so, and keep a note's words.
+  assert.deepEqual(drops.flatMap((drop) => drop['ids']), queuedIds.slice(1, 8))
 })
 
 test('a Place change is dropped only when nothing else is left to drop, oldest first, and the notice says what it was', async () => {
@@ -1248,6 +1258,54 @@ test('five server errors set a write aside, kept: it is not deleted, not sent ag
   assert.ok(queue.rows().some((row) => row.id.endsWith('_stalled')), 'days later, and another write queued, it is still here')
 })
 
+// A Hub's proxy answers 404 itself while the Scan app behind it restarts (docs/operations/DEPLOY.md), and nothing it says is
+// about the write. The server's own 404 says why, in JSON.
+const NOTE = () => new Request('https://scan.test/worlds/home/comments', { method: 'POST', body: '{"body":"The leak is behind this wall"}' })
+const PROXY_ANSWERS: ReadonlyArray<readonly [string, () => Response]> = [
+  ['a plain-text 404', () => new Response('404 page not found\n', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })],
+  ['an empty 404', () => new Response(null, { status: 404 })],
+  ['an HTML 404', () => new Response('<h1>Not Found</h1>', { status: 404, headers: { 'Content-Type': 'text/html' } })],
+  ['a 405', () => new Response('Method Not Allowed', { status: 405 })],
+]
+
+for (const [what, answer] of PROXY_ANSWERS) {
+  test(`${what} from a proxy, while the Scan app restarts, keeps every queued write, and the server gets them once it is up`, async () => {
+    const queue = loadQueue()
+    await offlineWrite(queue, NOTE(), T0)
+    await offlineWrite(queue, FINALIZE(), T0 + 1000)
+    await offlineWrite(queue, SCAN(0), T0 + 2000)
+    queue.setFetch(async () => answer())
+    await flushQueue(queue)
+    assert.deepEqual(queue.rows().map((row) => [bodyOf(row), row.attempts]),
+      [['{"body":"The leak is behind this wall"}', 1], ['{"glbFilename":"a.glb"}', 1], ['scan-0', 1]], 'counted as a 502 is, and kept')
+    assert.deepEqual(ofType(queue, 'offline-rejected'), [], 'nobody is told that the server refused them')
+
+    queue.sent.length = 0
+    queue.setFetch(taken)
+    await flushQueue(queue)
+    assert.deepEqual(queue.sent.map((request) => new URL(request.url).pathname), ['/worlds/home/comments', '/sessions/sess-aaaa/finalize', '/upload-scan'])
+    assert.equal(queue.rows().length, 0)
+  })
+}
+
+test('a proxy that never stops answering 404 sets a write aside after five tries, kept, and the person is asked', async () => {
+  const queue = loadQueue()
+  await offlineWrite(queue, NOTE(), T0)
+  queue.setFetch(async () => PROXY_ANSWERS[0]![1]())
+  for (let i = 0; i < 5; i++) await flushQueue(queue)
+  assert.deepEqual(queue.rows().map((row) => [row.id.endsWith('_stalled'), row.attempts, row.lastError]), [[true, 5, '404']])
+  assert.deepEqual([ofType(queue, 'offline-overdue').at(-1)?.['count'], ofType(queue, 'offline-overdue').at(-1)?.['what']], [1, '1 editor change'])
+})
+
+test('the server\'s own 404 is still final: the write goes, and the person is told', async () => {
+  const queue = loadQueue()
+  await offlineWrite(queue, FINALIZE(), T0)
+  queue.setFetch(async () => new Response(JSON.stringify({ error: 'Session not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } }))
+  await flushQueue(queue)
+  assert.equal(queue.rows().length, 0)
+  assert.deepEqual(ofType(queue, 'offline-rejected').map((notice) => notice.message), ['The server rejected a queued upload (404) — it could not be saved.'])
+})
+
 test('a connection that fails counts against nothing, however many passes: the pass ends at the first send', async () => {
   const queue = loadQueue()
   await offlineWrite(queue, SCAN(0), T0)
@@ -1353,3 +1411,166 @@ test('a write that is not a scan upload is stored as it came', async () => {
   assert.equal(row!.withoutPictures, undefined)
   assert.deepEqual(await fieldsOf(row!.body as ArrayBuffer, typeOf(row!)), ['crop:a'])
 })
+
+// ── The editor's edits ───────────────────────────────────────────────────────────────────────────
+// An edit the server didn't take waits in the editor's page, which sends it again by itself (src/viewer/save-retry.ts). Kept
+// by the worker as well, it would be one more row at each try: they push out what else waits here, and once the first of
+// them is stored the server refuses the person's own later ones (409). viewer.ts runs its DOM code when it is imported, so
+// its postEditPatch is read from its source and run here behind the worker, with a server that answers as the patches route.
+
+const VIEWER = readFileSync(join(ROOT, 'src/viewer/viewer.ts'), 'utf8')
+
+/** A top-level function of viewer.ts with its types stripped. */
+function viewerFunction(name: string): string {
+  const from = VIEWER.search(new RegExp(`\\n(async )?function ${name}\\(`))
+  assert.notEqual(from, -1, `viewer.ts declares ${name}`)
+  return stripTypeScriptTypes(VIEWER.slice(from + 1, VIEWER.indexOf('\n}\n', from) + 3))
+}
+
+/** An open editor in a page the worker serves, and the Scan server behind both. */
+function openEditor(queue: Queue, startMs: number) {
+  const world = { projectId: 'home', shareSlug: 'home', patchRevision: 7, editPatches: [] as EditPatch[] }
+  /** The status of each edit the server answered. */
+  const answered: number[] = []
+  /** What stands between the pages and the server: no network, a proxy's own answer, or nothing. */
+  let between: 'offline' | (() => Response) | null = 'offline'
+  const server = async (url: string, init?: RequestInit): Promise<Response> => {
+    if (between === 'offline') throw new TypeError('Failed to fetch')
+    if (between) return between()
+    const { baseRevision, ...fields } = JSON.parse(await new Response(init?.body).text()) as Partial<EditPatch> & { baseRevision: number; targetId: string; scope: EditPatch['scope'] }
+    if (!url.endsWith('/patches')) return Response.json({ ok: true })
+    const patch = { ...fields, patchId: `p-${answered.length + 1}`, worldId: 'w', createdAt: '' } as EditPatch
+    const conflicts = newerConflicts(world.editPatches, patch, baseRevision)
+    answered.push(conflicts.length > 0 ? 409 : 200)
+    if (conflicts.length > 0) return Response.json({ error: 'Someone else changed this object.', conflicts, world }, { status: 409 })
+    stampPatchRevision(world, patch)
+    world.editPatches.push(patch)
+    return Response.json({ ok: true, patch, world })
+  }
+  queue.setFetch(server)
+
+  const bases = new EditBases()
+  bases.loaded(world)
+  const postEditPatch = new Function('scope', `
+    let { world } = scope
+    const { bases: editBases, withAccessToken, noQueueHeaders, fetch, readRefusalReply, conflictingFields, conflictCopy, isProxyRefusal } = scope
+    const worldGen = 0, scanDeletionRevision = 0, stitch = null, objectUndo = { record() {} }
+    let editConflictNote = ''
+    const movedNodeBase = () => undefined, takeEditRefusal = () => {}, recheckSignIn = async () => {}
+    // Throws on an answer with no world in it, as the editor's own does.
+    const scopeWorldToActiveProject = (source) => (source.projectId, source)
+    const drawTakenWorld = (own) => { editBases.drew(world, own); return false }
+    const refreshPanel = () => {}, renderWorldPanel = () => {}, refreshScanMeta = () => {}, renderObjectUndo = () => {}
+    ${viewerFunction('httpError')}
+    ${viewerFunction('postEditPatch')}
+    return postEditPatch`)({
+    world, bases, readRefusalReply, conflictingFields, conflictCopy, isProxyRefusal,
+    withAccessToken: (path: string) => path,
+    noQueueHeaders: () => ({ [NO_QUEUE_HEADER]: '1' }),
+    fetch: async (path: string, init: RequestInit): Promise<Response> => {
+      const asked = new Request(`https://scan.test${path}`, init)
+      const kept = queue.call<(request: Request, url: URL) => boolean>('isQueueableWrite')(asked, new URL(asked.url))
+      // With a network the worker hands the write on as it is.
+      return between === 'offline' && kept ? queue.call<(request: Request) => Promise<Response>>('networkOrQueue')(asked) : server(asked.url, init)
+    },
+  }) as (body: Partial<EditPatch>, base?: number) => Promise<void>
+
+  // viewer.ts's editSaves and saveRetry.
+  let next: { run: () => void; ms: number } | null = null
+  const waits = (): boolean => saves.pendingCount > saves.refusedCount
+  const retry = createSaveRetry(() => { if (waits()) void saves.save(null) }, (run, ms) => (next = { run, ms }), () => { next = null })
+  const saves = new PendingSaves((state) => { if (state !== 'saving') retry.ran(waits()) })
+  const KEY = 'fields:chair'
+  let now = startMs
+  let label = ''
+  const settled = async (): Promise<void> => {
+    while (saves.inFlight) await new Promise((resolve) => setImmediate(resolve))
+  }
+  return {
+    saves,
+    answered,
+    labels: () => world.editPatches.map((patch) => patch.label),
+    /** What is between the pages and the server from now on. */
+    set: (to: typeof between) => { between = to },
+    /** The person gives the chair a name (saveObjectFields and postObjectFields), and the save has had its first try. */
+    rename: async (to: string): Promise<void> => {
+      queue.setNow(now += 1000)
+      label = to
+      bases.stage(KEY)
+      void saves.save(KEY, async () => {
+        await postEditPatch({ scope: 'object', scanId: 'scan-a', targetId: 'chair', label }, bases.baseOf(KEY))
+        bases.forget(KEY)
+      })
+      await settled()
+    },
+    /** The page's own next try, once its wait is over. Gives how long that was, or null when nothing waits. */
+    nextTry: async (): Promise<number | null> => {
+      const due = next
+      if (!due) return null
+      queue.setNow(now += due.ms)
+      next = null
+      due.run()
+      await settled()
+      return due.ms
+    },
+  }
+}
+
+const quietly = async (run: () => Promise<void>): Promise<void> => {
+  const { error } = console
+  console.error = () => {} // PendingSaves logs each failed save
+  try {
+    await run()
+  } finally {
+    console.error = error
+  }
+}
+
+test('an object named twice while the server is out of reach ends with the last name, and no edit is refused for the person\'s own', () => quietly(async () => {
+  const queue = loadQueue()
+  const editor = openEditor(queue, T0)
+  await editor.rename('first name')
+  await editor.rename('last name')
+  await editor.nextTry()
+
+  // Back: the worker sends what it keeps, and the page what it keeps.
+  editor.set(null)
+  await flushQueue(queue)
+  await editor.nextTry()
+  assert.deepEqual(editor.labels(), ['last name'])
+  assert.deepEqual(editor.answered, [200])
+  assert.equal(editor.saves.pendingCount, 0)
+  assert.deepEqual(queue.rows(), [], 'the worker kept no copy of an edit')
+}))
+
+test('an edit that waits half an hour for the server pushes out no note and no session closing that waits here', () => quietly(async () => {
+  const queue = loadQueue()
+  for (let n = 0; n < 5; n++) await offlineWrite(queue, NOTE(), T0 + n)
+  await offlineWrite(queue, FINALIZE(), T0 + 5)
+  const editor = openEditor(queue, T0 + 1000)
+  await editor.rename('Desk')
+  let waited = 0
+  while (waited < 30 * 60_000) waited += await editor.nextTry() ?? Infinity
+  assert.equal(editor.saves.pendingCount, 1, 'the edit still waits in the page')
+  assert.deepEqual(queue.rows().map((row) => new URL(row.url as string).pathname),
+    [...Array<string>(5).fill('/worlds/home/comments'), '/sessions/sess-aaaa/finalize'])
+  assert.deepEqual(ofType(queue, 'offline-dropped'), [])
+}))
+
+test('an edit sent again while a proxy answers for the restarting Scan app waits on, and is saved once the app is up', () => quietly(async () => {
+  for (const [what, answer] of PROXY_ANSWERS) {
+    const editor = openEditor(loadQueue(), T0)
+    await editor.rename('Desk')
+    editor.set(answer)
+    await editor.nextTry()
+    assert.deepEqual([editor.saves.pendingCount, editor.saves.refusedCount], [1, 0], `${what}: not the server's no`)
+    editor.set(null)
+    await editor.nextTry()
+    assert.deepEqual([editor.labels(), editor.saves.pendingCount], [['Desk'], 0], what)
+  }
+  // The server's own 404 is its no: the edit is not sent again.
+  const editor = openEditor(loadQueue(), T0)
+  editor.set(() => Response.json({ error: 'World not found. POST /worlds creates one.' }, { status: 404 }))
+  await editor.rename('Desk')
+  assert.equal(editor.saves.refusedCount, 1)
+}))

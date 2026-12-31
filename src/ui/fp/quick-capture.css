@@ -42,3 +42,5 @@
 }
 .page-scan .fp-observation .obs-tools button[aria-pressed=true] { background: var(--primary); color: var(--primary-foreground); }
 .page-scan .fp-observation button:disabled { cursor: default; color: var(--muted-foreground); border-style: dashed; }
+/* A main button that has to wait has no fill, so its muted words stay readable. */
+.page-scan .fp-observation .fp-btn.is-primary:disabled { background: transparent; border-color: var(--scan-control-line); }

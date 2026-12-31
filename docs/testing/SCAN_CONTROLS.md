@@ -4,7 +4,7 @@ Use this checklist with [Scan a room](../product/SCAN_A_ROOM.md). It covers the 
 
 ## Repeatable checks
 
-Run from the repository root with the [test dependencies](TEST_INFRA.md) installed. The browser tests use isolated mock servers. Run the Android command with the [Quest build prerequisites](../targets/meta-quest.md#build) installed.
+Run from the repository root with the [test dependencies](TEST_INFRA.md) installed. The browser tests use isolated mock servers. Run the Android command with the [Quest build prerequisites](../targets/meta-quest.md#build) installed. On Windows, run the last command, a C++ test, in Git Bash with `CXX` naming a compiler that builds Windows programs.
 
 ```sh
 node --test tests/unit/node/phone_sync.test.ts tests/unit/node/phone_sync_roundtrip.test.ts \

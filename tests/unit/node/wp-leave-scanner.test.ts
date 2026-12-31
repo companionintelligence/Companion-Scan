@@ -123,18 +123,23 @@ test('the scanner arms the teardown once, stops the AR provider last, and reload
   assert.match(main.slice(main.indexOf('async function goHome('), main.indexOf('async function leaveSending(')), /await closeWalk\(end\)[\s\S]*reopenHome\(\)/)
   // Home is a fresh page. A helper's goes to this phone's own Home, not back to the question (0015).
   const home = main.slice(main.indexOf('function reopenHome('), main.indexOf('\n}\n', main.indexOf('function reopenHome(')))
-  assert.match(home, /if \(helperProjectId === null\) window\.location\.reload\(\)\n\s*else leaveHelper\(\)/)
+  assert.match(home, /if \(helperProjectId === null\) leavePage\(\(\) => window\.location\.reload\(\)\)\n\s*else leaveHelper\(\)/)
   // With no place kept, "no place" is kept before it goes, so that Home doesn't open the one it helped with (0004).
   const leave = main.slice(main.indexOf('function leaveHelper('), main.indexOf('\n}\n', main.indexOf('function leaveHelper(')))
   assert.match(leave, /if \(storedPlaceSelection\(\) === null\) rememberPlaceSelection\(null\)\n\s*window\.location\.replace\('\/'\)/)
 })
 
-test('when ARKit stops the session under a scan, the scanner says why, and its answer ends the scan as Stop does, asked once', () => {
+test('when AR stops under a scan, the scanner says why, and its answer ends the scan as Stop does, asked once', () => {
   const main = read('src/main.ts')
-  const from = main.indexOf('provider.onSessionFailed((failure) => {')
-  assert.notEqual(from, -1, 'the scanner listens for the native session failing')
-  assert.match(main.slice(0, from), /if \(provider instanceof NativeARProvider\) \{\s*$/, 'on the native provider, the one that has it')
-  const handler = code(main.slice(from, main.indexOf('\n    })\n', from)))
+  const from = main.indexOf('const onSessionFailed = (failure')
+  assert.notEqual(from, -1, 'the scanner has one answer to it')
+  const handler = code(main.slice(from, main.indexOf('\n  }\n', from)))
+  // ARKit's session (NativeARProvider.onSessionFailed), and a camera 8th Wall could not open again after the phone was locked
+  // (EighthWallProvider.onCameraLost; frame_epoch_eighthwall.test.ts), on the engine that runs once AR has started.
+  const start = main.indexOf('    await provider.start(canvas)\n')
+  const onNative = main.indexOf('  if (provider instanceof NativeARProvider) provider.onSessionFailed(onSessionFailed)\n')
+  const onEighthWall = main.indexOf("  activeXR8(provider)?.onCameraLost(() => onSessionFailed({ message: 'the camera did not start again.', beforeFirstPose: false }))\n")
+  assert.ok(from < onNative && onNative < start && start < onEighthWall, 'the scanner listens for both')
   // Before the first pose the verdict has said why (applyPreflightVerdict). After it, AR has stopped whatever else is going on.
   assert.match(handler, /\{\n\s*if \(failure\.beforeFirstPose\) return\n\s*arStopped = true\n\s*locationWatch\.end\(\)\n\s*autoCapture\.paused = true\n/)
   assert.match(handler, /title: 'AR stopped',\s*lines: \[`The phone stopped tracking the room: \$\{failure\.message\}`/, 'the person is told why')
@@ -155,7 +160,7 @@ test('when ARKit stops the session under a scan, the scanner says why, and its a
   assert.doesNotMatch(main, /Stop scanning\?/)
   // A failure stops tracking. Room capture and Finish & exit both release the session before review.
   const setters = [...main.matchAll(/\barStopped = true\b/g)].map((match) => match.index)
-  const roomCapture = main.indexOf('async function captureRoomForScan(): Promise<void> {')
+  const roomCapture = main.indexOf('async function captureRoomForScan(')
   assert.notEqual(roomCapture, -1, 'the scanner has the room capture')
   const roomCaptureEnd = main.indexOf('\n  }\n', roomCapture)
   assert.equal(setters.length, 3, 'only failure, room capture and explicit XR exit stop tracking')
@@ -163,8 +168,15 @@ test('when ARKit stops the session under a scan, the scanner says why, and its a
   const stopButton = main.indexOf("endScanBtn.addEventListener('click', () => {")
   assert.notEqual(stopButton, -1)
   const onStop = code(main.slice(stopButton, main.indexOf('\n  })', stopButton)))
-  assert.match(onStop, /if \(pressedByXrPanel\(endScanBtn\)\) \{\s*xrEnded = true\s*arStopped = true\s*locationWatch\.end\(\)\s*autoCapture\.paused = true\s*disableCaptureControls\([^\n]+\)\s*\}\s*void stopScan\(\)\s*$/,
+  assert.match(onStop, /if \(pressedByXrPanel\(endScanBtn\)\) leaveXr\(\)\s*void stopScan\(\)\s*$/,
     'only the XR panel marks tracking ended, then every Stop opens the same review as the failure sheet')
+  const leaveXr = code(main.slice(main.indexOf('function leaveXr('), stopButton))
+  assert.match(leaveXr, /xrEnded = true\s[\s\S]*arStopped = true\s*locationWatch\.end\(\)\s*autoCapture\.paused = true\s*disableCaptureControls\([^\n]+\)\s*\}\s*$/)
+  // Home, Back or the device ends a WebXR session: the same mark, then the review, unless the scan is already being saved.
+  const lost = main.indexOf('activeWebXR(provider)?.onSessionLost((handheld) => {')
+  assert.ok(lost > main.indexOf('    await provider.start(canvas)\n'), 'on the runtime that did start')
+  assert.match(code(main.slice(lost, main.indexOf('\n  })', lost))),
+    /=> \{\s*leaveXr\(handheld\)\s*if \(endingScan\) return\s*finishSheet\?\.close\(\)\s*void stopScan\(\)\s*$/)
   // Keep scanning after AR stopped under Finish goes back paused, and Keep the scan open after AR stopped while the scan was
   // saving says so then, since the handler said nothing.
   const stopScan = code(main.slice(main.indexOf('async function stopScan(): Promise<void> {'), stopButton))

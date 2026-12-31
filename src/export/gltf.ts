@@ -292,6 +292,8 @@ export interface ExportOptions {
   upload?: boolean
   filenamePrefix?: string
   autoSaved?: boolean
+  /** With `upload`: only keep the scan in the scan outbox (CapturedScan.hold). `upload` is then 'skipped', and `keptOnDevice` says whether it was kept. */
+  hold?: boolean
 }
 
 /**
@@ -310,7 +312,7 @@ export type UploadOutcome =
   | 'queued-offline'
   /** The server rejected it, or the request errored. A scan the outbox kept says so in `keptOnDevice`. */
   | 'failed'
-  /** No upload was requested (`upload: false`). */
+  /** No upload was requested (`upload: false`, or `hold`). */
   | 'skipped'
 
 export interface ExportResult {
@@ -406,6 +408,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     upload = true,
     filenamePrefix = 'room-scan',
     autoSaved = false,
+    hold = false,
   } = options
   const scene = new THREE.Scene()
   scene.name = 'room-scan'
@@ -811,7 +814,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     // Fail closed even if a caller leaves the live scanner's upload default on.
     metadata = scanMetadata(filename, data, boxes, objectIds, sidecarScene, autoSaved, capturedAt, serverSessionId, lidar)
   } else if (upload) {
-    const result = await uploadToServer(buffer, filename, data, boxes, objectIds, crops, sidecarScene, autoSaved, capturedAt, serverSessionId, lidar)
+    const result = await uploadToServer(buffer, filename, data, boxes, objectIds, crops, sidecarScene, autoSaved, capturedAt, serverSessionId, lidar, hold)
     uploadedFilename = result.filename
     syncPointStatus = result.syncPointStatus
     uploadOutcome = result.outcome
@@ -973,6 +976,8 @@ async function uploadToServer(
   serverSessionId: string | null,
   /** The LiDAR points the GLB's group was built from, or null for a scan without the layer: the sidecar names what the file holds. */
   lidar: LidarSnapshot | null,
+  /** Keep the scan on the device and send nothing (ExportOptions.hold). */
+  hold: boolean,
 ): Promise<{ filename?: string; syncPointStatus?: SyncPointStatus; outcome: UploadOutcome; keptOnDevice?: boolean; heldForSignIn?: boolean }> {
   const { scanEntry } = data
   try {
@@ -981,6 +986,7 @@ async function uploadToServer(
     // writer page has an outbox: a read-only tab, or a page whose database would not open, keeps the one upload below.
     const target = await data.walkUpload?.destination
     const outbox = scanOutboxForCapture()
+    if (hold && !outbox) return { outcome: 'skipped' }
     if (outbox) {
       const kept = await outbox.capture({
         destination: target ?? null,
@@ -990,6 +996,7 @@ async function uploadToServer(
         autoSaved,
         objectIds,
         ...(data.walk ? { walk: data.walk } : {}),
+        ...(hold ? { hold } : {}),
         ...(data.reviewedSync ? { syncPointRequested: true } : {}),
         ...(scanEntry?.projectId && scanEntry.newArea ? { newRoom: { projectId: scanEntry.projectId, area: scanEntry.newArea } } : {}),
         ...(scanEntry?.projectId ? { projectId: scanEntry.projectId } : {}),
@@ -1002,6 +1009,7 @@ async function uploadToServer(
         },
         ...(data.onUploadProgress ? { onProgress: data.onUploadProgress } : {}),
       })
+      if (hold) return { outcome: 'skipped', keptOnDevice: kept.outcome === 'queued' }
       if (kept.outcome === 'uploaded') return { filename: kept.filename, outcome: 'uploaded', ...syncReceipt(kept.syncPointStatus) }
       if (kept.outcome === 'queued' && kept.heldForSignIn) return { outcome: 'queued-offline', keptOnDevice: true, heldForSignIn: true }
       if (kept.outcome === 'queued') return { outcome: 'queued-offline', keptOnDevice: true }

@@ -681,7 +681,7 @@ async function uploadPhotos(env: FrameSyncEnv, store: FrameStore, row: PendingFr
       continue
     }
     // Taken before the app was last opened, or by a build that did not say: a photograph of a home is not sent from an earlier
-    // run. It is let go of here, and the picture stays on the phone, which may hold the only copy: nothing deletes it.
+    // run. It is let go of here, and the picture stays on the phone, which may hold the only copy, until its Place is deleted.
     if (env.run && (!run || stored.run !== run)) {
       console.warn(`[frame-sync] The ${role} reference photo was taken before the app was last opened, so it is kept on this phone and not uploaded.`)
       continue

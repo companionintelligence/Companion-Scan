@@ -104,8 +104,11 @@ export const SERVER_PROBLEM_COPY = {
   setUpServer: 'How to set one up',
 } as const
 
-/** The card's words. No server is HOME_COPY.noServer (A06). */
-export function serverProblemText(problem: Exclude<ServerProblem, { kind: 'no-server' }>, server: string, device: 'phone' | 'headset' = 'phone'): string {
+/**
+ * The card's words. No server is HOME_COPY.noServer (A06). `sends` false: whose scan it would be isn't confirmed since the
+ * app opened, so one made now stays on the device and nothing is promised.
+ */
+export function serverProblemText(problem: Exclude<ServerProblem, { kind: 'no-server' }>, server: string, device: 'phone' | 'headset' = 'phone', sends = true): string {
   switch (problem.kind) {
     case 'site-without-server':
       return `No server here. Scans stay on this ${device} and nothing gets named.`
@@ -114,9 +117,9 @@ export function serverProblemText(problem: Exclude<ServerProblem, { kind: 'no-se
     case 'wrong-server':
       return `Something answered at ${server}'s address, but it isn't a Companion Scan server. Check the address in Settings.`
     case 'not-answering':
-      return `${server} isn't answering. Scans save on this ${device} and send when it's back.`
+      return `${server} isn't answering. ${sends ? `Scans save on this ${device} and send when it's back.` : `Scans made now stay on this ${device}.`}`
     case 'offline':
-      return `You're offline. Scans save on this ${device} and send when you're back online.`
+      return `You're offline. ${sends ? `Scans save on this ${device} and send when you're back online.` : `Scans made now stay on this ${device}.`}`
     case 'waiting':
       return problem.scans === 1
         ? `1 scan is waiting to send. It goes when ${server} answers.`

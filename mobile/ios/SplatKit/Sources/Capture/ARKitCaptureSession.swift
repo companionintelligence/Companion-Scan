@@ -196,6 +196,7 @@ public struct CaptureDiagnostics: Sendable {
     /// The camera has barely moved for a while during capture (`CaptureStillnessDetector`).
     /// Only set while tracking is `.normal`.
     public var cameraStill: Bool
+    public var interrupted = false   // Companion Scan: ARKit lost the camera, which ended the capture (CaptureStretch).
 
     public init(
         keptFrameCount: Int = 0,
@@ -400,6 +401,7 @@ public final class ARKitCaptureSession {
         case .lidarPoints(let n): _diagnostics.lidarPointCount = n
         case .exposureLocked(let b): _diagnostics.exposureLocked = b
         case .cameraStill(let b): _diagnostics.cameraStill = b
+        case .interrupted: _diagnostics.interrupted = true   // Companion Scan
         case .qualityCandidate: _diagnostics.qualityCandidateFrameCount += 1
         case .qualityRejected(let reasons):
             _diagnostics.qualityRejectedFrameCount += 1
@@ -429,6 +431,7 @@ fileprivate enum DiagnosticsUpdate {
     case qualityRejected([CaptureRealtimeFrameSelector.RejectReason])
     case exposureLocked(Bool)
     case cameraStill(Bool)
+    case interrupted   // Companion Scan
 }
 
 // MARK: - iOS implementation
@@ -515,7 +518,8 @@ private final class IOSImpl: NSObject, ARSessionDelegate {
     }
 
     // Everything below is accessed only on delegateQueue
-    private var capturing = false
+    private var stretch = CaptureStretch()   // Companion Scan: in place of upstream's `capturing` flag.
+    private var capturing: Bool { stretch.takesFrames }   // Companion Scan
     private var pending: [PendingFrame] = []
     private var anchorTransforms: [UUID: simd_float4x4] = [:]
     private var lastKeptCameraToWorld: simd_float4x4 = matrix_identity_float4x4
@@ -567,7 +571,7 @@ private final class IOSImpl: NSObject, ARSessionDelegate {
         session.delegate = self
         session.delegateQueue = delegateQueue
         delegateQueue.sync {
-            self.capturing = true
+            self.stretch.start()   // Companion Scan
             self.pending.removeAll(keepingCapacity: true)
             self.anchorTransforms.removeAll()
             self.featurePoints.removeAll()
@@ -633,7 +637,7 @@ private final class IOSImpl: NSObject, ARSessionDelegate {
         // Stop accepting -> resolve after settleSeconds (to pick up late anchor updates)
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<CapturedScene, Error>) in
             delegateQueue.async {
-                self.capturing = false
+                self.stretch.stop()   // Companion Scan
                 self.stopContinuation = cont
                 if self.cameraStill {
                     self.cameraStill = false
@@ -649,7 +653,7 @@ private final class IOSImpl: NSObject, ARSessionDelegate {
 
     func cancel() {
         delegateQueue.async {
-            self.capturing = false
+            self.stretch.stop()   // Companion Scan
             self.liveMVS?.stopAndWait()
             self.liveMVS = nil
             self.liveLiDAR?.cancel()
@@ -1066,18 +1070,26 @@ private final class IOSImpl: NSObject, ARSessionDelegate {
     }
 
     func session(_ session: ARSession, didUpdate anchors: [ARAnchor]) {
+        guard stretch.takesAnchors else { return }   // Companion Scan
         for a in anchors { anchorTransforms[a.identifier] = a.transform }
         anchorUpdateCount += anchors.count
         stateChange?(.anchorUpdate(anchors.count))
     }
 
     func session(_ session: ARSession, didRemove anchors: [ARAnchor]) {
+        guard stretch.takesAnchors else { return }   // Companion Scan
         for a in anchors { anchorTransforms.removeValue(forKey: a.identifier) }
     }
 
+    // Companion Scan: whatever ARKit does after an interruption is not part of this capture.
+    func sessionWasInterrupted(_ session: ARSession) {
+        stretch.interrupt()
+        if stretch.cutShort { stateChange?(.interrupted) }
+    }
+
     func session(_ session: ARSession, didFailWithError error: Error) {
-        stopContinuation?.resume(throwing: CaptureError.sessionFailed("\(error)"))
-        stopContinuation = nil
+        // Companion Scan: the frames taken until now are kept. finalizeCapture answers a stop that is under way.
+        stretch.interrupt()
     }
 }
 

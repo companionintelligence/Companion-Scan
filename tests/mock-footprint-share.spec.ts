@@ -9,18 +9,20 @@
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { isIPv4 } from 'node:net'
 import { LAST_SAVED_SCAN_KEY, MEMORY_ASKED_KEY, ONBOARDING_KEY } from '../src/shared/storage-keys'
-import { MEMORY_KEEP_COPY, memoryAskTitle, memoryKeepLine, memoryNotChanged, memoryOn } from '../src/ui/fp/memory-keep'
+import { MEMORY_GOES, MEMORY_KEEP_TERMS } from '../src/shared/memory-keep'
+import { MEMORY_KEEP_COPY, memoryAskTitle, memoryAskWhere, memoryKeepLine, memoryNotChanged, memoryOn, type MemoryKeepState } from '../src/ui/fp/memory-keep'
 import {
   accessOff, askIntro, ASK_COPY, askTitle, chatGptReach, endsWhen, helperTitle, keyMade, keysFull, keysNeedSignIn, keyWorks, letAnotherPhone, linkReach, memoryLine,
   memoryNotConnected, memorySentWithoutModels, noAnswer, openInstallLine, ownerOnly, roleLine, scanInto, scanIntoBody, SHARE_COPY, shareTitle, turnedOff, turnOffLinkTitle,
 } from '../src/ui/fp/share-copy'
+import { WALK_PERMISSIONS } from './support/walk-permissions.ts'
 
 test.use({
   viewport: { width: 411, height: 960 },
   deviceScaleFactor: 2,
   isMobile: true,
   hasTouch: true,
-  permissions: ['clipboard-read', 'clipboard-write'],
+  permissions: [...WALK_PERMISSIONS, 'clipboard-read', 'clipboard-write'],
 })
 
 function hostLabel(page: Page): string {
@@ -35,6 +37,8 @@ const scan = (scanId: string, areaId: string, daysAgo: number) => ({
   scanId, filename: `${scanId}.glb`, areaId, capturedAt: new Date(Date.now() - daysAgo * DAY).toISOString(), calibrationStatus: 'verified',
   localToWorld: MATRIX, calibratedLocalToWorld: MATRIX, detectionCount: 4,
 })
+const OFF: MemoryKeepState = { on: false, again: null, sent: 0, incomplete: 0, others: 0, scans: 3 }
+const YES = { on: true, terms: MEMORY_KEEP_TERMS }
 const member = (role: string, extra: Record<string, unknown> = {}) => ({ memberId: `m-${role}`, role, createdAt: '', ...extra })
 
 interface ServerState {
@@ -43,9 +47,9 @@ interface ServerState {
   world: { scans: unknown[], things: unknown[], jobs: Record<string, unknown>[], editPatches: unknown[], comments: unknown[], members: Record<string, unknown>[] }
   memory: Record<string, unknown>
   /** Whether scans go to Memory by themselves. Absent, the server is too old to say (404). */
-  keep?: { on: boolean, sent: number, scans: number }
+  keep?: MemoryKeepState
   /** What the switch and the question asked for, with the key each came with. */
-  keepAsked: { on: boolean, token: string | null }[]
+  keepAsked: { on: boolean, terms?: number, token: string | null }[]
   keepFails?: boolean
   agentUrlKeys?: boolean
   agentPrivate?: boolean
@@ -109,10 +113,11 @@ async function scanServer(page: Page): Promise<ServerState> {
   await page.route(/\/worlds\/project-home\/memory-keep(\?.*)?$/, (route: Route) => {
     if (!state.keep) return route.fulfill({ status: 404, json: { error: 'Not found' } })
     if (route.request().method() === 'GET') return route.fulfill({ json: state.keep })
-    const { on } = route.request().postDataJSON() as { on: boolean }
-    state.keepAsked.push({ on, token: new URL(route.request().url()).searchParams.get('token') })
+    const asked = route.request().postDataJSON() as { on: boolean, terms?: number }
+    const { on } = asked
+    state.keepAsked.push({ ...asked, token: new URL(route.request().url()).searchParams.get('token') })
     if (state.keepFails) return route.fulfill({ status: 503, json: { error: 'no' } })
-    state.keep = { ...state.keep, on }
+    state.keep = { ...state.keep, on, again: null }
     return route.fulfill({ json: { on, queued: on ? 3 : 0 } })
   })
   await page.route(/\/worlds\/project-home\/jobs(\?.*)?$/, (route: Route) => {
@@ -364,10 +369,26 @@ test.describe('Share Home', () => {
     expect(await clipboard(page)).toBe(`${BASE}/scanner.html?world=project-home&project=home&helper=1`)
   })
 
+  /** Send to Companion Memory, and yes to its question. */
+  async function sendByHand(page: Page): Promise<void> {
+    await page.locator('#share-memory').click()
+    await page.locator('#memory-ask-sheet').getByRole('button', { name: MEMORY_KEEP_COPY.send, exact: true }).click()
+  }
+
   test('A29: Memory gets each scan with the editor link\'s key, and says when it has them', async ({ page }) => {
     const state = await scanServer(page)
     await openShare(page)
+    // What goes, and to whose Memory, is said before anything does.
     await page.locator('#share-memory').click()
+    const question = page.locator('#memory-ask-sheet')
+    await expect(question.getByText(memoryAskWhere('Home', hostLabel(page), { at: 'memory.example.ts.net', once: true }))).toBeVisible()
+    await expect(question.getByRole('listitem')).toHaveText([...MEMORY_GOES])
+    await page.waitForTimeout(400)
+    await shot(page, 'memory-send-question')
+    await question.getByRole('button', { name: MEMORY_KEEP_COPY.notNow }).click()
+    await expect(question).toHaveCount(0)
+    expect(state.queued).toEqual([])
+    await sendByHand(page)
     await expect(page.locator('#share-memory .fp-row-busy')).toHaveText(SHARE_COPY.memorySending)
     await expect(toastText(page)).toHaveText(SHARE_COPY.memorySent, { timeout: 10_000 })
     // The server knows Memory's API address only, so the toast has no button that would open it.
@@ -380,7 +401,7 @@ test.describe('Share Home', () => {
     const state = await scanServer(page)
     state.pushed = { 's-kitchen': { glbFileId: null, glbSkippedReason: 'glb is 2306867200 bytes, over the 536870912 limit' } }
     await openShare(page)
-    await page.locator('#share-memory').click()
+    await sendByHand(page)
     await expect(toastText(page)).toHaveText(memorySentWithoutModels(1, 3, 'too-big', hostLabel(page)), { timeout: 10_000 })
     await expect(page.locator('.fp-toast.is-warn')).toBeVisible()
     await shot(page, 'memory-without-model')
@@ -392,7 +413,7 @@ test.describe('Share Home', () => {
     // The owner turned the editor link off somewhere else: the sheet still holds the old one.
     state.links['editor'] = `${BASE}/editor?world=project-home&token=tok-editor-2`
     const reads = state.shareReads
-    await page.locator('#share-memory').click()
+    await sendByHand(page)
     await expect(toastText(page)).toHaveText(SHARE_COPY.memorySent, { timeout: 10_000 })
     expect(state.queued.map((item) => item.token)).toEqual(['tok-editor-2', 'tok-editor-2', 'tok-editor-2'])
     expect(state.queued.map((item) => item.scanId).sort()).toEqual(['s-kitchen', 's-living', 's-living-old'])
@@ -408,7 +429,7 @@ test.describe('Share Home', () => {
     // The world's queue is full for the first request. The server says to ask again in a second.
     state.full = 1
     await openShare(page)
-    await page.locator('#share-memory').click()
+    await sendByHand(page)
     await expect(toastText(page)).toHaveText(SHARE_COPY.memorySent, { timeout: 30_000 })
     expect(state.full).toBe(0)
     expect(state.queued.map((item) => item.scanId).sort()).toEqual([...scanIds].sort())
@@ -421,7 +442,7 @@ test.describe('Share Home', () => {
 
   test('Memory: the switch asks what goes first, and off stops at once', async ({ page }) => {
     const state = await scanServer(page)
-    state.keep = { on: false, sent: 0, scans: 3 }
+    state.keep = OFF
     await openShare(page)
     const row = page.locator('#share-memory-keep')
     const toggle = row.getByRole('switch', { name: MEMORY_KEEP_COPY.row })
@@ -430,7 +451,7 @@ test.describe('Share Home', () => {
     await shot(page, 'memory-switch-off')
     await toggle.click()
     const question = page.locator('#memory-ask-sheet')
-    await expect(question.getByText(MEMORY_KEEP_COPY.goes)).toBeVisible()
+    await expect(question.getByRole('listitem')).toHaveText([...MEMORY_GOES])
     await question.getByRole('button', { name: MEMORY_KEEP_COPY.notNow }).click()
     await expect(toggle).toHaveAttribute('aria-checked', 'false')
     expect(state.keepAsked).toEqual([])
@@ -439,21 +460,42 @@ test.describe('Share Home', () => {
     await question.getByRole('button', { name: MEMORY_KEEP_COPY.turnOn }).click()
     await expect(toastText(page)).toHaveText(memoryOn('Home'))
     await expect(toggle).toHaveAttribute('aria-checked', 'true')
-    // Not all there yet, so sending by hand stays. With all of them there it goes.
     await expect(page.locator('#share-memory')).toBeVisible()
-    state.keep = { on: true, sent: 3, scans: 3 }
+    state.keep = { ...OFF, on: true, sent: 3 }
     await page.keyboard.press('Escape')
     await expect(page.locator('#share-sheet')).toHaveCount(0)
     await page.locator('#home-share').click()
     await expect(row.locator('.fp-row-meta')).toHaveText(memoryKeepLine('Home', state.keep))
-    await expect(page.locator('#share-memory')).toHaveCount(0)
+    // A change made after a scan went is sent by hand, or with the place's next job.
+    await expect(page.locator('button#share-memory')).toBeVisible()
     await page.waitForTimeout(400)
     await shot(page, 'memory-switch-on')
     await toggle.click()
     await expect(toastText(page)).toHaveText(MEMORY_KEEP_COPY.off)
     await expect(toggle).toHaveAttribute('aria-checked', 'false')
-    expect(state.keepAsked).toEqual([{ on: true, token: 'tok-editor' }, { on: false, token: 'tok-editor' }])
+    expect(state.keepAsked).toEqual([{ ...YES, token: 'tok-editor' }, { on: false, token: 'tok-editor' }])
   })
+
+  test('Memory: a yes can be taken back while no Memory is connected', async ({ page }) => {
+    const state = await scanServer(page)
+    state.memory = { enabled: false, hub: true, reason: 'x' }
+    state.keep = { ...OFF, on: true, sent: 3 }
+    await openShare(page)
+    const row = page.locator('#share-memory-keep')
+    await expect(row.locator('.fp-row-meta')).toHaveText(memoryKeepLine('Home', state.keep, false))
+    await row.getByRole('switch', { name: MEMORY_KEEP_COPY.row }).click()
+    await expect(toastText(page)).toHaveText(MEMORY_KEEP_COPY.off)
+    await expect(row).toHaveCount(0)
+    expect(state.keepAsked).toEqual([{ on: false, token: 'tok-editor' }])
+  })
+
+  /** On a small phone `height` px high, all that goes and how to stop it is in view with the buttons. */
+  async function questionFits(page: Page, height: number): Promise<void> {
+    await page.setViewportSize({ width: 360, height })
+    await page.waitForTimeout(400)
+    const [text, seen] = await page.locator('#memory-ask-sheet .fp-sheet-body').evaluate((el) => [el.scrollHeight, el.clientHeight])
+    expect(text).toBeLessThanOrEqual(seen!)
+  }
 
   /** Home as it opens after a Finish whose scan the server has. */
   async function openAfterSave(page: Page): Promise<void> {
@@ -467,21 +509,47 @@ test.describe('Share Home', () => {
 
   test('Memory: the first save asks once, and yes turns it on', async ({ page }) => {
     const state = await scanServer(page)
-    state.keep = { on: false, sent: 0, scans: 3 }
+    state.keep = OFF
     await openAfterSave(page)
     const question = page.locator('#memory-ask-sheet')
     await expect(question.getByRole('heading', { name: memoryAskTitle('Home') })).toBeVisible({ timeout: 10_000 })
-    await page.waitForTimeout(400)
+    await questionFits(page, 640)
     await shot(page, 'memory-question')
     await question.getByRole('button', { name: MEMORY_KEEP_COPY.turnOn }).click()
     await expect(toastText(page)).toHaveText(memoryOn('Home'))
-    expect(state.keepAsked).toEqual([{ on: true, token: 'tok-editor' }])
+    expect(state.keepAsked).toEqual([{ ...YES, token: 'tok-editor' }])
     expect(await page.evaluate((key) => localStorage.getItem(key), MEMORY_ASKED_KEY)).toBe('["home"]')
+  })
+
+  test('Memory: each yes that no longer holds is asked for once more; Not now is not', async ({ page }) => {
+    const state = await scanServer(page)
+    await page.goto('/?mock=xr8&project=home')
+    await page.evaluate((key) => localStorage.setItem(key, '["home"]'), MEMORY_ASKED_KEY)
+    const question = page.locator('#memory-ask-sheet')
+    const asks = async (yes: boolean): Promise<void> => {
+      await openAfterSave(page)
+      if (yes) await expect(question).toBeVisible({ timeout: 10_000 })
+      else await page.waitForTimeout(4000)
+      await expect(question).toHaveCount(yes ? 1 : 0)
+    }
+    state.keep = OFF
+    await asks(false)
+    state.keep = { ...OFF, again: '2026-12-30T10:00:00.000Z' }
+    await asks(true)
+    await expect(question.getByText(MEMORY_KEEP_COPY.again)).toBeVisible()
+    await questionFits(page, 740)
+    await shot(page, 'memory-question-again')
+    await question.getByRole('button', { name: MEMORY_KEEP_COPY.notNow }).click()
+    await asks(false)
+    // Turned on again since, and then the server got another Memory.
+    state.keep = { ...OFF, again: '2026-12-31T10:00:00.000Z' }
+    await asks(true)
+    expect(state.keepAsked).toEqual([])
   })
 
   test('Memory: Not now sends nothing and is not asked again, and a failure says so', async ({ page }) => {
     const state = await scanServer(page)
-    state.keep = { on: false, sent: 0, scans: 3 }
+    state.keep = OFF
     state.keepFails = true
     await openAfterSave(page)
     const question = page.locator('#memory-ask-sheet')
@@ -499,11 +567,11 @@ test.describe('Share Home', () => {
 
   test('Memory: nothing is asked where no Memory is connected, or it is on already', async ({ page }) => {
     const state = await scanServer(page)
-    state.keep = { on: true, sent: 3, scans: 3 }
+    state.keep = { ...OFF, on: true, sent: 3 }
     await openAfterSave(page)
     await page.waitForTimeout(4000)
     await expect(page.locator('#memory-ask-sheet')).toHaveCount(0)
-    state.keep = { on: false, sent: 0, scans: 3 }
+    state.keep = OFF
     state.memory = { enabled: false, hub: true, reason: 'x' }
     await openAfterSave(page)
     await page.waitForTimeout(4000)
@@ -828,6 +896,25 @@ test.describe('Ask an AI about Home', () => {
     await card.getByRole('button', { name: SHARE_COPY.tryAgain }).click()
     await expect(page.locator('#ask-off')).toHaveCount(0)
     await expect(page.locator('.fp-ask-steps')).toBeVisible()
+  })
+
+  test('A30b: with AI access off, the owner still turns off a key made before', async ({ page }) => {
+    const state = await scanServer(page)
+    state.role = 'owner'
+    state.agents = 'off'
+    state.world.members.push(member('viewer', { memberId: 'k-laptop', label: 'Laptop', expiresAt: new Date(Date.now() + 27 * DAY).toISOString() }))
+    await openAsk(page)
+    await expect(page.locator('#ask-off')).toBeVisible()
+    await expect(page.locator('.fp-ask-steps')).toBeHidden()
+    const rows = page.locator('#ask-keys .fp-row')
+    await expect(rows.locator('.fp-row-title')).toHaveText(['Laptop'])
+    await expect(rows.first()).toBeVisible()
+    await shot(page, 'ask-off-keys')
+    await rows.first().getByRole('button').click()
+    await page.locator('.fp-confirm').getByRole('button', { name: ASK_COPY.turnOff }).click()
+    await expect(toastText(page)).toHaveText(turnedOff('Laptop'))
+    await expect(page.locator('#ask-keys')).toBeHidden()
+    expect(state.revoked).toEqual(['k-laptop'])
   })
 
   test('A30: twenty keys is the most, and the owner turns one off', async ({ page }) => {

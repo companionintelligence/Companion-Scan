@@ -22,7 +22,7 @@ Memory receives geometry in millimetres, its source, floor references and a posi
 
 ## From an editable Scan project
 
-Choose **Guide** in the editor toolbar. Choose **Move here** to bring the figure near the camera target or **Face guide** for a closer view. The figure is drawn during the editor render pass only. Discussion of the visible project stays in that tab. To use saved history, start from Memory as above. [Project tests](../tests/mock-guide-editor.spec.ts)
+Choose **Guide** in the editor toolbar, on a phone behind **More**. Choose **Move here** to bring the figure near the camera target or **Face guide** for a closer view. The figure is drawn during the editor render pass only. Discussion of the visible project stays in that tab. To use saved history, start from Memory as above. [Project tests](../tests/mock-guide-editor.spec.ts)
 
 ## Source and verification
 

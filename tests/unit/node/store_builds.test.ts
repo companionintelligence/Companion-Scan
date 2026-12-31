@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { crc32, gzipSync } from 'node:zlib'
-import { MAX_APK_BYTES, parseXmltree, questApkProblems, questNoticeProblems } from '../../../scripts/native/check-quest-apk.mjs'
+import { MAX_APK_BYTES, findAapt2, parseXmltree, questApkProblems, questNoticeProblems } from '../../../scripts/native/check-quest-apk.mjs'
 import { elfLoadAlignment, nativeLibraries, pageSizeProblems, zipNames } from '../../../scripts/native/check-page-size.mjs'
 import { runStep, stepScript } from './support/workflow-steps.ts'
 
@@ -137,6 +137,27 @@ test('Quest packages one exact copy of the project licence and each generated no
     assert.match(questNoticeProblems(zipOf({ ...files, 'assets/THIRD-PARTY-NOTICES.txt': empty }), dir).join(), /is empty/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('aapt2 comes from the newest build-tools, under the name each system gives it, unless AAPT2 names one', () => {
+  const home = mkdtempSync(join(tmpdir(), 'quest-aapt2-'))
+  try {
+    writeTree(home, {
+      'build-tools/9.0.0/aapt2': '', 'build-tools/9.0.0/aapt2.exe': '',
+      'build-tools/35.0.0/aapt2': '', 'build-tools/35.0.0/aapt2.exe': '',
+      'build-tools/36.0.0/zipalign': '',
+    })
+    const tool = (name: string) => join(home, 'build-tools', '35.0.0', name)
+    assert.equal(findAapt2({ ANDROID_HOME: home }, 'linux'), tool('aapt2'))
+    assert.equal(findAapt2({ ANDROID_HOME: home }, 'darwin'), tool('aapt2'))
+    assert.equal(findAapt2({ ANDROID_HOME: home }, 'win32'), tool('aapt2.exe'))
+    assert.equal(findAapt2({ ANDROID_HOME: home, AAPT2: '/opt/aapt2' }, 'win32'), '/opt/aapt2')
+    rmSync(tool('aapt2.exe'))
+    rmSync(join(home, 'build-tools', '9.0.0', 'aapt2.exe'))
+    assert.throws(() => findAapt2({ ANDROID_HOME: home }, 'win32'), /aapt2 not found: set ANDROID_HOME, or AAPT2/)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
   }
 })
 
@@ -786,6 +807,49 @@ test('the Quest release checks the APK as Meta asks, keeps one certificate, and 
   for (const script of runScripts(wf)) assert.doesNotMatch(script, /ovr-platform-util|curl /, 'nothing goes to Meta')
   const gradle = read('meta/app/build.gradle.kts')
   assert.match(gradle, /minSdk = 34\n {8}targetSdk = 34\n/, 'what Meta asks of a new immersive app')
+})
+
+test('an APK is signed with apksigner, or with its jar where the build tools are for Windows, also in folders with a space', needsBash, () => {
+  const sign = (tools: Record<string, string>) => {
+    const dir = mkdtempSync(join(tmpdir(), 'sign apk '))
+    try {
+      writeTree(dir, { 'app.apk': 'apk', 'tools/zipalign': '#!/bin/sh\n', ...tools })
+      for (const tool of ['tools/zipalign', ...Object.keys(tools)]) chmodSync(join(dir, tool), 0o755)
+      const result = spawnSync('bash', [script('sign-apk.sh'), join(dir, 'app.apk'), join(dir, 'signed.apk')], {
+        encoding: 'utf8',
+        env: { ...process.env, ANDROID_BUILD_TOOLS: join(dir, 'tools'), JAVA_HOME: join(dir, 'jdk'), SIGN_KEYSTORE: 'key', SIGN_STORE_PASSWORD: 'x', SIGN_KEY_ALIAS: 'release', SIGN_KEY_PASSWORD: 'x' },
+      })
+      return { ...result, signed: existsSync(join(dir, 'signed.apk')) }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  // Stands in for apksigner: its last argument is the APK, which comes after --out and the signed one.
+  const signer = `if [ "$1" = verify ]; then
+  echo 'Verified using v2 scheme (APK Signature Scheme v2): true'
+  echo 'Signer #1 certificate SHA-256 digest: ab'
+  exit
+fi
+while [ "$1" != --out ]; do shift; done
+cp "$3" "$2"
+`
+  // Stands in for the JDK's java, which is given apksigner's jar.
+  const java = `#!/bin/sh
+[ "$1" = -jar ] && [ -f "$2" ] || exit 9
+shift 2
+${signer}`
+  for (const [name, tools] of Object.entries({
+    apksigner: { 'tools/apksigner': `#!/bin/sh\n${signer}` },
+    'its jar': { 'tools/apksigner.bat': 'exit /b 1', 'tools/lib/apksigner.jar': 'jar', 'jdk/bin/java': java },
+  })) {
+    const { status, stdout, stderr, signed } = sign(tools)
+    assert.equal(status, 0, `${name}: ${stderr}`)
+    assert.equal(stdout, 'Signer #1 certificate SHA-256 digest: ab\n', name)
+    assert.ok(signed, name)
+  }
+  const none = sign({})
+  assert.equal(none.status, 1)
+  assert.match(none.stderr, /::error::no apksigner in /)
 })
 
 test('the Quest release keeps a signed APK only when its certificate is the one QUEST_CERT_SHA256 names', needsBash, () => {

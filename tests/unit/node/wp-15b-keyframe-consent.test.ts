@@ -596,6 +596,11 @@ test('a session the server has taken on but not finished (202) stays on the list
     'The frames from 2 scan sessions are hidden on your server and will be deleted when the job reading them ends. Press again to check.',
     'nothing is said to be deleted before the server says so',
   )
+  assert.equal(
+    deleteResultText({ deleted: 0, alreadyGone: 0, pending: 1, failed: 0, offline: false, elsewhere: 0, forgotten: 0 }, true, true),
+    'What is left of 1 scan session is hidden on your server and will be deleted as soon as the server has finished with it. Press again to check.',
+    'with the scans it can be a scan that is still arriving: no job reads the frames then',
+  )
   // Pressed again once the job has ended: the server has nothing left of it.
   const again = await deleteSentFrames(ledger, deleteServer({ [S1]: 404 }).fetchFn)
   assert.deepEqual(again, { deleted: 0, alreadyGone: 1, pending: 0, failed: 0, offline: false, elsewhere: 0, forgotten: 0 })

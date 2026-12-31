@@ -209,6 +209,8 @@ interface PageOptions {
   agentPrivate?: boolean
   /** `refused`: the members answer is a 403, so the page never learns how the server runs. */
   members?: 'refused'
+  /** What the server answers one request with, where the test has an answer of its own. */
+  answer?: (path: string, method?: string) => Promise<Response | undefined>
   /** When the page has done what the test looks at. */
   ready?: (byId: (id: string) => FakeElement) => boolean
 }
@@ -229,7 +231,7 @@ async function agentsPage(t: TestContext, copy: string, signIn?: boolean, option
   }
   for (const id of ['places', 'client-tabs', 'client-where', 'client-steps', 'client-notes', 'test-result', 'server-status', 'endpoint', 'questions']) add(id)
   for (const name of ['grant-result','grant-list','place-preview','scan-preview','grant-hint','test-hint']) add(name)
-  for (const name of ['agent-part','setup-part','ask-part','memory-way','memory-heading','memory-line','memory-goes','memory-result']) add(name)
+  for (const name of ['agent-part','setup-part','ask-part','memory-way','memory-heading','memory-line','memory-goes','memory-stop','memory-result']) add(name)
   add('memory-turn-on','button')
   add('grant-days','select').value = '7'
   add('grant-scope','select').value = 'facts'
@@ -242,11 +244,16 @@ async function agentsPage(t: TestContext, copy: string, signIn?: boolean, option
   add('reveal-snippet', 'button', row)
   add('test-connection', 'button').disabled = true
   add('private-keys-note', 'li')
+  for (const id of ['connections-part', 'connections-hint']) add(id)
+  // As in agents.html, where the list of connections stands among the steps for a key.
+  doc.getElementById('agent-part')!.append(doc.getElementById('grant-list')!)
 
   const asked: Array<{ url: string; init?: RequestInit }> = []
   t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
     asked.push({ url: String(input), init })
     const path = new URL(String(input), ORIGIN).pathname
+    const answer = await options.answer?.(path, init?.method)
+    if (answer) return answer
     if (path === '/worlds') return Response.json(options.worlds ?? [{ shareSlug: 'home', name: 'Home', projectId: 'proj-home', scanCount: 1 }])
     if (path === '/authenticate/status' && signIn !== undefined) return Response.json({ enabled: signIn })
     if (path === '/worlds/home/members') {
@@ -369,6 +376,65 @@ test('the note stays gone once the server has said it runs with AGENT_MCP_PRIVAT
   await until(refused)
   assert.equal(refused(), true)
   assert.equal(byId('private-keys-note').hidden, true)
+})
+
+test('the Memory card goes until it names the Place that was chosen, and Turn on is for the Place it names', async (t) => {
+  const worlds = [{ shareSlug: 'home', name: 'Home', projectId: 'proj-home', scanCount: 1 }, { shareSlug: 'attic', name: 'Attic', projectId: 'proj-attic', scanCount: 1 }]
+  const turnedOn: string[] = []
+  let memoryAnswers = Promise.resolve()
+  const { byId } = await agentsPage(t, 'memory-place', undefined, { worlds, answer: async (path, method) => {
+    if (path === '/memory/status') {
+      await memoryAnswers
+      return Response.json({ enabled: true })
+    }
+    if (!path.endsWith('/memory-keep')) return undefined
+    if (method === 'POST') turnedOn.push(path)
+    return Response.json({ on: turnedOn.includes(path), sent: 0, scans: 1 })
+  } })
+  const card = byId('memory-way')
+  const names = (place: string) => byId('memory-heading').textContent.includes(place)
+  await until(() => names('Home'))
+  assert.notEqual(card.style['visibility'], 'hidden')
+
+  let answer!: () => void
+  memoryAnswers = new Promise((resolve) => { answer = resolve })
+  const attic = byId('places').byClass('place')[1]!.children[0]!
+  Object.assign(attic, { checked: true })
+  attic.dispatchEvent(new FakeEvent('change'))
+  assert.equal(card.style['visibility'], 'hidden', 'the card still names Home')
+  byId('memory-turn-on').click()
+  await until(() => turnedOn.length > 0)
+  assert.deepEqual(turnedOn, ['/worlds/home/memory-keep'], 'and a press would be for Home')
+
+  answer()
+  await until(() => names('Attic'))
+  assert.notEqual(card.style['visibility'], 'hidden')
+  byId('memory-turn-on').click()
+  await until(() => turnedOn.length > 1)
+  assert.deepEqual(turnedOn, ['/worlds/home/memory-keep', '/worlds/attic/memory-keep'])
+})
+
+test('with agent access off, the page shows the keys made before, with Revoke for the owner', async (t) => {
+  Object.assign(globalThis, { confirm: () => true })
+  t.after(() => { delete (globalThis as { confirm?: unknown }).confirm })
+  const members = [{ memberId: 'k1', label: 'Old laptop', agentScope: 'facts', expiresAt: '2099-01-01' }]
+  const { byId } = await agentsPage(t, 'connections-off', undefined, {
+    mcp: 'off',
+    answer: async (path) => path === '/worlds/home/members' ? Response.json({ enabled: false, assigned: true, scans: 1, canRevoke: true, members })
+      : path === '/worlds/home/members/k1/revoke' ? Response.json({ revoked: true }) : undefined,
+    ready: (byId) => byId('server-status').children.length > 0 && byId('grant-list').children.length > 0,
+  })
+  const revoke = byId('grant-list').children[0]!.children[0]!
+  assert.equal(revoke.textContent, 'Revoke')
+  for (let part = revoke; part !== byId('places').parentNode; part = part.parentNode as FakeElement) assert.equal(part.hidden, false, `${part.id} is on the page`)
+  assert.match(byId('connections-hint').textContent, /You can revoke connections below\.$/)
+  assert.equal(byId('agent-part').hidden, true, 'the steps for a new key are not')
+
+  members.length = 0
+  ;(revoke as unknown as { onclick: () => void }).onclick()
+  await until(() => byId('grant-list').textContent === 'No connections yet.')
+  assert.equal(byId('grant-list').textContent, 'No connections yet.')
+  assert.equal(byId('connections-hint').textContent, '', 'nothing is left to revoke')
 })
 
 test('until a named Place is listed, step 1 says to open one in the editor and a world with nothing in it is not listed', async (t) => {

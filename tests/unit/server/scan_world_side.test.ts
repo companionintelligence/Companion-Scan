@@ -18,6 +18,7 @@ import { scanIdFor } from '../../../server/scan_id.ts'
 import { SESSION_BEING_DELETED_NOTE } from '../../../server/scan_job_guard.ts'
 import { scanWorldSide } from '../../../server/scan_world_side.ts'
 import { composeWorldExport } from '../../../server/world_export.ts'
+import { noFileLinks } from '../../support/links.ts'
 import { cannotRemoveFromReadOnlyFolder } from './read_only_folders.ts'
 import * as fs from 'node:fs/promises'
 import { makeTempDir } from '../../../server/fs_util.ts'
@@ -324,7 +325,7 @@ test('an export that cannot be read goes when the scan was found by something ot
   })
 })
 
-test('only the exports are looked at: a folder, a link and a world file that are in the worlds folder are not read or removed', async () => {
+test('only the exports are looked at: a folder, a link and a world file that are in the worlds folder are not read or removed', { skip: noFileLinks }, async () => {
   await withDir(async (dir) => {
     await fs.mkdir(`${dir}/project-dir.world.glb`)
     await fs.writeFile(`${dir}/project-dir.world.glb/inside`, 'x')

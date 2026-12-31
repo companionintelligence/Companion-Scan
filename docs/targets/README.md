@@ -53,7 +53,7 @@ The browser and Capacitor clients use one contract, `ARProvider` (`src/ar/provid
 it does not change with the runtime. There are three providers: 8th Wall (`src/ar/eighthwall.ts`),
 WebXR (`src/ar/webxr.ts`) and native (`src/ar/native.ts`, ADR 0009). `src/main.ts` picks one when
 the page loads: in a browser, WebXR where it has an immersive AR session, with 8th Wall behind it, and
-8th Wall otherwise (`webRuntimeOrder` in `src/ar/runtime-select.ts`); in the phone apps,
+8th Wall otherwise (`webRuntimeOrder` in `src/ar/runtime-select.ts`), but on a PICO WebXR alone; in the phone apps,
 native first ([ADR 0009](../adr/0009-native-ar-runtime-beside-8th-wall.md)); in the WebXR-only
 build, for XREAL Aura and PICO, WebXR alone.
 

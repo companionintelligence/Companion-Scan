@@ -132,10 +132,19 @@ internal object PanelStatus {
             roomReceipt = u.room?.message?.takeIf { savedWalk },
             savedWalk = savedWalk,
             canRetrySave = u.canRetrySave && !c.capturing,
+            saveAsNew = u.canSaveAsNew && !c.capturing,
             tags = tagsRow(c),
             message = when {
                 u.cleanupFailed -> "Could not remove the local copy. Check headset storage."
                 u.storageBlocked -> "Storage full or unavailable. Stop and check the saved count."
+                u.canSaveAsNew && !c.capturing -> {
+                    val photos = if (u.queued == 1) "the 1 photo" else "the ${u.queued} photos"
+                    "The server no longer has this walk. Save as new sends $photos still on this headset as a new scan. " +
+                        "To delete instead, choose Withdraw in Details."
+                }
+                u.canRetrySave && u.sessionGone && !c.capturing ->
+                    "The server no longer has this walk, and none of its photos are left on this headset. " +
+                        "Withdraw in Details clears it, and deletes any scan the server made from it."
                 else -> i.message
             },
             warning = c.warnings.firstOrNull(),
@@ -640,6 +649,7 @@ internal object PanelStatus {
             State.ACTIVE -> when {
                 u.storageBlocked -> Status("Photo not saved. Check storage.", Tone.BAD)
                 u.holdingPhotos -> Status("On headset · retry after Stop", Tone.BUSY)
+                u.scanFull -> Status("Scan full · Stop to save it", Tone.BUSY)
                 else -> Status("Sending frames", Tone.OK)
             }
             State.FINALIZING -> Status("Waiting for server confirmation", Tone.BUSY)
@@ -656,7 +666,11 @@ internal object PanelStatus {
             }
             // The Sign-in row says what to do; the server's own words are on Details.
             State.FAILED -> {
-                if (u.canRetrySave) return Status("Retry save or withdraw this scan", Tone.BUSY)
+                if (u.canRetrySave) return Status(when {
+                    u.canSaveAsNew -> "Save as new or withdraw this scan"
+                    u.sessionGone -> "No longer on the server"
+                    else -> "Retry save or withdraw this scan"
+                }, Tone.BUSY)
                 val why = if (u.signInRequired) "refused: sign in, then scan again" else u.lastError ?: "the upload failed"
                 val failure = when {
                     u.server == null || u.server == server -> why

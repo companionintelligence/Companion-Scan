@@ -155,9 +155,11 @@ for (const theme of ['dark', 'light'] as const) {
     expect([toggle?.width, toggle?.height]).toEqual([52, 48])
     expect(await page.locator('.fp-switch.is-on').first().evaluate((element) => getComputedStyle(element, '::before').height)).toBe('32px')
 
-    // Chips are 40 px pills; the segmented control is 44 px; the text field's words are 17 px, so iOS never zooms.
+    // Chips are 40 px pills; each part of the segmented control is 44 px in a 50 px frame; the text field's words are 17 px,
+    // so iOS never zooms.
     expect((await box(page, '.fp-chip'))?.height).toBe(40)
-    expect((await box(page, '.fp-seg'))?.height).toBe(44)
+    expect((await box(page, '.fp-seg'))?.height).toBe(50)
+    expect((await box(page, '.fp-seg-item'))?.height).toBe(44)
     expect(await style(page, '.fp-input-el', 'font-size')).toBe('17px')
     expect(await style(page, '.fp-input.is-error', 'border-top-width')).toBe('2px')
 

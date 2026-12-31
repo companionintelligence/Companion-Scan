@@ -29,7 +29,7 @@
  * Run: npx playwright test --project=chromium-mock mock-status-line
  */
 import { test, expect } from '@playwright/test'
-import { startArScan } from './support/start-scan'
+import { startArScan, withoutSavedPlaces } from './support/start-scan'
 import { COACH_COPY } from '../src/capture/coach'
 
 // Two scanner ticks plus headroom — long enough that a per-tick writer would
@@ -49,6 +49,8 @@ test.use({
   isMobile: true,
   hasTouch: true,
 })
+// A Place that another test left on the shared server must not open its alignment over the walk.
+test.beforeEach(withoutSavedPlaces)
 
 test.describe('HUD status line during a scan', () => {
   test.setTimeout(90_000)
@@ -127,7 +129,8 @@ test.describe('HUD status line during a scan', () => {
       const target = document.querySelector('#camera-hud .fp-coach')
       if (!target) return Number.MAX_SAFE_INTEGER   // missing element must fail, not pass
       let count = 0
-      const observer = new MutationObserver((records) => { count += records.length })
+      // A sweep's line also takes an id, which the headset's panel finds it by.
+      const observer = new MutationObserver((records) => { count += records.filter((record) => record.attributeName !== 'id').length })
       observer.observe(target, { childList: true, characterData: true, subtree: true, attributes: true })
       await new Promise((resolve) => setTimeout(resolve, 3_000))
       observer.disconnect()

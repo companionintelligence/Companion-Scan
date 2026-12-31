@@ -123,6 +123,49 @@ for (const [failure, problem] of [['NotReadableError', 'didnt-start'], ['NotAllo
   })
 }
 
+// The tests above name WebXR in the address. At the plain one, a refusal used to open 8th Wall's camera view.
+test('PICO Browser at the plain address answers a refused AR question with its own page, not with 8th Wall', async ({ page }) => {
+  const said: string[] = []
+  page.on('console', message => said.push(message.text()))
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'xr', { value: {
+      isSessionSupported: async () => true,
+      // What PICO Browser reports after "Never allow".
+      requestSession: async () => { throw new DOMException('The specified session configuration is not supported.', 'NotSupportedError') },
+    } })
+  })
+  await page.goto('/?mock=xr8&onboarding=0')
+  await page.locator('#start-ar-btn').click()
+  await expect(page.locator('#cant-start')).toHaveAttribute('data-problem', 'no-live')
+  await expect(page.locator('#cant-start h1')).toHaveText('Live tracking unavailable')
+  expect(said.filter(line => line.includes('[xr8-mock] running'))).toEqual([])
+})
+
+test('PICO Browser at the plain address downloads no 8th Wall engine', async ({ page }) => {
+  const engine: string[] = []
+  page.on('request', request => { if (/^\/xr(?:-\w+)?\.js$/.test(new URL(request.url()).pathname)) engine.push(request.url()) })
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'xr', { value: {
+      isSessionSupported: async () => true,
+      requestSession: async () => { throw new DOMException('The specified session configuration is not supported.', 'NotSupportedError') },
+    } })
+  })
+  await page.goto('/?onboarding=0')
+  await page.locator('#start-ar-btn').click()
+  await expect(page.locator('#cant-start')).toHaveAttribute('data-problem', 'no-live')
+  expect(engine).toEqual([])
+})
+
+test('webxr.html offers a PICO without WebXR AR no 8th Wall scanner', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'xr', { value: { isSessionSupported: async () => false } })
+  })
+  await page.goto('/webxr.html?world=studio')
+  await expect(page.getByRole('status')).toContainText('did not report WebXR AR')
+  await expect(page.locator('#btn-browser-scan')).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'Try WebXR anyway' })).toHaveAttribute('href', '/?world=studio&ar=webxr')
+})
+
 test('an explicit browser attempt uses only the configured origin and the headset entry point', async ({ page }) => {
   await openScanner(page, true, 'https://scan.example')
   const opened = () => page.evaluate(() => (window as Window & { opened?: string[] }).opened)
@@ -330,4 +373,61 @@ test('PICO preview shows room planes while keeping photo acquisition disabled', 
     return { magic: new TextDecoder().decode(body.glb.slice(0, 4)), planes: scene.planes.length, meshes: scene.meshes.length }
   }, '/src/capture/scan-outbox-page.ts')
   expect(saved).toEqual({ magic: 'glTF', planes: 6, meshes: 2 })
+})
+
+test('AR that ends while the scan is being saved leaves the save alone, and one that cannot be sent is kept', async ({ page }) => {
+  let release = () => {}
+  const held = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/upload-scan', async route => { await held; await route.abort() })
+  await page.route('**/projects', route => route.abort())
+  await page.addInitScript(key => localStorage.setItem(key, 'off'), AUTO_CAPTURE_KEY)
+  await page.goto('/?xrscene=on&mock=webxr&mockscene=room&onboarding=0')
+  await expect.poll(() => page.evaluate(() => '__iwerDevice' in window), { timeout: 15_000 }).toBe(true)
+  await page.locator('#start-ar-btn').click()
+  await expect.poll(() => page.evaluate(() => window.__xrSessionPanel?.state.roomPlanes), { timeout: 15_000 })
+    .toBe('Planes · Floor 1 · Walls 4 · Ceiling 1')
+  await page.locator('#stop-scan-btn').press('Enter')
+  const sheet = finishSheet(page)
+  const sending = page.waitForRequest('**/upload-scan')
+  await sheet.getByRole('button', { name: 'Save room' }).press('Enter')
+  await sending
+  await page.evaluate(() => window.__iwerDevice!.activeSession!.end())
+  await page.waitForTimeout(500)
+  await expect(sheet.locator('.fp-sheet-title')).toHaveText('Saving the scan')
+  release()
+  await expect(sheet.locator('.fp-sheet-title')).toHaveText('Saved on this headset', { timeout: 20_000 })
+})
+
+// PICO OS shows the browser window beside AR, so Finish can already be open there when Home or Back ends the session.
+// On a Quest, 8th Wall stands behind WebXR.
+for (const [headset, open] of [['PICO', false], ['PICO', true], ['Quest', false]] as const) test.describe(headset, () => {
+  if (headset === 'Quest') test.use({ userAgent: 'Mozilla/5.0 (Linux; Android 14; Quest 3) OculusBrowser/34.0 Mobile VR' })
+
+  test(`Home or Back brings the scan to its review, Finish already open = ${open}`, async ({ page }) => {
+    await page.route('**/projects', route => route.abort())
+    await page.addInitScript(key => localStorage.setItem(key, 'off'), AUTO_CAPTURE_KEY)
+    await page.goto('/?xrscene=on&mock=webxr&mockscene=room&onboarding=0')
+    await expect.poll(() => page.evaluate(() => '__iwerDevice' in window), { timeout: 15_000 }).toBe(true)
+    await page.locator('#start-ar-btn').click()
+    await expect.poll(() => page.evaluate(() => window.__xrSessionPanel?.state.roomPlanes), { timeout: 15_000 })
+      .toBe('Planes · Floor 1 · Walls 4 · Ceiling 1')
+    const sheet = finishSheet(page)
+    if (open) {
+      await page.locator('#stop-scan-btn').press('Enter')
+      await sheet.getByLabel('Room name').fill('Den')
+      await expect(sheet.getByRole('button', { name: 'Keep scanning' })).toBeVisible()
+    }
+
+    await page.evaluate(() => window.__iwerDevice!.activeSession!.end())
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText('AR ended. Review your scan.')
+    await expect(sheet.getByRole('button', { name: 'Keep scanning' })).toHaveCount(0)
+    await expect(sheet.getByRole('button', { name: 'Save room' })).toBeEnabled()
+    if (open) await expect(sheet.getByLabel('Room name')).toHaveValue('Den')
+    const timer = page.locator('#camera-hud .fp-cam-timer .fp-pill-label')
+    // The camera is drawn every 750 ms, so its last drawing can come after the end.
+    await page.waitForTimeout(1_000)
+    const stopped = await timer.textContent()
+    await page.waitForTimeout(2_500)
+    expect(await timer.textContent()).toBe(stopped)
+  })
 })

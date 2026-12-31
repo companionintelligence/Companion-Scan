@@ -13,8 +13,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readCreatedPlace } from '../../../src/project/frame-sync.ts'
 import { putPlaceChange } from '../../../src/project/place-write.ts'
+import { isProxyRefusal, NO_QUEUE_HEADER } from '../../../src/shared/offline-queue.ts'
 import { ROOM_COPY } from '../../../src/ui/fp/room-copy.ts'
 import { isPermanentEditError, PendingSaves, unsavedChanges } from '../../../src/viewer/editor.ts'
+import { ASSIGN_NEEDS_CONNECTION, sendUnlessReferencesDiffer } from '../../../src/viewer/frame-mismatch.ts'
 import { ObjectUndoStack, UNDO_COPY } from '../../../src/viewer/object-undo.ts'
 import { createSaveRetry, SAVE_RETRY_WAITS_MS, type SaveRetry } from '../../../src/viewer/save-retry.ts'
 import { saveScanDetails } from '../../../src/world/scan-geo-client.ts'
@@ -554,8 +556,8 @@ test('a setting\'s save is refused for good by a 4xx other than 408, 409 and 429
   for (const status of [undefined, 200, 408, 409, 429, 500, 502, 503]) assert.equal(refusedForGood(status), false, String(status))
 })
 
-/** sendPlace with a stand-in server answering each write with the next of `statuses` (null: no answer). */
-async function placeSent(statuses: Array<number | null>, hooks: {
+/** sendPlace with a stand-in server answering each write with the next of `statuses` (null: no answer, a Response: a proxy's). */
+async function placeSent(statuses: Array<number | null | Response>, hooks: {
   retry?: boolean
   owner?: string | null
   link?: boolean
@@ -579,10 +581,13 @@ async function placeSent(statuses: Array<number | null>, hooks: {
       hooks.sent?.(init)
       const status = statuses.shift()
       if (status === null || status === undefined) throw new TypeError('Failed to fetch')
-      const body = status === 200 ? place({ name: 'Flat', floors: [] } as Partial<Project>) : status === 409 ? { current: place({ updatedAt: 2 }) } : {}
+      if (status instanceof Response) return status
+      const body = status === 200 ? place({ name: 'Flat', floors: [] } as Partial<Project>) : { error: 'No.', ...(status === 409 ? { current: place({ updatedAt: 2 }) } : {}) }
       return new Response(JSON.stringify(body), { status })
     },
     withAccessToken: (path: string) => path,
+    noQueueHeaders: () => ({ [NO_QUEUE_HEADER]: '1' }),
+    isProxyRefusal,
     putPlaceChange,
     readCreatedPlace: async (response: Response) => {
       const result = await readCreatedPlace(response)
@@ -644,8 +649,22 @@ test('a place setting the server refuses for good says so, and one that may go t
   assert.equal(await placeSent([200]), null)
   for (const status of [400, 403, 404]) assert.equal(await placeSent([status]), REFUSED_COPY, String(status))
   assert.equal(await placeSent([500]), ROOM_COPY.notSaved)
+  assert.equal(await placeSent([new Response('404 page not found\n', { status: 404 })]), ROOM_COPY.notSaved, 'a Hub\'s proxy, while the Scan app restarts')
   assert.equal(await placeSent([null]), ROOM_COPY.notSaved, 'no answer')
   assert.equal(await placeSent([409, 409]), ROOM_COPY.notSaved, 'changed again while it was made again')
+})
+
+test('a place setting that meets a proxy\'s 404 while the Scan app restarts waits for another try', async () => {
+  assert.equal(await placeSent([new Response('404 page not found\n', { status: 404 })]), ROOM_COPY.notSaved)
+  assert.equal(await placeSent([new Response(null, { status: 405 })]), ROOM_COPY.notSaved)
+})
+
+test('the worker is asked to keep no copy of a place setting, which this page sends again itself', async () => {
+  const asked: Array<string | null> = []
+  const sent = (init: RequestInit): void => { asked.push(new Headers(init.headers).get(NO_QUEUE_HEADER)) }
+  for (const retry of [true, false]) await placeSent([null], { retry, sent })
+  await placeSent([409, 200], { sent })
+  assert.deepEqual(asked, ['1', '1', '1', '1'])
 })
 
 test('a scan\'s details the server refuses for good carry its answer, so their Undo can leave the stack', async () => {
@@ -684,20 +703,21 @@ test('Ctrl+Z does nothing while a setting or an edit is on its way, as the Undo 
 })
 
 /** sendScanToRoom with a stand-in server answering `status` (null: no answer), which switches places while it answers. */
-async function fileScanAnswered(status: number | null, switchTo: Project | null): Promise<{ problem: string | null; redrawn: number }> {
+async function fileScanAnswered(answer: number | Response | null, switchTo: Project | null): Promise<{ problem: string | null; redrawn: number }> {
   let redrawn = 0
   const send = run<(scanId: string, areaId: string | null) => Promise<string | null>>(`
     let currentProject = start
-    async function sendUnlessReferencesDiffer() {
+    async function fetch() {
       if (switchTo) currentProject = switchTo
-      return status === null ? null : new Response('{}', { status })
+      if (answer === null) throw new TypeError('Failed to fetch')
+      return typeof answer === 'number' ? Response.json({ error: 'No.' }, { status: answer }) : answer
     }
     ${topLevel('async function sendScanToRoom')}
     return sendScanToRoom`, {
     start: place({ areas: [{ areaId: 'study', name: 'Study' } as PlaceArea] }),
-    status,
+    answer,
     switchTo,
-    fetch: () => { throw new Error('not reached') },
+    sendUnlessReferencesDiffer,
     withAccessToken: (path: string) => path,
     noQueueHeaders: () => ({}),
     confirm: () => false,
@@ -710,7 +730,7 @@ async function fileScanAnswered(status: number | null, switchTo: Project | null)
     ROOM_COPY,
     REFUSED_COPY,
     refusedForGood,
-    ASSIGN_NEEDS_CONNECTION: 'needs a connection',
+    ASSIGN_NEEDS_CONNECTION,
   })
   return { problem: await send('s1', 'study'), redrawn }
 }
@@ -720,7 +740,9 @@ test('a scan filed while another place opened says how it went, and redraws noth
   assert.deepEqual(await fileScanAnswered(200, null), { problem: null, redrawn: 1 })
   assert.deepEqual(await fileScanAnswered(200, office), { problem: null, redrawn: 0 })
   assert.deepEqual(await fileScanAnswered(500, office), { problem: ROOM_COPY.notSaved, redrawn: 0 }, 'a failure is not said to be saved')
-  assert.deepEqual(await fileScanAnswered(null, office), { problem: 'needs a connection', redrawn: 0 })
+  assert.deepEqual(await fileScanAnswered(null, office), { problem: ASSIGN_NEEDS_CONNECTION, redrawn: 0 })
+  assert.deepEqual(await fileScanAnswered(new Response('404 page not found', { status: 404 }), null), { problem: ASSIGN_NEEDS_CONNECTION, redrawn: 1 }, 'a proxy answered for the restarting Scan app: it can be sent again')
+  assert.deepEqual(await fileScanAnswered(Response.json({ error: 'Scan not found' }, { status: 404 }), null), { problem: REFUSED_COPY, redrawn: 1 }, 'the server\'s own no')
   // Refused for good: its Undo leaves the stack (undoSetting).
   assert.deepEqual(await fileScanAnswered(403, null), { problem: REFUSED_COPY, redrawn: 1 })
 })

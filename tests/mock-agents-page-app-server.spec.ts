@@ -9,6 +9,7 @@
  * Run: npx playwright test --project=chromium-mock mock-agents-page-app-server
  */
 import { test, expect, type Route } from '@playwright/test'
+import { MEMORY_GOES, MEMORY_KEEP_TERMS } from '../src/shared/memory-keep'
 
 const SERVER = 'https://scan.example.test'
 const SESSION = 'app-session-1'
@@ -53,6 +54,11 @@ async function answer(route: Route, seen: Seen[], place = 'kitchen'): Promise<vo
   }
   return json({ error: 'not found' }, 404)
 }
+
+/** One answer of that server, for a test with answers of its own. */
+const reply = (route: Route, json: unknown, status = 200): Promise<void> => route.fulfill({
+  status, json, headers: { 'Access-Control-Allow-Origin': route.request().headers()['origin'] ?? '*', 'Access-Control-Allow-Credentials': 'true' },
+})
 
 test.describe('the Connect an AI agent page in the Android app', () => {
   test.setTimeout(60_000)
@@ -135,23 +141,110 @@ test.describe('the Connect an AI agent page in the Android app', () => {
       const url = new URL(request.url())
       if (request.method() === 'OPTIONS') return route.fallback()
       if (url.pathname === '/api/mcp') return route.fulfill({ status: 404, headers, json: { error: 'Not found' } })
-      if (url.pathname === '/memory/status') return route.fulfill({ headers, json: { enabled: true } })
+      if (url.pathname === '/memory/status') return route.fulfill({ headers, json: { enabled: true, baseUrl: 'https://memory.example.test' } })
       if (request.method() === 'POST') {
         asked.push(`${url.search} ${request.postData()}`)
         on = true
       }
-      return route.fulfill({ headers, json: { on, sent: on ? 2 : 0, scans: 2 } })
+      return route.fulfill({ headers, json: { on, again: on ? null : '2026-12-30T10:00:00.000Z', sent: on ? 2 : 0, incomplete: 0, others: 0, scans: 2 } })
     })
     await page.goto('/agents.html?world=kitchen&token=edit-kitchen-1')
-    await expect(page.locator('#memory-heading')).toHaveText('Let your AI know Kitchen?')
+    // The page asks as the phone does, and says that a yes to the older words is asked for again.
+    await expect(page.locator('#memory-heading')).toHaveText('Send Kitchen to Companion Memory?')
+    await expect(page.locator('#memory-line')).toContainText('Nothing goes until you turn it on again.')
+    await expect(page.locator('#memory-line')).toContainText('to the Memory connected to this server (memory.example.test). Its owner gets:')
+    await expect(page.locator('#memory-goes li')).toHaveText([...MEMORY_GOES])
+    await expect(page.locator('#memory-stop')).toHaveText('Turn it off in Share at any time. Memory keeps what it has.')
     await expect(page.locator('#server-status')).toContainText('Other assistants are off on this server')
     await expect(page.locator('#client-tabs')).toBeHidden()
+    await expect(page.locator('#connections-part')).toBeHidden()
     if (process.env['SHOTS']) await page.screenshot({ fullPage: true, path: `${process.env['SHOTS']}/agents-memory.png` })
     await page.getByRole('button', { name: 'Turn on' }).click()
-    await expect(page.locator('#memory-heading')).toHaveText('Your AI knows Kitchen')
-    await expect(page.locator('#memory-line')).toContainText('Your Memory has all 2 scans.')
+    await expect(page.locator('#memory-heading')).toHaveText('Kitchen goes to Companion Memory')
+    await expect(page.locator('#memory-line')).toContainText('All 2 scans are sent.')
+    await expect(page.locator('#memory-goes li')).toHaveCount(0)
     await expect(page.locator('#memory-turn-on')).toBeHidden()
-    expect(asked).toEqual(['?token=edit-kitchen-1 {"on":true}'])
+    expect(asked).toEqual([`?token=edit-kitchen-1 {"on":true,"terms":${MEMORY_KEEP_TERMS}}`])
+  })
+
+  test('Turn on waits until the card names the Place that was chosen, and is for that Place', async ({ page }) => {
+    const asked: string[] = []
+    let answered = Promise.resolve()
+    let refused = Promise.resolve()
+    await page.route(`${SERVER}/**`, (route) => answer(route, []))
+    await page.route((url) => url.origin === SERVER && /^\/(worlds|worlds\/office\/members|memory\/status|worlds\/\w+\/memory-keep)$/.test(url.pathname), async (route) => {
+      const { pathname } = new URL(route.request().url())
+      const method = route.request().method()
+      if (method === 'OPTIONS') return route.fallback()
+      if (pathname === '/worlds') {
+        return reply(route, ['Kitchen', 'Office'].map((name) => ({ shareSlug: name.toLowerCase(), name, projectId: `proj-${name}`, scanCount: 2 })))
+      }
+      if (pathname === '/worlds/office/members') return reply(route, { assigned: true, scans: 2, enabled: true, members: [] })
+      if (pathname === '/memory/status') {
+        await answered
+        return reply(route, { enabled: true })
+      }
+      if (method === 'GET') return reply(route, { on: asked.includes(pathname) && pathname.includes('office'), sent: 0, scans: 2 })
+      asked.push(pathname)
+      if (pathname.includes('office')) return reply(route, { on: true, sent: 0, scans: 2 })
+      await refused
+      return reply(route, { error: 'Forbidden' }, 403)
+    })
+    const held = () => {
+      let release = () => {}
+      return { until: new Promise<void>((resolve) => { release = resolve }), release: () => release() }
+    }
+    await page.goto('/agents.html?world=kitchen')
+    const heading = page.locator('#memory-heading')
+    const turnOn = page.getByRole('button', { name: 'Turn on' })
+    await expect(heading).toContainText('Kitchen')
+
+    // Another Place is chosen while the server still refuses the first one, and it takes long to say how its Memory is.
+    const [status, refusal] = [held(), held()]
+    answered = status.until
+    refused = refusal.until
+    await turnOn.click()
+    await page.locator('#places').getByText('Office').click()
+    await expect(turnOn).toBeHidden()
+    await expect(heading).toBeHidden()
+    refusal.release()
+    status.release()
+    await expect(heading).toContainText('Office')
+    await expect(page.locator('#memory-result')).toBeEmpty()
+    await turnOn.click()
+    await expect(turnOn).toBeHidden()
+    await expect(heading).toContainText('Office')
+    expect(asked).toEqual(['/worlds/kitchen/memory-keep', '/worlds/office/memory-keep'])
+  })
+
+  test('with agent access off, the owner can still revoke a key made before', async ({ page }) => {
+    const members = [{ memberId: 'k1', label: 'Old laptop', agentScope: 'facts', expiresAt: new Date(Date.now() + 20 * 86_400_000).toISOString() }]
+    const asked: string[] = []
+    await page.route(`${SERVER}/**`, (route) => answer(route, []))
+    await page.route((url) => url.origin === SERVER && /^\/(api\/mcp|worlds\/kitchen\/members.*)$/.test(url.pathname), (route) => {
+      const { pathname } = new URL(route.request().url())
+      if (route.request().method() === 'OPTIONS') return route.fallback()
+      if (pathname === '/api/mcp') return reply(route, { error: 'Not found' }, 404)
+      if (route.request().method() === 'POST') {
+        asked.push(pathname)
+        members.length = 0
+        return reply(route, { revoked: true })
+      }
+      return reply(route, { assigned: true, scans: 2, enabled: false, canRevoke: true, members })
+    })
+    await page.goto('/agents.html?world=kitchen')
+    await expect(page.locator('#server-status')).toContainText('Other assistants are off on this server')
+    await expect(page.getByText('Old laptop')).toBeVisible()
+    await expect(page.locator('#connections-hint')).toContainText('You can revoke connections below.')
+    await expect(page.locator('#client-tabs')).toBeHidden()
+    await expect(page.locator('#grant-create')).toBeHidden()
+    if (process.env['SHOTS']) await page.screenshot({ fullPage: true, path: `${process.env['SHOTS']}/agents-off-connections.png` })
+    page.once('dialog', (dialog) => dialog.accept())
+    await page.getByRole('button', { name: 'Revoke' }).click()
+    await expect(page.getByText('Connection revoked.')).toBeVisible()
+    await expect(page.getByText('Old laptop')).toHaveCount(0)
+    await expect(page.locator('#connections-hint'), 'nothing is left to revoke').toBeEmpty()
+    expect(asked).toEqual(['/worlds/kitchen/members/k1/revoke'])
   })
 
   test('ChatGPT keeps the one-day facts key separate from the bridge command and chat URL', async ({ page }) => {

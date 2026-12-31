@@ -44,9 +44,11 @@ export const QUEUED_OFFLINE_HEADER = 'X-Companion-Queued-Offline'
  *
  * For a write whose person is told "needs a connection" and is then free to try again: creating a
  * Place or an Area. A queued one would make the Place after they were told it was not made, and
- * the second try would make another. And for a Place's frame, which the page keeps in its own
- * database until the server holds it: the worker's queue replays in the order things were queued and
- * cannot replace a write, so a second calibration would be replayed after the first and lose to it.
+ * the second try would make another. And for a write the page keeps and sends again itself: a Place's
+ * frame, which waits in the page's own database, and the editor's edits and Place settings, which wait
+ * in the editor. The worker's queue replays in the order things were queued and cannot replace a write,
+ * so a second calibration or edit would be replayed after the first and lose to it, and each try would
+ * queue one more copy.
  * A page sends it only where a worker can queue the request at all: same origin, with a controlling
  * worker (see `noQueueHeaders` in src/project/frame-sync.ts).
  */
@@ -61,6 +63,18 @@ export const NO_QUEUE_HEADER = 'X-Companion-No-Queue'
  */
 export function isQueuedOffline(resp: Response): boolean {
   return resp.headers.get(QUEUED_OFFLINE_HEADER) === '1'
+}
+
+/**
+ * Whether a proxy in front of the Scan server gave this refusal and not the server. A Companion Hub's proxy answers 404
+ * itself while the Scan app restarts (docs/operations/DEPLOY.md), and that says nothing about the write. The server says why
+ * in JSON with every 404 it gives to a write these pages keep and send again, so a 404 or 405 without an `error` is a
+ * proxy's, and the write is sent again as after a 502. `public/sw.js` keeps its own copy of the rule.
+ */
+export async function isProxyRefusal(resp: Response): Promise<boolean> {
+  if (resp.status !== 404 && resp.status !== 405) return false
+  const body = await resp.clone().json().catch(() => null) as { error?: unknown } | null
+  return typeof body?.error !== 'string'
 }
 
 // ── Camera frames in the queue ──────────────────────────────────────────────

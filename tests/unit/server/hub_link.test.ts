@@ -27,7 +27,7 @@ import * as fs from 'node:fs/promises'
 import { hostname } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 
 const PORTAL = 'https://portal.example'
 const HUB_URL = 'https://studio.example.com'
@@ -995,6 +995,13 @@ test('the units\' wait for the model server counts a pool that asks for a key as
 const ROOM = await fs.readFile(new URL('public/test-fixtures/room.jpg', REPO_ROOT))
 const DETECTIONS = JSON.stringify([{ label: 'sofa', bbox: [0.1, 0.3, 0.6, 0.7], confidence: 0.9, description: 'sofa' }])
 
+/**
+ * Stops every pool and server below once the tests are done. A test that passed has stopped its own already. One that
+ * failed may have left one up, and that would keep this file from ending.
+ */
+const running: Array<() => Promise<void>> = []
+after(() => Promise.all(running.map((stop) => stop())))
+
 /** A pool on this machine that lets in `pool-key` alone. `answer.tags` and `answer.generate` change what it says. */
 async function fakePool() {
   const seen: Array<{ path: string; auth: string | null }> = []
@@ -1011,14 +1018,18 @@ async function fakePool() {
     if (pathname === '/api/inference/pool/api/generate') return answer.generate()
     return new Response('not found', { status: 404 })
   })
+  running.push(server.close)
   return { server, seen, answer, link: { ...LINK, hubName: 'Studio Hub', hubUrl: server.url, poolUrl: `${server.url}/api/inference/pool`, model: 'moondream:latest' } }
 }
 
-const linkedServer = (link: HubLink, env: Record<string, string> = {}) =>
-  startServer(
+async function linkedServer(link: HubLink, env: Record<string, string> = {}) {
+  const server = await startServer(
     { INFERENCE_MODE: 'ollama', OLLAMA_HOST: 'http://127.0.0.1:9', OLLAMA_MODEL: 'not-this-one', ...env },
     ({ worldsDir }) => writeHubLink(worldsDir, link),
   )
+  running.push(server.stop)
+  return server
+}
 
 type Server = Awaited<ReturnType<typeof startServer>>
 

@@ -3,8 +3,8 @@ import type { CapacitorConfig } from '@capacitor/cli';
 /**
  * Capacitor config for the Companion Scan iOS + Android shell.
  *
- * SCAFFOLD, NOT FOR STORE SUBMISSION. README.md lists the gates: a device
- * measurement step, the xr.js licence check, and Apple 4.2 and 4.2.1.
+ * README.md lists the checks before a store submission: a device measurement
+ * step, the xr.js licence check, and Apple 4.2 and 4.2.1.
  *
  * The shell ships the web build as it is. `npm run build` in this directory
  * builds ../src with VITE_DISABLE_PWA set (no service worker, no manifest) into
@@ -45,12 +45,13 @@ const config: CapacitorConfig = {
     // WebView was never updated is told to update it.
     minWebViewVersion: 111,
     // Capacitor logs no plugin call, in any build. Its default, `debug`, logs every call's data in a debuggable build,
-    // and ScanKeystore's carry the Portal sign-in's tokens. mobile/README.md says how to turn the log on for a build
-    // that stays on one developer's own phone.
+    // and ScanKeystore's carry the Scan server's session and the Portal sign-in's tokens. mobile/README.md says how to
+    // turn the log on for a build that stays on one developer's own phone.
     loggingBehavior: 'none',
   },
   plugins: {
-    // Android draws the system bars over the app's dark window even in light mode.
+    // Light icons as the app starts: Android draws the system bars over its dark window even in light mode. A pale page
+    // takes dark ones once it is open (src/ui/system-bars.ts).
     SystemBars: { style: 'DARK' },
     // No HTTP bridge: fetch and XHR go straight to the WebView, so the HTTPS-only rule holds.
     CapacitorHttp: { enabled: false },

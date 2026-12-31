@@ -16,6 +16,8 @@ mod splat_solve;
 /// True for a page of the app itself: the bundle (tauri://localhost on macOS and Linux,
 /// http(s)://tauri.localhost on Windows), the dev server in a debug build, and the blank and
 /// blob pages a webview uses on its own.
+// In a release build cfg! is false, and clippy would then fold the match into a matches! that a debug build cannot use.
+#[allow(clippy::match_like_matches_macro)]
 fn is_app_page(url: &Url) -> bool {
     match url.scheme() {
         "tauri" => url.host_str() == Some("localhost"),
@@ -29,6 +31,21 @@ fn is_app_page(url: &Url) -> bool {
     }
 }
 
+/// True for the public Pascal viewer that "Check floor plan" shows in a frame (src/viewer/pascal-viewer.ts). WebKit, on
+/// macOS and Linux, asks about a frame's address as it does about the window's, and does not say which of the two it is.
+fn is_embedded_viewer(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.host_str() == Some("editor.pascal.app")
+        && url.port().is_none()
+        && url.path().starts_with("/viewer/")
+        && url.query_pairs().any(|(name, value)| name == "embed" && value == "1")
+}
+
+/// What the web view may open itself. Everything else goes to the browser.
+fn stays_in_app(url: &Url) -> bool {
+    is_app_page(url) || is_embedded_viewer(url)
+}
+
 /// Keeps the window on the app. A link anywhere else (a Scan server's own pages, a licence, a
 /// map) opens in the person's browser instead of replacing the app in its window, where there
 /// would be no way back. Links with target="_blank" are the opener plugin's: it sends them to
@@ -36,7 +53,7 @@ fn is_app_page(url: &Url) -> bool {
 fn external_links<R: Runtime>() -> TauriPlugin<R> {
     PluginBuilder::new("external-links")
         .on_navigation(|_webview, url| {
-            if is_app_page(url) {
+            if stays_in_app(url) {
                 return true;
             }
             if matches!(url.scheme(), "https" | "http" | "mailto") {
@@ -107,7 +124,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::is_app_page;
+    use super::{is_app_page, stays_in_app};
     use tauri::Url;
 
     fn page(url: &str) -> bool {
@@ -130,5 +147,23 @@ mod tests {
         assert!(!page("http://tauri.localhost.evil.example/"));
         assert!(!page("file:///C:/Windows/"));
         assert!(!page("computer.ci.scan.desktop://auth?code=x"));
+    }
+
+    #[test]
+    fn the_floor_plan_preview_loads_in_its_frame_and_no_other_site_does() {
+        let stays = |url: &str| stays_in_app(&Url::parse(url).unwrap());
+        assert!(stays("tauri://localhost/viewer.html"));
+        assert!(stays("https://editor.pascal.app/viewer/demo-123?embed=1&camera=saved"));
+        for elsewhere in [
+            "https://editor.pascal.app/viewer/demo-123",
+            "https://editor.pascal.app/editor/demo-123?embed=1",
+            "https://editor.pascal.app:8443/viewer/demo-123?embed=1",
+            "http://editor.pascal.app/viewer/demo-123?embed=1",
+            "https://editor.pascal.app.example.org/viewer/demo-123?embed=1",
+            "https://editor.pascal.app@example.org/viewer/demo-123?embed=1",
+            "https://scan.example.ts.net/viewer/demo-123?embed=1",
+        ] {
+            assert!(!stays(elsewhere), "{elsewhere}");
+        }
     }
 }

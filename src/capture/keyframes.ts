@@ -51,6 +51,7 @@ import { coverageDepth, type CoverageDepth } from './coverage-depth.ts'
 import { projectToFrame } from '../shared/frame-projection.ts'
 import type { RescanPatch } from './rescan-patches.ts'
 import { encodeKeyframeDepth, type EncodedKeyframeDepth } from './keyframe-depth.ts'
+import { answerOf } from './held-frames.ts'
 import { newServerSessionId } from '../shared/session-id.ts'
 import { SIGN_IN_STATUSES } from '../page-upload-queue.ts'
 import { KEYFRAME_DEPTH_ENABLED } from './keyframe-depth-feature.ts'
@@ -126,8 +127,8 @@ export interface HeldFramePort {
   holdFinalizeNow?(sessionId: string, body: object, server?: string, at?: number): boolean
   /** Lets go of a kept frame the server has after all. */
   release(sessionId: string, index: number): Promise<void>
-  /** The Scan server in use, for a session that is being opened on it. */
-  serverNow?(): string
+  /** The Scan server in use and the walk's account, for a session that is being opened: handed back as `server` with what is kept of it. */
+  serverNow?(): string | Promise<string>
   /**
    * The id the server files a session under that began with no server (`unopened`), or undefined until `send` has opened it
    * there. The same id, but for a server too old to be told one.
@@ -401,7 +402,7 @@ export class KeyframeStreamer {
   private _openOwed = false
   /** What reading and encoding a frame takes, in milliseconds, as a running average. */
   private _captureMs = 0
-  /** The Scan server the open session is on. */
+  /** The Scan server the open session is on, and the walk's account (`HeldFramePort.serverNow`). */
   private _sessionServer: string | undefined
   /** Sessions with a frame kept for later, whose finalize is sent again after it. */
   private _heldSessions = new Set<string>()
@@ -668,7 +669,8 @@ export class KeyframeStreamer {
     if (this._state !== 'idle') return
     this._state = 'starting'
     let sessionId: string
-    // The server the request below goes to: what is kept of this session is for it, whatever is set later.
+    // The server the request below goes to, and the account of this walk: what is kept of this session is for them, whatever is
+    // set and whoever signs in later.
     const server = this.held?.serverNow?.()
     // Named here, where frames can be kept, so that a walk can begin with no server and be opened on it later under the same
     // id. A server that did open it, and whose answer was lost, answers for the same session then.
@@ -689,12 +691,13 @@ export class KeyframeStreamer {
       }
       throw e
     }
+    const sessionServer = await server
 
     // Activation. This is outside the try on purpose: once the session is active,
     // a throw from a listener below must not roll the state back to idle while the
     // poll interval and the session id are live.
     this._sessionId = sessionId
-    this._sessionServer = server
+    this._sessionServer = sessionServer
     this._opened.add(sessionId)
     if (unopened) this._unopened.add(sessionId)
     this._index = 0
@@ -797,19 +800,19 @@ export class KeyframeStreamer {
       }
       this._emit()
     }
-    const { refused, answered } = await finalizing
-    // A finalize refused for sign-in is kept and sent later, after a withdrawal too: it holds no picture, and it is what
-    // ties the session's frames to its scan. So is that of a session with frames kept, to be sent again after them, so
-    // that the server counts them.
-    if (refused || (drain && this._heldSessions.has(sessionId))) await this.held?.holdFinalize(sessionId, body, server)
+    const { wait, answered } = await finalizing
+    // A finalize the server has not taken (it wants a sign-in, a proxy answered for it while it was down, or nothing did) is
+    // kept and sent later, after a withdrawal too: it holds no picture, and it is what ties the session's frames to its
+    // scan. So is that of a session with frames kept, to be sent again after them, so that the server counts them.
+    if (wait || (drain && this._heldSessions.has(sessionId))) await this.held?.holdFinalize(sessionId, body, server)
     // The server answered this session's finalize, and not to ask for a sign-in: what was kept of it may go now.
-    if (drain && answered && !refused && this._heldSessions.has(sessionId)) void this.held?.send()
+    if (drain && answered && this._heldSessions.has(sessionId)) void this.held?.send()
   }
 
-  /** Sends a session's finalize, and says whether the server refused the sign-in, or answered at all. */
-  private async _finalize(sessionId: string, body: FinalizeSessionPayload): Promise<{ refused: boolean, answered: boolean }> {
+  /** Sends a session's finalize, and says whether it has to be sent again later, or the server answered it. */
+  private async _finalize(sessionId: string, body: FinalizeSessionPayload): Promise<{ wait: boolean, answered: boolean }> {
     // Not on the server: kept with its frames, where there are any, and otherwise there is nothing to end.
-    if (this._unopened.has(sessionId) && this.held?.openedAs?.(sessionId) === undefined) return { refused: false, answered: false }
+    if (this._unopened.has(sessionId) && this.held?.openedAs?.(sessionId) === undefined) return { wait: false, answered: false }
     try {
       const resp = await fetch(apiUrl(`${this._pathOf(sessionId)}/finalize`), {
         method: 'POST',
@@ -818,12 +821,12 @@ export class KeyframeStreamer {
         keepalive: true, // payload is small; survives the page unloading
         signal: AbortSignal.timeout(10_000),
       })
-      const refused = SIGN_IN_STATUSES.includes(resp.status)
-      if (!refused) console.log(`[keyframes] finalized ${sessionId} (${this._sent} keyframes)`)
-      return { refused, answered: !isQueuedOffline(resp) }
+      const wait = await answerOf(resp) === 'wait'
+      if (!wait) console.log(`[keyframes] finalized ${sessionId} (${this._sent} keyframes)`)
+      return { wait, answered: !wait && !isQueuedOffline(resp) }
     } catch (e) {
       console.warn('[keyframes] finalize failed:', e)
-      return { refused: false, answered: false }
+      return { wait: true, answered: false }
     }
   }
 

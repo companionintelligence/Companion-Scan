@@ -382,6 +382,11 @@ export function footprintSpeech(input: { ready: boolean, share: number, gap: Gap
   return text
 }
 
+/** The screen-reader name of a finished plan. `unnamed` says what it is of while it has no name. */
+export function planLabel(name: string, unnamed = 'this room'): string {
+  return `Plan of ${name.trim() || unnamed}.`
+}
+
 /** Keeps a live map's name steady: it changes at most every `FOOTPRINT_LABEL_INTERVAL_MS`. */
 export class FootprintLabel {
   private text = ''
@@ -567,7 +572,7 @@ export function drawFootprint(doc: Document, input: FootprintRoom, options: Foot
     if (o.state === 'live' || o.state === 'paused' || o.state === 'ready') {
       label = footprintSpeech({ ready: o.verdictReady, share, gap: options.directionTrusted === false ? null : gap })
     } else {
-      label = `Plan of ${room.name}.`
+      label = planLabel(room.name)
     }
   }
   info.label = label

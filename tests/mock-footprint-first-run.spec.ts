@@ -13,7 +13,7 @@
  * Run: npx playwright test --project=chromium-mock mock-footprint-first-run
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
-import { KEYFRAME_CONSENT_KEY, ONBOARDING_KEY, PORTAL_SESSION_KEY, SCAN_SERVER_KEY, SHELL_SIGN_IN_PENDING_KEY, SHELL_SESSION_KEY } from '../src/shared/storage-keys'
+import { ANDROID_SCAN_MODE_KEY, KEPT_MODEL_NAMES_KEY, KEYFRAME_CONSENT_KEY, ONBOARDING_KEY, PORTAL_SESSION_KEY, SCAN_SERVER_KEY, SHELL_SIGN_IN_PENDING_KEY, SHELL_SESSION_KEY } from '../src/shared/storage-keys'
 import { SERVER_PROBLEM_COPY, serverProblemText } from '../src/ui/fp/problem-copy'
 import { CHECK_TEXT } from '../src/ui/server-setting'
 
@@ -298,6 +298,9 @@ test.describe('the first run', () => {
   })
 
   test('Android private models survive relaunch, share only by request and delete only after confirmation', async ({ page, baseURL }) => {
+    // A new Android app opens in Local mode, which has no Welcome page.
+    await page.addInitScript((key) => localStorage.setItem(key, 'hybrid'), ANDROID_SCAN_MODE_KEY)
+    await page.addInitScript((key) => localStorage.setItem(key, JSON.stringify({ 'walk.glb': 'Office' })), KEPT_MODEL_NAMES_KEY)
     await page.addInitScript(() => {
       let files = [
         { name: 'walk.glb', bytes: 1024, createdAt: '2026-12-16T08:00:00Z' },
@@ -310,6 +313,7 @@ test.describe('the first run', () => {
           addListener: (name: string, listener: (event: { canGoBack: boolean }) => void) => {
             if (name === 'backButton') Object.assign(window, { androidBack: () => listener({ canGoBack: false }) })
           },
+          minimizeApp: async () => { calls.push(['minimize']) },
         }, ScanAR: {
           writeKeptFile: async () => { throw new Error('No new scan in this test') },
           listKeptFiles: async () => ({ files: [...files] }),
@@ -345,6 +349,8 @@ test.describe('the first run', () => {
     await expect(row.first()).toContainText('6.2 KiB')
     await expect(row.last()).not.toContainText('Partial scan')
     await expect(row.last()).toContainText('1.0 KiB')
+    await expect(row.last()).toContainText('Office · ')
+    await expect(row.first()).not.toContainText('Office')
     const legacy = row.last()
     const back = () => page.evaluate(() => (window as unknown as { androidBack: () => void }).androidBack())
     await legacy.getByRole('button', { name: 'Delete' }).click()
@@ -355,6 +361,11 @@ test.describe('the first run', () => {
     await back()
     await expect(row).toHaveCount(0)
     await expect(models).toBeVisible()
+    // On Home there is nothing left to go back to: the app goes to the background.
+    expect(await actions()).toEqual([])
+    await back()
+    expect((await actions()).splice(0)).toEqual([['minimize']])
+    await page.evaluate(() => { (window as unknown as { modelActions: string[][] }).modelActions.length = 0 })
     await models.click()
     await expect(row).toHaveCount(2)
     expect(await actions()).toEqual([])
@@ -399,6 +410,31 @@ test.describe('the first run', () => {
     await expect(page.locator('.fp-page.fp-first-room')).toBeVisible({ timeout: 15_000 })
     await expect(page.locator('html')).not.toHaveClass(/scan-no-server/)
     await expect.poll(outboxes, { message: 'the outbox is open' }).toBe(1)
+  })
+
+  test('a fresh app sends the photos of its first walk, on the page that connected its first server', async ({ page, baseURL }) => {
+    // Served as the app's own bundle, as above: only there does the page open in Local mode and leave it by connecting.
+    await androidApp(page)
+    await page.route('https://localhost/**', async (route) => {
+      const url = new URL(route.request().url())
+      await route.fulfill({ response: await route.fetch({ url: `${new URL(baseURL!).origin}${url.pathname}${url.search}` }) })
+    })
+    await scanServer(page)
+    const opened = sessionsOpened(page)
+    await page.goto('https://localhost/?mock=xr8&firstrun=welcome')
+    await bootReady(page)
+    await page.getByRole('button', { name: 'Type the address' }).click()
+    const sheet = page.locator('.fp-sheet.fp-address')
+    await sheet.getByRole('textbox', { name: 'Address' }).fill(HOST)
+    await sheet.getByRole('button', { name: 'Connect' }).click()
+    await page.locator('.fp-page.fp-first-room').getByRole('button', { name: 'Start with photos for 3D' }).click()
+    await walking(page)
+    expect(await consentRecord(page)).toMatchObject({ state: 'granted', server: ORIGIN })
+    await expect.poll(() => opened.length, { timeout: 15_000, message: 'a keyframe session opened on the server' }).toBeGreaterThan(0)
+    // The panel has the row that turns them off and no longer says that nothing is uploaded.
+    await expect(page.locator('#panel-footer #keyframe-consent-switch')).toHaveAttribute('aria-checked', 'true')
+    await expect(page.locator('#panel-footer')).not.toContainText('No uploads')
+    await expect(page.locator('#panel-footer')).toContainText('Send photos to your server')
   })
 
   test('A02b: a typed server with sign-in on asks which sign-in and Cancel leaves the welcome page', async ({ page }) => {

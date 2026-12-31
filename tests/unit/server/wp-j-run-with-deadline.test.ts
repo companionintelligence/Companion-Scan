@@ -3,17 +3,18 @@
  * stream was not piped, and the timeout reason is reported for a child killed
  * with its streams unpiped. The header's claim about output after the grace
  * period is checked too: a child whose pipes stay open returns empty output.
+ * The blocking form, runCommandSync, stops waiting at its limit too.
  *
  * Run: node --test tests/unit/server/wp-j-run-with-deadline.test.ts
  */
-import { assertEquals } from './assert.ts'
+import { assertEquals, assertThrows } from './assert.ts'
 import { assertStringIncludes } from './assert.ts'
 import { runWithDeadline } from '../../../server/run_with_deadline.ts'
 import { whichPath } from '../../../server/exec_probe.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 import { makeTempDir } from '../../../server/fs_util.ts'
-import { runCommand } from '../../../server/subprocess.ts'
+import { runCommand, runCommandSync } from '../../../server/subprocess.ts'
 
 const SH = await whichPath('sh')
 const SLEEP = await whichPath('sleep')
@@ -74,4 +75,9 @@ test('runWithDeadline: cancellation during spawn still terminates the child', as
   const result = await pending
   assertEquals(result.success, false)
   assertStringIncludes(result.timeoutReason ?? '', 'aborted by its job')
+})
+
+test('runCommandSync: a child still running at its limit is killed, and one that ends before it is returned', () => {
+  assertThrows(() => runCommandSync(process.execPath, { args: ['-e', 'setTimeout(() => {}, 10_000)'] }, 300), Error, 'ETIMEDOUT')
+  assertEquals(new TextDecoder().decode(runCommandSync(process.execPath, { args: ['-p', '6 * 7'] }, 60_000).stdout), '42\n')
 })

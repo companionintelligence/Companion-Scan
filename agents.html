@@ -13,12 +13,13 @@
       <header>
         <a class="back" id="back-to-editor" href="/editor">← Back to the editor</a>
         <h1>Connect an AI agent</h1>
-        <p>Let an AI answer questions about your home. Your own Companion Memory is the easy way. Other assistants need a key.</p>
+        <p>Let an AI answer questions about your home. Companion Memory is the easy way. Other assistants need a key.</p>
       </header>
       <section id="memory-way" aria-labelledby="memory-heading" hidden>
         <h2 id="memory-heading"></h2>
         <p id="memory-line"></p>
-        <p class="hint" id="memory-goes"></p>
+        <ul class="notes" id="memory-goes"></ul>
+        <p class="hint" id="memory-stop"></p>
         <div class="row"><button type="button" class="btn" id="memory-turn-on">Turn on</button></div>
         <p id="memory-result" role="status"></p>
       </section>
@@ -52,6 +53,11 @@
             <div id="grant-list"></div>
           </details>
         </div>
+      </section>
+
+      <section id="connections-part" aria-labelledby="connections-heading" hidden>
+        <h2 id="connections-heading">Connections</h2>
+        <p class="hint" id="connections-hint"></p>
       </section>
 
       <section id="setup-part" aria-labelledby="setup-heading" hidden>

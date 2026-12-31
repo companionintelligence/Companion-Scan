@@ -19,6 +19,8 @@ import { type PortalTransport } from '../../../src/shared/portal-http.ts'
 import {
   keepPortalSession,
   keystore,
+  LEAVE_WAIT_MS,
+  leavePage,
   loadPortalSession,
   portalSession,
   portalSessionLost,
@@ -86,12 +88,18 @@ function androidApp() {
 }
 type AndroidApp = ReturnType<typeof androidApp>
 
-/** The ScanKeystore plugin of one page over `app`, as ScanKeystorePlugin.java answers, and the calls the page made. */
+/**
+ * The ScanKeystore plugin of one page over `app`, as ScanKeystorePlugin.java answers, and the calls the page made for the
+ * Portal sign-in. The Scan server's own session is sealed by it too (tests/unit/node/shell_session_keychain.test.ts).
+ */
 function fakeKeystore(app: AndroidApp) {
   const calls: string[] = []
+  const note = (call: string, key: string) => {
+    if (key === PORTAL_SESSION_KEY) calls.push(call)
+  }
   const plugin: KeystorePlugin = {
     async get({ key }) {
-      calls.push('get')
+      note('get', key)
       if (app.getFails) throw new Error('The sealed value could not be read.')
       if (app.unopenable.has(key)) {
         // The plugin deletes what it cannot open, and what is held for it.
@@ -104,24 +112,24 @@ function fakeKeystore(app: AndroidApp) {
       return value === undefined ? {} : { value }
     },
     async set({ key, value }) {
-      calls.push('set')
+      note('set', key)
       app.held.delete(key)
       if (app.refuse) throw new Error('The value could not be sealed.')
       app.sealed.set(key, value)
     },
     async remove({ key }) {
-      calls.push('remove')
+      note('remove', key)
       if (app.removeFails) throw new Error('The plugin did not answer.')
       app.sealed.delete(key)
       app.held.delete(key)
     },
     async hold({ key, value }) {
-      calls.push('hold')
+      note('hold', key)
       app.holds.push(value)
       app.held.set(key, value)
     },
     async held({ key }) {
-      calls.push('held')
+      note('held', key)
       const value = app.held.get(key)
       return value === undefined ? {} : { value }
     },
@@ -130,12 +138,13 @@ function fakeKeystore(app: AndroidApp) {
 }
 
 interface NativeCall { url: string; method: string; headers: Record<string, string>; data?: string }
+type NativeReply = { status: number; data?: unknown } | 'no-answer'
 
 /**
  * A page of the Android app: web storage holding `web`, and Capacitor with the ScanKeystore plugin over `app` and its
  * HTTP plugin answering `http`. Each call is a new page: the plugin object is new, so the page reads its stores afresh.
  */
-function androidPage(app: AndroidApp, options: { web?: Map<string, string>; http?: (call: NativeCall) => { status: number; data?: unknown } | 'no-answer'; keychain?: KeychainPlugin } = {}) {
+function androidPage(app: AndroidApp, options: { web?: Map<string, string>; http?: (call: NativeCall) => NativeReply | Promise<NativeReply>; keychain?: KeychainPlugin } = {}) {
   const web = options.web ?? new Map<string, string>([[SCAN_SERVER_KEY, SCAN]])
   const http = options.http ?? (() => 'no-answer')
   const portalCalls: NativeCall[] = []
@@ -155,7 +164,7 @@ function androidPage(app: AndroidApp, options: { web?: Map<string, string>; http
         CapacitorHttp: {
           request: async (call: NativeCall) => {
             portalCalls.push(call)
-            const reply = http(call)
+            const reply = await http(call)
             if (reply === 'no-answer') throw new Error('The Internet connection appears to be offline.')
             return reply
           },
@@ -595,6 +604,96 @@ test('a renewal the store refuses is held for the run: later pages send the new 
   assert.deepEqual(sent, ['refresh-one', 'refresh-two'], 'each refresh token sent once: the spent one never again')
 })
 
+test('a page left while its renewal is on the wire goes once the new pair is kept, so the next page sends the new refresh token', async () => {
+  const app = androidApp()
+  let page = androidPage(app)
+  try {
+    await keepPortalSession(session({ expiresAt: Date.now() + 30_000 }))
+  } finally {
+    page.restore()
+  }
+  const sent: string[] = []
+  let answer = (): void => assert.fail('nothing was asked')
+  const portal = rotatingPortal(sent)
+  page = androidPage(app, { web: page.web, http: (call) => new Promise((resolve) => { answer = () => resolve(portal(call)) }) })
+  let left = 0
+  try {
+    const ready = shellSessionReady()
+    await new Promise((resolve) => setImmediate(resolve))
+    leavePage(() => {
+      left += 1
+      assert.equal(JSON.parse(app.sealed.get(PORTAL_SESSION_KEY) ?? '{}').refreshToken, 'refresh-two', 'kept before the page goes')
+    })
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(left, 0, 'the page that asked is the only one that gets the answer')
+    answer()
+    await ready
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(left, 1)
+    leavePage(() => { left += 1 })
+    assert.equal(left, 2, 'with no renewal on the wire it goes at once')
+  } finally {
+    page.restore()
+  }
+
+  page = androidPage(app, { web: page.web, http: portal })
+  try {
+    await shellSessionReady()
+    assert.equal(shellSessionToken(), RENEWED_AGAIN)
+  } finally {
+    page.restore()
+  }
+  assert.deepEqual(sent, ['refresh-one', 'refresh-two'], 'each refresh token sent once')
+})
+
+test('a Portal that does not answer holds a page for a few seconds, not for as long as the request may take', async (t) => {
+  const app = androidApp()
+  let page = androidPage(app)
+  try {
+    await keepPortalSession(session({ expiresAt: Date.now() + 30_000 }))
+  } finally {
+    page.restore()
+  }
+  page = androidPage(app, { web: page.web, http: () => new Promise(() => undefined) })
+  try {
+    void shellSessionReady()
+    await new Promise((resolve) => setImmediate(resolve))
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    let left = 0
+    leavePage(() => { left += 1 })
+    t.mock.timers.tick(LEAVE_WAIT_MS - 1)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(left, 0)
+    t.mock.timers.tick(1)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(left, 1)
+  } finally {
+    page.restore()
+  }
+})
+
+test('Home and the editor leave for another page of the app through leavePage', () => {
+  // Neither module loads in Node, so this reads what they do.
+  for (const [file, names] of [
+    ['src/main.ts', ['reopenHome', 'leaveHelper', 'openEditorOn', 'reopenAt']],
+    ['src/viewer/viewer.ts', ['openScanner', 'lineUpLeave', 'removePlace', 'openHomeRoom', 'mountRoomViewHost']],
+    ['src/viewer/shell-menu.ts', ['addScanLink']],
+    ['src/ar/splat-solve.ts', ['mountSplatSolveCard']],
+  ] as const) {
+    const source = readFileSync(join(ROOT, file), 'utf8')
+    for (const name of names) {
+      const start = source.search(new RegExp(`(?:async )?function ${name}\\(`))
+      assert.notEqual(start, -1, `${name} is declared in ${file}`)
+      const body = source.slice(start, source.indexOf('\n}\n', start))
+      const goes = /location\.(?:assign|replace|reload)\(/
+      assert.match(body, goes, `${name} leaves the page`)
+      assert.doesNotMatch(body.replace(/leavePage\(\(\) => (?:\{\n[\s\S]*?\n +\}\)|.*)/g, ''), goes, `${name} waits first`)
+    }
+  }
+  const settings = readFileSync(join(ROOT, 'src/ui/fp/settings-screen.ts'), 'utf8')
+  assert.match(settings, /leavePage\(\(\) => doc\.defaultView\?\.location\.assign\(TOOL_PATHS\[tool\]\)\)/, "Settings' developer tools wait too")
+})
+
 test('if the app ends while the sign-in is held for its run alone, the next run sends nothing and asks for a new sign-in, even where the spent token could not be removed', async () => {
   const app = androidApp()
   let page = androidPage(app)
@@ -807,8 +906,8 @@ test('nothing in the plugin logs, and every rejection is in fixed words, with no
 })
 
 test('its sources name nothing on a short denylist of calls a minSdk 24 app gets wrong, and keep the comment that API 23 is the newest they use: a denylist, not a check of API levels', () => {
-  // Android lint's NewApi check is what checks API levels, and mobile-build.yml does not run lint yet (W4 repair notes,
-  // follow-ups). This only stops the usual slips: java.util.Base64 and java.nio.file are API 26, StrongBox and
+  // Android lint's NewApi check is what checks API levels, and mobile-build.yml runs it (:app:lintRelease). This only stops
+  // the usual slips, without a build: java.util.Base64 and java.nio.file are API 26, StrongBox and
   // unlocked-device keys API 28, setMaxUsageCount API 31. android.util.Base64 is listed too: KeystoreSeal also runs on
   // the plain JVM of KeystoreSealTest, where android.jar's classes are stubs.
   assert.match(read('mobile/android/variables.gradle'), /minSdkVersion = 24/)

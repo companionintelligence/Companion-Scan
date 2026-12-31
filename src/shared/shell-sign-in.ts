@@ -7,9 +7,9 @@
  * browser sheet on a phone, the default browser on a desktop. The server ends it by handing the
  * app a one-time code through the app's own URL scheme. The shell trades that code, with the PKCE
  * verifier only it holds, for a session token, and sends the token as a Bearer header, never in a
- * URL (A-03). The token is kept in the iOS Keychain, or in localStorage in the other shells
- * (src/shared/shell-session-store.ts). A URL that cannot carry a header gets a URL token instead
- * (src/shared/url-token.ts).
+ * URL (A-03). The token is kept in the iOS Keychain, sealed with an Android Keystore key, or in
+ * localStorage in the desktop app (src/shared/shell-session-store.ts). A URL that cannot carry a
+ * header gets a URL token instead (src/shared/url-token.ts).
  *
  * The sign-in also carries a random state of the app's own, which the server hands back beside the
  * code. Any web page can open a link to the app's scheme, so a return whose state is not the one the
@@ -557,7 +557,7 @@ let sessionFetchInstalled = false
  * request to any other origin never gets the token. `server` defaults to the current Scan server
  * (apiBase()); tests pass their own.
  *
- * On iOS the session is read from the Keychain once per page, which takes a moment: a fetch to the
+ * On a phone the session is read from its store once per page, which takes a moment: a fetch to the
  * server made before that waits for it, and so does one made in the last minute of a Portal access
  * token, while it is renewed (src/shared/portal-session.ts). A fetch to any other origin never
  * waits, and nor does one that sets its own Authorization. An XMLHttpRequest cannot wait (its

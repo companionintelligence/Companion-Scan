@@ -14,6 +14,12 @@ import java.security.MessageDigest
 internal class ScanSignInRequired : IOException("The scan's sign-in is unavailable.")
 
 /**
+ * The same account is still signed in, but its token ran out or was refused, and could not be renewed yet. A later try can work.
+ * [received]: the server got this request and refused the token.
+ */
+internal class ScanSignInNotRenewed(val received: Boolean) : IOException("Your sign-in could not be renewed yet")
+
+/**
  * The Companion Account sign-in that goes with each request to a Scan server, as `Authorization: Bearer <token>`: the
  * uploads, the finalize, the deletes and the splat downloads alike. Two kinds, in this order:
  *
@@ -36,7 +42,9 @@ internal class ScanSignInRequired : IOException("The scan's sign-in is unavailab
  * for ([SentAs], ScanStarts): they get a sign-in only on that server's origin, and only the one that signs that account in,
  * as sentAs in ImmersiveActivity names it (the browser sign-in's email for its server, else the Companion Account's), or,
  * for a sign-in that named no one, that same sign-in ([unnamed], [PortalBearer.unnamed]). A request that loses its
- * signed-in owner stops here, before its body leaves the headset. A scan begun signed out remains anonymous.
+ * signed-in owner stops here, before its body leaves the headset. While that owner's Portal token only waits for its
+ * renewal, the request fails as one that got no answer, so the walk goes on and keeps its photos ([ScanSignInNotRenewed]).
+ * A scan begun signed out remains anonymous.
  *
  * A token no header can carry ([sendable]) is never sent: the sign-ins refuse one where it arrives and AppSettings drops a
  * kept one, so only a store that skipped both could hand one over, and the same rule applies there.
@@ -61,6 +69,9 @@ class SessionBearer(private val store: SignInStore, private val portal: PortalBe
         fun markRefused(server: String)
 
         fun accessToken(): String?
+
+        /** True while the sign-in is kept and its token, run out, about to or refused, could not be renewed but still may be. */
+        fun awaitsRenewal(): Boolean = false
 
         fun renewAfterUnauthorized(refused: String): Boolean
 
@@ -114,14 +125,20 @@ class SessionBearer(private val store: SignInStore, private val portal: PortalBe
             (pin == null || pin.allows(portal.account(), portal.unnamed()))
 
         if (!sameOrigin(request.url, found) || !stillAllowed()) return withoutToken()
+        fun notRenewed(): Boolean = (pin?.account != null || pin?.unnamed != null) && portal.awaitsRenewal() && stillAllowed()
         // Both token lookup and a 401 refresh may wait for I/O. The owner or destination can change during either.
-        val token = portal.accessToken()?.takeIf(::sendable) ?: return withoutToken()
+        val token = portal.accessToken()?.takeIf(::sendable)
+            ?: if (notRenewed()) throw ScanSignInNotRenewed(received = false) else return withoutToken()
         if (!stillAllowed()) return withoutToken()
         val response = chain.proceed(request.bearer(token))
         if (response.code != 401 || signInOff(response)) return response
         // Renewed (or another token by now): sent once more. Not renewed: the Portal could not be reached or ended the
         // sign-in, which says nothing about this server, so it is not marked.
-        if (!portal.renewAfterUnauthorized(token) || !stillAllowed()) return response
+        if (!portal.renewAfterUnauthorized(token) || !stillAllowed()) {
+            // It ran out on the way, by the server's clock, or the server cannot check it while the Portal is away.
+            if (notRenewed()) response.use { throw ScanSignInNotRenewed(received = true) }
+            return response
+        }
         val fresh = portal.accessToken()?.takeIf(::sendable) ?: return response
         if (!stillAllowed()) return response
         response.close()

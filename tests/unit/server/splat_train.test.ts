@@ -187,7 +187,7 @@ test('runSplatTrain lands the PLY + writes an ok manifest via an injected spawn'
   await fs.writeFile(`${sessionDir}/kf-00000.jpg`, jpeg)
   await fs.writeFile(`${sessionDir}/keyframes.jsonl`, JSON.stringify({ index: 0, file: 'kf-00000.jpg', pose: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } }, intrinsics: { width: 2, height: 2, fovYDeg: 55 } }) + '\n')
 
-  const outputPlyPath = `${tmp}/scan.splat.ply`
+  const outputPlyPath = join(tmp, 'scan.splat.ply') // as stagedTrain (splat_candidate.ts) gives it
   const result = await runSplatTrain({
     sessionDir,
     outputPlyPath,
@@ -212,6 +212,7 @@ test('runSplatTrain lands the PLY + writes an ok manifest via an injected spawn'
   const manifest = JSON.parse(await fs.readFile(`${tmp}/scan.splat-train.manifest.json`, 'utf8'))
   assertEquals(manifest.status, 'ok')
   assertEquals(manifest.gaussianCount, 3)
+  assertEquals(manifest.plyPath, 'scan.splat.ply', 'the name of the file, not its folder on this server')
   assertEquals(manifest.scanId, 'scan-1')
   assertEquals(manifest.poseFrame, 'capture')
   await fs.rm(tmp, { recursive: true })
@@ -224,6 +225,7 @@ import { assertRejects } from './assert.ts'
 import { assertStringIncludes } from './assert.ts'
 import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
+import { isAbsolute, join } from 'node:path'
 import { test } from 'node:test'
 import { makeTempDir, readBytes } from '../../../server/fs_util.ts'
 
@@ -365,8 +367,10 @@ test('buildBrushDataset materialises READABLE images from a relative sessionDir'
       assert(info.isFile(), `${entry.name} must resolve to a real file`)
       assert(info.size > 0, `${entry.name} must be non-empty`)
     }
-    assert(result.datasetDir.startsWith('/'), 'datasetDir must come back absolute')
-    assert(result.imagesDir.startsWith('/'), 'imagesDir must come back absolute')
+    assert(isAbsolute(result.datasetDir), 'datasetDir must come back absolute')
+    assert(isAbsolute(result.imagesDir), 'imagesDir must come back absolute')
+    const transforms = JSON.parse(await fs.readFile(result.transformsPath, 'utf8'))
+    assertEquals(transforms.ci_source.sessionId, 'sess-conv-test', 'the session id, not its folder on this server')
   })
   await fs.rm(tmp, { recursive: true })
 })
@@ -380,8 +384,8 @@ test('buildBrushDataset returns an absolute datasetDir even when given a relativ
   await makeSession(tmp)
   await withCwd(tmp, async () => {
     const result = await buildBrushDataset({ sessionDir: './sess-conv-test', datasetDir: './ds' })
-    assertEquals(result.datasetDir, `${await fs.realpath(tmp)}/ds`)
-    assert(result.transformsPath.startsWith('/'))
+    assertEquals(result.datasetDir, join(await fs.realpath(tmp), 'ds'))
+    assert(isAbsolute(result.transformsPath))
   })
   await fs.rm(tmp, { recursive: true })
 })
@@ -517,7 +521,7 @@ test('runSplatTrain records an absolute sessionDir on the manifest', async () =>
       brushBin: '/this/binary/definitely/does/not/exist',
     })
     assertEquals(result.status, 'skipped')
-    assert(result.manifest.sessionDir.startsWith('/'), `got ${result.manifest.sessionDir}`)
+    assert(isAbsolute(result.manifest.sessionDir), `got ${result.manifest.sessionDir}`)
     assertStringIncludes(result.manifest.sessionDir, 'sess-conv-test')
     // The skip must name the build command and the env var, like colmap's does.
     assertStringIncludes(result.manifest.remediation ?? '', 'cargo build --release -p brush-cli')

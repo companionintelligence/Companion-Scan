@@ -7,7 +7,13 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 844 })
     const home = await sampleHome(page)
     await openSampleHome(page)
-    const open = page.locator('#scan-room-guide')
+    // A phone's bar keeps its room for the Place's name: Guide is behind More there.
+    const phone = width <= 720
+    const open = phone ? page.locator('#rest-menu').getByRole('button', { name: 'Guide', exact: true }) : page.locator('#scan-room-guide')
+    if (phone) {
+      await expect(page.locator('#scan-room-guide')).toBeHidden()
+      await page.locator('#rest-menu > summary').click()
+    }
     await expect(open).toBeVisible()
     const panel = page.getByRole('complementary', { name: 'Scan guide' })
     const asset = (guide: string) =>
@@ -33,7 +39,7 @@ for (const width of [1440, 390]) {
     await panel.getByRole('button', { name: 'Back to scan' }).click()
     await panel.getByRole('button', { name: 'Close guide' }).click()
     await expect(panel).toHaveCount(0)
-    await expect(open).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.locator('#scan-room-guide')).toHaveAttribute('aria-pressed', 'false')
     expect(home.writes).toEqual([])
   })
 }

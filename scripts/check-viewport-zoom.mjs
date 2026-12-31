@@ -52,7 +52,7 @@
  *   - whether the 16px rule beats a more specific rule on the same field (measure it), and `<style media="...">`.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { basename, dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** Directories that are not ours to fix: dependencies, build output, test output, vendored code, scan data. */
@@ -480,7 +480,7 @@ export function zoomProblemsIn(target, base = target) {
     }
     return problems
   }
-  const label = relative(base, target) || basename(target)
+  const label = (relative(base, target) || basename(target)).split(sep).join('/')
   if (/\.html?$/i.test(target)) {
     const stylesheet = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'styles', 'app.css')
     const shared = existsSync(stylesheet) ? readFileSync(stylesheet, 'utf8') : ''

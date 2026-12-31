@@ -477,6 +477,9 @@ test('both phones take the name of every file the editor offers, and no other ki
     ['Hall.splat.ply', 'Hall-splat.ply'], ['Hall.sog', 'Hall.sog'], ['Hall.located.glb', 'Hall-located.glb'], ['Hall.geojson', 'Hall.geojson'],
     [nameFromPath('/scans/Hall.glb/point-cloud.las?source=live'), 'Hall-point-cloud.las'], [nameFromPath('/worlds/home/summary.md?scan=s1'), 'home-summary.md'],
     [nameFromPath('/scans/Mein%20B%C3%BCro.glb'), 'Mein-Buro.glb'], ['../../Café (2).GLB', 'Cafe-2.glb'], ['台所.glb', 'scan.glb'], [`${'x'.repeat(300)}.json`, `${'x'.repeat(180)}.json`],
+    // The files of a room and its tour (src/explore/exports.ts and tour.ts), and a photo for Photo Time Machine.
+    ['Hall-room.fbx', 'Hall-room.fbx'], ['Hall-room.usdz', 'Hall-room.usdz'], ['Hall-room.obj.zip', 'Hall-room-obj.zip'], ['Hall.compressed.ply', 'Hall-compressed.ply'],
+    ['room-tour.png', 'room-tour.png'], ['room-tour.mp4', 'room-tour.mp4'], ['room-tour.webm', 'room-tour.webm'], ['scan-frame.png', 'scan-frame.png'],
   ] as const) {
     assert.equal(sharedName(name), shared)
     assert.match(shared, android)

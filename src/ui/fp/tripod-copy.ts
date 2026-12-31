@@ -43,6 +43,12 @@ export const TRIPOD_COPY = {
   discardSpot: 'Discard spot',
   keep: 'Keep it',
   saved: 'Saved. Open Tripod to carry on.',
+  // Ours: the question before a scan the phone has not stored is left behind, and what is said once it is gone.
+  leaveTitle: 'Leave without saving?',
+  leave: 'Leave',
+  leaveToSignIn: 'Leave and sign in',
+  stay: 'Stay here',
+  lost: "Tripod closed. What wasn't saved on this phone is gone.",
   carryOn: 'Carry on',
   tryAgain: 'Try again',
   details: 'Details',
@@ -131,7 +137,21 @@ export function refusedSpots(server: string): string {
   return `${server} couldn't build a room from these spots. Add a spot that sees the room from another side, then send again.`
 }
 
-/** No answer (A27e3). */
+/** Ours: the phone has not stored the scan, or only part of it. */
+export function unsavedScan(part: boolean): string {
+  return part
+    ? "Part of this scan isn't saved on this phone. Send it before you close this page or the app, or that part is lost."
+    : "This scan isn't saved on this phone. Send it before you close this page or the app, or it is lost."
+}
+
+/** Ours: the line of the question before it is left behind. */
+export function leaveUnsavedBody(part: boolean): string {
+  return part
+    ? "Part of this scan isn't saved on this phone. Leaving deletes that part."
+    : "This scan isn't saved on this phone. Leaving deletes it."
+}
+
+/** No answer (A27e3), while the phone has the scan. */
 export function notAnswering(server: string): string {
   return `${server} isn't answering. Scans save on this phone and send when it's back.`
 }

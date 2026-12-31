@@ -235,12 +235,9 @@ def exchange(mode, source, output):
         result = dict(version=1, direction=mode, images=images, seeds=count,
                       tracksPreserved=False, scale='unverified', measured=False)
         (folder/'interchange.json').write_text(json.dumps(result, indent=2))
-        output.mkdir()
-        try:
-            folder.replace(output)
-        except OSError:
-            output.rmdir()
-            raise
+        # Straight to the free name, with no empty folder to hold it: Windows never renames a folder onto another.
+        # A file or a filled folder that took the name since the check above stops the rename, and stays.
+        folder.rename(output)
     return result
 
 

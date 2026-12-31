@@ -12,7 +12,7 @@ ARCore session as the AR runtime. It is the scanner and the editor. The full she
 - `MainActivity` registers four plugins. `ScanAR` (`ScanARPlugin.java`, with the GL frame loop in
   `ScanARRenderer.java`) runs AR; its web side is `NativeARProvider` (`src/ar/native.ts`), behind
   the same `ARProvider` contract as the web runtimes (ADR 0009). `ScanKeystore`
-  (`ScanKeystorePlugin.java`) keeps the Companion Portal sign-in and runs no AR. `ScanExport`
+  (`ScanKeystorePlugin.java`) keeps both sign-ins, the Scan server's and the Portal's, and runs no AR. `ScanExport`
   (`ScanExportPlugin.java`) stages a simulation export or an editor download for the share sheet. `ScanDictation`
   (`ScanDictationPlugin.java`) transcribes one draft on the phone per tap
   (`tests/unit/node/wp-docs-device-claims.test.ts`).
@@ -28,7 +28,9 @@ ARCore session as the AR runtime. It is the scanner and the editor. The full she
   moment the native runtime is chosen, and a tap says why. It comes back if the scan falls back to
   8th Wall (`tests/unit/node/person_clip_camera.test.ts`; Checklist E row 16).
 - ARCore can still be checking when the app starts, so the page asks again: at most five times, a
-  second apart (`NATIVE_RECHECKS`, `NATIVE_RECHECK_MS`).
+  second apart (`NATIVE_RECHECKS`, `NATIVE_RECHECK_MS`). An ARCore that can't find out (an error, or no
+  answer in time) is no longer checking: `reason` says so and the page asks no more. The scanner then starts on 8th Wall,
+  and its status line does not name ARCore.
 - ARCore is optional (the `com.google.ar.core` meta-data is `optional`), so the app installs on
   phones without it. `supported` is true only when Google Play Services for AR is installed.
   `reason` says what is missing. Since wave 14 the plugin's `start()` can ask Google Play to
@@ -55,17 +57,23 @@ ARCore session as the AR runtime. It is the scanner and the editor. The full she
   ([Checklist E row 14](../testing/DEVICE_TESTING.md#checklist-e--native-arcore-scan-android-app)).
 - Pausing the app stops the GL loop and pauses the ARCore session, which releases the camera.
   Resuming lets the next frame resume it.
-- The shell is portrait only, HTTPS only (no cleartext, no mixed content), and left out of Android
+- The shell asks for portrait. Android 16 ignores that on a display of 600 dp or more, so on a tablet
+  the app can turn: the camera view is fitted again, and the poses and the keyframes turn with the
+  display (`ScanARDisplayTurnTest.java`, `tests/unit/node/native_ar_codec.test.ts`). Not run on a
+  device ([Checklist E row 17](../testing/DEVICE_TESTING.md#checklist-e--native-arcore-scan-android-app)).
+- The shell is HTTPS only (no cleartext, no mixed content), and left out of Android
   backup and device-to-device transfer. Companion Account sign-in runs at the Companion Portal
   with a code, or at the Scan server in the browser sheet, which comes back on
-  `com.companionintelligence.scan://auth`. The Scan server's session token is kept in the
-  WebView's `localStorage`, unencrypted. The Portal sign-in's refresh token is sealed with an
-  Android Keystore key by `ScanKeystore`, in the app's no-backup folder, and its access token is
+  `com.companionintelligence.scan://auth`. The Scan server's session token and the Portal
+  sign-in's refresh token are sealed with an Android Keystore key by `ScanKeystore`, in the app's
+  no-backup folder. A phone whose Keystore refuses the session token keeps it in the WebView's
+  `localStorage`, unencrypted, as earlier builds did on every phone
+  (`tests/unit/node/shell_session_keychain.test.ts`). The Portal sign-in's access token is
   held in memory only, never written (the refresh token is held beside it only in a run whose
   store refused a renewal, until the next renewal, or Look again, seals it)
   ([mobile/README.md](../../mobile/README.md#companion-account-sign-in),
-  `tests/unit/node/portal_keystore.test.ts`). Gradle has not built `ScanKeystore`, and it has not
-  run on a phone.
+  `tests/unit/node/portal_keystore.test.ts`). On a phone, `ScanKeystore` has kept only the Portal
+  sign-in so far ([Known gaps](#known-gaps)).
 - The app carries the XR Engine unmodified and shows Niantic's notice, and it carries ARCore,
   whose terms and Google's disclosure are in its Legal notices
   ([NOTICE.md](../../NOTICE.md)).
@@ -160,10 +168,11 @@ From [mobile/README.md](../../mobile/README.md#not-done) and [Not done yet](READ
   shell, GLB export and the sign-in return on Android.
 - The identifier `com.companionintelligence.scan` is provisional, and permanent once on Google
   Play.
-- The session token is in the WebView's `localStorage`; it should move to the Keystore before a
-  store build. `ScanKeystore`, which seals the Portal sign-in there, has run on one phone, a Galaxy
-  Z Fold7 (2026-12-14). Capacitor's log of each plugin call's data, tokens included, is off in every
-  Android build (`android.loggingBehavior: 'none'`, `tests/unit/node/mobile_shell_config.test.ts`);
+- Sealing the session token in the Keystore, and moving one that an older build kept in the
+  WebView's `localStorage`, on a phone. `ScanKeystore` has run on one phone, a Galaxy Z Fold7
+  (2026-12-14), with the Portal sign-in. Capacitor's log of each plugin call's data, tokens
+  included, is off in every Android build (`android.loggingBehavior: 'none'`,
+  `tests/unit/node/mobile_shell_config.test.ts`);
   [mobile/README.md](../../mobile/README.md#companion-account-sign-in) says how to turn it on for
   a build that stays on your own phone.
 - The ARCore disclosure has had no legal review and has not been seen on a device. Whether to show

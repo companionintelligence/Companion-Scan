@@ -159,8 +159,9 @@ jobs:
       - name: Rust toolchain (the runner's rustup)
         shell: bash
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          rust="$(sed -n 's/^channel = "\(.*\)"$/\1/p' desktop/src-tauri/rust-toolchain.toml)"
+          rustup toolchain install "$rust" --profile minimal --component clippy,rustfmt
+          rustup default "$rust"
           rustup target add ${{ matrix.rust-targets }}
       - name: WebKitGTK 4.1 and the other Tauri build dependencies
         if: runner.os == 'Linux'
@@ -173,6 +174,8 @@ jobs:
       - name: Install desktop shell dependencies
         run: npm ci --prefix desktop
       - name: Check shell config and app versions
+        # PowerShell, the default on Windows, would go on after a failed command and report the last one's result.
+        shell: bash
         run: |
           npm run test:native --prefix desktop
           node scripts/native/check-versions.mjs
@@ -188,13 +191,18 @@ jobs:
         env:
           SCAN_NSIS_PHASE: capture
         run: npm run build --prefix desktop -- ${{ matrix.tauri-args }}
-      # The desktop shell's own unit tests (main.rs, is_app_page: which addresses the window keeps as
-      # the app's). They compile the app, whose tauri::generate_context! embeds desktop/dist and the
-      # icons, so they run after the build has made both. Linux only: the code under test has no
-      # platform branch, and the release build is the one each platform needs.
+      # The desktop shell's own unit tests (main.rs, phone_server.rs, splat_input.rs and, on macOS, splat_solve.rs).
+      # They compile the app, whose tauri::generate_context! embeds desktop/dist and the icons, so they run after the
+      # build has made both. On every system: files, network adapters and part of the code differ between them.
       - name: Desktop shell unit tests (Rust)
-        if: runner.os == 'Linux'
         run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml
+      # On Windows alone: formatting is the same everywhere, and the macOS code has never been through clippy.
+      - name: Rust formatting and lints
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cargo fmt --check --manifest-path desktop/src-tauri/Cargo.toml
+          cargo clippy --locked --all-targets --manifest-path desktop/src-tauri/Cargo.toml -- -D warnings
       - name: Verify the local network explanation in the macOS app
         if: runner.os == 'macOS'
         run: |
@@ -515,6 +523,9 @@ jobs:
           path: windows-program
       - name: Package without recompiling the program
         shell: pwsh
+        env:
+          # The bundler asks cargo in desktop/src-tauri for its folders and compiles nothing, so the runner's own Rust will do.
+          RUSTUP_TOOLCHAIN: stable
         run: |
           tar -xf resources.tar
           if ($LASTEXITCODE -ne 0) { throw 'Cannot unpack resources' }

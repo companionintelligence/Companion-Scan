@@ -199,7 +199,7 @@ export interface PlanFileData {
   ceilingY?: number | null
   rooms: PlanPoint[][]
   openings: Array<{ a: PlanPoint; b: PlanPoint; kind: 'door' | 'window' }>
-  /** The rooms whose outline is a loop of walls that closes. A floor plane alone is the patch the phone tracked. */
+  /** The rooms whose outline is a loop of walls that closes, or the floor RoomPlan measured. Any other floor plane is the patch the phone tracked. */
   closed: PlanPoint[][]
   /** The footprints of the objects that were measured. */
   footprints: PlanPoint[][]
@@ -237,7 +237,8 @@ export function readFloorPlanFile(json: unknown): PlanFileData | null {
     const polygon = readPolygon2((room as { polygon?: unknown } | null)?.polygon)?.map(([u, v]) => ({ u, v }))
     if (!polygon || polygon.length < 3) continue
     rooms.push(polygon)
-    if ((room as { method?: unknown }).method === 'wall-loop') closed.push(polygon)
+    const { method, measuredBy } = room as { method?: unknown; measuredBy?: unknown }
+    if (method === 'wall-loop' || measuredBy === 'roomplan') closed.push(polygon)
   }
   const footprints: PlanPoint[][] = []
   for (const object of Array.isArray(plan['objects']) ? plan['objects'] : []) {

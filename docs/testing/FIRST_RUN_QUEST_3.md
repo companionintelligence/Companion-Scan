@@ -137,6 +137,14 @@ Use a test server that accepts anonymous uploads and an approved test room. Keep
 3. On the original server, while signed out, enter the correct code. Verify the counts. Reconnect the network and confirm no photos upload before **Retry save**. After retry, compare confirmed server indices with the expected set.
 4. Repeat using **Details → Withdraw**. Verify local cleanup and the server deletion receipt. Try **Live only** separately. Confirm that restarting never offers that walk for recovery.
 
+### Walks whose Place, session or sign-in is gone
+
+Use a test server and a signed-in headset. Start each walk in a new test Place and disconnect the network after some photos were sent, so that more wait on the headset. Choose **Stop & save**.
+
+1. Delete the Place in the editor, reconnect the network and choose **Retry save**. Verify one scan with all confirmed photos and no Place, and **Check Place in editor** on the panel.
+2. For a second walk, delete its session on the server, reconnect the network and choose **Retry save**. Verify the panel says the server no longer has the walk and how many photos are left. Check that **X** and the start gesture send nothing. Choose **Save as new** and verify one new scan with those photos.
+3. For a third walk, take the Companion Portal offline before the sign-in needs a renewal. Verify the walk goes on while its photos wait, and that **Retry save** sends them once the Portal is back.
+
 See [guest UI tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt), [restart and isolation tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/upload/PendingWalkTest.kt) and [withdrawal tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/upload/WithdrawalsTest.kt). Hardware QA must separately confirm Quest keyboard focus, pause behavior and Android Keystore access.
 
 ## 2. The Quest Browser, at `/webxr.html` (no install)

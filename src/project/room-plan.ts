@@ -119,13 +119,15 @@ export function roomShapeOf(file: PlanFileData, placement: readonly number[] | n
     const at = placement ? transformPoint(placement as number[], { x: u, y: file.floorY ?? 0, z: -v }) : { x: u, z: -v }
     return [at.x, at.z]
   }
+  // RoomPlan measures one room. A walk through more has their floors too, and only the walk says how far those go.
+  const measured = file.closed.length > 0 && file.closed.length === file.rooms.length && file.walls.length >= 3
   return {
     walls: file.walls.filter((_, i) => standsAsWall(file.wallHeights?.[i], file.floorY, file.ceilingY))
       .map(([a, b]) => [...spot(a), ...spot(b)] as const),
     openings: file.openings.map(({ a, b, kind }) => ({ kind, line: [...spot(a), ...spot(b)] as const })),
-    floor: file.closed.length > 0 ? file.closed.map((loop) => loop.map(spot)) : null,
+    floor: measured ? file.closed.map((loop) => loop.map(spot)) : null,
     furniture: file.footprints.filter((loop) => polygonArea(loop) >= FURNITURE_MIN_M2).map((loop) => loop.map(spot)),
-    areaM2: file.closed.length > 0 && file.units === 'm' ? file.areaM2 : null,
+    areaM2: measured && file.units === 'm' ? file.areaM2 : null,
   }
 }
 

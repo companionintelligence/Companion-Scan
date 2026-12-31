@@ -22,6 +22,8 @@ export interface SavedScan {
   name: string
   /** Photos for 3D this phone still holds (../capture/held-frames.ts). */
   held: number
+  /** The server had not closed the walk's photo session yet when the page went back to Home. */
+  stillClosing?: boolean
   /** Object recognition exhausted its attempts on these photos. */
   unlabelled?: number
   syncPointStatus?: 'saved' | 'rejected' | 'unconfirmed'
@@ -61,6 +63,14 @@ export function savedNews(saved: SavedScan): { message: string, kind: 'ok' | 'wa
   }
   if (warnings.length) return { message: `${said ? `${said}. ` : ''}${warnings.join(' ')}`, kind: 'warn' }
   return said ? { message: said, kind: 'ok' } : null
+}
+
+/**
+ * When Home reads the Place again after a save, in ms. The server plans a walk's 3D once its photo session is closed, and
+ * a first read before that can't say that the 3D starts by itself. Kept photos are tried every minute.
+ */
+export function readAgainAfter(saved: Pick<SavedScan, 'held' | 'stillClosing'>): readonly number[] {
+  return saved.stillClosing || saved.held > 0 ? [15_000, 75_000, 195_000] : []
 }
 
 export function rememberSavedScan(saved: SavedScan): void {

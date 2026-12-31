@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chmod, link, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { loadAccountReviews, parseAccountReviews } from '../../../server/agent_mcp/account_reviews.ts'
 import { createAccountSource } from '../../../server/agent_mcp/account_source.ts'
 import { accountTools } from '../../../server/agent_mcp/account_tools.ts'
+import { noFileLinks } from '../../support/links.ts'
+import { letOthersRead, makePrivate } from './private_files.ts'
 
 const owner = { sub: 'private-test-owner', email: 'private@example.org' }
 const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex')
@@ -104,7 +106,8 @@ async function fixture(t: TestContext, count = 0) {
   return { source, opts, first, second, get, a, b, data, store, scansDir }
 }
 
-test('the review registry must be an owner-only regular file outside both data roots', async (t) => {
+/** A registry in a private folder, and the two data folders it must stay out of. */
+async function registryFolders(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'scan-review-loader-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   const scansDir = join(root, 'data')
@@ -118,26 +121,36 @@ test('the review registry must be an owner-only regular file outside both data r
   const save = async (dir: string) => {
     const path = join(dir, 'reviews.json')
     await writeFile(path, JSON.stringify(data), { mode: 0o600 })
+    makePrivate(path)
     return path
   }
   const load = (path?: string) => loadAccountReviews(path, scansDir, sessionsDir)
   const reject = (path: string) => assert.throws(() => load(path), /^Error: Invalid account review registry$/)
-  const file = await save(privateDir)
+  return { root, nested, sessionsDir, data, save, load, reject, file: await save(privateDir) }
+}
+
+test('the review registry must be an owner-only regular file outside both data roots', async (t) => {
+  const { root, nested, sessionsDir, data, save, load, reject, file } = await registryFolders(t)
   assert.equal(load(), undefined)
   assert.deepEqual(load(file), parseAccountReviews(data))
   reject(await save(nested))
   reject(await save(sessionsDir))
-  await symlink(nested, join(root, 'alias'))
+  await symlink(nested, join(root, 'alias'), 'junction')
   reject(join(root, 'alias', 'reviews.json'))
-  await symlink(file, join(root, 'linked.json'))
-  reject(join(root, 'linked.json'))
-  await chmod(file, 0o644)
+  letOthersRead(file)
   reject(file)
-  await chmod(file, 0o600)
+  makePrivate(file)
+  assert.deepEqual(load(file), parseAccountReviews(data))
   await link(file, join(root, 'copy.json'))
   reject(file)
   reject('relative.json')
   reject(join(root, 'missing.json'))
+})
+
+test('the review registry is not read through a link to it', { skip: noFileLinks }, async (t) => {
+  const { root, reject, file } = await registryFolders(t)
+  await symlink(file, join(root, 'linked.json'))
+  reject(join(root, 'linked.json'))
 })
 
 test('strict pins partition the reviewed tags and require a single fixed reference', () => {

@@ -26,6 +26,9 @@ const SCRIPT = join(ROOT, 'scripts', 'docker-entrypoint.sh')
 const SCRATCH = realpathSync(mkdtempSync(join(tmpdir(), 'docker-entrypoint-')))
 after(() => rmSync(SCRATCH, { recursive: true, force: true }))
 
+/** For the tests that run the entrypoint. */
+const needsSh = { skip: process.platform === 'win32' && 'the entrypoint is a script of the Linux image, run here with /bin/sh' }
+
 let runs = 0
 
 /** An executable shell script at `file`. */
@@ -86,7 +89,7 @@ exec node -e 'console.log(require("node:path").resolve(process.argv[1]))' -- "$3
   }
 }
 
-test('as root it gives node the default data folders, changing only what node does not own and following no link, then runs the command as node', () => {
+test('as root it gives node the default data folders, changing only what node does not own and following no link, then runs the command as node', needsSh, () => {
   const run = entrypoint()
   assert.equal(run.status, 0, run.out)
   // .runtime/tls on its own as well: DEPLOY.md keeps the certificate on a volume there, which the walk of .runtime does not
@@ -103,7 +106,7 @@ test('as root it gives node the default data folders, changing only what node do
   assert.doesNotMatch(run.out, /\[entrypoint\]/, 'a start with nothing wrong logs nothing')
 })
 
-test('a data folder a setting moves is the one it gives, as is the folder of PROJECTS_FILE, but never the working folder or /', () => {
+test('a data folder a setting moves is the one it gives, as is the folder of PROJECTS_FILE, but never the working folder or /', needsSh, () => {
   const run = entrypoint({
     env: {
       SCANS_DIR: 'data/scans', SESSIONS_DIR: 'data/sessions', PROJECT_MEDIA_DIR: 'data/media', WORLDS_DIR: 'data/worlds',
@@ -128,7 +131,7 @@ test('a data folder a setting moves is the one it gives, as is the folder of PRO
   }
 })
 
-test('when a folder cannot be given, the server runs as root as before and says why', () => {
+test('when a folder cannot be given, the server runs as root as before and says why', needsSh, () => {
   const run = entrypoint({ findFails: true })
   assert.equal(run.status, 0, run.out)
   assert.deepEqual(run.setpriv, [], 'no drop to node: it could not write its data')
@@ -137,7 +140,7 @@ test('when a folder cannot be given, the server runs as root as before and says 
   assert.match(run.out, /command ran: HOME=\/root USER=root/)
 })
 
-test('a certificate of the operator\'s own that node cannot read keeps the server root, as before, so HTTPS still starts', () => {
+test('a certificate of the operator\'s own that node cannot read keeps the server root, as before, so HTTPS still starts', needsSh, () => {
   // The stand-in setpriv runs `test -r` as whoever runs this test, so a file at mode 000 is one that user cannot read.
   if (process.getuid?.() === 0) return // root reads any file: there is nothing here that it cannot read
   const certs = join(SCRATCH, 'certs')
@@ -160,7 +163,7 @@ test('a certificate of the operator\'s own that node cannot read keeps the serve
   }
 })
 
-test('the key of a second Hub and the compute pool\'s roster and key that node cannot read keep the server root too', () => {
+test('the key of a second Hub and the compute pool\'s roster and key that node cannot read keep the server root too', needsSh, () => {
   if (process.getuid?.() === 0) return // root reads any file: there is nothing here that it cannot read
   const secrets = join(SCRATCH, 'secrets')
   const pool = join(SCRATCH, 'pool')
@@ -186,7 +189,7 @@ test('the key of a second Hub and the compute pool\'s roster and key that node c
   }
 })
 
-test('a data folder that is a link is walked where it leads', () => {
+test('a data folder that is a link is walked where it leads', needsSh, () => {
   const target = join(SCRATCH, 'scans-on-a-disk')
   const link = join(SCRATCH, 'scans-link')
   mkdirSync(target, { recursive: true })
@@ -197,7 +200,7 @@ test('a data folder that is a link is walked where it leads', () => {
   assert.match(run.out, /command ran: HOME=\/home\/node USER=node/)
 })
 
-test('a folder node still cannot write once given keeps the server root, as a mount that takes chown and changes nothing would', () => {
+test('a folder node still cannot write once given keeps the server root, as a mount that takes chown and changes nothing would', needsSh, () => {
   if (process.getuid?.() === 0) return // root writes any folder
   const shut = join(SCRATCH, 'scans-shut')
   mkdirSync(shut, { recursive: true })
@@ -213,7 +216,7 @@ test('a folder node still cannot write once given keeps the server root, as a mo
   }
 })
 
-test('started as another user (docker run --user, a compose user: line) it changes nothing and runs the command', () => {
+test('started as another user (docker run --user, a compose user: line) it changes nothing and runs the command', needsSh, () => {
   const run = entrypoint({ uid: 1000 })
   assert.equal(run.status, 0, run.out)
   assert.deepEqual(run.finds, [])
@@ -277,7 +280,7 @@ test('the server is not the container\'s first process, so a stop ends it at onc
 /** A Places registry with one Place, as an earlier image saved it. */
 const REGISTRY = '[{"projectId":"proj-1","name":"Old Barn","createdAt":0,"updatedAt":0,"floors":[]}]\n'
 
-test('Places left in the app folder get a warning that names the worlds folder file the server reads, while the server still runs as node', () => {
+test('Places left in the app folder get a warning that names the worlds folder file the server reads, while the server still runs as node', needsSh, () => {
   // The case that breaks: with WORLDS_DIR off the app's own worlds folder the server goes on saving into the app folder.
   const worlds = join(SCRATCH, 'worlds-volume')
   for (const [env, kept] of [
@@ -313,7 +316,7 @@ test('Places left in the app folder get a warning that names the worlds folder f
   }
 })
 
-test('Places left in the app folder of an install whose worlds folder is the app\'s own get no word from the entrypoint: the server moves them as it starts', async () => {
+test('Places left in the app folder of an install whose worlds folder is the app\'s own get no word from the entrypoint: the server moves them as it starts', needsSh, async () => {
   for (const worldsDir of [undefined, './worlds/', 'worlds', 'sub/../worlds']) {
     let app = ''
     const run = entrypoint({
@@ -333,7 +336,7 @@ test('Places left in the app folder of an install whose worlds folder is the app
   }
 })
 
-test('Places left in the app folder once the worlds folder has its own are named as not read, never as a file to move over them', () => {
+test('Places left in the app folder once the worlds folder has its own are named as not read, never as a file to move over them', needsSh, () => {
   const run = entrypoint({
     before: (cwd) => {
       mkdirSync(join(cwd, 'worlds', 'places'), { recursive: true })
@@ -352,7 +355,7 @@ test('Places left in the app folder once the worlds folder has its own are named
   assert.match(run.out, /command ran: HOME=\/home\/node USER=node/)
 })
 
-test('with PROJECTS_FILE set, a projects.json in the app folder is no Places file of the server\'s and goes unmentioned', () => {
+test('with PROJECTS_FILE set, a projects.json in the app folder is no Places file of the server\'s and goes unmentioned', needsSh, () => {
   for (const projects of ['places/projects.json', '/srv/places/projects.json']) {
     const run = entrypoint({ env: { PROJECTS_FILE: projects }, before: (cwd) => writeFileSync(join(cwd, 'projects.json'), REGISTRY) })
     assert.equal(run.status, 0, run.out)

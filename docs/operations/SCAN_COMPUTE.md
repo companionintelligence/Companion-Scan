@@ -6,11 +6,13 @@ The Scan server owns each walk, its permissions, the job queue and the published
 
 With Quest enrichment enabled, Save registers the walk and queues recognition. Native boxes remain on the headset. The server adds image-space detections to the saved session and scan. It keeps the original keyframe log. Enrichment begins at Save on clients that first declare Quest at finalization. The setting for automatic training below also requires enrichment, a new eligible session, a first registered Quest Save, and a ready solve that produced a new GLB. A retry cannot queue a second train. Existing captures can still request training explicitly.
 
+The server also builds a finished phone walk with eight photos or more by itself, five minutes after the last scanning: its 3D model on this machine, then its splat, which is trained on a worker when one is free. So the walk's photos go to the workers without anyone asking for that training. `SCAN_BUILD_AFTER_MIN=0` turns the automatic build off ([auto_build_server.test.ts](../../tests/unit/server/auto_build_server.test.ts)).
+
 The server can schedule up to four independent worlds. Work on a shared world, session, filename or scan stays ordered. Other jobs, including deletes, form exclusive barriers. A single fit runs on one GPU. The server keeps the local binaries installed for capability checks and fallback. If workers are busy, offline or fail authentication, a job can run locally. Local fallback training uses one slot. The auto-train and scheduling rules are exercised by [quest_auto_train.test.ts](../../tests/unit/server/quest_auto_train.test.ts) and [world_job_parallel.test.ts](../../tests/unit/server/world_job_parallel.test.ts).
 
 ## Enroll a worker
 
-Use only hosts approved to see the original photos and geometry. Enabling the compute directory applies to eligible jobs on the entire Scan server, including manually queued jobs on earlier captures. COLMAP receives original JPEGs, including any embedded metadata, and numeric lens fields. Brush receives the selected images, a camera dataset and an optional sparse seed. Treat the worker filesystem and OS account as trusted. A separate private directory on each machine holds its own keys and transient files. Session tokens, Hub keys and owner records stay on the coordinator.
+Use only hosts approved to see the original photos and geometry. Enabling the compute directory applies to eligible jobs on the entire Scan server, including manually queued jobs on earlier captures and the automatic build of each finished phone walk. The app tells people that their photos go only to the Scan server ([PRIVACY.md](PRIVACY.md), section 3), so tell those who scan here about the workers before you enroll one. COLMAP receives original JPEGs, including any embedded metadata, and numeric lens fields. Brush receives the selected images, a camera dataset and an optional sparse seed. Treat the worker filesystem and OS account as trusted. A separate private directory on each machine holds its own keys and transient files. Session tokens, Hub keys and owner records stay on the coordinator.
 
 1. Install the same COLMAP and Brush versions as the coordinator and verify their CLI and device support. In a private worker directory with mode 0700, place executables or launchers at `bin/colmap` and `bin/brush-cli`. Leave `SCAN_COMPUTE_DIR` unset on workers.
 2. Build the standalone runner in a Scan checkout with the locked dependencies installed. Copy the resulting module into the worker directory over an authenticated channel.
@@ -57,7 +59,7 @@ SCAN_QUEST_ENRICH_MAX_FRAMES=96
 SCAN_QUEST_SPLAT_AUTO=1
 ```
 
-Set the recognition pool independently using [HUB_POOL.md](HUB_POOL.md). Six recognition slots leave two for interactive requests when both engines are ready. Apply environment changes by restarting Scan when idle. To return to local processing, unset the compute directory and slot count. Unset the auto-training and enrichment flags to stop new automatic work. Disable extra Hub routing separately if needed.
+Set the recognition pool independently using [HUB_POOL.md](HUB_POOL.md). Six recognition slots leave two for interactive requests when both engines are ready. Apply environment changes by restarting Scan when idle. To return to local processing, unset the compute directory and slot count. Unset the auto-training and enrichment flags and set `SCAN_BUILD_AFTER_MIN=0` to stop new automatic work. Disable extra Hub routing separately if needed.
 
 ## Pool object masks
 

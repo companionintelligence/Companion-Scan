@@ -1,6 +1,7 @@
 /**
- * The scan outbox in the page (src/capture/scan-outbox-page.ts): its IndexedDB store, the form one try sends, and the
- * constants the page shares with the server. The queue itself is tests/unit/node/scan_outbox.test.ts.
+ * The scan outbox in the page (src/capture/scan-outbox-page.ts): its IndexedDB store, the form one try sends, the
+ * constants the page shares with the server, and what is on the phone when Apple's room screen opens. The queue itself is
+ * tests/unit/node/scan_outbox.test.ts.
  *
  * The store is driven against a small IndexedDB stand-in that commits a transaction only when every request in it has
  * succeeded, as IndexedDB does, so a scan and its body are stored together or not at all.
@@ -10,16 +11,21 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  forgetOutboxPictures,
   indexedDbOutboxStore,
+  openScanOutbox,
   scanForm,
   scanServerAnswers,
   sendScan,
   destinationFetch,
   addBoundRoom,
 } from '../../../src/capture/scan-outbox-page.ts'
+import { createScanHost, type ScanHost } from '../../../src/ar/reanchor-host.ts'
+import { exportToGLB } from '../../../src/export/gltf.ts'
 import {
   OUTBOX_RETRY_MS,
   NO_SESSION,
@@ -30,8 +36,11 @@ import {
   type ScanBody,
   type ScanOutboxRecord,
 } from '../../../src/capture/scan-outbox.ts'
+import { forgetFramesFromBeforeLaunch } from '../../../src/capture/held-frames.ts'
+import { appLaunch } from '../../../src/shared/app-launch.ts'
 import { primeDestination, forgetDestination } from '../../../src/shared/scan-destination.ts'
 import { SCAN_OUTBOX_DB_NAME } from '../../../src/shared/storage-keys.ts'
+import { FakeIndexedDB } from './support/fake-indexeddb.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
@@ -213,6 +222,18 @@ test('a refused add leaves neither the row nor the body behind', async () => {
   assert.deepEqual((await store.list()).map((r) => r.localId).sort(), ['scan-1', 'scan-2'])
 })
 
+test('a save takes the place of the copy held of its walk in one transaction, and a refused one leaves that copy', async () => {
+  const store = indexedDbOutboxStore(fakeIndexedDb().factory)
+  await store.add(sampleRecord('held'), sampleBody())
+  await store.add(sampleRecord('other'), sampleBody())
+  await assert.rejects(store.add(sampleRecord('other'), sampleBody(), 'held'))
+  assert.deepEqual((await store.list()).map((r) => r.localId), ['held', 'other'])
+  assert.deepEqual(await store.body('held'), sampleBody())
+  await store.add(sampleRecord('saved'), sampleBody(), 'held')
+  assert.deepEqual((await store.list()).map((r) => r.localId), ['other', 'saved'])
+  assert.equal(await store.body('held'), null)
+})
+
 test('a synchronous model clone failure rolls back the pending row and permits a retry under the same id', async () => {
   const store = indexedDbOutboxStore(fakeIndexedDb().factory)
   const record = sampleRecord('interrupted')
@@ -252,6 +273,84 @@ test('the row is written as it is changed, so the state a page last wrote is the
   const [listed] = await store.list()
   assert.equal(listed!.state, 'failed')
   assert.equal(listed!.reason, 'the server refused it (400)')
+})
+
+test('the object photos an earlier run kept go, its scans stay whole otherwise, and what this run keeps is left alone', async () => {
+  const store = indexedDbOutboxStore(fakeIndexedDb().factory)
+  await store.add(sampleRecord('before', { run: 'run-1' }), sampleBody())
+  await store.add(sampleRecord('older-build'), sampleBody())
+  await store.add(sampleRecord('now', { run: 'run-2' }), sampleBody())
+  const rows = await store.list()
+  assert.equal(await forgetOutboxPictures('run-2', store), 2)
+  for (const id of ['before', 'older-build']) assert.deepEqual(await store.body(id), { ...sampleBody(), crops: [] }, id)
+  assert.deepEqual(await store.body('now'), sampleBody())
+  assert.deepEqual(await store.list(), rows, 'no row is written: the page that sends them keeps the rows')
+  assert.equal(await forgetOutboxPictures('run-2', store), 0, 'and a second pass finds nothing')
+})
+
+test('an app that never kept a scan is not given an outbox to look through', async (t) => {
+  const databases: Array<{ name: string }> = []
+  Object.defineProperty(globalThis, 'indexedDB', { value: { databases: async () => databases }, configurable: true })
+  t.after(() => { Reflect.deleteProperty(globalThis, 'indexedDB') })
+  let listed = 0
+  const store = { list: async () => { listed += 1; return [] }, dropCrops: async () => false }
+  assert.equal(await forgetOutboxPictures('run-2', store), 0)
+  assert.equal(listed, 0)
+  databases.push({ name: 'companion-scan-outbox' })
+  await forgetOutboxPictures('run-2', store)
+  assert.equal(listed, 1, 'one that did is looked through')
+})
+
+test('the app opened again deletes the object photos of a scan that waited, and sends the scan without them', async (t) => {
+  const idb = new FakeIndexedDB()
+  const server = 'https://home.example'
+  const destination = { server, subject: null }
+  idb.seed(SCAN_OUTBOX_DB_NAME, 1, [
+    { name: 'scans', keyPath: 'localId', rows: [{ ...sampleRecord('scan-1', { destination, run: 'run-before' }) }] },
+    { name: 'bodies', keyPath: 'localId', rows: [{ ...sampleBody(), localId: 'scan-1' }] },
+  ])
+  const storage = () => {
+    const data = new Map<string, string>()
+    return { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => void data.set(key, value) }
+  }
+  const page: Record<string, unknown> = {
+    indexedDB: idb.factory,
+    localStorage: storage(),
+    sessionStorage: storage(),
+    location: new URL(server),
+    addEventListener: () => {},
+    setInterval: () => 0,
+    fetch: async (input: unknown) => String(input).endsWith('/authenticate/status') ? Response.json({ enabled: false }) : new Response(null, { status: 404 }),
+  }
+  const before = Object.keys(page).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
+  for (const [name, value] of Object.entries(page)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+  t.after(() => {
+    forgetDestination()
+    for (const [name, was] of before) {
+      if (was) Object.defineProperty(globalThis, name, was)
+      else delete (globalThis as Record<string, unknown>)[name]
+    }
+  })
+  // As the scanner's page starts (src/main.ts).
+  assert.equal((await appLaunch()).opened, true)
+  await forgetFramesFromBeforeLaunch()
+  assert.deepEqual(idb.rows(SCAN_OUTBOX_DB_NAME, 'bodies').map(({ crops }) => crops), [[]], 'the phone holds none')
+
+  const forms: FormData[] = []
+  const stored = Promise.withResolvers<string>()
+  // A page opens one outbox and keeps it, and another test of this file needs one of its own.
+  const opened = await import(`../../../src/capture/scan-outbox-page.ts?${'opened-again'}`) as typeof import('../../../src/capture/scan-outbox-page.ts')
+  await opened.openScanOutbox({
+    fetch: (async (_input: unknown, init?: RequestInit) => {
+      if (!(init?.body instanceof FormData)) return new Response(null, { status: 200 })
+      forms.push(init.body)
+      return Response.json({ filename: 'server-1.glb' })
+    }) as typeof fetch,
+    notify: () => {},
+    synced: (filename) => stored.resolve(filename),
+  })
+  assert.equal(await stored.promise, 'server-1.glb')
+  assert.deepEqual(forms.map((form) => [...form.keys()]), [['file', 'metadata', 'roomPlan']])
 })
 
 // ── The upload ────────────────────────────────────────────────────────────────────────────────────
@@ -304,6 +403,19 @@ test('Finish refuses redirects and preserves the slow-upload action without esti
   const failed = await sendScan(async () => new Response(null, { status: 500 }), sampleBody(), 'room.glb', 'key')
   assert.equal(failed.status, 500)
   await assert.rejects(sendScan(async () => { throw new Error('offline') }, sampleBody(), 'room.glb', 'key'))
+})
+
+test('a try is given up when the outbox stops it', async () => {
+  const stop = new AbortController()
+  let signal: AbortSignal | null | undefined
+  const send: typeof fetch = async (_, init) => {
+    signal = init?.signal
+    return Response.json({ filename: 'saved.glb' })
+  }
+  await sendScan(send, sampleBody(), 'room.glb', 'key', undefined, stop.signal)
+  assert.equal(signal?.aborted, false)
+  stop.abort()
+  assert.equal(signal?.aborted, true)
 })
 
 test('only a matching destination can send a walk or add its room, including after a logout between GET and PUT', async () => {
@@ -384,7 +496,7 @@ test('the page keeps the fetch from before the page queue, and only the writer p
   const pageQueue = main.indexOf('installPageUploadQueue({ flush: !readOnlyScanner')
   assert.ok(scanFetch > 0, 'the outbox takes the fetch the page had')
   assert.ok(scanFetch < pageQueue, 'before the page queue is put in front of it, so a native shell\'s queue never holds a scan')
-  assert.match(main, /const openOutbox = \(\): void => \{\n\s*if \(outboxOpening \|\| readOnlyScanner \|\| appHasNoServer\(\)\) return\n\s*outboxOpening = true\n\s*const opening = openScanOutbox\(\{\n\s*fetch: scanFetch,\n(?:\s*\/\/.*\n)*\s*notify: \(notice\) => \{\n\s*showQueueNotice\(notice\)\n\s*if \(finishSending && notice\.type === 'offline-queue-failed'\) finishSending\.notKept = true\n\s*else sayOutboxNews\(notice\)\n\s*\},\n\s*synced: \(filename, objectIds, sync\) => \{\n\s*announceScanUploaded\(filename, objectIds\)\n\s*if \(sync\) showToast\(document, syncNews\(sync\)\)\n\s*void clearWalks\(\)\n\s*\},\n\s*\}\)\.then\(\(outbox\) => \{\n\s*if \(!outbox\) return\n\s*mountScanOutbox\(outbox, openOutboxPage\)/)
+  assert.match(main, /const openOutbox = \(\): void => \{\n\s*if \(outboxOpening \|\| readOnlyScanner \|\| appHasNoServer\(\)\) return\n\s*outboxOpening = true\n\s*const opening = openScanOutbox\(\{\n\s*fetch: scanFetch,\n(?:\s*\/\/.*\n)*\s*notify: \(notice\) => \{\n\s*showQueueNotice\(notice\)\n\s*if \(finishSending && notice\.type === 'offline-queue-failed'\) finishSending\.notKept = true\n\s*else sayOutboxNews\(notice\)\n\s*\},\n\s*synced: \(filename, objectIds, sync\) => \{\n\s*announceScanUploaded\(filename, objectIds\)\n\s*if \(sync\) showToast\(document, syncNews\(sync\)\)\n\s*void clearWalks\(\)\n\s*\},\n\s*withdrawn: \(row\) => \{ void clearWalks\(\{ deleted: row \}\) \},\n\s*\}\)\.then\(\(outbox\) => \{\n\s*if \(!outbox\) return\n\s*mountScanOutbox\(outbox, openOutboxPage\)/)
   // At boot and when a phone app connects its first server: that does not load the page again.
   assert.match(main, /\n  openOutbox\(\)\n(?:\s*\/\/.*\n)*\s*globalThis\.addEventListener\(SCAN_SERVER_CHANGE_EVENT, openOutbox\)/)
   // Home's first read waits for it, so a room that is only on this phone is there when a save's reload opens it.
@@ -397,7 +509,7 @@ test('the page keeps the fetch from before the page queue, and only the writer p
 test('the page asks the browser to keep its storage when it keeps a scan, not when it opens', () => {
   const source = read('src/capture/scan-outbox-page.ts')
   assert.equal((source.match(/navigator\.storage\?\.persist/g) ?? []).length, 1, 'one request, made where a scan is added')
-  assert.match(source, /function askingForPersistence\(store: ScanOutboxStore\): ScanOutboxStore \{[\s\S]*?add: \(record, body\) => \{\n\s*if \(!asked\) \{/)
+  assert.match(source, /function askingForPersistence\(store: ScanOutboxStore\): ScanOutboxStore \{[\s\S]*?add: \(record, body, replaces\) => \{\n\s*if \(!asked\) \{/)
 })
 
 test('the button counts the scans the server does not hold, and opens Scans on this phone (A17f, wave 29 0009)', () => {
@@ -449,4 +561,118 @@ test('the scanner\'s button for the list is in the page, and is hidden until the
   const html = read('index.html')
   assert.match(html, /<button type="button" id="scan-outbox-btn" class="ci-inline-btn" hidden><\/button>/)
   assert.match(read('src/main.ts'), /mountScanOutbox\(outbox, openOutboxPage\)/)
+})
+
+// ── Save room with Apple's room screen ────────────────────────────────────────────────────────────
+
+/** The page's own code (src/main.ts) for Save room, its types erased. `page` is what it reads and writes of the page. */
+function saveRoomOver(page: object) {
+  const main = read('src/main.ts')
+  const block = (from: string, end: string): string => main.slice(main.indexOf(from), main.indexOf(end, main.indexOf(from)) + end.length)
+  const source = stripTypeScriptTypes([
+    block('  const makeScanHost = ', '\n  })\n'), block('  async function captureRoomForScan(', '\n  }\n'), block('  async function showOutcome(', '\n  }\n'),
+  ].join(''))
+  return new Function('page', `with (page) { ${source}\nreturn { makeScanHost, captureRoomForScan, showOutcome } }`)(page) as {
+    makeScanHost(): ScanHost
+    captureRoomForScan(): Promise<void>
+    showOutcome(end: object, outcome: string): Promise<void>
+  }
+}
+
+test('the whole walk is on this phone before Apple\'s room screen opens, and the save with the room takes its place', async (t) => {
+  const { factory } = fakeIndexedDb()
+  Object.defineProperty(globalThis, 'indexedDB', { value: factory, configurable: true })
+  // The GLB writer reads its blobs with it.
+  Object.defineProperty(globalThis, 'FileReader', { configurable: true, value: class {
+    result: ArrayBuffer | null = null
+    onloadend?: () => void
+    readAsArrayBuffer(blob: Blob): void { void blob.arrayBuffer().then((buffer) => { this.result = buffer; this.onloadend?.() }) }
+  } })
+  t.after(() => { for (const name of ['indexedDB', 'FileReader']) Reflect.deleteProperty(globalThis, name) })
+  // The outbox's timer would outlive the test.
+  t.mock.method(globalThis, 'setInterval', () => 0)
+  t.mock.method(console, 'log', () => {})
+  const sent: string[] = []
+  const send: typeof fetch = async (url) => { sent.push(String(url)); return new Response(null, { status: 503 }) }
+  await openScanOutbox({ fetch: send, notify: () => {}, synced: () => {} })
+  const phone = indexedDbOutboxStore(factory)
+  const onPhone = async () => Promise.all((await phone.list()).map(async ({ localId }) => {
+    const { metadata, roomPlan } = (await phone.body(localId))!
+    const { pointCount, poseCount } = JSON.parse(metadata) as { pointCount: number; poseCount: number }
+    return { pointCount, poseCount, room: roomPlan !== null }
+  }))
+
+  /** What was on this phone each time Apple's screen opened. */
+  const atRoom: unknown[] = []
+  /** How often a walk was marked as ended, so that the next start does not take it up again as one cut short. */
+  let ended = 0
+  class NativeARProvider {
+    canCaptureRoom(): boolean { return true }
+    async captureRoom() {
+      atRoom.push(await onPhone())
+      return { outcome: 'kept', dropped: 0, room: { version: 1, source: 'roomplan', frame: 'scan', walls: [], doors: [], windows: [], openings: [], floors: [], objects: [] } }
+    }
+  }
+  const page = {
+    store: { sessionId: 'sess-abc', arRunId: 'run-1', detections: new Map(), currentRunDetections: () => new Map(), serverSessionOfThisRun: null, saveSnapshot: async () => true },
+    pointCloud: { count: 3, toFloat32Array: () => Float32Array.from([0, 0, 0, 1, 0, 0, 0, 1, 0]), boundingBox: () => ({ min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 0 } }), estimateFloorY: () => 0 },
+    poseHistory: [{ position: { x: 0, y: 1.5, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } }],
+    ensureSessionScanEntry: async () => ({ scanId: 'entry-1' }), walkDestination: null, scanFetch: send,
+    createScanHost, exportToGLB, withoutAutosave: <T>(work: () => Promise<T>) => work(), appHasNoServer: () => false, androidMode: () => null,
+    geoSession: { exportFields: () => ({}) }, geoTracker: { snapshot: () => null }, addressAnswer: () => ({}), currentQualitySummary: () => undefined, scanFrameEpochs: { snapshot: () => undefined },
+    lidarCloud: undefined, finishUploadProgress: undefined, resetScanner: () => {}, captureInFlight: false, unread: 0, endingScan: true, nativeActive: true,
+    NativeARProvider, provider: new NativeARProvider(), canOutlineRoom: () => true, roomModelWanted: () => true, roomPlanSurfaceCount: () => 0, followRoomScene: () => {}, sceneObjects: null,
+    overlay: { setStatus: () => {} }, locationWatch: { end: () => {} }, autoCapture: { paused: false }, clipRecorder: null, setPersonCaptureUI: () => {}, END_SCAN_CAPTURE_WAIT_MS: 0,
+    markScanEnded: () => { ended++ }, arStopped: false, keptBeforeRoom: null, keptTitle: null, savedScanNeedsSignIn: false, roomForUpload: null, roomOutline: undefined as { outcome: string } | undefined,
+  }
+  const { makeScanHost, captureRoomForScan } = saveRoomOver(page)
+  await captureRoomForScan()
+  assert.deepEqual(atRoom, [[{ pointCount: 3, poseCount: 1, room: false }]])
+  assert.deepEqual(sent, [], 'nothing is sent while the walk waits for its room')
+  assert.equal(ended, 1, 'an app that ends here has saved the walk')
+  assert.equal(await makeScanHost().finishScan(), 'queued')
+  assert.deepEqual(await onPhone(), [{ pointCount: 3, poseCount: 1, room: true }])
+
+  // A phone with no space left: the scan goes on to its save, and Apple's screen does not open.
+  factory.open = () => { throw new DOMException('Out of space', 'QuotaExceededError') }
+  await captureRoomForScan()
+  assert.equal(atRoom.length, 1)
+  assert.equal(page.roomOutline?.outcome, 'unavailable')
+  assert.equal(ended, 1, 'a walk that was not kept is still under way')
+
+  // With no Scan server the walk is a model on this phone, and the one with the room takes its place.
+  const models: string[] = []
+  const offline = saveRoomOver(Object.assign(page, {
+    appHasNoServer: () => true, canKeepModels: () => true, localRoomIsPartial: () => false, keptModelPrefix: () => 'room-scan', savedPartialRoom: false,
+    keepModel: async (_: ArrayBuffer, name: string, room: unknown) => { models.push(room ? 'with the room' : name) },
+    deleteKeptModel: async (name: string) => { models.splice(models.indexOf(name), 1) },
+    keptBeforeRoom: null, keptTitle: null, roomForUpload: null, provider: { __proto__: NativeARProvider.prototype, captureRoom: async () => { atRoom.push([...models]); return { outcome: 'cancelled' } } },
+  }))
+  await offline.captureRoomForScan()
+  assert.deepEqual(atRoom[1], models)
+  assert.equal(models.length, 1)
+  page.roomForUpload = {} as never
+  assert.equal(await offline.makeScanHost().finishScan(), 'kept')
+  assert.deepEqual(models, ['with the room'])
+})
+
+test('a save that fails after Apple\'s room screen sends the walk this phone kept before it, and says nothing is lost', async () => {
+  const told: string[] = []
+  const row = { filename: 'kept.glb' }
+  const page = {
+    walkOutboxRow: async () => row, keptBeforeRoom: 'kept.glb' as string | null, appHasNoServer: () => false, savedPartialRoom: false,
+    closeWalk: () => { told.push('walk ended') }, sendAgain: (_: object, sent: object) => { told.push(sent === row ? 'sent again' : 'another scan') },
+    rememberSave: () => {}, roomToOpen: () => null,
+  }
+  const { showOutcome } = saveRoomOver(page)
+  const end = { sheet: { ended: ({ kind }: { kind: string }) => { told.push(kind) } }, name: 'Kitchen', server: 'Home' }
+  await showOutcome(end, 'failed')
+  assert.deepEqual(told.splice(0), ['walk ended', 'sent again'])
+  page.appHasNoServer = () => true
+  page.walkOutboxRow = async () => null as never
+  await showOutcome(end, 'failed')
+  assert.deepEqual(told.splice(0), ['walk ended', 'kept-model'])
+  page.keptBeforeRoom = null
+  await showOutcome(end, 'failed')
+  assert.deepEqual(told, ['no-copy'], 'with nothing kept the walk stays open')
 })

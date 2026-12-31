@@ -17,8 +17,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { repoPath } from '../../support/repo-path.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
@@ -56,7 +57,7 @@ function typeScriptUnder(dir: string): string[] {
 test('only the anchor capability and listed diagnostics may read an anchor pose', () => {
   const readers: string[] = []
   for (const path of typeScriptUnder(join(ROOT, 'src'))) {
-    const name = relative(ROOT, path)
+    const name = repoPath(path)
     if (name in POSE_READERS) continue
     const reads = poseReads(readFileSync(path, 'utf8'))
     if (reads.length > 0) readers.push(`${name} reads ${[...new Set(reads)].join(', ')}`)

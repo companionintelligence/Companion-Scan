@@ -339,7 +339,7 @@ test('sfm: COLMAP reads each photograph where its session keeps it: no frame is 
           seen.pairs.push((await fs.readFile(args[args.indexOf('--match_list_path') + 1]!, 'utf8')).trim().split('\n'))
         }
         // While COLMAP is "running": whatever the run has put in its work directory.
-        const database = args[args.indexOf('--database_path') + 1]
+        const database = args[args.indexOf('--database_path') + 1]?.replaceAll('\\', '/')
         if (database) {
           // The run's directory is `run-<job>-<unique>`: the part of the database's path up to the end of that folder.
           const at = database.indexOf('/run-job-sfm-1-')
@@ -1476,7 +1476,7 @@ test('sfm: a Place folder that is, or links into, a session directory is never w
   await withScenario({}, async (s) => {
     const link = `${s.root}/scans/projects/${PROJECT}-link`
     await fs.mkdir(`${s.root}/scans/projects`, { recursive: true })
-    await fs.symlink(await fs.realpath(`${s.sessionsDir}/sess-sfm-new`), link)
+    await fs.symlink(await fs.realpath(`${s.sessionsDir}/sess-sfm-new`), link, 'junction') // the link to a folder that every Windows account may make
     const { result } = await runSfmRegistration({ ...s.host, workRoot: () => link }, s.request)
     assertEquals([result.status, result.reason], ['skipped', 'no-place'])
     assertEquals(s.fake.calls.length, 0)

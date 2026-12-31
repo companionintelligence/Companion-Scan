@@ -11,6 +11,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
+import * as shellMenu from '../../../src/viewer/shell-menu.ts'
 
 const VIEWER = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
 
@@ -45,18 +46,24 @@ test('a place with no scans says so and holds back how to look around, for the n
   }
 })
 
-function failure(status: number | undefined, read: boolean, signInAsked = false) {
+function failure(status: number | undefined, read: boolean, signInAsked = false, { app = false, server = '' } = {}) {
   const calls: Calls = []
-  new Function('calls', 'read', 'status', 'signInAsked', `
+  new Function('calls', 'read', 'status', 'signInAsked', 'isNativeShell', 'apiBase', 'NO_SERVER_COPY', `
     const endHint = (seen = true) => calls.push('endHint ' + seen)
-    const showPlaceholder = (text) => calls.push('placeholder ' + text)
+    const showPlaceholder = (text, hint, action) => {
+      calls.push('placeholder ' + text, 'hint ' + hint)
+      if (action) offer(action.label, action.run)
+    }
+    const offer = (label, run) => { calls.push('offers ' + label); run() }
+    const changeServer = () => calls.push('the server dialog')
+    const offerRoomFile = () => calls.push('offers a room file')
     const setText = (id, text) => calls.push('text ' + id + ' ' + text)
     const placeIsRead = () => read
     const homePanel = { refresh: () => calls.push('panel') }
     const findBox = { refresh: () => calls.push('find') }
     const listPlacesAfter = (gen) => calls.push('list ' + gen)
     const offerSignIn = () => {}
-    const loadWorldProject = () => {}
+    const loadWorldProject = () => calls.push('tries again')
     const roomView = null
     const SIGN_IN_TO_OPEN = 'Sign in to open this Place'
     const SERVER_PROBLEM_COPY = { signIn: 'Sign in' }
@@ -65,9 +72,24 @@ function failure(status: number | undefined, read: boolean, signInAsked = false)
     const signInToServer = () => {}
     let worldLoadFailed = false
     ${viewerFunction('showWorldLoadFailure')}
-    showWorldLoadFailure(status, 7, signInAsked)`)(calls, read, status, signInAsked)
+    showWorldLoadFailure(status, 7, signInAsked)`)(calls, read, status, signInAsked, () => app, () => server, shellMenu.NO_SERVER_COPY)
   return calls
 }
+
+test('an app with no Scan server says that none is set and offers what can help, not Try again', () => {
+  // The app's own files answered, so the request has no status.
+  const calls = failure(undefined, false, false, { app: true })
+  assert.deepEqual(calls.filter((call) => /^(placeholder|hint|offers|the server|tries)/.test(call)), [
+    'placeholder No Scan server set', 'hint Places and scans live on one.',
+    'offers Set a Scan server', 'the server dialog', 'offers a room file',
+  ])
+  // One that is set and silent, and a browser on its server's own site, can be tried again.
+  for (const page of [{ app: true, server: 'https://scan.test' }, { app: false }]) {
+    const silent = failure(undefined, false, false, page)
+    assert.ok(silent.includes('placeholder The Scan server did not answer'), silent.join(' | '))
+    assert.ok(silent.includes('offers Try again') && silent.includes('tries again'), silent.join(' | '))
+  }
+})
 
 test('a Place that did not open holds back the hint whether or not one was open before', () => {
   for (const read of [true, false]) {
