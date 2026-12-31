@@ -105,7 +105,7 @@ export function placementNote(scan: PlacementScan, options: PlacementNoteOptions
       text: 'Not placed: on the grid',
       note: 'Not in the Place frame',
       staleLine,
-      title: stale('This scan has no calibration and no usable GPS fix and compass reading, so it stands on a grid, 3 m apart, until it is moved.'),
+      title: stale('This scan has no calibration and no usable GPS fix and compass reading, so it stands clear of the other rooms until it is moved.'),
     }
   }
 

@@ -352,7 +352,7 @@ import { floorPlanIfc } from './floor_plan_ifc.ts'
 import { readScanTags, type ScanTags } from './scan_tags.ts'
 import { ObjectMeshError, meshEngines, meshInputs, runObjectMesh } from './object_mesh.ts'
 import { GROUNDED_MASKS, WILDLIFE_MASKS, maskEngineName, runGroundedSam2 } from './grounded_sam2.ts'
-import { runPanopticLift } from './panoptic/panoptic_lift.ts'
+import { collectPointPositions, runPanopticLift } from './panoptic/panoptic_lift.ts'
 import {
   floorPlanCloud, type FloorPlanManifest, floorPlanFromScenePlanes, isUncalibratedScan, runFloorPlan, scaleKindOfScan,
   scenePlanHasWall, scenePlanSource, sidecarHasRoomPlanes,
@@ -447,6 +447,7 @@ import { defaultLayerIndex, LAYERS_HIDDEN_BY_DEFAULT } from '../src/world/layers
 import { EVENT, type EventPayload } from '../src/shared/events.ts'
 import { recordEpoch } from '../src/shared/keyframe-epoch.ts'
 import { formatSetupBanner } from '../src/shared/model-catalog.ts'
+import { percentileBox } from '../src/shared/percentile-box.ts'
 import { healPlaceholderJobs, placeholderJobResult } from '../src/shared/placeholder-jobs.ts'
 import {
   belongsToWorldProject,
@@ -457,6 +458,7 @@ import {
   WORLD_SCAN_MAX_RADIUS_M,
 } from './world/world_membership.ts'
 import * as worldOrigin from './world/world_origin.ts'
+import { type FloorSpan, forgetGoneScans, standGridScansClear } from './world/grid_clear.ts'
 import { registerGeoreferenceRoutes } from './world/georef_routes.ts'
 import { projectLocation } from './world/project_locations.ts'
 import { registerScanGeoRoutes } from './world/scan_geo_routes.ts'
@@ -5496,6 +5498,7 @@ async function synthesizeWorld(slug: string, projectId: string | null = null): P
   }
   const placing = worldPlacing.context(world, place)
   world.scans = source.map((scan, i) => scanManifestFromStored(scan, originGeoPose, i, slug, placing))
+  await standScansClear(world, new Map(source.map((scan) => [scan.filename, scan])), () => true)
   // Every row here was just built from its sidecar, so it is at the placement the sidecar gives: stamp it, so the first read of a new world can already reset.
   stampFirstSightPlacements(world, () => undefined)
   await writeWorldUnlocked(world)
@@ -5631,6 +5634,7 @@ async function removeScanFromWorlds(filename: string): Promise<number> {
     const before = { scans: world.scans.length, comments: (world.comments ?? []).length, jobs: world.jobs.length }
     world.scans = world.scans.filter(scan => scan.filename !== filename)
     const lostRow = world.scans.length !== before.scans
+    const forgotten = forgetGoneScans(world)
     // The scan's own patches go. A Thing's patch made while this scan was selected stays while another scan still sees
     // the Thing, without this scan's id in it (server/world/scan_removal_patches.ts). Only this scan's observations and
     // those of the scans still here count, under either id a row may have given them: a world file an earlier build wrote
@@ -5657,6 +5661,7 @@ async function removeScanFromWorlds(filename: string): Promise<number> {
     // Whatever was taken out is written back, not only a row: a world a scan was moved out of holds no row of it, and may
     // hold the placement ADR 0011 keeps for it, which names the scan and has to go with it.
     return lostRow
+      || forgotten
       || patches.changed
       || droppedSightings
       || (world.comments ?? []).length !== before.comments
@@ -5669,6 +5674,7 @@ async function removeAllScansFromWorlds(): Promise<number> {
     const hadScans = world.scans.length > 0
     const before = { patches: world.editPatches.length, comments: (world.comments ?? []).length, jobs: world.jobs.length }
     world.scans = []
+    const forgotten = forgetGoneScans(world)
     world.jobs = world.jobs.filter(job => !job.scanId)
     if (hadScans) {
       world.editPatches = world.editPatches.filter(patch => patch.scope === 'world')
@@ -5689,6 +5695,7 @@ async function removeAllScansFromWorlds(): Promise<number> {
     const droppedSightings = dropWhatGoneScansSaw(world)
     // Written back whenever something was taken out, and not only when a row was: see removeScanFromWorlds.
     return hadScans
+      || forgotten
       || droppedSightings
       || world.editPatches.length !== before.patches
       || (world.comments ?? []).length !== before.comments
@@ -5885,6 +5892,26 @@ function recordSaysNothing(world: WorldProject, scan: StoredScanInfo): boolean {
   return scan.noSidecar === 'unreadable' || (scan.noSidecar === 'missing' && !!world.projectId && scanProjectId(scan.meta) === null)
 }
 
+/** A scan's floor in its own frame, from its points, or null when its file has none to read. */
+async function scanFloorSpan(filename: string): Promise<FloorSpan | null> {
+  try {
+    const bytes = await scanGlbBytesForExport(filename)
+    const box = bytes && percentileBox(collectPointPositions(await readScanGlb(bytes), 20_000).positions)
+    return box ? [box.min[0], box.max[0], box.min[2], box.max[2]] : null
+  } catch (err) {
+    console.warn(`[worlds] could not read the size of ${filename}:`, err)
+    return null
+  }
+}
+
+/** Stands the world's scans on the grid clear of each other (server/world/grid_clear.ts). */
+function standScansClear(world: WorldProject, onDisk: ReadonlyMap<string, StoredScanInfo>, joined: (filename: string) => boolean): Promise<boolean> {
+  return standGridScansClear(world, {
+    unseen: (scan) => joined(scan.filename) || !onDisk.has(scan.filename),
+    spanOf: async (scan) => onDisk.has(scan.filename) ? await scanFloorSpan(scan.filename) : undefined,
+  })
+}
+
 async function refreshWorldScans(world: WorldProject): Promise<void> {
   ensureWorldProjectCollections(world)
   // A derived file is never a scan (isDerivedScanFile). Until wave 14 LingBot-Map's `.lingbot.glb` was listed as one, so
@@ -6057,6 +6084,8 @@ async function refreshWorldScans(world: WorldProject): Promise<void> {
     world.scans.push(...additions.map((scan, i) => scanManifestFromStored(scan, origin, nextIndex + i, world.shareSlug, adding)))
   }
   if (loadedPlace && worldOrigin.settleWorldPlacementStamps(world, place, placement)) changed = true
+  // Before the first placements are stamped below, so a scan's reset goes back to where it was stood.
+  if (await standScansClear(world, storedByFilename, (filename) => !existing.has(filename))) changed = true
 
   // First placement of every scan, stored once and never overwritten (calibratedLocalToWorld). Runs on every read
   // and ahead of any patch, because updateWorld reads before it mutates, so a scan is stamped before its first move.
