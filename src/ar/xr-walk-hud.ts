@@ -63,6 +63,7 @@ export function readWalk(hud: HTMLElement, page: PanelWalk['page'], labels: stri
     const kind = label.trim().toLowerCase()
     if (kind) counts.set(kind, (counts.get(kind) ?? 0) + 1)
   }
+  const views = /^(\d+)\/(\d+)$/.exec(hud.querySelector<HTMLElement>('.fp-cam-panel')?.dataset?.views ?? '')
   const pages = Math.max(1, Math.ceil(counts.size / PAGE_SIZE))
   const at = page === 'ask' ? 0 : Math.max(0, Math.min(pages - 1, index))
   const names = page === 'ask' ? reviewLabels(counts) : [...counts.keys()].slice(at * PAGE_SIZE, (at + 1) * PAGE_SIZE)
@@ -81,6 +82,7 @@ export function readWalk(hud: HTMLElement, page: PanelWalk['page'], labels: stri
     hint,
     blocked,
     ready: !!hud.querySelector('.fp-cam-finish.is-ready'),
+    ...(views ? { views: { done: Number(views[1]), total: Number(views[2]) } } : {}),
     things: Number(text('.fp-cam-count')) || 0,
     labels: names,
     labelCounts: names.map(name => counts.get(name)!),
@@ -209,10 +211,22 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
       if (i === 2 && remaining.length) line += ' ' + remaining.join(' ')
       text(line, left, 158 + i * 40, space, 33, walk.blocked ? AMBER : WHITE, 700)
     }
-    text(state.note || walk.hint || state.sweepHint?.match(/Object arc.*/)?.[0] ||
-      roomLine(state), left, 293, space, 24, SAGE)
+    const said = state.note || walk.hint || state.sweepHint?.match(/Object arc.*/)?.[0]
+    // How far the room is, so a person knows when to finish. The room's counts are in More.
+    if (!said && walk.views && !guiding && !preview) {
+      const { done, total } = walk.views
+      text(`${done} of ${total} views`, left, 285, space, 24, SAGE)
+      const bar = (width: number, tint: string) => {
+        ctx.beginPath()
+        ctx.roundRect(left, 319, width, 10, 5)
+        ctx.fillStyle = tint
+        ctx.fill()
+      }
+      bar(space, 'rgba(197,232,220,.2)')
+      if (done > 0) bar(space * done / total, '#3ae7ba')
+    } else text(said || roomLine(state), left, 293, space, 24, SAGE)
     text(!preview ? (state.camera === 'off' ? 'Camera off · tracking only' : camera) : 'Tracking only',
-      left, 340, guiding && walk.canChat ? 640 - left : space, 24, blocked ? AMBER : rec)
+      left, 344, guiding && walk.canChat ? 640 - left : space, 24, blocked ? AMBER : rec)
     return
   }
   if (walk.page === 'ask' || walk.page === 'chat') {
@@ -261,7 +275,9 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
   const room = state.debug && state.scene ? sceneLine(state.scene) : roomLine(state)
   if (room) text(room, 40, 200, 800, 27)
   if (state.debug) text(state.pose, 40, 244, 800, 24, SAGE)
-  // Tracking is the ordinary state: only what departs from it is said.
-  const said = state.note || (state.status === 'Tracking' ? '' : state.status)
+  // Tracking is the ordinary state: only what departs from it is said. The count of photos read for names
+  // (../ui/scan-summary.ts tallyLine) is no warning, and reads as a second, different count of the photos sent.
+  const ordinary = state.status === 'Tracking' || /^[\d,]+ photos? · /.test(state.status)
+  const said = state.note || (ordinary ? '' : state.status)
   if (said) text(said, 40, state.debug ? 286 : 244, 800, 25, AMBER)
 }

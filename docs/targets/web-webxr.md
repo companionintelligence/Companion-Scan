@@ -146,7 +146,7 @@ desktop app can serve it to a phone on its network
 2. Android: put the device on the tailnet, run `npm run qr -- "/webxr.html"` on the box and scan
    the code. Quest: type `https://<host>:5173/quest.html` into the Quest Browser for scene mode
    (run Space Setup in the room first), or `/webxr.html` for phone mode.
-3. The page forwards into the scanner (on `/quest.html`, after **Allow camera and start**). With
+3. The page forwards into the scanner (on `/quest.html`, after **Allow the camera**). With
    sign-in on and no session `/webxr.html` stays: sign in, or press **Start WebXR scan** to go on
    without signing in. Tap **Scan a room** and grant the camera.
 

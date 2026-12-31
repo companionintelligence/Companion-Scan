@@ -34,6 +34,7 @@ import { cameraAllowed } from '../../ar/camera-access.ts'
 import { firstRunWhere, HEADSET_PHOTO_CONSENT, KEYFRAME_CONSENT_COPY, KeyframeConsent, serverHost } from '../../capture/keyframe-consent.ts'
 import { recordFirstRunAnswer } from '../keyframe-consent-ui.ts'
 import { appShell, headsetGuidance, type AppShell } from '../platform-advice.ts'
+import { headsetImportsOnly } from '../../shared/pico.ts'
 import { SIGN_IN_FAILED, siteHasNoServer } from '../ftue-status.ts'
 import { checkServer, PROBLEM_TEXT, STORAGE_BLOCKED } from '../server-setting.ts'
 import type { LucideName } from '../icons.ts'
@@ -152,6 +153,8 @@ export interface FirstRoomInput {
   ios: boolean
   /** The camera is allowed already, so no prompt follows and the primer goes. */
   cameraAllowed: boolean
+  /** A headset whose camera permission does not mean camera images (headsetImportsOnly, src/shared/pico.ts). */
+  importsOnly?: boolean
   /** The page's own site runs no server (siteHasNoServer, src/ui/ftue-status.ts): the server's fields say nothing then. */
   noServer?: boolean
 }
@@ -176,10 +179,13 @@ export interface FirstRoomView {
 
 export function firstRoomView(input: FirstRoomInput): FirstRoomView {
   const consent = KEYFRAME_CONSENT_COPY.firstRun
+  // Some headsets give a page no camera images, whatever the permission says (headsetImportsOnly). Another that has
+  // allowed the camera gets the phone's promise.
+  const unsureOfImages = !!input.headset && (!input.cameraAllowed || !!input.importsOnly)
   const same = {
     title: FIRST_ROOM_COPY.title,
     tips: (input.headset ? HEADSET_TIPS : FIRST_ROOM_COPY.tips).map((tip) => tip.text),
-    getHeading: input.headset ? 'What to expect' : FIRST_ROOM_COPY.getHeading,
+    getHeading: unsureOfImages ? 'What to expect' : FIRST_ROOM_COPY.getHeading,
     primer: input.cameraAllowed ? null : input.headset ? 'Your headset may ask for access when you start.'
       : input.ios ? FIRST_ROOM_COPY.primerIos : FIRST_ROOM_COPY.primer,
     otherWays: FIRST_ROOM_COPY.otherWays,
@@ -192,7 +198,7 @@ export function firstRoomView(input: FirstRoomInput): FirstRoomView {
   return {
     ...same,
     status: connectedText(input.name),
-    get: input.headset
+    get: unsureOfImages
       ? 'Without camera images, tracking is a preview only. You can import photos or video later.'
       : FIRST_ROOM_COPY.get[input.builds](),
     ask: input.consentGiven ? null : {
@@ -637,6 +643,7 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
       consentGiven: new KeyframeConsent().granted,
       ios: motionAsked(),
       cameraAllowed: allowed,
+      importsOnly: headsetImportsOnly(doc),
       noServer,
     })
     above?.close()

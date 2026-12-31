@@ -55,6 +55,10 @@ import type {
 import { readInventory } from '../project/room-model.ts'
 import { aboutScanName, shownScanName } from '../world/scan-name.ts'
 import type { Pose } from '../ar/provider.ts'
+import { connectConversation, type ChatAction } from '../ar/xr-conversation.ts'
+import { walkFocus } from '../ar/walk-focus.ts'
+import { localReader } from '../agents/scene-orb.ts'
+import type { SceneTurn } from '../agents/scene-companion.ts'
 import { paintGlass, paintKey, ALERT_INK } from '../ar/xr-panel-glass.ts'
 import { PANEL_PX, PANEL_SIZE_M, panelPointToWorld, rayPanelHit, type PanelPlacement } from '../ar/xr-panel-layout'
 import { TAG_MENU } from '../shared/thing-categories'
@@ -114,6 +118,12 @@ const RAY_LENGTH_M = 2
 const MIN_MOVE_M = 0.002
 /** A card button still counts when let go this near it, in card pixels: a ray drifts as a pinch opens. */
 const RELEASE_SLOP_PX = 48
+/** Buttons above this are beside the title. */
+const TITLE_ROW_PX = 90
+/** The words above an answer, as on the scanner's card. */
+const SAGE = '#c5e8dc'
+/** How much of the talk goes with a question: the last two questions and answers, as in the editor's Ask. */
+const ASK_TURNS = 4
 const HISTORY_LIMIT = 100
 
 interface Marker {
@@ -276,6 +286,11 @@ class EditorCard {
     scene.add(this.mesh, this.cursor)
   }
 
+  /** Where Ask measures its lines. */
+  get measure(): CanvasRenderingContext2D | null {
+    return this.context
+  }
+
   /** Brings the card in front of the viewer again, on the next frame. */
   recenter(): void {
     this.recenterAsked = true
@@ -320,11 +335,13 @@ class EditorCard {
     const ctx = this.context
     if (!ctx) return
     const text = editorText(state)
-    const key = JSON.stringify([text, state.status, state.tone, buttons, hover])
+    const key = JSON.stringify([text, state.conversation?.title, state.status, state.tone, buttons, hover])
     if (key === this.drawn) return
     this.drawn = key
     const { width } = PANEL_PX
-    const top = Math.min(...buttons.map((button) => button.y))
+    // Ask and Back stand beside the title. The words end above the first row under it.
+    const corner = buttons.find((button) => button.y < TITLE_ROW_PX)
+    const top = Math.min(PANEL_PX.height, ...buttons.filter((button) => button !== corner).map((button) => button.y))
     paintGlass(ctx, top)
     ctx.textAlign = 'start'
     ctx.textBaseline = 'middle'
@@ -333,7 +350,7 @@ class EditorCard {
     ctx.fillStyle = selected ? '#ffd166' : '#eff0f0'
     ctx.font = `700 48px ${CARD_FONT}`
     // A thing's name as every list shows it. The place's own name is left as it was written.
-    ctx.fillText(fitText(ctx, state.view === 'item' ? thingTitle(text.title) : text.title, width - 148), 108, 54)
+    ctx.fillText(fitText(ctx, state.view === 'item' ? thingTitle(text.title) : text.title, (corner?.x ?? width) - (corner ? 124 : 148)), 108, 54)
 
     // The status, then as many hint lines as the buttons leave room for. An error may take a third line: it is not cut.
     ctx.textBaseline = 'top'
@@ -342,8 +359,20 @@ class EditorCard {
     if (failed) this.icon(ctx, 'warning', '#ff8a80', 40, 96, 38)
     ctx.fillStyle = failed ? ALERT_INK : '#ffffff'
     let y = 98
+    if (state.view === 'ask') {
+      // One line of what this is, then the page's own lines, already cut to the card (../ar/xr-conversation.ts).
+      ctx.font = `600 25px ${CARD_FONT}`
+      ctx.fillStyle = SAGE
+      ctx.fillText(fitText(ctx, state.conversation?.title ?? '', (corner?.x ?? width) - 56), 40, 104)
+      ctx.font = `600 30px ${CARD_FONT}`
+      ctx.fillStyle = '#ffffff'
+      text.hints.forEach((line, i) => ctx.fillText(line, 40, 150 + i * 36))
+      for (const button of buttons) this.button(ctx, button, button.action === hover)
+      this.texture.needsUpdate = true
+      return
+    }
     const room = Math.max(1, Math.floor((top - 98) / 42))
-    for (const line of wrapText(ctx, state.status, width - (failed ? 130 : 80), Math.min(room, failed ? 3 : 2))) {
+    for (const line of wrapText(ctx, state.status, (corner?.x ?? width - 24) - (failed ? 106 : 56), Math.min(room, failed ? 3 : 2))) {
       ctx.fillText(line, failed ? 90 : 40, y)
       y += 42
     }
@@ -492,6 +521,26 @@ class HeadsetWorldEditor {
   private hoveredId: string | null = null
   /** What the card shows for the selected marker; `home` while nothing is selected. */
   private view: EditorView = 'home'
+  /** Ask, in a session: the scanner's own conversation, about the saved Place. */
+  private readonly asked: SceneTurn[] = []
+  private asking: AbortController | null = null
+  private readonly talk = connectConversation(document.body, {
+    saved: true,
+    available: () => this.world !== null && this.renderer.xr.isPresenting,
+    ask: (question) => this.ask(question),
+    stop: () => this.asking?.abort(),
+    clear: () => {
+      this.asked.length = 0
+      this.talk.reset()
+      this.openAsk()
+    },
+    guide: () => {},
+    labels: () => [...this.markers.values()].map(({ label }) => label.trim().toLowerCase()),
+    reader: localReader(document.createElement('span')),
+    focus: walkFocus(() => undefined, () => [], () => null),
+  })
+  /** The questions as they stood when each input's trigger or pinch went down: a page that has changed takes no press. */
+  private readonly askedAt: number[] = [0, 0]
   /** The page of the card's list of things. */
   private listPage = 0
   /** Where the viewer is, in a session. */
@@ -721,6 +770,7 @@ class HeadsetWorldEditor {
     this.latches.fill('neutral')
     this.inputSources.fill(null)
     this.presses.fill(null)
+    this.talk.close()
     this.card.hide()
     this.setHover(null)
     this.view = this.selectedId ? 'item' : 'home'
@@ -803,6 +853,7 @@ class HeadsetWorldEditor {
     if (hit) {
       const button = editorButtonAt(hit.x, hit.y, editorButtons(this.cardState()))
       this.presses[hand] = button?.enabled ? button.action : null
+      this.askedAt[hand] = this.askPage?.revision ?? 0
       return
     }
     // A move under way takes no other pick; a hold that has not moved gives way to this one.
@@ -834,11 +885,64 @@ class HeadsetWorldEditor {
     // Let go on the button, or near it: let go elsewhere takes the press back.
     const hit = this.card.hit(this.aim(hand))
     const button = editorButtons(this.cardState()).filter((candidate) => candidate.action === pressed && candidate.enabled)
+    if (pressed.startsWith('chat-') && this.askPage?.revision !== this.askedAt[hand]) return
     if (hit && editorButtonAt(hit.x, hit.y, button, RELEASE_SLOP_PX)) this.press(pressed)
+  }
+
+  /** Opens Ask on the card. It never listens or sends anything by itself. */
+  private openAsk(): void {
+    this.view = 'ask'
+    this.talk.open((id) => {
+      const label = id.startsWith('find:') ? id.slice('find:'.length) : null
+      const near = [...this.markers.values()].filter((marker) => marker.label.trim().toLowerCase() === label)
+        .sort((a, b) => this.awayFrom(a) - this.awayFrom(b))[0]
+      if (near) this.pickThing(near.thingId)
+    })
+  }
+
+  private awayFrom(marker: Marker): number {
+    return this.viewer ? distance(this.viewer.position, marker.position) : 0
+  }
+
+  /** One question about the saved Place, answered as the editor's Ask answers it (./viewer.ts). */
+  private async ask(question: string): Promise<void> {
+    const world = this.world
+    if (!world) return
+    this.asking?.abort()
+    const asking = this.asking = new AbortController()
+    try {
+      const [{ askScene }, { urgentReply }, { honestReply }] = await Promise.all([
+        import('../agents/scene-client.ts'), import('./guide/urgentReply.ts'), import('./guide/honestReply.ts'),
+      ])
+      if (asking.signal.aborted) return
+      // The app's own words for somebody in danger, and for whether this is a person, come before any model's.
+      const plain = urgentReply(question)?.response ?? honestReply(question)
+      const reply = plain ? { answer: plain, local: true, source: 'On this device' }
+        : await askScene({ slug: world.shareSlug, scanIds: null, token: this.token }, question, this.asked.slice(-ASK_TURNS), asking.signal)
+      if (asking.signal.aborted) return
+      if (!reply.local) this.asked.push({ role: 'user', content: question }, {
+        role: 'assistant', content: reply.savedEvidence ? 'Saved sightings shown in the editor.' : reply.answer.slice(0, 1000),
+      })
+      this.talk.show(reply)
+    } catch (error) {
+      if (asking.signal.aborted) return
+      const { SceneRequestError } = await import('../agents/scene-client.ts')
+      this.talk.error(error instanceof SceneRequestError ? error.message : 'Companion can’t be reached. Check the connection and try again.')
+    } finally {
+      if (this.asking === asking) this.asking = null
+    }
   }
 
   /** One card button. */
   private press(action: EditorAction): void {
+    if (action === 'ask') {
+      this.openAsk()
+      return
+    }
+    if (action.startsWith('chat-')) {
+      this.talk.press(action as ChatAction)
+      return
+    }
     if (action === 'exit') {
       void this.renderer.xr.getSession()?.end()
       return
@@ -863,7 +967,8 @@ class HeadsetWorldEditor {
     }
     const marker = this.selectedMarker()
     if (!marker) {
-      // Back from the list, with nothing selected.
+      // Back from the list or from Ask, with nothing selected.
+      this.talk.close()
       this.view = 'home'
       this.setStatus(this.thingsHere())
       return
@@ -914,6 +1019,7 @@ class HeadsetWorldEditor {
   }
 
   private select(thingId: string | null): void {
+    this.talk.close()
     const before = this.selectedMarker()
     this.selectedId = thingId
     document.body.dataset['selected'] = thingId ?? ''
@@ -1279,10 +1385,16 @@ class HeadsetWorldEditor {
     if (this.pendingSaves <= 1) this.syncMarker(marker)
   }
 
+  /** The page of questions or answers the card shows, or undefined outside Ask. */
+  private get askPage() {
+    return this.view === 'ask' ? this.talk.read(this.card.measure) : undefined
+  }
+
   private cardState(): EditorCardState {
     const marker = this.selectedMarker()
     return {
-      view: marker || this.view === 'things' ? this.view : 'home',
+      view: marker || this.view === 'things' || this.view === 'ask' ? this.view : 'home',
+      conversation: this.askPage,
       place: this.world?.name ?? 'Headset editor',
       things: this.markers.size,
       marksVisible: this.marksButton.hidden ? undefined : this.markerRoot.visible,
@@ -1325,6 +1437,7 @@ class HeadsetWorldEditor {
         return {
           view: state.view,
           title: editorText(state).title,
+          says: editorText(state).hints,
           status: state.status,
           tone: state.tone,
           buttons: editorButtons(state).map((button) => ({
@@ -1454,11 +1567,12 @@ class HeadsetWorldEditor {
       const font = (px: number) => `600 ${px}px "Avenir Next", "Helvetica Neue", Arial, sans-serif`
       context.font = font(88)
       // A long name is drawn smaller rather than cut off at the sides.
-      const wide = context.measureText(marker.label).width
+      const name = thingTitle(marker.label)
+      const wide = context.measureText(name).width
       if (wide > width - 56) context.font = font(Math.floor((88 * (width - 56)) / wide))
       context.textAlign = 'center'
       context.textBaseline = 'middle'
-      context.fillText(marker.label, width / 2, height / 2 - 8)
+      context.fillText(name, width / 2, height / 2 - 8)
     }
     marker.labelTexture.needsUpdate = true
   }

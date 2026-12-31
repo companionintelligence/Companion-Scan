@@ -15,10 +15,10 @@ const saved = (over: Partial<SavedScan> = {}): SavedScan => ({
   where: 'uploaded', projectId: 'home', areaId: 'living', name: 'Living room', held: 0, ...over,
 })
 
-test('the line counts photos and objects, or photos still being read while any wait', () => {
-  assert.equal(tallyLine({ photos: 1, objects: 4 }), '1 photo · 4 objects')
+test('the line counts photos and things, or photos still being read while any wait', () => {
+  assert.equal(tallyLine({ photos: 1, objects: 4 }), '1 photo · 4 things')
   assert.equal(tallyLine({ photos: 12, objects: 8, unread: 3 }), '12 photos · 3 being read')
-  assert.equal(tallyLine({ photos: 12, objects: 8, unread: 0 }), '12 photos · 8 objects')
+  assert.equal(tallyLine({ photos: 12, objects: 8, unread: 0 }), '12 photos · 8 things')
 })
 
 test('the walking line fits the status row on one line', () => {

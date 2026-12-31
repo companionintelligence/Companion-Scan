@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { RoomPhotoViews, viewHint, viewSummary, type AcceptedView } from '../../../src/capture/room-photo-views.ts'
+import { RoomPhotoViews, viewHint, viewSummary, type AcceptedView, viewProgress } from '../../../src/capture/room-photo-views.ts'
 
 const frame = (pitch: number, yaw = 0, x = 0, z = 0): AcceptedView => {
   const p = pitch * Math.PI / 360, y = yaw * Math.PI / 360
@@ -373,4 +373,12 @@ test('long walks retain a single ceiling view when the history fills, even if th
     views.accept({...frame(0),intrinsics:lens},2,'run')
     assert.match(views.missingSurface([ceiling],2,'run')!,/ceiling/)
   }
+})
+
+test('the progress of a room walk counts each kind of angle up to its need, and an object walk has none', () => {
+  const at = (down: number, level: number, up: number) => viewProgress({ next: null, count: { down, level, up } })
+  assert.deepEqual(at(0, 0, 0), { done: 0, total: 12 })
+  assert.deepEqual(at(5, 3, 1), { done: 6, total: 12 }, 'more looks down make up for no missing wall')
+  assert.deepEqual(at(2, 8, 2), { done: 12, total: 12 })
+  assert.equal(viewProgress({ next: 'arc', object: true, count: { down: 0, level: 0, up: 0 } }), null)
 })

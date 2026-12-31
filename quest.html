@@ -42,7 +42,7 @@
       <p class="status" id="xr-status" role="status">Checking your headset…</p>
       <div id="xr-account" hidden></div>
       <nav class="actions" aria-label="Scanner options">
-        <button class="btn primary" id="btn-start" type="button" disabled>Allow camera and start</button>
+        <button class="btn primary" id="btn-start" type="button" disabled>Allow the camera</button>
         <a class="btn subtle" id="btn-skip-camera" href="/?ar=webxr&amp;xrscene=on" hidden>Start without the camera</a>
         <a class="btn subtle" data-carry href="/webxr.html">Scan with a phone</a>
         <a class="btn subtle" data-carry href="/viewer.html">Open the editor</a>
@@ -123,7 +123,7 @@
           skipLink.hidden = false
           return
         }
-        say('Ready to scan.', 'Allow the camera for photos and tags. Scan floor and ceiling edges, then show furniture from both sides.')
+        say('Ready to scan.', 'Allow the camera so the scan can take photos of your rooms and name the things in them.')
         startBtn.disabled = false
         startBtn.addEventListener('click', allowCameraThenStart)
       }

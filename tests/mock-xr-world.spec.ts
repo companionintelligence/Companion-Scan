@@ -230,6 +230,7 @@ async function tiltStick(page: Page, hand: Hand, y: number): Promise<void> {
 
 /** The card as the page's test hook reports it: what it says, and where its buttons hang in the room. */
 interface Card {
+  says: string[]
   view: string
   title: string
   status: string
@@ -523,7 +524,7 @@ test.describe('headset world editor on the emulated Quest', () => {
     // Before anything is picked, the card says what to do.
     await expect.poll(async () => (await card(page)).view).toBe('home')
     expect((await card(page)).title).toBe('Headset fixture')
-    expect((await card(page)).buttons.map((button) => [button.action, button.enabled])).toEqual([['things', true], ['undo', false], ['exit', true]])
+    expect((await card(page)).buttons.map((button) => [button.action, button.enabled])).toEqual([['ask', true], ['things', true], ['undo', false], ['exit', true]])
 
     await aimHand(page, 'right', AT_CHAIR)
     await pinch(page, 'right', 1)
@@ -596,6 +597,38 @@ test.describe('headset world editor on the emulated Quest', () => {
     await expect(page.locator('body')).toHaveAttribute('data-selected', 'thing-lamp')
     expect(await card(page)).toMatchObject({ view: 'item', title: 'lamp' })
     expect((await card(page)).status).toMatch(/^\d+\.\d m (in front of you|to your right)\.$/)
+  })
+
+  test('Ask answers about the Place without leaving VR, and Find selects the thing', async ({ page }) => {
+    await mockWorldApi(page)
+    const asked: Array<{ question: string; history: unknown[] }> = []
+    let refuse = false
+    await page.route(`**/worlds/${SLUG}/ask`, (route) => {
+      asked.push(route.request().postDataJSON() as { question: string; history: unknown[] })
+      return refuse ? route.fulfill({ status: 429, json: {} })
+        : route.fulfill({ json: { answer: 'There is a lamp by the door.', mode: 'model', actions: [{ id: 'find:lamp' }] } })
+    })
+    await enterVr(page)
+    await pressCard(page, 'controller', 'ask')
+    expect((await card(page)).title).toBe('Ask Companion')
+    expect(asked, 'opening Ask sends nothing').toEqual([])
+    await pressCard(page, 'controller', 'chat-things')
+    await expect.poll(() => asked.length).toBe(1)
+    expect(asked[0]).toMatchObject({ question: 'What things are here, and which room is each one in?', history: [] })
+    await pressCard(page, 'controller', 'chat-find')
+    await expect(page.locator('body')).toHaveAttribute('data-selected', 'thing-lamp')
+    expect((await card(page)).view).toBe('item')
+
+    // The next question carries the last answer. A Hub that is busy says so on the card, and Back leaves Ask.
+    await pressCard(page, 'controller', 'done')
+    await pressCard(page, 'controller', 'ask')
+    await pressCard(page, 'controller', 'chat-again')
+    refuse = true
+    await pressCard(page, 'controller', 'chat-overview')
+    await expect.poll(() => asked[1]?.history.length).toBe(2)
+    await expect.poll(async () => (await card(page)).says.join(' ')).toContain('The Hub is busy')
+    await pressCard(page, 'controller', 'back')
+    expect((await card(page)).view).toBe('home')
   })
 
   test('a Place whose scans are not matched yet has its things too: they can be found and renamed, not moved', async ({ page }) => {

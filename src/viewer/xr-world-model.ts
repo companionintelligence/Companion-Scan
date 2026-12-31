@@ -20,6 +20,7 @@
  */
 import type { Vec3 } from '../world/types.ts'
 import type { Pose } from '../ar/provider.ts'
+import type { ChatAction, Choice, ConversationPage } from '../ar/xr-conversation-types.ts'
 import type { IconName } from '../ui/icons.ts'
 import { PANEL_PX, panelPlacement, type PanelPlacement } from '../ar/xr-panel-layout.ts'
 import { LABEL_CHOICES, OTHER_LABEL, TAG_MENU, TAG_MENU_LABELS } from '../shared/thing-categories.ts'
@@ -186,12 +187,12 @@ export function cardPlacement(viewer: Pose): PanelPlacement {
 }
 
 /**
- * What the card shows: `home` with nothing selected, `things` the Place's things by name, `item` for the selected thing,
+ * What the card shows: `home` with nothing selected, `ask` the questions about the Place, `things` the Place's things by name, `item` for the selected thing,
  * `rename` its list of names, `move` while a held pinch or trigger carries it from anywhere.
  */
-export type EditorView = 'home' | 'things' | 'item' | 'rename' | 'move'
+export type EditorView = 'home' | 'ask' | 'things' | 'item' | 'rename' | 'move'
 
-export type EditorAction = 'marks' | 'things' | 'prev' | 'next' | 'rename' | 'move' | 'undo' | 'done' | 'back' | 'exit' | `label:${string}` | `thing:${string}`
+export type EditorAction = 'ask' | ChatAction | 'marks' | 'things' | 'prev' | 'next' | 'rename' | 'move' | 'undo' | 'done' | 'back' | 'exit' | `label:${string}` | `thing:${string}`
 
 /** A thing the card lists: a press selects it. */
 export interface ListedThing {
@@ -255,6 +256,8 @@ export interface EditorCardState {
   /** The tag menu group its menu is on, and whether the thumbstick is stepping the groups rather than the labels. */
   group: string | null
   choosingGroup: boolean
+  /** What Ask shows, in the `ask` view (../ar/xr-conversation.ts). */
+  conversation?: ConversationPage
   /** The latest message: saved, saving, or why not. */
   status: string
   tone: 'info' | 'error'
@@ -306,6 +309,11 @@ function buttonRow(y: number, h: number, specs: readonly ButtonSpec[], columns =
   }))
 }
 
+/** Ask, and Back from it: at the top right, where the scanner's card has them. */
+function cornerButton(spec: ButtonSpec): EditorButton {
+  return { ...buttonRow(14, LABEL_BUTTON_H, [spec])[0]!, x: 664, w: 176 }
+}
+
 /** The card's buttons for a state: at least 92 pixels (46 mm) tall, at the bottom of the card. */
 export function editorButtons(state: EditorCardState): EditorButton[] {
   const bottom = PANEL_PX.height - CARD_MARGIN - CARD_BUTTON_H
@@ -316,10 +324,20 @@ export function editorButtons(state: EditorCardState): EditorButton[] {
     const inspection: ButtonSpec[] = state.marksVisible === undefined ? [] : [
       { action: 'marks', text: state.marksVisible ? 'Hide marks' : 'Show marks' },
     ]
-    return buttonRow(bottom, CARD_BUTTON_H, [
+    return [cornerButton({ action: 'ask', text: 'Ask', icon: 'help' }), ...buttonRow(bottom, CARD_BUTTON_H, [
       ...inspection,
       { action: 'things', text: 'Things', icon: 'list', enabled: state.things > 0 }, undo, { action: 'exit', text: 'Exit VR', icon: 'headset' },
-    ])
+    ])]
+  }
+  if (state.view === 'ask') {
+    const { choices, tools } = state.conversation ?? { choices: [], tools: [] }
+    const row = (y: number, of: readonly Choice[]) => buttonRow(y, CARD_BUTTON_H, of.map(({ action, label }) => ({ action, text: label })))
+    return [
+      cornerButton(back),
+      // One row sits at the foot of the card, where the other pages have theirs.
+      ...row(tools.length ? bottom - CARD_GAP - CARD_BUTTON_H : bottom, choices),
+      ...row(bottom, tools),
+    ]
   }
   if (state.view === 'move') return buttonRow(bottom, CARD_BUTTON_H, [back, undo, done])
   if (state.view === 'item') {
@@ -372,6 +390,7 @@ export function editorButtonAt(px: number, py: number, buttons: readonly EditorB
 /** The words above the buttons: what is selected, and what to do next. The status line is the state's own. */
 export function editorText(state: EditorCardState): { icon: IconName; title: string; hints: string[] } {
   const label = state.label ?? ''
+  if (state.view === 'ask') return { icon: 'help', title: 'Ask Companion', hints: state.conversation?.lines ?? [] }
   if (state.view === 'things') return { icon: 'list', title: 'Things', hints: [] }
   if (state.view === 'rename') return { icon: 'pencil', title: `Rename ${label}`, hints: [] }
   if (state.view === 'move') {

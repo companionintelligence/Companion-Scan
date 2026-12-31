@@ -5,6 +5,7 @@
  *
  * Run: npm run test:xr-world-model
  */
+import type { ConversationPage } from '../../../src/ar/xr-conversation-types.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -345,8 +346,13 @@ test('only a Place with geometry offers to hide or restore its marks', () => {
 })
 
 test('every button of every view is large, on the card, and apart from the others', () => {
-  for (const view of ['home', 'things', 'item', 'rename', 'move'] as EditorView[]) {
-    const buttons = editorButtons(card({ view, marksVisible: true, label: view === 'home' || view === 'things' ? null : 'chair', list: LIST }))
+  const conversation: ConversationPage = {
+    title: '', lines: [], revision: 0,
+    choices: (['chat-overview', 'chat-things', 'chat-scan-next', 'chat-next'] as const).map((action) => ({ action, label: action })),
+    tools: (['chat-mic', 'chat-clear'] as const).map((action) => ({ action, label: action })),
+  }
+  for (const view of ['home', 'ask', 'things', 'item', 'rename', 'move'] as EditorView[]) {
+    const buttons = editorButtons(card({ view, conversation, marksVisible: true, label: ['home', 'ask', 'things'].includes(view) ? null : 'chair', list: LIST }))
     for (const [k, a] of buttons.entries()) {
       // 1 px is half a millimetre: 92 px is 46 mm, seen from 0.7 m as more than 48 CSS px at arm's length.
       assert.ok(a.w >= 92 && a.h >= 92, `${view} ${a.action} is ${a.w} x ${a.h}`)
@@ -360,7 +366,8 @@ test('every button of every view is large, on the card, and apart from the other
 
 test('the views offer their actions; Undo only when there is something to take back', () => {
   const actions = (over: Partial<EditorCardState>) => editorButtons(card(over)).map((button) => button.action)
-  assert.deepEqual(actions({}), ['things', 'undo', 'exit'])
+  assert.deepEqual(actions({}), ['ask', 'things', 'undo', 'exit'])
+  assert.deepEqual(actions({ view: 'ask', conversation: { title: '', lines: [], choices: [{ action: 'chat-overview', label: 'Overview' }], tools: [], revision: 0 } }), ['back', 'chat-overview'])
   assert.deepEqual(actions({ view: 'item', label: 'chair' }), ['rename', 'move', 'undo', 'done'])
   assert.equal(editorButtons(card({ view: 'item', label: 'chair', canMove: false })).find((button) => button.action === 'move')!.enabled, false)
   assert.deepEqual(actions({ view: 'move', label: 'chair' }), ['back', 'undo', 'done'])
@@ -373,7 +380,7 @@ test('the views offer their actions; Undo only when there is something to take b
 
 test('a point finds its button, or with slop the one it is near', () => {
   const buttons = editorButtons(card())
-  const exit = buttons[2]!
+  const exit = buttons.at(-1)!
   assert.equal(editorButtonAt(exit.x + 1, exit.y + 1, buttons)?.action, 'exit')
   assert.equal(editorButtonAt(exit.x + 1, exit.y - 20, buttons), null)
   // Let go after a press: the page asks only whether the ray is still near the button pressed.
@@ -388,7 +395,7 @@ test('the list has the things by name, a page at a time, and a press names the o
   assert.deepEqual(page(1).map((button) => button.action), ['thing:t-sofa', 'thing:t-table', 'back', 'prev', 'next'])
   assert.deepEqual(page(1).slice(-2).map((button) => button.enabled), [true, false])
   assert.deepEqual([thingsRange(0, 8), thingsRange(1, 8), thingsRange(9, 8), thingsRange(0, 0)], ['1 to 6 of 8', '7 to 8 of 8', '7 to 8 of 8', 'No things found here yet.'])
-  assert.equal(editorButtons(card({ things: 0 }))[0]!.enabled, false, 'nothing to list')
+  assert.equal(editorButtons(card({ things: 0 })).find((button) => button.action === 'things')!.enabled, false, 'nothing to list')
 })
 
 test('a thing picked from the list is said to be where it is from the viewer', () => {

@@ -6,6 +6,8 @@ import type { ChatAction, ConversationPage, Choice } from './xr-conversation-typ
 export type { ChatAction, ConversationPage } from './xr-conversation-types.ts'
 
 interface Options {
+  /** A saved place in the headset editor: no walk to check, nothing held and no rescan guide. */
+  saved?: boolean
   /** Only the mounted scanner can authorize a turn. Never trigger a hidden form button. */
   available(): boolean
   ask(question: string): Promise<void>
@@ -208,6 +210,8 @@ export function connectConversation(host: HTMLElement, opts: Options) {
       case 'chat-change': return void send('What changed since my last question?')
       case 'chat-overview': return void send('What can you tell me about this space from my scan? What should I check next?')
       case 'chat-follow': return void send('Tell me more about your last answer. What should I verify in this space?')
+      case 'chat-things': return void send('What things are here, and which room is each one in?')
+      case 'chat-scan-next': return void send('What should I scan next to fill in what is missing here?')
       case 'chat-look': return void send('What am I looking at?')
       case 'chat-selected': return void send('What have I selected?')
       case 'chat-held': return void send('What am I holding?')
@@ -218,7 +222,7 @@ export function connectConversation(host: HTMLElement, opts: Options) {
     if (!opts.available() || !active) return
     const choices: Choice[] = []
     const tools: Choice[] = []
-    let title = 'Current walk'
+    let title = opts.saved ? 'This place' : 'Current walk'
     let text = ''
     const mic = { action: 'chat-mic', label: 'Dictate' } as const
     const more = { action: 'chat-again', label: 'Questions' } as const
@@ -281,12 +285,13 @@ export function connectConversation(host: HTMLElement, opts: Options) {
       tools.push(more)
       if (dictate) tools.push(mic)
     } else {
-      title = dictate ? 'Dictation on device · Review before sending' : 'Choose a question · No local dictation'
+      title = dictate ? 'Dictation on device · Review before sending' : 'Choose a question'
       text = modelConfirmation + 'Hub questions include recent chat and a scan summary. No photos or audio go with your question.'
-      choices.push({ action: 'chat-overview', label: 'Overview' }, { action: 'chat-focus', label: 'My view' },
-        opts.guiding?.() ? { action: 'chat-check', label: 'Got it?' } : { action: 'chat-ready', label: 'Check scan' })
+      choices.push({ action: 'chat-overview', label: 'Overview' })
+      if (opts.saved) choices.push({ action: 'chat-things', label: 'My things' }, { action: 'chat-scan-next', label: 'Scan next' })
+      else choices.push({ action: 'chat-focus', label: 'My view' }, opts.guiding?.() ? { action: 'chat-check', label: 'Got it?' } : { action: 'chat-ready', label: 'Check scan' })
       if (opts.models) choices.push({ action: 'chat-model', label: 'AI model' })
-      if (reply) tools.push({ action: 'chat-change', label: 'What changed?' })
+      if (reply && !opts.saved) tools.push({ action: 'chat-change', label: 'What changed?' })
       if (dictate) tools.push(mic)
       if (reply) tools.push({ action: 'chat-clear', label: 'Clear chat' })
     }

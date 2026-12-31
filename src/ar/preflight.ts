@@ -255,7 +255,7 @@ export function probeVerdict(env: ProbeEnv): PreflightVerdict {
     // Named, rather than presented as a green light, because this is the exact
     // claim that misled us for a week on the Beam Pro. Twelve words: the start
     // screen's word budget counts it, and its worst screen sits at the ceiling.
-    detail: 'AR is unproven. If it fails, other capture options need no AR.',
+    detail: 'If scanning doesn\'t start, you can use a video or photos instead.',
     canScan: true,
     routeToUpload: false,
     // The one warming-up verdict worth reading first: this is the sentence the

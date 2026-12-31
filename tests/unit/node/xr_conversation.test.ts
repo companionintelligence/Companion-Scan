@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { centeredTag, pinches, walkFocus } from '../../../src/ar/walk-focus.ts'
-import { conversationLines } from '../../../src/ar/xr-conversation.ts'
+import { connectConversation, conversationLines } from '../../../src/ar/xr-conversation.ts'
 import type { WalkTag } from '../../../src/ar/walk-tags.ts'
 
 const view = { position: { x: 0, y: 1, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } }
@@ -104,4 +104,32 @@ test('tracked pinch proposes exactly one nearby tag, with dwell, expiry and user
   focus.trackingLost()
   assert.equal(focus.snapshot().heldKey, undefined)
   assert.equal(focus.snapshot().suggestedKey, undefined)
+})
+
+test('a saved place asks about the place, never about a walk, and Find leads to a thing it has', async (t) => {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  t.after(() => before ? Object.defineProperty(globalThis, 'window', before) : Reflect.deleteProperty(globalThis, 'window'))
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {} })
+  const sent: string[] = []
+  const found: string[] = []
+  const talk = connectConversation({} as HTMLElement, {
+    saved: true, available: () => true, ask: async (question) => { sent.push(question) }, stop() {}, clear() {}, guide() {},
+    labels: () => ['lamp'], reader: { stop() {}, playing: () => false, available: () => false } as never,
+    focus: walkFocus(() => undefined, () => [], () => null),
+  })
+  talk.open((id) => found.push(id))
+  const page = talk.read(null)!
+  assert.equal(page.title.includes('walk'), false)
+  assert.deepEqual(page.choices.map((choice) => choice.label), ['Overview', 'My things', 'Scan next'])
+  assert.deepEqual(page.tools, [])
+  for (const { action } of page.choices) talk.press(action)
+  assert.equal(sent.length, 3)
+  assert.doesNotMatch(sent.join(' '), /walk|holding|ready to save/)
+  await Promise.resolve()
+  talk.show({ answer: 'There is a lamp by the door.', actions: [{ id: 'find:lamp', label: 'Find lamp in Place' }] })
+  assert.ok(talk.read(null)!.choices.some((choice) => choice.label === 'Find lamp'))
+  talk.press('chat-find')
+  assert.deepEqual(found, ['find:lamp'])
+  talk.close()
+  assert.equal(talk.read(null), undefined)
 })

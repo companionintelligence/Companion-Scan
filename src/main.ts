@@ -651,9 +651,11 @@ async function main() {
       // Desktop WebKit may omit both event constructors. Ask each available
       // API before the first await to keep Safari's original tap active.
       type PermAPI = { requestPermission?(): Promise<string> }
-      const orientation = typeof DeviceOrientationEvent === 'undefined'
+      // A headset tracks the room itself. Motion sensors blocked in its browser must not stop the walk.
+      const tracksItself = headsetGuidance()
+      const orientation = tracksItself || typeof DeviceOrientationEvent === 'undefined'
         ? undefined : (DeviceOrientationEvent as unknown as PermAPI).requestPermission?.()
-      const movement = typeof DeviceMotionEvent === 'undefined'
+      const movement = tracksItself || typeof DeviceMotionEvent === 'undefined'
         ? undefined : (DeviceMotionEvent as unknown as PermAPI).requestPermission?.()
       const permissionChecks = [orientation, movement].filter((p): p is Promise<string> => p !== undefined)
       const outcomes = await Promise.all(permissionChecks)

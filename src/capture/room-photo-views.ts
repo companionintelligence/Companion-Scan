@@ -111,6 +111,13 @@ export function arcLabel(arc: ArcProgress): string {
   return arc.resample ? 'Object arc · More angles' : `Object arc · ${arc.views}/8 views`
 }
 
+/** How far a room walk's photo angles are: 5 of 12. Null for an object walk, whose arc counts its own. */
+export function viewProgress({ count, object }: PhotoGuide): { done: number, total: number } | null {
+  if (object) return null
+  const done = Math.min(2, count.down) + Math.min(8, count.level) + Math.min(2, count.up)
+  return { done, total: 12 }
+}
+
 export function viewSummary({ count, arc, object }: PhotoGuide): string {
   const progress = arc ? arcLabel(arc) : ''
   if (object) return progress
