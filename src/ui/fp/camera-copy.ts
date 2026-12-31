@@ -12,6 +12,7 @@ export const CAMERA_COPY = {
   more: 'More',
   sending: 'Sending',
   notSending: 'Not sending',
+  photosOff: 'No 3D photos',
   offline: 'Offline',
   mapButton: 'Floor map, open larger',
   mapButtonPaused: 'Floor map, paused, open larger',

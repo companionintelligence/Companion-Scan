@@ -289,7 +289,8 @@ export class Coach {
 }
 
 /** The Sending pill: none while photos for 3D aren't being sent, Offline, Not sending (a warning) or Sending. */
-export type SendingState = 'none' | 'offline' | 'not-sending' | 'sending'
+/** `off`: nothing is being sent, on a walk that could send. src/main.ts says that one: the watch knows only the stream. */
+export type SendingState = 'none' | 'off' | 'offline' | 'not-sending' | 'sending'
 
 /**
  * Follows `StreamerStatus` over time for the Sending pill: when a frame last went and when one last failed. A failure

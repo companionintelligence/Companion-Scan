@@ -18,6 +18,7 @@ import { exposureFromNative, intrinsicsFromNative, motionBlurFromNative } from '
 import type { NativeFrame } from '../../../src/ar/native-bridge.ts'
 import type { ARProvider, EncodedKeyframe, KeyframeRequest, Pose, RawFrame } from '../../../src/ar/provider.ts'
 import {
+  DENSE_CAPTURE_MAX_MS,
   DENSE_KEYFRAME_CADENCE,
   DENSE_KEYFRAMES_PER_SESSION,
   KeyframeStreamer,
@@ -345,15 +346,38 @@ async function takenAfter(runtime: ReturnType<typeof webRuntime> | ReturnType<ty
   return uploads.length - 1
 }
 
-test('where the runtime encodes its own keyframes they are closer together: 0.15 m or 10°, against 0.30 m or 20°', async () => {
+test('keyframes are 0.15 m or 10° apart, whoever encodes them', async () => {
   assert.deepEqual([DENSE_KEYFRAME_CADENCE.minDistanceM, DENSE_KEYFRAME_CADENCE.minRotationDeg], [0.15, 10])
-  assert.equal(await takenAfter(encodingRuntime(), 0.16, 0), 1)
-  assert.equal(await takenAfter(encodingRuntime(), 0, 11), 1)
-  assert.equal(await takenAfter(encodingRuntime(), 0.1, 5), 0)
-  assert.equal(await takenAfter(webRuntime(), 0.16, 0), 0)
-  assert.equal(await takenAfter(webRuntime(), 0, 11), 0)
-  assert.equal(await takenAfter(webRuntime(), 0.31, 0), 1)
-  assert.equal(await takenAfter(webRuntime(), 0, 21), 1)
+  for (const runtime of [encodingRuntime, webRuntime]) {
+    assert.equal(await takenAfter(runtime(), 0.16, 0), 1)
+    assert.equal(await takenAfter(runtime(), 0, 11), 1)
+    assert.equal(await takenAfter(runtime(), 0.1, 5), 0)
+  }
+})
+
+test('a page too slow to encode that often keeps the standard spacing until it is faster, and a runtime that encodes its own does not', async (t) => {
+  for (const [runtime, taken] of [[webRuntime, 1], [encodingRuntime, 2]] as const) {
+    const rt = runtime()
+    const s = await streaming(rt.provider)
+    t.after(() => s.stop())
+    await tick(s)
+    ;(s as unknown as { _captureMs: number })._captureMs = DENSE_CAPTURE_MAX_MS + 1
+    rt.at.x += 0.16
+    await tick(s)
+    assert.equal(uploads.length, taken)
+    // The next frame at the standard spacing is quick, and so is the average again.
+    rt.at.x += 0.15
+    await tick(s)
+    assert.equal(uploads.length, taken + 1)
+    rt.at.x += 0.16
+    await tick(s)
+    assert.equal(uploads.length, taken + 2)
+  }
+})
+
+test('a walk of 25 minutes at the fastest rate stays within the 2000 frames the server takes of a session', () => {
+  const dense = DENSE_KEYFRAMES_PER_SESSION * DENSE_KEYFRAME_CADENCE.minIntervalMs
+  assert.ok(DENSE_KEYFRAMES_PER_SESSION + (25 * 60_000 - dense) / 1200 <= 2000)
 })
 
 test(`after ${DENSE_KEYFRAMES_PER_SESSION} keyframes a session goes back to the standard spacing`, async (t) => {
@@ -370,7 +394,7 @@ test(`after ${DENSE_KEYFRAMES_PER_SESSION} keyframes a session goes back to the 
   assert.equal(uploads.length, 2)
 })
 
-test('the poll is faster there, and a given option wins over the dense cadence', async (t) => {
+test('the poll keeps up with it, and a given option wins over the dense cadence', async (t) => {
   const real = globalThis.setInterval
   const polls: number[] = []
   globalThis.setInterval = ((handler: () => void, ms: number) => {
@@ -383,7 +407,7 @@ test('the poll is faster there, and a given option wins over the dense cadence',
     await s.start()
     await s.stop()
   }
-  assert.deepEqual(polls, [DENSE_KEYFRAME_CADENCE.pollIntervalMs, 350])
+  assert.deepEqual(polls, [DENSE_KEYFRAME_CADENCE.pollIntervalMs, DENSE_KEYFRAME_CADENCE.pollIntervalMs])
 
   const rt = encodingRuntime()
   const s = await streaming(rt.provider, { minDistanceM: 1 })

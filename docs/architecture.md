@@ -688,11 +688,15 @@ and a device frustum — the room appears in the editor while it is being walked
 ### Keyframe Streaming (mobile capture budget)
 
 `KeyframeStreamer` (☁ button in the AR app) triggers a keyframe when the
-camera moves ≥ 0.30 m or rotates ≥ 20° (≤ 1 per 1.2 s). Frames are downscaled
+camera moves ≥ 0.15 m or rotates ≥ 10° (≤ 1 per 450 ms) for a session's first 1200
+frames, and ≥ 0.30 m or ≥ 20° (≤ 1 per 1.2 s) after them, on a device too slow to encode
+that often, and while 300 frames wait unsent. Frames are downscaled
 to ≤ 1280 px JPEG and uploaded with pose + intrinsics. The native iOS app
 encodes each frame once itself at up to 1920 px and quality 0.9, adds the
-measured lens, exposure and motion blur, holds back blurred frames, and takes them closer together for a session's
-first 300 ([mobile/README.md](../mobile/README.md#keyframes-on-ios)). Guardrails: bounded
+measured lens, exposure and motion blur, and holds back blurred frames
+([mobile/README.md](../mobile/README.md#keyframes-on-ios)). A walk that starts with no server
+in reach names its own session and keeps its frames, and the session is opened when the server
+answers (`tests/unit/node/wp-held-frames.test.ts`). Guardrails: bounded
 queue with capture-skip backpressure (memory stays flat), single upload in
 flight with retry/backoff, offline pause, and suspension while the page is
 hidden (battery). Exports finalize the session against the uploaded scan and

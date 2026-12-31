@@ -12,7 +12,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { KeyframeStreamer, SignInRequiredError, type HeldFramePort } from '../../../src/capture/keyframes.ts'
+import { DENSE_KEYFRAMES_HELD, KeyframeStreamer, SignInRequiredError, type HeldFramePort } from '../../../src/capture/keyframes.ts'
 import { HeldFrames, MAX_HELD_FRAMES, dropFramesOfEarlierRuns, type FrameToHold, type HeldRecord, type HeldStore, type HeldSummary } from '../../../src/capture/held-frames.ts'
 import { KeyframeConsent, KeyframeSessionLedger, confirmDeleteText, keyframeStatusText, waitingDeletedText, type ConsentStorage } from '../../../src/capture/keyframe-consent.ts'
 import { KeyframeConsentController } from '../../../src/capture/keyframe-consent-controller.ts'
@@ -1086,6 +1086,132 @@ test('another server set while a pass runs gets none of what was kept for the fi
   await held.send()
   assert.deepEqual(sent.map((request) => request.url), ['https://scan.example/sessions/sess-a/keyframes'])
   assert.equal(store.rows.size, 1)
+})
+
+// ─── A walk that begins with no server ─────────────────────────────────────
+
+const ID = /^sess-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+/** The real store under a stream whose start finds no server, as a phone offline does. `up` brings one back. */
+async function offlineWalk(t: { after(fn: () => unknown): void }, opened: (asked: string) => string = (asked) => asked) {
+  const page = holder()
+  let up = false
+  page.state.reply = (sent) => {
+    if (!up) throw new TypeError('Failed to fetch')
+    return sent.url.endsWith('/sessions') ? answer(201, { sessionId: opened((sent.json as { sessionId: string }).sessionId) }) : answer(200)
+  }
+  const real = globalThis.fetch
+  const live: string[] = []
+  const stub = (async (input: unknown, init?: RequestInit) => {
+    if (!up) throw new TypeError('Failed to fetch')
+    live.push(String(input))
+    return real(input as string, init)
+  }) as typeof fetch
+  t.after(() => { globalThis.fetch = real })
+  server.reset()
+  const provider = camera()
+  const stream = new KeyframeStreamer(provider, { minIntervalMs: 0, pollIntervalMs: 3_600_000 })
+  stream.held = page.held
+  t.after(() => stream.stop())
+  globalThis.fetch = stub
+  await stream.start()
+  const inner = stream as unknown as { _unreachableUntil: number, _tick(): Promise<void> }
+  return {
+    ...page, stream, live,
+    up: () => { up = true },
+    walk: async (frames: number) => {
+      for (let i = 0; i < frames; i++) {
+        provider.x += 1
+        await inner._tick()
+        await settle()
+      }
+    },
+    wait: () => { inner._unreachableUntil = 0 },
+  }
+}
+
+test('a walk that begins with no server keeps its photos, and the server gets the session, the photos and the close in that order', async (t) => {
+  const walk = await offlineWalk(t)
+  assert.equal(walk.stream.active, true)
+  const id = walk.stream.sessionId!
+  assert.match(id, ID, 'the walk has an id the server will take')
+  await walk.walk(3)
+  await walk.stream.stop({ glbFilename: 'room.glb' })
+  assert.equal(walk.store.rows.size, 4, 'three photos and the close')
+  assert.equal(walk.live.length, 0)
+  walk.up()
+  walk.sent.length = 0
+  await walk.held.send()
+  assert.deepEqual(walk.sent.map((sent) => new URL(sent.url).pathname), [
+    '/sessions', `/sessions/${id}/keyframes`, `/sessions/${id}/keyframes`, `/sessions/${id}/keyframes`, `/sessions/${id}/finalize`,
+  ])
+  assert.deepEqual(walk.sent[0]!.json, { sessionId: id })
+  assert.deepEqual(walk.sent.at(-1)!.json, { glbFilename: 'room.glb' })
+  assert.equal(walk.store.rows.size, 0)
+})
+
+test('a server that comes back during the walk is found by the next photo, and the ones after it are sent live', async (t) => {
+  const walk = await offlineWalk(t)
+  walk.stream.held = Object.assign(walk.held, {})
+  await walk.walk(2)
+  walk.up()
+  walk.wait()
+  await walk.walk(1)
+  await settle(40)
+  assert.equal(walk.store.rows.size, 0, 'what was kept has gone, the photo that found it included')
+  walk.wait()
+  await walk.walk(1)
+  assert.deepEqual(walk.live, [`/sessions/${walk.stream.sessionId}/keyframes`])
+})
+
+test('a server too old to be told an id opens its own, and the photos and the close go there', async (t) => {
+  const walk = await offlineWalk(t, () => 'sess-its-own')
+  await walk.walk(2)
+  walk.up()
+  await walk.held.send()
+  walk.wait()
+  await walk.walk(1)
+  await walk.stream.stop({ glbFilename: 'room.glb' })
+  assert.equal(walk.sent.filter((sent) => sent.url.endsWith('/sessions') && sent.json).length >= 1, true)
+  assert.deepEqual(walk.sent.slice(-2).map((sent) => new URL(sent.url).pathname), ['/sessions/sess-its-own/keyframes', '/sessions/sess-its-own/keyframes'])
+  assert.deepEqual(walk.live, ['/sessions/sess-its-own/keyframes', '/sessions/sess-its-own/finalize'])
+})
+
+test('a walk with no server and no yes opens no session, and its close waits for its photos', async (t) => {
+  const walk = await offlineWalk(t)
+  await walk.walk(2)
+  await walk.stream.stop({})
+  walk.up()
+  walk.state.consent = 'unset'
+  walk.sent.length = 0
+  await walk.held.send()
+  assert.equal(walk.sent.length, 0)
+  assert.equal(walk.store.rows.size, 3)
+  walk.state.consent = 'withdrawn'
+  await walk.held.send()
+  assert.equal([...walk.store.rows.keys()].filter((id) => id.includes('|frame|')).length, 0, 'and a withdrawal deletes them')
+})
+
+test('photos that are kept, not sent, are thinned once half of what this device keeps is waiting', async (t) => {
+  assert.equal(DENSE_KEYFRAMES_HELD * 2, MAX_HELD_FRAMES)
+  const walk = await offlineWalk(t)
+  const cadence = () => (walk.stream as unknown as { _cadence(): { minDistanceM: number } })._cadence().minDistanceM
+  assert.equal(cadence(), 0.15)
+  walk.stream.heldWaiting({ [walk.stream.sessionId!]: DENSE_KEYFRAMES_HELD })
+  assert.equal(cadence(), 0.3)
+})
+
+test('with nowhere to keep a photo, or a server that refuses, a walk with no session still fails to start', async (t) => {
+  server.reset()
+  const real = globalThis.fetch
+  t.after(() => { globalThis.fetch = real })
+  globalThis.fetch = (async () => { throw new TypeError('Failed to fetch') }) as typeof fetch
+  await assert.rejects(new KeyframeStreamer(camera()).start(), /No answer/)
+  globalThis.fetch = (async () => answer(500)) as typeof fetch
+  const stream = new KeyframeStreamer(camera())
+  stream.held = holder().held
+  await assert.rejects(stream.start(), /500/)
+  assert.equal(stream.active, false)
 })
 
 test('no more than MAX_HELD_FRAMES are kept, which is said once, and the finalize does not count against them', async () => {

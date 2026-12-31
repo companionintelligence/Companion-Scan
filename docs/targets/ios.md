@@ -46,7 +46,7 @@ is [mobile/README.md](../../mobile/README.md).
   1/250 s. Keyframes are encoded once at the upload size and carry the lens, exposure and blur; a
   frame blurred past 4.5 px of its 1920 px JPEG (3 px at the 1280 px web keyframe size, scaled; web
   frames carry no blur estimate and are never held back) waits for a sharper one, for at most 4
-  tries or 1.5 s (`tests/unit/node/wp-ios-capture.test.ts`); and a session's first 300 keyframes
+  tries or 1.5 s (`tests/unit/node/wp-ios-capture.test.ts`); and a session's first 1200 keyframes
   are 0.15 m or 10° apart. The lock and the blur estimate follow Splatelier's approach
   (Apache-2.0), reimplemented. Compiled; not run on a device.
 - **World maps** (ADR 0010). `saveWorldMap({ name })` keeps an ARKit world map on the phone, under

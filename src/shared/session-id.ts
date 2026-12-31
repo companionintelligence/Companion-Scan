@@ -17,7 +17,7 @@
  * server-only because it stats the filesystem.
  */
 
-/** Prefix of every server-minted capture-session id. */
+/** Prefix of every capture-session id the server has, or is to have. */
 export const SERVER_SESSION_PREFIX = 'sess-'
 
 /** Prefix of a client-local id that has no server session behind it. */
@@ -39,6 +39,9 @@ export const LOCAL_SESSION_PREFIX = 'local-'
  */
 export const SESSION_ID_RE = /^sess-[a-z0-9-]+$/
 
+/** An id a client may ask `POST /sessions` to open: a random UUID, which nothing else on the server is named by. */
+export const CLIENT_SESSION_ID_RE = /^sess-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
 /** Whether `id` is a server-minted session id — the only kind that names a directory. */
 export function isServerSessionId(id: string | null | undefined): id is string {
   return typeof id === 'string' && SESSION_ID_RE.test(id)
@@ -59,8 +62,9 @@ export function newLocalSessionId(): string {
 }
 
 /**
- * A fresh server-minted capture-session id. Called only by `POST /sessions`,
- * which is the single minting site.
+ * A fresh capture-session id. Minted by `POST /sessions` for a caller that names none, and by the keyframe streamer
+ * (src/capture/keyframes.ts), so that a walk can begin with no server: that id is one `POST /sessions` is asked to
+ * open, and names a directory only once it has.
  */
 export function newServerSessionId(): string {
   return `${SERVER_SESSION_PREFIX}${crypto.randomUUID()}`
