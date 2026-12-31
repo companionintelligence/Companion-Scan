@@ -182,8 +182,69 @@ test('every word asked has to be in a description, a side and an "under" among t
     assert.equal(asked('chair', chairs, question), null, question)
 })
 
+test('the thing counted is the subject, and a count or "this" narrows nothing', () => {
+  const chairs = ['red chair, one of the rooms by the tables', 'the other chair, this side of the door', 'stool-like chair, garage']
+  for (const question of ['How many rooms have a chair?', 'How many tables have chairs?', 'List the rooms that have chairs', 'Where are the other chairs?'])
+    assert.equal(asked('chair', chairs, question), null, question)
+  for (const question of ['Where are the chairs in this house?', 'Where are the three chairs?', 'Where are those chairs?'])
+    assert.deepEqual(asked('chair', chairs, question), [0, 1, 2], question)
+})
+
+test('a number that says which one is kept', () => {
+  assert.deepEqual(asked('calendar', ['2026 calendar, patio wall', '2024 calendar, garage'], 'Where is the 2026 calendar?'), [0])
+  assert.equal(asked('calendar', ['2024 calendar, garage'], 'Where is the 2026 calendar?'), null)
+  assert.deepEqual(asked('sofa', ['two seat sofa, den', 'three seat sofa, living room'], 'Where is the two seat sofa?'), [0])
+  assert.deepEqual(asked('sofa', ['three seat sofa, den'], 'Where is the two seat sofa?'), null)
+  // A count of what has another word is let go of.
+  assert.deepEqual(asked('chair', ['red chair, den', 'red chair, hall', 'blue chair'], 'Where are the two red chairs?'), [0, 1])
+})
+
+test('a word finds its plural and the other way round, and what was found is shown to its end', () => {
+  const shelves = ['white shelf, two vases', 'oak shelf with a blue vase', 'pine shelf with cookie tins', 'a shelf for boxes and glasses', 'shelf with a box']
+  assert.deepEqual(asked('shelf', shelves, 'Which shelves have vases?'), [0, 1])
+  assert.deepEqual(asked('shelf', shelves, 'Which shelf has a vase?'), [0, 1])
+  assert.deepEqual(asked('shelf', shelves, 'Which shelf has cookies?'), [2])
+  assert.deepEqual(asked('shelf', shelves, 'Which shelf has a box?'), [3, 4])
+  assert.deepEqual(asked('shelf', shelves, 'Which shelf has a glass?'), [3])
+  // "Notes" is not "not", and "tapes" are not a "tap".
+  assert.deepEqual(asked('desk', ['old desk, not used', 'desk with sticky notes'], 'Which desk has notes?'), [1])
+  for (const question of ['Which shelf has the canes?', 'Which shelf has tapes?', 'Which shelf has clothes?'])
+    assert.equal(asked('shelf', ['shelf with a watering can, tap washers and a cloth'], question), null, question)
+  // Too many long ones to show whole: all are listed, each cut around the word asked for.
+  const chairs = [1, 2, 3, 4].map(i => 'chair ' + i + ', ' + 'spare paper and old maps, '.repeat(16) + 'it is not wooden')
+  const things = chairs.map((said, i) => ({ object: { id: 'o' + i, label: 'chair', kind: 'chair', needsReview: false }, sightings: [], said }))
+  const memory = { inventory: { things }, rows: [], points: [], undated: new Set() } as unknown as Parameters<typeof describedAnswer>[0]
+  const { answer } = describedAnswer(memory, chairs, 'Which chairs are wooden?')!
+  assert.equal(answer.match(/it is not wooden/g)?.length, 4)
+  assert.ok(answer.length <= 1000)
+  const long = 'tall bookcase, ' + 'spare paper and old maps, '.repeat(8) + 'and it is nowhere near the shutoff valve'
+  assert.deepEqual(asked('bookcase', [long, 'low bookcase'], 'Which bookcase is by the shutoff valve?'), [0])
+})
+
 test('a very long question is refused quickly', () => {
   const started = performance.now()
   for (const question of ['where is ' + 'the '.repeat(245), 'where is the ' + 'chair '.repeat(160) + 'with', 'how many ' + 'a in '.repeat(195)]) asked('chair', ['red chair'], question)
   assert.ok(performance.now() - started < 500)
+})
+
+test('a note about a wall never stands in for the check that a scan cannot make', async t => {
+  const { ask, add } = await place(t)
+  await add('wall', { description: 'brick wall, load bearing I think' })
+  const reply = await ask('Which wall is load-bearing?')
+  assert.match(reply.answer, /cannot identify load-bearing walls/)
+  assert.doesNotMatch(reply.answer, /brick wall/)
+  // Where it was said to be is still an answer, after the limit.
+  const where = await ask('Where is the load-bearing wall?')
+  assert.match(where.answer, /^A scan cannot identify load-bearing walls[^]*brick wall/)
+})
+
+test('"they" is the last thing asked about, and the house is one', async t => {
+  const { ask, replies } = await place(t)
+  const turns = (...asked: string[]) => asked.flatMap(content => [{ role: 'user', content }, { role: 'assistant', content: 'ok' }])
+  for (const middle of ['What is in my house?', 'How many rooms are in my house?', 'What rooms did I scan?', 'What is in my home?']) {
+    replies.push(async () => ({ data: completion('From the Hub.') }))
+    assert.equal((await ask('Where are they?', turns('How many chairs are there?', middle))).answer, 'From the Hub.', middle)
+  }
+  for (const middle of ['Where are they in my house?', 'How many are in my house?', 'And in the whole house?'])
+    assert.deepEqual(listed(await ask('What do they look like?', turns('How many chairs are there?', middle))), [true, true, true, true], middle)
 })

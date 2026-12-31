@@ -53,20 +53,24 @@ const unanswerable = /\b(?:not?|without|never|missing|lack(?:s|ing)?|cannot|exce
 
 /** Words that don't have to be in a description. "Under", "left" and "opposite" do: they are what is asked. */
 const fill = new Set(['a', 'an', 'the', 'my', 'our', 'its', 'it', 'them', 'is', 'are', 'of', 'to', 'that', 'there', 'here', 'and',
-  'with', 'has', 'have', 'in', 'inside', 'at', 'on', 'by', 'near', 'beside', 'next', 'against', 'around',
+  'this', 'these', 'those', 'with', 'has', 'have', 'in', 'inside', 'at', 'on', 'by', 'near', 'beside', 'next', 'against', 'around',
   // Where everything asked about is: they narrow nothing.
   'house', 'home', 'place', 'scan', 'scene'])
 
 const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
-/** One spelling for a word and its plural. */
-const stem = (word: string) => word.length > 3 ? word.replace(/ies$/, 'y').replace(/(?<=s|x|ch|sh)es$/, '').replace(/(?<!s)s$/, '') : word
+/** What a plural can be the plural of: "vases" is not "vas", so each spelling is tried. */
+const singulars = (word: string) => word.length > 3
+  ? [word.replace(/ies$/, 'y'), word.replace(/(?<=s|x|z|ch|sh|o)es$/, ''), word.replace(/(?<!s)s$/, '')].filter(form => form.length > 2 && form !== word) : []
+const sameWord = (a: string, b: string) => a === b || singulars(a).includes(b) || singulars(b).includes(a)
+/** "The two chairs" says how many were counted. "The two seat sofa" and "the 2026 calendar" say which one. */
+const number = /^(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|both)$/
 
 /** A kind and the words before it: "red camp chairs" is a chair called red and camp. The longest of `kinds` that fits. */
-function named(phrase: string, kinds: ReadonlySet<string>): { kind: string; before: string } | undefined {
+function named(phrase: string, kinds: ReadonlySet<string>): { kind: string; before: string; several?: boolean } | undefined {
   const parts = phrase.split(' ')
   for (let i = 0; i < parts.length; i++) {
     const kind = requestedKind(parts.slice(i).join(' '))
-    if (kind && kinds.has(kind)) return { kind, before: parts.slice(0, i).join(' ') }
+    if (kind && kinds.has(kind)) return { kind, before: parts.slice(0, i).join(' '), several: /[^s]s$/.test(phrase) }
   }
 }
 
@@ -88,47 +92,74 @@ function request(question: string, kinds: ReadonlySet<string>, focus?: string) {
   if (/,| and /.test(noun)) return
   const subject = pronoun.test(noun) ? focus ? { kind: focus, before: '' } : undefined : named(noun, kinds)
   if (!subject) return
-  const asked = words(subject.before + ' ' + rest.replace(/ ones?$/, '')).filter(word => !fill.has(word))
+  // "How many rooms have a chair" is about rooms, and "the other chairs" about what was said before.
+  if (/\b(?:has|have|is|are|that|other|others|another|rest)\b/.test(subject.before)) return
+  const before = words(subject.before).filter(word => !fill.has(word))
+  const counted = subject.several && number.test(before[0] ?? '')
+  if (counted && before.length === 1) before.pop()
+  const asked = [...before, ...words(rest.replace(/ ones?$/, ''))].filter(word => !fill.has(word))
   // "The room" is where it all is. "The living room" isn't.
   if (asked.length === 1 && asked[0] === 'room') asked.pop()
   // A bare count is the inventory's (evidence.ts), and so is one that a word here can't narrow.
   if ((count || which) && !asked.length) return
-  return { kind: subject.kind, asked: [...new Set(asked)], where: !!where }
+  // "The two red chairs": the number is a word like any other until nothing has it.
+  return { kind: subject.kind, asked: [...new Set(asked)], without: counted && before.length ? before[0] : undefined, where: !!where, place: !!where || !!first(askLook) }
 }
 
 const cut = (text: string) => text.length > LINE_MAX ? text.slice(0, LINE_MAX - 1).trimEnd() + '…' : text
+/** The part of a long description that has the words asked for, and what is said just before them. */
+function cutAround(text: string, asked: readonly string[]): string {
+  const own = [...text.matchAll(/[\p{L}\p{N}]+/gu)]
+  const end = Math.max(0, ...asked.map(word => {
+    const at = own.find(match => sameWord(word, match[0].toLowerCase()))
+    return at ? at.index + at[0].length : 0
+  }))
+  if (end < LINE_MAX) return cut(text)
+  const from = own.find(match => match.index >= end - LINE_MAX + 25)?.index ?? 0
+  return '…' + (from + LINE_MAX - 1 < text.length ? text.slice(from, from + LINE_MAX - 2).trimEnd() + '…' : text.slice(from))
+}
 
-/** `said` is `personDescriptions`, redacted. Null for a question this can't answer, which goes on as any other. */
-export function describedAnswer(memory: SavedSightings, said: readonly string[], question: string, focus?: string) {
+/** `said` is `personDescriptions`, redacted. `limit` is what no scan can settle (evidence.ts `boundsFor`): said first where
+ * only a place or a look is asked for, and otherwise the whole answer. Null for a question this can't answer. */
+export function describedAnswer(memory: SavedSightings, said: readonly string[], question: string, focus?: string, limit?: string | null) {
   const kinds = memory.inventory.things.map(({ object }) => briefKind(kindOf(object)))
   const query = request(question, new Set(kinds), focus)
-  if (!query) return null
+  if (!query || (limit && !query.place)) return null
   const { kind } = query
   const all = kinds.flatMap((own, i) => own === kind ? [said[i] ?? ''] : [])
   const written = all.filter(Boolean)
   if (!written.length) return null
   // One dated object has a fuller answer to "where": when it was seen and what is near it.
-  if (query.where && all.length === 1 && !query.asked.length) {
+  if (!limit && query.where && all.length === 1 && !query.asked.length) {
     const dated = savedMemoryAnswer(memory, 'where is the ' + kind, undefined, said)
     if (dated?.savedText) return dated
   }
   // Only whether the words are there. What each is said of (the chair, or the cabinet it stands by) is the reader's to see.
-  const found = written.filter(text => {
-    const own = words(text).map(stem)
-    return query.asked.every(word => own.includes(stem(word)))
+  const having = (asked: readonly string[]) => written.filter(text => {
+    const own = words(text)
+    return asked.every(word => own.some(other => sameWord(word, other)))
   })
+  let asked: readonly string[] = query.asked
+  let found = having(asked)
+  if (!found.length && query.without) {
+    asked = asked.filter(word => word !== query.without)
+    found = having(asked)
+  }
   // Nobody wrote it down. That says nothing about the objects themselves.
   if (!found.length) return null
   const total = all.length + (all.length === 1 ? ' label' : ' labels') + ' for “' + kind + '”'
   const blank = all.length - written.length
-  const lead = (query.asked.length
-    ? found.length + ' of ' + total + (found.length === 1 ? ' has “' : ' have “') + cut(query.asked.join('” and “')) +
+  const lead = (limit ? limit + '\n' : '') + (asked.length
+    ? found.length + ' of ' + total + (found.length === 1 ? ' has “' : ' have “') + cut(asked.join('” and “')) +
       '” in the description. That can be about something beside it, so read each one.'
-    : 'I have ' + total + '.') + (blank ? ' ' + blank + (blank === 1 ? ' has' : ' have') + ' no description.' : '')
+    : 'I have ' + total + '.') + (blank ? ' ' + blank + (blank === 1 ? ' has' : ' have') + ' no description from a person.' : '')
   const lines: string[] = []
   let left = ANSWER_MAX - lead.length - TAIL.length - 20
+  const numbered = (i: number) => '\n' + (found.length > 1 ? i + 1 + '. ' : '')
+  // What was asked about is in there somewhere, so whole where they all fit.
+  const whole = asked.length > 0 && found.reduce((sum, text, i) => sum + numbered(i).length + text.length, 0) <= left
   for (const text of found) {
-    const line = '\n' + (found.length > 1 ? lines.length + 1 + '. ' : '') + cut(text)
+    const line = numbered(lines.length) + (whole ? text : cutAround(text, asked))
     if (line.length > left) break
     left -= line.length
     lines.push(line)

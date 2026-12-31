@@ -9,7 +9,7 @@ import type { PlaceSource } from '../agent_mcp/mcp_server.ts'
 import { isJsonContentType, readTextCapped } from '../wp-a-body.ts'
 import { roomIdeaLabels, wantsRoomIdea } from './room_idea.ts'
 import { askSceneHub, sceneHubModels, SceneHubError } from './hub.ts'
-import { asksForChanges, checkLiveAnswer, compareScans, evidenceAnswer, followUpKind, mentionedKinds } from './evidence.ts'
+import { asksForChanges, boundsFor, checkLiveAnswer, compareScans, evidenceAnswer, followUpKind, mentionedKinds } from './evidence.ts'
 import { savedMemoryAnswer } from './saved_memory.ts'
 import { describedAnswer, describedNote, personDescriptions, withoutDescriptions } from './described.ts'
 import { captureAnswer } from './capture.ts'
@@ -120,7 +120,7 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
       // Redacted before it is matched or cut: a cut through an address would leave a part the redaction does not know.
       const said = memory ? await source.redact(personDescriptions(memory), worlds) : []
       const recall = memory && !diagnostic && task !== 'workshop'
-        ? describedAnswer(memory, said, safe.question, focus) ?? savedMemoryAnswer(memory, safe.question, focus, said)
+        ? describedAnswer(memory, said, safe.question, focus, boundsFor(task, safe.question.toLowerCase())) ?? savedMemoryAnswer(memory, safe.question, focus, said)
         : null
       const direct: ReturnType<typeof evidenceAnswer> = previous ?? diagnostic ?? recall ?? (compare && task !== 'workshop' && asksForChanges(safe.question)
         ? compare() : evidenceAnswer(facts, safe.question, focus, safe.history))

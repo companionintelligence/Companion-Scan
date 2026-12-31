@@ -373,6 +373,8 @@ export function mentionedKinds(text: string) {
 /** A house is a label a scan can have. "In my house" is where the chairs are. */
 const withoutWhereabouts = (text: string) => text.replace(/\b(?:in|inside|around|throughout) (?:my|our|the|this) (?:whole )?house\b/gi, ' ')
 
+const aboutThePlace = /\b(?:rooms|floors|scans)\b|^\W*what(?:'s|’s| is| are| do (?:i|we) have)\b.*\b(?:in|inside|around) (?:my|our|the|this) (?:whole )?(?:house|home|place)\b/i
+
 /** History may identify a subject, never supply its count or assert it exists.
  * Stop at a topic switch or ambiguous reference. Ignore assistant claims. */
 export function followUpKind(task: SceneTask, question: string, history: Message[]) {
@@ -383,6 +385,8 @@ export function followUpKind(task: SceneTask, question: string, history: Message
     if (topic !== 'overview' && topic !== task) return
     const kinds = mentionedKinds(withoutWhereabouts(message.content))
     if (kinds.size) return kinds.size === 1 ? [...kinds][0] : undefined
+    // An older kind is not what "they" means after a question about the house. "And in my house?" is still about it.
+    if (!refersToPriorKind(message.content) && aboutThePlace.test(message.content)) return
   }
 }
 
@@ -448,7 +452,8 @@ function groupBreakdown(facts: SceneFacts, query: string, previous?: string) {
   return answer(scope + summary + rows.map(row => row.kind + ' · ' + row.uncertain + ' flagged of ' + row.count + ' total').join('\n'))
 }
 
-function boundsFor(task: SceneTask, query: string) {
+/** What no scan can settle, whatever a label or a description says. */
+export function boundsFor(task: SceneTask, query: string) {
   if (task === 'garden' && /\b(species|identify (?:it|them|this plant)|what kind of plant)\b/.test(query))
     return 'A plant label cannot establish the species. Photograph the whole plant and take a close-up of both sides of a leaf or frond for a separate identification check.'
   if (task === 'fort' && /\b(weight|hold|support|stable|safe|climb)\b/.test(query))
