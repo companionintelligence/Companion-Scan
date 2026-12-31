@@ -191,7 +191,7 @@ export function cardPlacement(viewer: Pose): PanelPlacement {
  */
 export type EditorView = 'home' | 'things' | 'item' | 'rename' | 'move'
 
-export type EditorAction = 'things' | 'prev' | 'next' | 'rename' | 'move' | 'undo' | 'done' | 'back' | 'exit' | `label:${string}` | `thing:${string}`
+export type EditorAction = 'marks' | 'things' | 'prev' | 'next' | 'rename' | 'move' | 'undo' | 'done' | 'back' | 'exit' | `label:${string}` | `thing:${string}`
 
 /** A thing the card lists: a press selects it. */
 export interface ListedThing {
@@ -241,6 +241,8 @@ export interface EditorCardState {
   /** The world's name. */
   place: string
   things: number
+  /** Omitted for marker-only Places where hiding the markers would leave an empty view. */
+  marksVisible?: boolean
   /** The things by name (thingsByName), and the page of them the list is on. */
   list: readonly ListedThing[]
   page: number
@@ -311,7 +313,11 @@ export function editorButtons(state: EditorCardState): EditorButton[] {
   const done: ButtonSpec = { action: 'done', text: 'Done', icon: 'check' }
   const back: ButtonSpec = { action: 'back', text: 'Back' }
   if (state.view === 'home') {
+    const inspection: ButtonSpec[] = state.marksVisible === undefined ? [] : [
+      { action: 'marks', text: state.marksVisible ? 'Hide marks' : 'Show marks' },
+    ]
     return buttonRow(bottom, CARD_BUTTON_H, [
+      ...inspection,
       { action: 'things', text: 'Things', icon: 'list', enabled: state.things > 0 }, undo, { action: 'exit', text: 'Exit VR', icon: 'headset' },
     ])
   }
@@ -382,13 +388,16 @@ export function editorText(state: EditorCardState): { icon: IconName; title: str
       ],
     }
   }
+  const selectHint = state.things > 0
+    ? 'Point at a marker, then pinch or pull the trigger to select it.'
+    : 'No things found here yet.'
   return {
     icon: 'target',
     title: state.place,
     hints: [
-      state.things > 0
-        ? 'Point at a marker, then pinch or pull the trigger to select it.'
-        : 'No things found here yet.',
+      state.marksVisible === false
+        ? 'Grid and markers hidden. Choose Show marks to edit.'
+        : selectHint,
       ...(state.loadNote ? [state.loadNote] : []),
       'Pinch or trigger at empty space to bring this card to you.',
     ],

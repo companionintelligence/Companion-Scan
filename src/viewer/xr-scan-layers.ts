@@ -370,6 +370,8 @@ export interface XrScanLayersHost {
   report?(status: XrLayerStatus): void
   /** A scan's list added layers: the status line can name the buttons now ({@link xrLayerButtonsHint}). */
   listed?(): void
+  /** Layer visibility or loading changed; update the preview only when what is drawn changes. */
+  drawnChanged?(): void
 }
 
 /** One row as the panel shows it. */
@@ -547,11 +549,20 @@ export function createXrScanLayers(
     return { name, meta, toggle, row }
   }
 
+  let drawn = '[]'
+
   /**
    * Brings the panel up to date. A row's elements are made once and then changed in place; a row that goes (the server's
    * LiDAR, once the phone's points are there) takes its elements with it.
    */
   function render(): void {
+    if (host.drawnChanged) {
+      const next = JSON.stringify([...rows.values()].filter(row => row.visible && row.state === 'ready').map(row => row.key))
+      if (drawn !== next) {
+        drawn = next
+        host.drawnChanged()
+      }
+    }
     if (typeof document === 'undefined') return
     const section = document.getElementById('xr-layers')
     const list = document.getElementById('xr-layers-list')

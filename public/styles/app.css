@@ -3927,11 +3927,19 @@ html:has(:where(.page-xr-world)), .page-xr-world {
 }
 
 /* ===== PAGE: xr-world ===== */
-.page-xr-world #stage { position: fixed; inset: 0; }
+/* The controls have their own space. Fit the camera to the canvas left over for the scan. */
+body.page-xr-world {
+  display: grid;
+  grid-template: "title panel" auto "scene panel" minmax(0, 1fr) "views panel" auto / minmax(0, 1fr) clamp(305px, 32vw, 375px);
+  height: 100dvh;
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  background: #061c28;
+}
+.page-xr-world #stage { grid-area: scene; min-width: 0; min-height: 0; overflow: hidden; }
 .page-xr-world #stage canvas { display: block; width: 100%; height: 100%; }
 .page-xr-world .hud {
-  position: fixed;
-  top: 0; left: 0; right: 0;
+  grid-area: title;
+  min-width: 0;
   padding: 16px 16px 10px;
   background: linear-gradient(180deg, rgba(4,22,32,0.9), rgba(4,22,32,0));
   pointer-events: none;
@@ -3945,10 +3953,9 @@ html:has(:where(.page-xr-world)), .page-xr-world {
 }
 .page-xr-world h1 { font-size: 18px; font-weight: 800; margin-top: 4px; overflow-wrap: anywhere; }
 .page-xr-world .panel {
-  position: fixed;
-  left: 12px; right: 12px; bottom: 12px;
-  max-width: 480px;
-  margin: 0 auto;
+  grid-area: panel;
+  min-width: 0;
+  align-self: end;
   padding: 16px;
   border: 1px solid var(--edge);
   border-radius: 5px;
@@ -6372,14 +6379,39 @@ body:is(.page-webxr, .page-quest) {
   padding: max(19px, env(safe-area-inset-top)) max(22px, env(safe-area-inset-left)) 26px;
   background: linear-gradient(to bottom, #061c28 15%, rgba(6,28,40,.75) 62%, transparent);
 }
-.page-xr-world h1 { margin-top: 10px; }
+.page-xr-world h1 { margin-top: 8px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.page-xr-world #xr-views:not([hidden]) {
+  grid-area: views;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 8px max(12px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--edge);
+  background: var(--studio-bg);
+}
+.page-xr-world #xr-views button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 14px;
+  min-height: 44px;
+  border: 1px solid #385761;
+  border-radius: 8px;
+  background: var(--studio-raised);
+  color: var(--ink);
+  font: 650 14px/1.35 'Manrope', system-ui, sans-serif;
+  cursor: pointer;
+}
+.page-xr-world #xr-views button[hidden] { display: none; }
+.page-xr-world #xr-views button:hover { border-color: var(--accent); }
+.page-xr-world #xr-views button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.page-xr-world #xr-views [data-icon] { display: inline-flex; font-size: 18px; color: var(--accent); }
 .page-xr-world .panel {
-  left: auto;
-  right: max(22px, env(safe-area-inset-right));
-  bottom: max(22px, env(safe-area-inset-bottom));
-  width: min(365px, 32vw);
-  max-height: calc(100dvh - 52px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-  padding: 20px 20px 6px;
+  margin: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)) 0;
+  max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  padding: 16px 14px 6px;
   border: 1px solid #33525b;
   border-radius: 12px;
   background: var(--studio-panel);
@@ -6423,30 +6455,37 @@ body:is(.page-webxr, .page-quest) {
 .page-xr-world .panel .help-icon { margin-top: 0; }
 .page-xr-world .panel .help li > strong { min-width: 52px; }
 .page-xr-world .panel .xr-map { border-top: 0; margin: 0; padding: 0 0 14px; }
-@media (max-width: 960px) and (orientation: portrait) {
-  .page-xr-world #stage { transform: translateY(-14dvh); }
-  .page-xr-world .hud { padding: max(16px, env(safe-area-inset-top)) 18px 20px; }
-  .page-xr-world h1 { font-size: 25px; margin-top: 6px; }
+@media (max-width: 960px) and (orientation: portrait), (max-width: 449px) {
+  body.page-xr-world {
+    grid-template: "title" auto "scene" minmax(0, 1fr) "views" auto "panel" auto / minmax(0, 1fr);
+  }
+  .page-xr-world .hud { padding: max(12px, env(safe-area-inset-top)) 16px 10px; }
+  .page-xr-world h1 { font-size: 24px; margin-top: 4px; }
+  .page-xr-world #xr-views:not([hidden]) { padding-bottom: 8px; }
   .page-xr-world .panel {
-    width: 100%;
-    max-width: none;
-    right: 0;
-    left: 0;
-    bottom: 0;
-    max-height: calc(100dvh - 120px - env(safe-area-inset-top));
-    padding: 16px 18px max(6px, env(safe-area-inset-bottom));
+    margin: 0;
+    max-height: 44dvh;
+    padding: 12px 14px max(6px, env(safe-area-inset-bottom));
     border: 0;
     border-top: 1px solid #33525b;
     border-radius: 0;
+    box-shadow: none;
   }
 }
 @media (max-width: 960px) and (orientation: landscape) {
-  .page-xr-world .panel { width: min(325px, 61vw); right: max(12px, env(safe-area-inset-right)); bottom: 12px; max-height: calc(100dvh - 24px); }
-  .page-xr-world #stage { transform: translateX(-15vw); }
-  .page-xr-world .hud { max-width: 42vw; }
+  .page-xr-world .hud { padding: max(8px, env(safe-area-inset-top)) 12px 8px; }
+  .page-xr-world .eyebrow { font-size: 12px; }
+  .page-xr-world h1 { font-size: 19px; margin-top: 0; }
 }
-@media (max-width: 355px) {
-  .page-xr-world .xr-session-actions :is(.btn,.flat-link) { padding-inline: 6px; }
+@media (min-width: 450px) and (max-width: 563px) and (orientation: landscape) {
+  body.page-xr-world { grid-template-columns: minmax(0, 1fr) 245px; }
+  .page-xr-world .xr-session-actions { grid-template-columns: 1fr 1fr; }
+  .page-xr-world #enter-vr { grid-column: 1 / -1; }
+}
+@media (max-width: 760px) {
+  .page-xr-world #xr-views [data-icon] { display: none; }
+  .page-xr-world #xr-views button { padding-inline: 6px; font-size: 13px; flex: auto; }
+  .page-xr-world .xr-session-actions :is(.btn,.flat-link) { padding-inline: 5px; font-size: 13px; gap: 4px; }
 }
 .cs-dialog.cs-help-dialog { width: min(590px, calc(100vw - 28px)); background: var(--studio-panel); border-color: #33525b; border-radius: 12px; }
 .cs-help-dialog::backdrop { background: rgba(2, 14, 20, .79); }

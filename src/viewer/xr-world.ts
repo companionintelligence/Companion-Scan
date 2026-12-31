@@ -87,6 +87,7 @@ import {
   type UndoFields,
 } from './xr-world-model'
 import { agentsPageHref } from './agents-link'
+import { createCameraGlide, fitPose, FROM_ABOVE_DEG } from './camera-glide'
 import { hideDepthLayer } from './layer-rows'
 import { applyLocalToWorld, isMissingFile, readScanSource, requestScanFile, standAt, type ScanAccess } from './world-rules'
 import { objectNodesOf } from './object-edits'
@@ -103,6 +104,9 @@ const SELECTED_COLOR = 0xffd166
 const IDLE_GLOW = 0x0b3b3a
 const HOVER_GLOW = 0x2f9e93
 const MARKER_RADIUS_M = 0.07
+const NAME_ASPECT = 512 / 192
+const NAME_HEIGHT = 26 // CSS pixels on the preview
+const NAME_WIDTH = NAME_HEIGHT * NAME_ASPECT
 const SELECTED_SCALE = 1.6
 const RAY_LENGTH_M = 2
 /** A grip that moves a marker less than this is a click: it moves nothing and saves nothing. */
@@ -207,6 +211,7 @@ function centreOf(node: THREE.Object3D): THREE.Vector3 {
 // ─── The card ───────────────────────────────────────────────────────────────
 
 const BUTTON_FILL: Readonly<Record<string, string>> = {
+  marks: '#31545d',
   things: '#0a6358',
   prev: '#1e4f8f',
   next: '#1e4f8f',
@@ -430,7 +435,18 @@ class HeadsetWorldEditor {
   private readonly content = new THREE.Group()
   private readonly scanRoots = new THREE.Group()
   private readonly markerRoot = new THREE.Group()
+  private readonly grid = new THREE.GridHelper(20, 20, IDLE_COLOR, 0x1d3a44)
   private readonly preview = new THREE.PerspectiveCamera(60, 1, 0.05, 500)
+  private readonly glide = createCameraGlide({
+    position: () => this.preview.position,
+    target: () => this.controls.target,
+    reducedMotion: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
+  })
+  private framing: 'fit' | 'top' | 'manual' = 'fit'
+  private previewReady = false
+  private readonly stage = element('stage')
+  private readonly viewBar = element('xr-views')
+  private readonly marksButton = element('xr-marks')
   /** The map at true scale under the scans, its switch in the panel, and the thumbstick press in a session (./map-plane-panel.ts). */
   private readonly mapPlane = createXrMapPlane({
     scene: this.scene,
@@ -468,6 +484,7 @@ class HeadsetWorldEditor {
     fetchServer: (path) => this.fetchScanFile(path),
     report: ({ text, tone }) => this.setStatus(text, tone),
     listed: () => this.showLayerButtons(),
+    drawnChanged: () => this.sceneChanged(),
   })
   private edits: ResolvedEdits = { things: new Map(), objects: new Map() }
   /** The loaded scans' roots, by scanId. */
@@ -520,14 +537,14 @@ class HeadsetWorldEditor {
   constructor() {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     this.renderer.xr.enabled = true
-    element('stage').appendChild(this.renderer.domElement)
+    this.stage.appendChild(this.renderer.domElement)
 
     this.scene.background = new THREE.Color(0x061c28)
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x243a44, 1.8))
     const sun = new THREE.DirectionalLight(0xffffff, 1.1)
     sun.position.set(2, 4, 3)
     this.scene.add(sun)
-    this.scene.add(new THREE.GridHelper(20, 20, IDLE_COLOR, 0x1d3a44))
+    this.scene.add(this.grid)
     this.content.add(this.scanRoots, this.markerRoot)
     this.scene.add(this.content)
 
@@ -536,8 +553,30 @@ class HeadsetWorldEditor {
     this.controls.target.set(0, 1, -1.5)
     this.controls.enableDamping = true
     this.controls.update()
+    this.controls.addEventListener('change', () => this.layoutPreviewNames())
+    this.controls.addEventListener('start', () => {
+      this.glide.stop()
+      this.framing = 'manual'
+    })
+    element('xr-fit').addEventListener('click', () => this.fitPreview('fit'))
+    element('xr-top').addEventListener('click', () => this.fitPreview('top'))
+    this.marksButton.addEventListener('click', () => this.showMarks(!this.markerRoot.visible))
     this.resize()
-    window.addEventListener('resize', () => this.resize())
+    new ResizeObserver(() => this.resize()).observe(this.stage)
+    // WebXR writes the tracked head pose into the render camera. Restore the user's
+    // orbit only after three has put the preview framebuffer back.
+    this.renderer.xr.addEventListener('sessionstart', () => {
+      this.glide.finish()
+      this.sizeNamesForView()
+      this.controls.saveState()
+      this.controls.enabled = false
+    })
+    this.renderer.xr.addEventListener('sessionend', () => {
+      this.controls.enabled = true
+      this.controls.reset()
+      this.preview.fov = 60
+      this.resize()
+    })
 
     const draco = new DRACOLoader()
     draco.setDecoderPath('/draco/')
@@ -592,6 +631,7 @@ class HeadsetWorldEditor {
     const world = this.world
     void this.refreshOverlays(world)
     this.worldNameEl.textContent = world.name
+    this.worldNameEl.title = world.name
     // Its assistant is set up on a page of its own: no headset browser draws one inside a session.
     const ask = element('ask-ai') as HTMLAnchorElement
     ask.href = agentsPageHref({ editor: `/viewer.html?world=${encodeURIComponent(world.shareSlug)}` })
@@ -614,7 +654,8 @@ class HeadsetWorldEditor {
       if (result.status === 'rejected') console.warn(`[xr-world] scan ${scans[index].filename}: ${errorMessage(result.reason)}`)
     })
     const failed = results.filter(result => result.status === 'rejected').length
-    this.fitPreview()
+    this.previewReady = true
+    this.sceneChanged()
 
     const things = `${this.markers.size} thing${this.markers.size === 1 ? '' : 's'} here`
     // "No geometry" only where the server has none: a refused or broken load must not read as never built.
@@ -704,6 +745,7 @@ class HeadsetWorldEditor {
       this.trackGrab()
       this.point()
     } else {
+      this.glide.frame(performance.now())
       this.controls.update()
     }
     this.mapPlane.frame(this.inputSources)
@@ -757,6 +799,8 @@ class HeadsetWorldEditor {
 
   /** The marker the aimed ray is on, by its dot or its name. */
   private pickMarker(): Marker | null {
+    // Raycaster.intersectObjects does not check a pickable's parent visibility.
+    if (!this.markerRoot.visible) return null
     const hit = this.raycaster.intersectObjects(this.pickables, false)[0]
     return hit ? this.markers.get(String(hit.object.userData['thingId'])) ?? null : null
   }
@@ -807,6 +851,10 @@ class HeadsetWorldEditor {
       void this.renderer.xr.getSession()?.end()
       return
     }
+    if (action === 'marks') {
+      this.showMarks(!this.markerRoot.visible)
+      return
+    }
     if (action === 'undo') {
       this.undo()
       return
@@ -852,6 +900,7 @@ class HeadsetWorldEditor {
   private pickThing(thingId: string): void {
     const marker = this.markers.get(thingId)
     if (!marker) return
+    this.showMarks(true)
     this.select(thingId)
     if (this.viewer) this.setStatus(`${marker.label}: ${whereFrom(this.viewer, marker.position)}.`)
   }
@@ -1072,6 +1121,7 @@ class HeadsetWorldEditor {
       if (!unsaved.has('transform') && this.grab?.marker !== marker) this.placeMarker(marker, edit.position ?? thing.position)
     }
     this.redrawUnmatched(world)
+    this.sceneChanged()
   }
 
   /**
@@ -1243,6 +1293,7 @@ class HeadsetWorldEditor {
       view: marker || this.view === 'things' ? this.view : 'home',
       place: this.world?.name ?? 'Headset editor',
       things: this.markers.size,
+      marksVisible: this.marksButton.hidden ? undefined : this.markerRoot.visible,
       list: this.view === 'things' ? thingsByName([...this.markers.values()].map(({ thingId, label }) => ({ id: thingId, label }))) : [],
       page: this.listPage,
       loadNote: this.loadNote,
@@ -1260,6 +1311,16 @@ class HeadsetWorldEditor {
   /** What tests/mock-xr-world.spec.ts reads: the markers, each scan's boxes as they are drawn, and the card. */
   testHook() {
     return {
+      preview: (points: [number, number, number][]) => ({
+        camera: this.preview.position.toArray(),
+        target: this.controls.target.toArray(),
+        marks: this.markerRoot.visible,
+        grid: this.grid.visible,
+        names: [...this.markers.values()].map(({ sprite }) => ({
+          visible: sprite.visible, physical: sprite.material.sizeAttenuation, width: sprite.scale.x,
+        })),
+        projected: points.map(point => new THREE.Vector3(...point).project(this.preview).toArray()),
+      }),
       overlays: () => this.overlays?.group.children.map(child => child.position.toArray()) ?? [],
       markers: () => [...this.markers.values()].map(({ thingId, label, position, scanId, originTargetId }) =>
         ({ thingId, label, position: { ...position }, scanId, originTargetId: originTargetId ?? null })),
@@ -1351,7 +1412,7 @@ class HeadsetWorldEditor {
     const labelTexture = new THREE.CanvasTexture(canvas)
     labelTexture.colorSpace = THREE.SRGBColorSpace
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTexture, transparent: true, depthWrite: false }))
-    sprite.scale.set(0.5, 0.1875, 1)
+    sprite.scale.set(0.5, 0.5 / NAME_ASPECT, 1)
     sprite.position.set(0, 0.17, 0)
     sprite.userData['thingId'] = of.thingId
     group.add(sprite)
@@ -1437,23 +1498,122 @@ class HeadsetWorldEditor {
     return { x: position.x, y: position.y, z: position.z }
   }
 
-  private fitPreview(): void {
-    const box = new THREE.Box3().setFromObject(this.content)
-    if (box.isEmpty()) return
-    const center = box.getCenter(new THREE.Vector3())
-    const size = box.getSize(new THREE.Vector3())
-    this.controls.target.copy(center)
-    this.preview.position.copy(center).add(new THREE.Vector3(0, Math.max(1.5, size.y), Math.max(2.5, size.length())))
+  /** Visibility is local display state. The scene frame, layers, patches and exports do not change. */
+  private showMarks(visible: boolean): void {
+    if (!visible && (this.marksButton.hidden || this.grab)) return
+    if (!visible && this.selectedId) this.select(null)
+    this.grid.visible = this.markerRoot.visible = visible
+    this.marksButton.textContent = visible ? 'Hide marks' : 'Show marks'
+    if (!visible) this.setHover(null)
+  }
+
+  /** Do not frame geometry hidden by edits or an inactive LiDAR/splat layer. */
+  private scanBounds(): THREE.Box3 {
+    this.scanRoots.updateWorldMatrix(true, true)
+    const box = new THREE.Box3()
+    const part = new THREE.Box3()
+    this.scanRoots.traverseVisible(node => {
+      if (!(node instanceof THREE.Mesh || node instanceof THREE.Points || node instanceof THREE.Line)) return
+      const source = node instanceof THREE.InstancedMesh ? node : node.geometry
+      if (!source.boundingBox) source.computeBoundingBox()
+      if (!source.boundingBox || source.boundingBox.isEmpty()) return
+      part.copy(source.boundingBox).applyMatrix4(node.matrixWorld)
+      if ([...part.min.toArray(), ...part.max.toArray()].every(Number.isFinite)) box.union(part)
+    })
+    return box
+  }
+
+  /** Nameplates should still be legible across a room on a phone. Keep physical sizes in the headset. */
+  private sizeNamesForView(previewHeight?: number): void {
+    const immersive = !previewHeight
+    const height = previewHeight ? 2 * Math.tan(this.preview.fov * Math.PI / 360) * NAME_HEIGHT / previewHeight : 0.5 / NAME_ASPECT
+    for (const { sprite } of this.markers.values()) {
+      if (sprite.material.sizeAttenuation !== immersive) {
+        sprite.material.sizeAttenuation = immersive
+        sprite.material.depthTest = immersive
+        sprite.material.needsUpdate = true
+      }
+      sprite.scale.set(height * NAME_ASPECT, height, 1)
+      sprite.center.set(0.5, immersive ? 0.5 : 0)
+      sprite.visible = true
+    }
+  }
+
+  /** Prefer a name above its dot. If two labels overlap, try below, then leave just the dot. */
+  private layoutPreviewNames(): void {
+    if (this.renderer.xr.isPresenting || !this.markers.size) return
+    const { x: width, y: height } = this.renderer.getSize(new THREE.Vector2())
+    this.preview.updateMatrixWorld()
+    const point = new THREE.Vector3()
+    const occupied = new Map<number, { x: number; top: number }>()
+    // Each cell holds at most one name. Only its eight neighbours can overlap it.
+    const cellWidth = Math.ceil(NAME_WIDTH) + 2
+    const cellHeight = NAME_HEIGHT + 2
+    const stride = Math.ceil(width / cellWidth) + 2
+    for (const { sprite } of this.markers.values()) {
+      sprite.getWorldPosition(point).project(this.preview)
+      sprite.visible = false
+      if (Math.abs(point.z) > 1 || Math.abs(point.x) > 1 || Math.abs(point.y) > 1) continue
+      const anchor = (1 + point.x) * width / 2
+      const x = Math.max(NAME_WIDTH / 2, Math.min(width - NAME_WIDTH / 2, anchor))
+      const y = (1 - point.y) * height / 2
+      for (const offset of [-NAME_HEIGHT, 10]) {
+        const top = y + offset
+        if (top < 0 || top + NAME_HEIGHT > height) continue
+        const cell = Math.floor(top / cellHeight) * stride + Math.floor(x / cellWidth)
+        let overlap = false
+        for (let row = -1; row <= 1; row++) {
+          for (let col = -1; col <= 1; col++) {
+            const other = occupied.get(cell + row * stride + col)
+            if (other && Math.abs(x - other.x) < cellWidth && Math.abs(top - other.top) < cellHeight) overlap = true
+          }
+        }
+        if (overlap) continue
+        occupied.set(cell, { x, top })
+        sprite.center.set(0.5 + (anchor - x) / NAME_WIDTH, 1 + offset / NAME_HEIGHT)
+        sprite.visible = true
+        break
+      }
+    }
+  }
+
+  private sceneChanged(): void {
+    if (!this.previewReady) return
+    const bounds = this.scanBounds()
+    const empty = bounds.isEmpty()
+    this.marksButton.hidden = empty
+    if (empty) this.showMarks(true)
+    this.viewBar.hidden = empty && !this.markers.size
+    this.resize(bounds)
+  }
+
+  private fitPreview(view: 'fit' | 'top', animate = true, bounds = this.scanBounds()): void {
+    if (this.renderer.xr.isPresenting) return
+    if (this.markerRoot.visible) bounds.expandByObject(this.markerRoot)
+    if (bounds.isEmpty()) return
+    this.framing = view
+    // Drain the last orbit delta so a pinch just before Fit cannot pull the new view away.
+    this.controls.enableDamping = false
+    this.controls.update()
+    this.controls.enableDamping = true
+    const box = { min: bounds.min.toArray(), max: bounds.max.toArray() }
+    const lens = { fovDeg: this.preview.fov, aspect: this.preview.aspect }
+    this.glide.to(view === 'top' ? fitPose(box, lens, { x: 0, z: -1 }, FROM_ABOVE_DEG) : fitPose(box, lens))
+    if (!animate) this.glide.finish()
     this.controls.update()
   }
 
-  private resize(): void {
+  private resize(bounds?: THREE.Box3): void {
     if (this.renderer.xr.isPresenting) return
-    const width = window.innerWidth
-    const height = window.innerHeight
-    this.renderer.setSize(width, height)
+    const { clientWidth: width, clientHeight: height } = this.stage
+    if (!width || !height) return
+    const size = this.renderer.getSize(new THREE.Vector2())
+    if (width !== size.x || height !== size.y) this.renderer.setSize(width, height, false)
+    this.sizeNamesForView(height)
     this.preview.aspect = width / height
     this.preview.updateProjectionMatrix()
+    if (this.previewReady && this.framing !== 'manual') this.fitPreview(this.framing, false, bounds)
+    this.layoutPreviewNames()
   }
 
   private setStatus(text: string, tone: 'info' | 'error' = 'info'): void {

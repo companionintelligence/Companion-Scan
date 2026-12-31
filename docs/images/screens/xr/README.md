@@ -31,6 +31,14 @@ The [Quest entry page](../headset/04-quest-page-unsupported.jpg) shows the fallb
 
 ## Edit a room
 
+Use **Fit room** for an overview or **Top view** to look down on the scan. Drag to orbit. Both views frame the visible scan in the space beside or above the controls. Top view keeps the ceiling if it was captured. These [browser checks](../../../../tests/mock-xr-world.spec.ts) use an 8 × 4 m synthetic room with a point cloud, five boxes and two named markers.
+
+| Phone preview | Desktop preview from above |
+| --- | --- |
+| ![Studio example with chair and lamp labels above the preview controls](preview-phone.png) | ![Same example from above with grid and markers hidden](preview-top.png) |
+
+Use **Hide marks** in the preview or on the main VR card to inspect a loaded model without the grid and markers. **Show marks** restores them. When only markers are available they stay on. These controls change the local view and leave saved positions alone. Entering VR uses the tracked headset pose. Exiting returns to the preview.
+
 Open the same place in a headset browser. **Enter VR** appears when the browser supports it. Pick an object with a pinch or a trigger. The gold label identifies the selection. Use **Rename** for a label correction. If two walks have yet to be matched, the editor can offer renaming while keeping **Move** disabled. The [editor checks](../../../../tests/mock-xr-world.spec.ts) also cover stale revisions and refused saves.
 
 | Browser preview | Inside VR |
@@ -121,6 +129,7 @@ The Android XR suite writes the named panel PNGs into Playwright’s output dire
 | Fixture | Capture checkpoints |
 | --- | --- |
 | [Browser controls](../../../../tests/mock-webxr-session-panel.spec.ts) and [panel helpers](../../../../tests/support/xr-panel.ts) | Use `/?ar=webxr&xrscene=on&mock=webxr&mockscene=room` with auto capture off. Run `watchPanelCanvas` before navigation. Take the initial view and `capturePanel(page, 'webxr')`, then choose More, Start photos, Not now, Back and Things. |
+| [Room framing](../../../../tests/mock-xr-world.spec.ts) | Run the test named `a wide scan` for `preview-phone.png` and `preview-top.png` in the Playwright test output. It also checks the six viewport sizes and a round trip into emulated VR. |
 | [Headset editor](../../../../tests/mock-xr-world.spec.ts) | Use `mockWorldApi` with the example title Living room. Capture before Enter VR. Wait for a positioned action on the card before setting the viewer pose. Capture again, then after the right-hand pinch and after Rename. |
 | [What if](../../../../tests/mock-guide-design-anchors.spec.ts) | Take the first view after `enter`, the second after points (−1, −3) and (1, −3), and the last after (−0.5, −1.5) and `verifyLayout`. |
 | [PICO](../../../../tests/mock-pico-webxr.spec.ts) | Capture the unsupported page and rejected AR path separately. During preview, capture before and after Sync point. Cancel the mark, finish, switch the test browser offline and capture before and after Save room. |
