@@ -7238,6 +7238,17 @@ html:has(> body.page-explore) {
 .page-scan #project-calibration.has-floor-guide .fp-marks-ask .project-calibration-reference:has(.project-calibration-reference-note:not([hidden])) {
   width: auto;
 }
+/* On a tablet the marks' card and Cancel, and the filmed video's buttons, keep to the middle. */
+@media (min-width: 721px) and (min-height: 541px) {
+  .page-scan .fp-marks-top,
+  .page-scan #project-calibration.fp-marks[data-mode="marks"] .project-calibration-card,
+  .page-scan #project-calibration.fp-marks.has-floor-guide[data-mode="find"].is-aiming .project-calibration-card {
+    left: max(12px, 50% - 280px); right: max(12px, 50% - 280px);
+  }
+  .page-scan #project-calibration .fp-marks-well { padding-inline: max(12px, 50% - 280px); }
+  .page-scan .fp-film .fp-pinned { padding-inline: max(16px, 50% - 340px); }
+}
+
 /* Manual capture lifts the sync button above the shutter and the camera's usual toast line. */
 .page-scan:has(.fp-camera:not([hidden]) #capture-btn:not([hidden])):has(.fp-sync-shortcut:not([hidden])):not(:has(.fp-sheet[open])) .fp-toast {
   bottom: max(calc(var(--fp-toast-over, 0px) + 12px), min(75dvh, calc(env(safe-area-inset-bottom, 0px) + 302px)));

@@ -20,6 +20,7 @@ import '../shared/shell-sign-in.ts'
 import { MEMORY_KEEP_COPY, memoryAskTitle, memoryAskWhy, memoryKeepLine, readMemoryKeep, setMemoryKeep } from '../ui/fp/memory-keep.ts'
 import { memoryNotConnected } from '../ui/fp/share-copy.ts'
 import { clearCopyFallback, copyText } from '../ui/copy-text.ts'
+import { followSystemBar } from '../ui/system-bar.ts'
 import { mcpCall, probeAgentAccess, readsPlace } from './agent-check.ts'
 import { addressReach, type AgentAccess, AGENT_CLIENTS, type AgentClient, agentEndpoint, agentSetup, CHATGPT_GRANT, CHATGPT_QUESTION, EXAMPLE_QUESTIONS, maskKey, REACH_TEXT } from './agent-setup.ts'
 
@@ -631,6 +632,7 @@ function renderQuestions() {
 renderTabs()
 renderQuestions()
 render()
+followSystemBar()
 void loadPlaces()
 void probeAgentAccess(endpoint).then(renderAccess)
 

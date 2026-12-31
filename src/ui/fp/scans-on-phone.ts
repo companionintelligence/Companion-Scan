@@ -86,7 +86,7 @@ const small = (doc: Document, label: string, run: () => void, danger = false): H
 }
 
 export function openScansOnPhone(doc: Document, deps: ScansOnPhoneDeps, stack: BackStack = backStack()): PageHandle {
-  const heading = h(doc, 'h1', 'fp-page-title', {}, [namingDevice(FINISH_COPY.scansOnPhone)])
+  const heading = h(doc, 'h1', 'fp-t-title fp-upload-title', {}, [namingDevice(FINISH_COPY.scansOnPhone)])
   const list = h(doc, 'div', 'fp-list fp-outbox-list', { role: 'list' })
   const failed = (error: unknown): void => console.warn('[scans on this phone]', error)
 

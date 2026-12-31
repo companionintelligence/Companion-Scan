@@ -150,6 +150,26 @@ test.describe('Home in 3D', () => {
     await expect(page.locator('#room-view-line-up')).toBeVisible()
   })
 
+  for (const [device, size] of [['phone', { width: 411, height: 960 }], ['tablet', { width: 1376, height: 1032 }]] as const) {
+    test(`on a ${device} the rooms open clear of the bar and the cards`, async ({ page }) => {
+      await page.setViewportSize(size)
+      await scanServer(page)
+      await openHome3d(page)
+      await expect(labels(page)).toHaveText(['Living room', 'Kitchen', 'Hall'], { timeout: 15_000 })
+      // One card at a time: the gestures wait while there is a room to line up.
+      await expect(page.locator('#room-view-not-shown')).toBeVisible()
+      await expect(page.locator('#room-view-hint')).toBeHidden()
+      const bar = (await page.locator('.room-view-bar').boundingBox())!
+      const foot = (await page.locator('.room-view-foot').boundingBox())!
+      const boxes = await Promise.all((await labels(page).all()).map((label) => label.boundingBox()))
+      const top = Math.min(...boxes.map((box) => box!.y)), bottom = Math.max(...boxes.map((box) => box!.y + box!.height))
+      expect(top).toBeGreaterThan(bar.y + bar.height)
+      expect(bottom).toBeLessThan(foot.y)
+      // In the middle of what is free, not of the screen.
+      expect(Math.abs((top + bottom) / 2 - (bar.y + bar.height + foot.y) / 2)).toBeLessThan(size.height * 0.06)
+    })
+  }
+
   test('A24: a tap on a room picks it, dims the others and opens its card; the plate again puts them back', async ({ page }) => {
     await scanServer(page)
     await openHome3d(page)

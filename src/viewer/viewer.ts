@@ -1488,6 +1488,9 @@ function aboveSheet(height: number): number | null {
 
 let sheetLensHeight: number | null = null
 
+/** What the phone's 3D view had over the picture when the room was last framed. A card that opens later doesn't move the view. */
+let roomCover: { top: number, bottom: number } | null = null
+
 /** Puts the middle of the picture in the middle of what the panels and the tools leave free. */
 function aimLens(width: number, height: number): void {
   sheetLensHeight = null
@@ -1507,6 +1510,8 @@ function aimLens(width: number, height: number): void {
     viewSlide.to((right - left) / 2, (bottom - top) / 2)
     const { x, y } = viewSlide.at()
     camera.setViewOffset(width, height, x, y, width, height)
+  } else if (roomCover) {
+    camera.setViewOffset(width, height, 0, (roomCover.bottom - roomCover.top) / 2, width, height)
   } else {
     camera.clearViewOffset()
   }
@@ -10970,8 +10975,13 @@ function frameRoom(): void {
   const center = new THREE.Vector3((box.min[0] + box.max[0]) / 2, box.min[1] + (box.max[1] - box.min[1]) * 0.25, (box.min[2] + box.max[2]) / 2)
   const radius = Math.max(Math.hypot(box.max[0] - box.min[0], box.max[2] - box.min[2]) / 2, 0.5)
   // A phone is narrow: the room is fitted to the narrower of the two angles the camera sees.
-  const vFov = camera.fov * Math.PI / 180
-  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect)
+  const { clientWidth: width, clientHeight: height } = renderer.domElement
+  roomCover = roomView?.cover() ?? null
+  aimLens(width, height)
+  const free = roomCover ? Math.max(0.3, 1 - (roomCover.top + roomCover.bottom) / Math.max(1, height)) : 1
+  const half = Math.tan(camera.fov * Math.PI / 360)
+  const vFov = 2 * Math.atan(half * free)
+  const hFov = 2 * Math.atan(half * camera.aspect)
   const distance = radius / Math.sin(Math.min(vFov, hFov) / 2)
   // From a corner of the room, looking down at about 55 degrees, as A19 draws it.
   const down = THREE.MathUtils.degToRad(55)
@@ -11516,7 +11526,6 @@ function mountLineUpHost(): void {
   if (!LINE_UP_ON) return
   document.body.classList.add('page-scan', 'line-up-body')
   followTheme()
-  followSystemBar()
   lineUpView = mountLineUpView(document, lineUpHost())
 }
 
@@ -13497,13 +13506,14 @@ function roomReady(): void {
   for (const type of ['cameraPath', 'cameraFrustums', 'rgbFrames', 'floor', 'depth'] as const) {
     if (globalLayerVisible[type]) setLayerVisible(type, false)
   }
-  frameRoom()
   drawRoomTiles()
   decorateRoomChips()
   const newest = newestRoomScan()
   if (newest) void ensureFloorPlanFiles([newest.manifest.scanId, ...(HOME_VIEW_ON ? homeViewRooms().flatMap(({ scanIds }) => scanIds) : [])])
   drawHomeLabels()
   roomView.ready()
+  // After its cards are up, so the room is framed in what they leave free.
+  frameRoom()
   if (roomIntent.kind === 'thing') openIntentThing(roomIntent.objectId)
   else if (roomIntent.kind !== 'look') startRoomPlacing()
 }
@@ -13802,6 +13812,7 @@ initMoveMode()
 initScanHealth()
 mountRoomViewHost()
 mountLineUpHost()
+followSystemBar()
 if (DESK_ON) {
   homePanel = createHomePanel(homePanelHost)
   mountPickedPanel()

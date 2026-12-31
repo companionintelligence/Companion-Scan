@@ -23,6 +23,7 @@ import { timeline, type TimelineState } from './timeline'
 import { openTour } from './tour'
 import { formats } from './exports'
 import { loadingNotice, sceneFailureNotice } from './view-notice.ts'
+import { followSystemBar } from '../ui/system-bar.ts'
 import type { FieldPosition } from './field'
 
 const el = (id: string) => document.getElementById(id)!
@@ -1079,6 +1080,7 @@ async function start() {
   const item = s.anchors.find((a) => a.id === params.get('item'))
   if (item && !pending) choose(item)
 }
+followSystemBar()
 start().catch(() => {
   if (room?.file) return
   el('stats').textContent = 'Library unavailable'

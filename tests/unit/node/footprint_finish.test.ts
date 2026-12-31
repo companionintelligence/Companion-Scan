@@ -484,7 +484,7 @@ test('Scans on this phone lists each waiting scan with Try again and Delete, and
   }, stack)
   await settle()
   const pageEl = fakeDoc.body.querySelector('.fp-outbox')!
-  assert.equal(pageEl.querySelector('.fp-page-title')!.textContent, 'Scans on this phone')
+  assert.equal(pageEl.querySelector('.fp-t-title')!.textContent, 'Scans on this phone')
   assert.equal(pageEl.querySelector('.fp-row-title')!.textContent, 'Living room, today at 21:20')
   assert.equal(pageEl.querySelector('.fp-row-meta')!.textContent, 'Waiting to send. beta-red refused it (500).')
   const [again, del] = pageEl.querySelectorAll('.fp-outbox-acts button')
