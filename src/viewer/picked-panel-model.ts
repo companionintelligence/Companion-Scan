@@ -9,7 +9,7 @@
  * DOM-free: tests/unit/node/picked_panel.test.ts reads it.
  */
 import { needsNewWalk } from '../project/job-problem.ts'
-import type { MakeKind, MakeRow } from '../project/room-model.ts'
+import type { MakeKind, MakeRow, RoomPhoto } from '../project/room-model.ts'
 import { JOB_PROBLEM_COPY, jobProblemText } from '../ui/fp/problem-copy.ts'
 import { notOnServer, ROOM_COPY, scanLine, scanWhen } from '../ui/fp/room-copy.ts'
 import type { LucideName } from '../ui/icons.ts'
@@ -39,8 +39,11 @@ export interface PanelFact {
   action?: PanelAction
 }
 
+/** Where in a whole photo its thing is, in the photo's pixels. */
+export type PhotoAim = Pick<RoomPhoto, 'u' | 'v' | 'width' | 'height'>
+
 export type PanelPart =
-  | { kind: 'photo'; key: string; label: string; read(): Promise<string | null>; open: (() => void) | null }
+  | { kind: 'photo'; key: string; label: string; read(): Promise<string | null>; open: (() => void) | null; at?: PhotoAim }
   | { kind: 'ask'; lead: string; question: string; actions: readonly PanelAction[] }
   | { kind: 'facts'; rows: readonly PanelFact[] }
   | { kind: 'pills'; pills: ReadonlyArray<{ word: string; look: 'ok' | 'warn' | 'info'; run?: () => void }> }
@@ -160,7 +163,7 @@ export interface ThingPanel {
   photos: number | null
   seePhotos: () => void
   /** Its biggest photo and what opens it. */
-  photo: { read(): Promise<string | null>; open: (() => void) | null } | null
+  photo: { read(): Promise<string | null>; open: (() => void) | null; at?: PhotoAim } | null
   /** Null when it isn't in the view, so there is nothing to keep a note on. */
   notes: string | null
   editNote: () => void

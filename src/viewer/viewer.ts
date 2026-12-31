@@ -12373,6 +12373,8 @@ function thingPage({ node, row }: PickedThing): PickedView {
   const id = node ? stableObjectId(node) : null
   const photos = scan && id ? photoInventory.seeing(scan.scanId, id) : []
   const known = row ? thingPhotos.get(row.item.id)?.photo : null
+  // The photo that is shown, which can be another scan's than the one it was picked in.
+  const openKnown = known?.scanId && known.frameId && photoInventory.has(known.scanId, known.frameId) ? () => photoInventory.show(known.scanId!, known.frameId!) : null
   const rename = (): void => renameThing(thing)
   const remove = (): void => void removeThing({ node, row }, thing.name)
   const { named, found, position, id: recorded } = thingDetails(node, thing)
@@ -12403,7 +12405,7 @@ function thingPage({ node, row }: PickedThing): PickedView {
       photo: photoInventory.openPhoto ? null : node && hasCrop(node) ? {
         read: () => thingPicture(node),
         open: scan && photos.length > 0 ? () => photoInventory.show(scan.scanId, photos[0]!) : null,
-      } : known ? { read: () => homePanelHost.photo(known), open: null } : null,
+      } : known ? { read: () => homePanelHost.photo(known), open: openKnown, at: known } : null,
       notes: node ? noteOf(node) : null,
       editNote: openNoteForm,
       addBrand: node ? openBrand : null,
@@ -14061,8 +14063,9 @@ if (solvedSplatId) {
         if (labels) return labels
         throw error
       })
-      // An exact historical sighting must never fall back to a current label match.
-      return signal.aborted || scene.key !== target()?.key || reply.citations?.length ? reply : edits.addHighlights(reply)
+      // An exact historical sighting must never fall back to a current label match, and "the chair with the scarf" is one of
+      // several that a button for "chair" could mean. Find lists them.
+      return signal.aborted || scene.key !== target()?.key || reply.citations?.length || reply.savedEvidence ? reply : edits.addHighlights(reply)
     },
     async onSighting(citation, view, signal) {
       const scene = target()

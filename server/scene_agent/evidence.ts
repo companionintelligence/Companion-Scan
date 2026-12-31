@@ -370,15 +370,18 @@ export function mentionedKinds(text: string) {
   return found
 }
 
+/** A house is a label a scan can have. "In my house" is where the chairs are. */
+const withoutWhereabouts = (text: string) => text.replace(/\b(?:in|inside|around|throughout) (?:my|our|the|this) (?:whole )?house\b/gi, ' ')
+
 /** History may identify a subject, never supply its count or assert it exists.
  * Stop at a topic switch or ambiguous reference. Ignore assistant claims. */
 export function followUpKind(task: SceneTask, question: string, history: Message[]) {
-  if (!refersToPriorKind(question) || mentionedKinds(question).size) return
+  if (!refersToPriorKind(question) || mentionedKinds(withoutWhereabouts(question)).size) return
   for (const message of history.slice().reverse()) {
     if (message.role !== 'user') continue
     const topic = taskFor({ question: message.content, history: [] })
     if (topic !== 'overview' && topic !== task) return
-    const kinds = mentionedKinds(message.content)
+    const kinds = mentionedKinds(withoutWhereabouts(message.content))
     if (kinds.size) return kinds.size === 1 ? [...kinds][0] : undefined
   }
 }

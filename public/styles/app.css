@@ -5619,6 +5619,16 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer button.ed-photo { cursor: pointer; }
 .page-viewer .ed-picture { display: grid; place-items: center; width: 100%; height: 100%; }
 .page-viewer .ed-picture img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* A whole photo of a thing (picked-panel.ts `aim`): it covers the box and slides so the thing's pixel is in the middle, as
+   far as the photo's edges allow. A tall photo in this wide box otherwise shows its middle, which can miss the thing. */
+.page-viewer .ed-picture.is-aimed { position: relative; container-type: size; overflow: hidden; }
+.page-viewer .ed-picture.is-aimed img {
+  --w: max(100cqw, 100cqh * var(--photo-ratio));
+  --h: calc(var(--w) / var(--photo-ratio));
+  position: absolute; width: var(--w); height: var(--h); max-width: none;
+  left: clamp(100cqw - var(--w), 50cqw - var(--w) * var(--photo-u), 0px);
+  top: clamp(100cqh - var(--h), 50cqh - var(--h) * var(--photo-v), 0px);
+}
 .page-viewer .ed-thumb .ed-picture { width: 40px; height: 40px; border-radius: 8px; background: var(--card); color: var(--muted-foreground); overflow: hidden; }
 .page-viewer .ed-ask { margin: 10px 16px 4px; }
 .page-viewer .ed-ask p { margin: 0 0 8px; }

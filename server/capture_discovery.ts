@@ -83,6 +83,7 @@ export function registerCaptureDiscovery(app: Hono, signed: boolean, mcp: boolea
           answer: text, source: text, mode: { enum: ['tools', 'context', 'evidence'] },
           evidence: { type: 'array', items: text }, toolsUsed: { type: 'array', items: text },
           actions: { type: 'array', items: { type: 'object', properties: { id: text, label: text } } },
+          ...(live ? {} : { savedText: { type: 'boolean', description: 'The answer has descriptions people saved. Leave it out of the history of a later question.' } }),
         },
       }),
       400: { description: 'Invalid question or scope' }, 409: { description: 'Scene or access changed' },

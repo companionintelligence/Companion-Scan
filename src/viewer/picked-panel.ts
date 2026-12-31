@@ -6,7 +6,7 @@
  * (./picked-panel-model.ts). The forms are in viewer.html, one `.ed-page` for each page, bound by the modules that own them.
  */
 import { h, iconEl } from '../ui/fp/dom.ts'
-import type { PanelAction, PanelPart, PickedPage, PickedView } from './picked-panel-model.ts'
+import type { PanelAction, PanelPart, PhotoAim, PickedPage, PickedView } from './picked-panel-model.ts'
 
 const LOOKS: Readonly<Record<NonNullable<PanelAction['look']>, string>> = { fill: 'is-fill', line: 'is-line', text: 'is-text', danger: 'is-danger' }
 
@@ -44,10 +44,21 @@ export function createPickedPanel(doc: Document = document): PickedPanel {
     return box
   }
 
+  /** Keeps what a whole photo is of in its box. A crop is of its thing already and stays in the middle. */
+  const aim = (box: HTMLElement, at: PhotoAim | undefined): void => {
+    box.classList.toggle('is-aimed', at !== undefined)
+    if (!at) return
+    box.style.setProperty('--photo-ratio', String(at.width / at.height))
+    box.style.setProperty('--photo-u', String(at.u / at.width))
+    box.style.setProperty('--photo-v', String(at.v / at.height))
+  }
+
   const draw = (part: PanelPart): HTMLElement => {
     switch (part.kind) {
       case 'photo': {
-        const box = picture(`big ${part.key}`, part.read)
+        // The scan's own crop of a thing, which can come after a whole photo of it, is another picture.
+        const box = picture(`${part.at ? 'photo' : 'crop'} ${part.key}`, part.read)
+        aim(box, part.at)
         if (!part.open) return h(doc, 'div', 'ed-photo', { role: 'img', 'aria-label': part.label }, [box])
         const el = h(doc, 'button', 'ed-photo', { type: 'button', id: 'thing-photo', 'aria-label': part.label }, [box])
         el.addEventListener('click', part.open)

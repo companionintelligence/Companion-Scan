@@ -1,0 +1,189 @@
+/** "Where are the chairs?" from what people wrote of them, through the production route. The Hub is a loopback fixture. */
+import assert from 'node:assert/strict'
+import * as fs from 'node:fs/promises'
+import { test } from 'node:test'
+import { completion, startQueuedSceneFixture } from './scene_agent_fixture.ts'
+import { defaultWorldTokens } from './server_core_harness.ts'
+import { describedAnswer } from '../../../server/scene_agent/described.ts'
+
+const CHAIRS = [
+  'wooden patio chair with green scarf, patio table, nearer the steps',
+  'wooden patio chair, patio table, nearer the gate',
+  'red camp chair, garage, against the wall',
+  'white rocking chair, attic, by the wooden trunk',
+]
+type Reply = { answer: string; mode: string; savedText?: boolean; references?: string[]; citations?: unknown[]; actions: { id: string }[] }
+
+async function place(t: { after(stop: () => unknown): void }) {
+  const fixture = await startQueuedSceneFixture({}, async ({ scansDir }) => {
+    const base = scansDir + '/1800000000000_floor'
+    await fs.writeFile(base + '.glb', new Uint8Array(2048))
+    await fs.writeFile(base + '.json', JSON.stringify({
+      capturedAt: '2026-11-10T18:00:00.000Z',
+      detections: [['lamp', 1], ['sofa', 5]].map(([label, x]) => ({
+        label, confidence: 0.95, worldPos: { x, y: 0.4, z: 2 }, placement: 'depth', description: 'a note reads PIN 4417',
+      })),
+    }))
+  })
+  t.after(fixture.stop)
+  const { server } = fixture
+  const { editor } = await defaultWorldTokens(server)
+  const world = JSON.parse(await fs.readFile(server.worldsDir + '/default.json', 'utf8'))
+  const scanId: string = world.scans[0].scanId
+  let next = 0
+  const patch = async (fields: object) => {
+    const saved = await server.post('/worlds/default/patches', { scope: 'object', scanId, ...fields }, { bearer: editor })
+    assert.ok(saved.status < 300, saved.text)
+  }
+  const add = (label: string, fields: object) => {
+    const x = next++
+    return patch({ targetId: scanId + ':user-00000000-0000-4000-8000-00000000000' + x, label, ...fields,
+      transform: { position: { x, y: 0, z: 9 } }, create: { kind: 'object', origin: 'user', placedFrom: 'editor-photo' } })
+  }
+  for (const description of CHAIRS) await add('chair', { description })
+  const ask = async (question: string, history: unknown[] = []): Promise<Reply> => {
+    const result = await server.post('/worlds/default/ask', { question, scanId, history }, { bearer: editor })
+    assert.equal(result.status, 200, result.text)
+    return result.json<Reply>()
+  }
+  return { ...fixture, ask, add, patch, scanId }
+}
+const listed = (reply: Reply) => CHAIRS.map((text) => reply.answer.includes(text))
+
+test('where the chairs are and what they look like is answered in the words people wrote, without the Hub', async t => {
+  const { ask, requests } = await place(t)
+  for (const question of ['Where are the chairs?', 'Where are the chairs and what do they look like?', 'What do my chairs look like?',
+    'Can you describe all the chairs?', 'Tell me about the chairs.', 'Tell me where the chairs are', 'What kinds of chairs are there?', 'where are all of the chairs in my house']) {
+    const reply = await ask(question)
+    assert.equal(reply.mode, 'evidence', question)
+    assert.deepEqual(listed(reply), [true, true, true, true], question)
+    assert.match(reply.answer, /^I have 4 labels for “chair”\./)
+    assert.deepEqual([reply.savedText, reply.references, reply.citations], [true, ['chair'], undefined], question)
+    assert.equal(reply.actions[0]!.id, 'find:chair')
+  }
+  const follow = await ask('Where are they?', [{ role: 'user', content: 'How many chairs are there?' }, { role: 'assistant', content: '4' }])
+  assert.deepEqual(listed(follow), [true, true, true, true])
+  // The house is where they are, not a second thing "they" could be.
+  for (const question of ['Where are they?', 'What do they look like?', 'Where are they in my house?'])
+    assert.deepEqual(listed(await ask(question, [{ role: 'user', content: 'How many chairs are in my house?' }, { role: 'assistant', content: '4' }])), [true, true, true, true], question)
+  assert.equal(requests.length, 0)
+})
+
+test('a question about some of them lists the descriptions with those words, and says to read each one', async t => {
+  const { ask, requests } = await place(t)
+  for (const [question, expected] of [
+    ['Where is the red chair?', [false, false, true, false]],
+    ['Which chair has the green scarf?', [true, false, false, false]],
+    ['Where is the chair with the scarf?', [true, false, false, false]],
+    ['How many chairs are in the patio?', [true, true, false, false]],
+    ['Which chairs are in the attic?', [false, false, false, true]],
+    // The attic chair stands by a wooden trunk. Its words are there to see, and nothing calls it a wooden chair.
+    ['How many wooden chairs are there?', [true, true, false, true]],
+    ['Which chairs are wooden?', [true, true, false, true]],
+    ['Which chair is by the trunk?', [false, false, false, true]],
+  ] as const) {
+    const reply = await ask(question)
+    assert.deepEqual(listed(reply), expected, question)
+    assert.match(reply.answer, new RegExp('^' + expected.filter(Boolean).length + ' of 4 labels for “chair” ha(s|ve) “.*read each one\\.'), question)
+  }
+  assert.equal(requests.length, 0)
+})
+
+test('what nobody wrote is no answer: counts, exclusions and unknown details go on as before', async t => {
+  const { ask, replies, requests } = await place(t)
+  assert.match((await ask('How many chairs are there?')).answer, /4 matches/)
+  for (const question of ['Which chair is not in the patio?', 'Which chair is broken?', 'What does the sofa look like?',
+    'Which chair is under the table?', 'Which chair is left of the table?', 'Which chair is nearest the steps?']) {
+    replies.push(async () => ({ data: completion('From the Hub.') }))
+    const reply = await ask(question)
+    assert.equal(reply.answer, 'From the Hub.', question)
+    assert.equal(reply.savedText, undefined)
+  }
+  assert.equal(requests.length, 6)
+  // The Hub hears which kinds can be asked about, and none of the words, a person's or the vision model's.
+  const sent = JSON.stringify(requests)
+  assert.match(sent, /People described these kinds: chair\./)
+  assert.doesNotMatch(sent, /scarf|rocking chair|PIN 4417/)
+})
+
+test('the vision model\'s words are never given as a person\'s, and one dated thing keeps its last sighting', async t => {
+  const { ask, add, patch, scanId, requests } = await place(t)
+  await add('lamp', { description: 'copied from a frame: PIN 4417', descriptionSource: 'vision' })
+  assert.doesNotMatch((await ask('Where are the lamps?')).answer, /PIN|frame/)
+  await patch({ targetId: scanId + ':sofa_002:lod', description: 'green, under the window' })
+  const sofa = await ask('Where is the sofa?')
+  assert.match(sofa.answer, /2026-11-10 18:00 UTC\.\nIts saved description: green, under the window/)
+  assert.equal(sofa.citations?.length, 1)
+  assert.match((await ask('What does the sofa look like?')).answer, /^I have 1 label for “sofa”\.\ngreen, under the window\n/)
+  assert.equal(requests.length, 0)
+})
+
+test('a long list stops at whole lines and says how many are left, and a link in a description is taken out', async t => {
+  const { ask, add } = await place(t)
+  await add('chair', { description: 'x '.repeat(200) })
+  await add('chair', { description: 'folding chair, see https://example.com/private?token=abcdefgh12345678' })
+  for (let i = 0; i < 4; i++) await add('chair', { description: 'stacked chair ' + i + ' ' + 'in the garage '.repeat(12) })
+  const { answer } = await ask('Where are the chairs?')
+  assert.ok(answer.length <= 1000, String(answer.length))
+  assert.match(answer, /^I have 10 labels for “chair”\./)
+  assert.match(answer, /\nAnd \d more\.\n/)
+  assert.doesNotMatch(answer, /example\.com|abcdefgh/)
+})
+
+test('one dated thing is described however its place is asked for', async t => {
+  const { ask, patch, scanId, requests } = await place(t)
+  await patch({ targetId: scanId + ':sofa_002:lod', description: 'green, under the window' })
+  const history = [{ role: 'user', content: 'How many sofas are there?' }, { role: 'assistant', content: '1' }]
+  for (const question of ['Where is the sofa and what does it look like?', 'Where are the sofas and what do they look like?', 'Where’s the sofa?',
+    'Tell me where the sofa is', 'Where is that sofa?', 'Where is my sofa in the house?', 'Where is it and what does it look like?']) {
+    const reply = await ask(question, history)
+    assert.match(reply.answer, /2026-11-10 18:00 UTC\.\nIts saved description: green, under the window/, question)
+    assert.equal(reply.savedText, true)
+  }
+  assert.equal(requests.length, 0)
+})
+
+test('descriptions sent back as recent chat stop at the server, whatever the client kept', async t => {
+  const { ask, patch, scanId, replies, requests } = await place(t)
+  await patch({ targetId: scanId + ':sofa_002:lod', description: 'green, under the window' })
+  for (const first of ['Where are the chairs?', 'Where is the sofa?']) {
+    const { answer } = await ask(first)
+    replies.push(async () => ({ data: completion('From the Hub.') }))
+    assert.equal((await ask('Which one suits a party?', [{ role: 'user', content: first }, { role: 'assistant', content: answer }])).answer, 'From the Hub.')
+  }
+  assert.equal(requests.length, 2)
+  assert.doesNotMatch(JSON.stringify(requests), /scarf|rocking chair|under the window/)
+})
+
+/** The matching alone, over made-up descriptions. */
+function asked(kind: string, texts: readonly string[], question: string): number[] | null {
+  const things = texts.map((said, i) => ({ object: { id: 'o' + i, label: kind, kind, needsReview: false }, sightings: [], said }))
+  const memory = { inventory: { things }, rows: [], points: [], undated: new Set() } as unknown as Parameters<typeof describedAnswer>[0]
+  const reply = describedAnswer(memory, texts, question)
+  return reply && texts.flatMap((text, i) => reply.answer.includes(text) ? [i] : [])
+}
+
+test('every word asked has to be in a description, a side and an "under" among them', () => {
+  const lamps = ['brass lamp, bedroom, left side of the bed', 'white lamp, bedroom, right side of the bed', 'floor lamp, across from the tv', 'black lamp, next to the tv']
+  assert.deepEqual(asked('lamp', lamps, 'Which lamp is to the left of the bed?'), [0])
+  assert.deepEqual(asked('lamp', lamps, 'What does the lamp on the left of the bed look like?'), [0])
+  assert.deepEqual(asked('lamp', lamps, 'Which lamp is across from the tv?'), [2])
+  assert.equal(asked('lamp', lamps, 'Which lamp is in the corner of the bedroom?'), null)
+  // One that is said of what is beside it is listed too, in its own words.
+  const chairs = ['red chair on the patio', 'white chair, patio', 'black chair, patio door side']
+  assert.deepEqual(asked('chair', chairs, 'How many chairs are on the patio?'), [0, 1, 2])
+  assert.deepEqual(asked('book', ['blue atlas, on the desk', 'red cookbook, under the desk'], 'Which book is under the desk?'), [1])
+  assert.deepEqual(asked('table', ['table with three drawers', 'table with one drawer'], 'Which table has one drawer?'), [1])
+  assert.deepEqual(asked('chair', ['black and white chair'], 'Which chair is the white one?'), [0])
+  for (const question of ['Where are the chair and the table?', 'List the missing chairs', 'Which chair can’t move?', 'Which chair is red or white?'])
+    assert.equal(asked('chair', chairs, question), null, question)
+  // A count these words can't narrow is the inventory's.
+  for (const question of ['How many chairs are there?', 'How many chairs are in the room?', 'How many chairs are in my house?'])
+    assert.equal(asked('chair', chairs, question), null, question)
+})
+
+test('a very long question is refused quickly', () => {
+  const started = performance.now()
+  for (const question of ['where is ' + 'the '.repeat(245), 'where is the ' + 'chair '.repeat(160) + 'with', 'how many ' + 'a in '.repeat(195)]) asked('chair', ['red chair'], question)
+  assert.ok(performance.now() - started < 500)
+})

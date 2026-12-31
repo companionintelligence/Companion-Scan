@@ -392,7 +392,9 @@ async function requestAnswer(target: Target, question: string, history: readonly
     answer: result.answer,
     ...(live && target.live.tracking && result.mode === 'evidence'
       ? { shots: requestedShots(target.live.observations, result.answer) } : {}),
-    ...(citations.length ? { citations, savedEvidence: result.mode === 'evidence' } : {}),
+    ...(citations.length ? { citations } : {}),
+    // Sources, and words people wrote of their things (`savedText`), are for the person: a later question doesn't send them on.
+    ...(citations.length || (!live && result.savedText === true) ? { savedEvidence: result.mode === 'evidence' } : {}),
     ...(compare ? { comparedLive: true } : {}),
     ...(!live && Array.isArray(result.references) ? {
       references: result.references.slice(0, 4).filter((kind:unknown) =>
