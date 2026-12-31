@@ -233,6 +233,9 @@ declare const XR8: {
   removeCameraPipelineModule(name: string): void
   run(opts: { canvas: HTMLCanvasElement; allowedDevices: unknown }): void
   stop(): void
+  // The engine's own pause and resume. The onResume of every pipeline module follows resume().
+  pause(): void
+  resume(): void
   loadChunk(name: string): Promise<void>
   GlTextureRenderer: { pipelineModule(): object }
   Threejs: {
@@ -1183,7 +1186,9 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
     this._pageVisibility.begin(document.visibilityState === 'hidden', performance.now())
     this._onVisibility = () => {
       const back = this._pageVisibility.note(document.visibilityState === 'hidden', performance.now())
-      if (back) this._noteResumed(back.awayMs)
+      if (!back) return
+      this._noteResumed(back.awayMs)
+      this._reopenEndedCamera()
     }
     document.addEventListener('visibilitychange', this._onVisibility)
 
@@ -1336,6 +1341,23 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
     this._disarmCameraPromptRuling()
     if (!this._onPreflight) return
     this._onPreflight(cameraFailureVerdict(reason))
+  }
+
+  /**
+   * Android ends the camera's track while the page is hidden, about 5 s after the screen locks (Android 17 and 15 on
+   * the emulator, 2026-12-31), and the engine does not open the camera again when the page comes back: the picture
+   * stays frozen on its last frame and tracking never returns (#963). So a return to view that finds the track ended
+   * pauses and resumes the engine, which asks for the camera again. A live track is left alone: a return from a short
+   * spell away keeps its stream. The engine's onResume that follows is the same return, counted once (_noteResumed).
+   */
+  private _reopenEndedCamera(): void {
+    const video = document.querySelector('video') as HTMLVideoElement | null
+    const stream = video?.srcObject as MediaStream | null | undefined
+    const track = typeof stream?.getVideoTracks === 'function' ? stream.getVideoTracks()[0] : undefined
+    if (track?.readyState !== 'ended') return
+    console.warn('[8thwall] The camera was closed while the page was hidden. Opening it again.')
+    XR8.pause()
+    XR8.resume()
   }
 
   stop(): void {

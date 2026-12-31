@@ -81,6 +81,8 @@ let modules: Module[] = []
   XrConfig: { device: () => ({ ANY: 'any' }) },
   stop(): void {},
   run(): void {},
+  pause(): void {},
+  resume(): void {},
 }
 
 function canvas(scanner = false): HTMLCanvasElement {
@@ -394,6 +396,57 @@ test('the page coming back from hidden starts an epoch, and so does only that', 
   listener()
   assert.equal(s.provider.getFrameEpoch(), 1)
   assert.equal(s.events[0].cause, 'resumed')
+})
+
+test('a return to view reopens a camera that Android closed while the page was hidden (#963)', async (t) => {
+  const s = await session(t)
+  s.play({ tMs: 0, status: 'NORMAL' })
+  const engine = globalThis as unknown as { XR8: { pause(): void; resume(): void } }
+  const calls: string[] = []
+  t.mock.method(engine.XR8, 'pause', () => { calls.push('pause') })
+  t.mock.method(engine.XR8, 'resume', () => { calls.push('resume') })
+  const track = { readyState: 'live' as 'live' | 'ended' }
+  const video = { srcObject: { getVideoTracks: () => [track] } }
+  t.mock.method(doc, 'querySelector', (selector: string) => selector === 'video' ? video : null)
+  t.after(() => { doc.visibilityState = 'visible' })
+  const [{ listener }] = documentListeners.filter((l) => l.type === 'visibilitychange')
+
+  // A short spell on Android's Home screen keeps the stream: nothing is reopened.
+  doc.visibilityState = 'hidden'
+  listener()
+  doc.visibilityState = 'visible'
+  listener()
+  assert.deepEqual(calls, [])
+
+  // A lock: the track ends while the page is hidden, and the return asks the engine for the camera again.
+  doc.visibilityState = 'hidden'
+  listener()
+  track.readyState = 'ended'
+  assert.deepEqual(calls, [], 'nothing is asked of the engine while the page is hidden')
+  doc.visibilityState = 'visible'
+  listener()
+  assert.deepEqual(calls, ['pause', 'resume'])
+
+  // Shown again while already shown is no return.
+  listener()
+  assert.deepEqual(calls, ['pause', 'resume'])
+})
+
+test('a return to view before the camera streamed asks nothing of the engine', async (t) => {
+  const s = await session(t)
+  s.play({ tMs: 0, status: 'NORMAL' })
+  const engine = globalThis as unknown as { XR8: { pause(): void; resume(): void } }
+  let asked = 0
+  t.mock.method(engine.XR8, 'pause', () => { asked++ })
+  t.mock.method(engine.XR8, 'resume', () => { asked++ })
+  t.mock.method(doc, 'querySelector', (selector: string) => selector === 'video' ? { srcObject: null } : null)
+  t.after(() => { doc.visibilityState = 'visible' })
+  const [{ listener }] = documentListeners.filter((l) => l.type === 'visibilitychange')
+  doc.visibilityState = 'hidden'
+  listener()
+  doc.visibilityState = 'visible'
+  listener()
+  assert.equal(asked, 0)
 })
 
 test('the engine\'s onResume and the page\'s return are one resume, in either order', async (t) => {
