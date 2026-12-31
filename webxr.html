@@ -105,6 +105,12 @@
           statusEl.textContent = 'This browser did not report WebXR AR. Open this page in Chrome on Android XR or scan with a phone. You can still review saved rooms in the editor.'
           return
         }
+        // A PICO scans with WebXR alone (docs/targets/pico.md).
+        if (pico) {
+          browserScan.remove()
+          statusEl.textContent = 'This browser did not report WebXR AR. You can still try it here or scan with a phone. You can review saved rooms in the editor.'
+          return
+        }
         startBtn.classList.remove('primary')
         browserScan.classList.add('primary')
         browserScan.parentNode.prepend(browserScan)

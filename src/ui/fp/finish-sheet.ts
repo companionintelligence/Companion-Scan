@@ -46,6 +46,8 @@ export interface FinishFacts {
   cameraTimedOut?: boolean
   /** User left immersive AR. The existing walk can still be saved, but cannot resume. */
   xrEnded?: boolean
+  /** That AR was on a phone's own screen, so the sheet says phone. */
+  handheld?: boolean
   things: number
   walkMs: number
   frameShifts: number
@@ -404,7 +406,7 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
   return handle(doc, sheet, hero, () => {
     saving = true
     unsubscribe()
-  }, (l) => { leave = l }, !!(facts.headset || facts.xrEnded), facts.pathOnly)
+  }, (l) => { leave = l }, !!(facts.headset || (facts.xrEnded && !facts.handheld)), facts.pathOnly)
 }
 
 /** The handle, with A17's states drawn into the same sheet. */

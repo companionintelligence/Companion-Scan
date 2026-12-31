@@ -15,6 +15,7 @@ import {
   chooseNativeRuntime,
   pageForcedRuntime,
   settleNativeProbe,
+  webRuntimeOrder,
 } from '../../../src/ar/runtime-select.ts'
 
 test('a build made with VITE_AR_RUNTIME=8thwall or webxr forces that runtime, and no other value forces anything', () => {
@@ -46,6 +47,15 @@ test('the URL picks the runtime over an 8th Wall build, and never over a WebXR b
   // A value buildForcedRuntime does not act on forces nothing, so the URL decides.
   assert.equal(pageForcedRuntime(null, 'native'), null)
   assert.equal(pageForcedRuntime('8thwall', 'native'), '8thwall')
+})
+
+test('a PICO runs WebXR alone unless the URL or the build names 8th Wall, so a refused session has nothing to hand over to', () => {
+  assert.equal(pageForcedRuntime(null, undefined, true), 'webxr')
+  assert.deepEqual(webRuntimeOrder(pageForcedRuntime(null, undefined, true), true), ['webxr'])
+  assert.equal(pageForcedRuntime('8thwall', undefined, true), '8thwall')
+  assert.equal(pageForcedRuntime(null, '8thwall', true), '8thwall')
+  // Any other browser with AR keeps 8th Wall behind WebXR.
+  assert.deepEqual(webRuntimeOrder(pageForcedRuntime(null, undefined, false), true), ['webxr', '8thwall'])
 })
 
 const SUPPORTED: NativeARCapabilities = { platform: 'android', engine: 'arcore', supported: true, depth: true, checking: false }

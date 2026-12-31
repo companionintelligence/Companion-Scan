@@ -756,6 +756,8 @@ async function main() {
   let guideGrid: FootprintSnapshot | undefined
   /** When the camera started: the Recording timer's zero. Null until AR runs. */
   let walkStartedAt: number | null = null
+  /** When a WebXR session ended under the walk: the timer stands still from then on. */
+  let walkEndedAt: number | null = null
   let walkCompanion: ReturnType<typeof mountSceneCompanion> | undefined
   let rescanGuide: ReturnType<typeof mountRescanGuide> | undefined
   /** The floor the tiles are seen on, from the scanner tick's ground estimate. */
@@ -1744,13 +1746,13 @@ async function main() {
 
   // One web client for every browser: where the browser has an immersive AR session, WebXR goes first with 8th Wall
   // behind it, and everywhere else 8th Wall goes first (webRuntimeOrder). The URL overrides: /webxr.html redirects here
-  // with ?ar=webxr, which is WebXR alone, and ?ar=8thwall starts on 8th Wall. A build made with
+  // with ?ar=webxr, which is WebXR alone, and ?ar=8thwall starts on 8th Wall. A PICO gets WebXR alone at / too. A build made with
   // VITE_AR_RUNTIME=8thwall forces it too, when the URL names no runtime (the Android 8th Wall APK).
   // A build made with VITE_AR_RUNTIME=webxr (the WebXR-only APK) forces WebXR whatever the URL says:
   // its bundle leaves the 8th Wall engine out, so it has no other runtime. The scanner has no switch between the two
   // since wave 29's 0008 took the rail away: webxr.html is the way to WebXR.
   const buildRuntime = buildForcedRuntime(import.meta.env.VITE_AR_RUNTIME)
-  const forcedMode = pageForcedRuntime(searchParams.get('ar'), import.meta.env.VITE_AR_RUNTIME)
+  const forcedMode = pageForcedRuntime(searchParams.get('ar'), import.meta.env.VITE_AR_RUNTIME, headsetImportsOnly())
 
   // Test hook: ?mock=webxr installs the iwer emulation runtime (Meta's
   // immersive-web-emulator engine) so WebXR flows run in headless browsers.
@@ -3168,6 +3170,8 @@ async function main() {
   // The WebXR provider releases its camera state before the in-world Finish action.
   let previewAtLastFrame = false
   let timeoutAtLastFrame = false
+  // That session was on a phone's own screen, so Finish doesn't call the device a headset.
+  let xrHandheld = false
   const AR_STOPPED_TEXT = 'AR stopped. Tap Stop to save the scan.'
   /** The bytes of Finish's own upload as they go, for the sheet's bar: exportScan hands it to the outbox. */
   let finishUploadProgress: UploadProgress | undefined
@@ -3188,11 +3192,11 @@ async function main() {
       !pointCloud.count && !lidarCloud.count && !latestKeyframeCount && !store.captureCounts('run').total &&
       !counts?.planes && !counts?.meshes && !counts?.volumes
     return {
-      photos, headset, xrEnded, pathOnly, cameraTimedOut: timedOut, things, kind: walkKind,
+      photos, headset, xrEnded, handheld: xrHandheld, pathOnly, cameraTimedOut: timedOut, things, kind: walkKind,
       partialRoom: !readOnlyScanner && !preview && localRoomIsPartial(),
       sweep: photos || cameraHeld?.verdict || preview ? null : roomSweep.missing,
       ready: !preview && verdictShown === 'ready' && (cameraHeld?.verdict ?? quality.status) === 'ready',
-      walkMs: walkStartedAt === null ? 0 : performance.now() - walkStartedAt,
+      walkMs: walkStartedAt === null ? 0 : (walkEndedAt ?? performance.now()) - walkStartedAt,
       // driftEvents measures fast motion. Only frameShifts counts tracking resets.
       frameShifts: quality.frameShifts ?? 0,
       guidanceCodes: cameraHeld?.verdict ? undefined : quality.guidanceCodes,
@@ -3297,16 +3301,19 @@ async function main() {
     })
     finishSheet = sheet
   }
+  /** The WebXR session is gone. Keep the observed room for review and never resume a camera or a photo stream on it. */
+  function leaveXr(handheld = false): void {
+    xrEnded = true
+    xrHandheld = handheld
+    walkEndedAt = performance.now()
+    arStopped = true
+    locationWatch.end()
+    autoCapture.paused = true
+    disableCaptureControls('AR ended. Choose Finish to review this scan.')
+  }
   endScanBtn.addEventListener('click', () => {
-    if (pressedByXrPanel(endScanBtn)) {
-      // The in-session card has already released WebXR. Keep the observed room
-      // for review and never resume a camera or a photo stream on this stopped session.
-      xrEnded = true
-      arStopped = true
-      locationWatch.end()
-      autoCapture.paused = true
-      disableCaptureControls('AR ended. Choose Finish to review this scan.')
-    }
+    // The in-session card has already released WebXR.
+    if (pressedByXrPanel(endScanBtn)) leaveXr()
     void stopScan()
   })
 
@@ -4237,6 +4244,14 @@ async function main() {
   noServerPhotoLines.reset()
   walkStartedAt = performance.now()
   cameraHud?.show()
+  // Home, Back or the device can end a WebXR session under the scan. A new one would start a new map, so the scan goes to
+  // the review that Finish & exit opens. A review already open is opened again, without Keep scanning.
+  activeWebXR(provider)?.onSessionLost((handheld) => {
+    leaveXr(handheld)
+    if (endingScan) return
+    finishSheet?.close()
+    void stopScan()
+  })
   const cameraBar = cameraHud?.element.querySelector('.fp-cam-top')
   if (cameraBar && !readOnlyScanner && !helperProjectId && !isGuestLink(document)) {
     const host = document.createElement('span')
@@ -4933,7 +4948,7 @@ async function main() {
     const base = currentQualitySummary()
     const verdict = cameraHeld?.verdict ?? displayedStatus(base.status, heldHint !== null)
     const now = performance.now()
-    const walkMs = walkStartedAt === null ? 0 : now - walkStartedAt
+    const walkMs = walkStartedAt === null ? 0 : (walkEndedAt ?? now) - walkStartedAt
     const stream = sendingWatch.state(now, navigator.onLine)
     // A walk that could send photos for 3D and is not: the camera says so, and a tap turns them on.
     const sending = stream === 'none' && photosCouldGo() ? 'off' : stream

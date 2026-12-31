@@ -37,10 +37,13 @@ export function buildForcedRuntime(buildValue: string | null | undefined): strin
  * The runtime the page is forced into: the URL's `ar` value when it has one, else the build's
  * (buildForcedRuntime). A build that forces WebXR carries no 8th Wall engine, so there the URL cannot
  * pick 8th Wall, or anything other than WebXR.
+ *
+ * With neither, a PICO (`pico`, headsetImportsOnly in ../shared/pico.ts) gets WebXR alone. Its browser reports a refused
+ * AR question as a session it does not support, so with 8th Wall behind WebXR a refusal would open 8th Wall's camera view.
  */
-export function pageForcedRuntime(urlValue: string | null, buildValue: string | null | undefined): string | null {
+export function pageForcedRuntime(urlValue: string | null, buildValue: string | null | undefined, pico = false): string | null {
   const build = buildForcedRuntime(buildValue)
-  return build === 'webxr' ? 'webxr' : urlValue ?? build
+  return build === 'webxr' ? 'webxr' : urlValue ?? build ?? (pico ? 'webxr' : null)
 }
 
 /** How many times the page asks the native layer again while its answer still says 'checking'. */

@@ -14,13 +14,14 @@ For a headset, start with [browser sign-in](../../tests/mock-xr-browser-sign-in.
   8th Wall behind it, and everywhere else it starts [8th Wall](web-8thwall.md)
   (`webRuntimeOrder` in `src/ar/runtime-select.ts`). 8th Wall takes over from WebXR when the
   session does not start, or when a phone grants it no camera picture
-  (`src/ar/fallback-provider.ts`).
+  (`src/ar/fallback-provider.ts`). A PICO gets WebXR alone (`pageForcedRuntime`), so refusing
+  AR there opens the page that says live tracking is unavailable.
 - `?ar=webxr` is WebXR alone, with no hand-over. `?ar=8thwall` is 8th Wall first.
 - `/webxr.html` asks `navigator.xr.isSessionSupported('immersive-ar')`. When the answer is yes, it
   forwards to the scanner at `/?ar=webxr`, keeping the rest of the query. With sign-in on and no
   session it stays instead, with **Sign in with QR or code** and **Start WebXR scan** (`detect()`
   in `webxr.html`, `offersSignIn` in `src/ui/xr-account.ts`). When the answer is no, it says
-  so and offers the 8th Wall scanner. On iOS it also offers
+  so and offers the 8th Wall scanner, except on a PICO and in an Android XR browser. On iOS it also offers
   [HelloXR](https://apps.apple.com/us/app/helloxr/id6757726359), a WebXR-enabled iOS browser,
   because Safari has no WebXR AR.
 - `/quest.html` is the headset's entry. It makes the same probe, asks for the camera on a tap and
@@ -36,7 +37,7 @@ For a headset, start with [browser sign-in](../../tests/mock-xr-browser-sign-in.
   session with no `hit-test` fills the point cloud from them. The [headset panel](../../tests/mock-webxr-session-panel.spec.ts)
   shows the camera state and room coverage. **Things → Add tag** places a label where the ray meets
   the room. Open **More** for available photo controls, Export or Set up room. **Finish & exit**
-  opens review before saving. The session logs the features it was granted.
+  opens review before saving. If Home, Back or the device ends the session, the same review opens. The session logs the features it was granted.
 - Under `?ar=webxr`, `index.html` does not load the 8th Wall engine at all, and `src/main.ts`
   starts the WebXR provider, `src/ar/webxr.ts`.
 - The session is requested in `start()` of `src/ar/webxr.ts`: in phone mode `hit-test` is

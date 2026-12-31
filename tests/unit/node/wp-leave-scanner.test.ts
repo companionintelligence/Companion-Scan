@@ -168,8 +168,15 @@ test('when AR stops under a scan, the scanner says why, and its answer ends the 
   const stopButton = main.indexOf("endScanBtn.addEventListener('click', () => {")
   assert.notEqual(stopButton, -1)
   const onStop = code(main.slice(stopButton, main.indexOf('\n  })', stopButton)))
-  assert.match(onStop, /if \(pressedByXrPanel\(endScanBtn\)\) \{\s*xrEnded = true\s*arStopped = true\s*locationWatch\.end\(\)\s*autoCapture\.paused = true\s*disableCaptureControls\([^\n]+\)\s*\}\s*void stopScan\(\)\s*$/,
+  assert.match(onStop, /if \(pressedByXrPanel\(endScanBtn\)\) leaveXr\(\)\s*void stopScan\(\)\s*$/,
     'only the XR panel marks tracking ended, then every Stop opens the same review as the failure sheet')
+  const leaveXr = code(main.slice(main.indexOf('function leaveXr('), stopButton))
+  assert.match(leaveXr, /xrEnded = true\s[\s\S]*arStopped = true\s*locationWatch\.end\(\)\s*autoCapture\.paused = true\s*disableCaptureControls\([^\n]+\)\s*\}\s*$/)
+  // Home, Back or the device ends a WebXR session: the same mark, then the review, unless the scan is already being saved.
+  const lost = main.indexOf('activeWebXR(provider)?.onSessionLost((handheld) => {')
+  assert.ok(lost > main.indexOf('    await provider.start(canvas)\n'), 'on the runtime that did start')
+  assert.match(code(main.slice(lost, main.indexOf('\n  })', lost))),
+    /=> \{\s*leaveXr\(handheld\)\s*if \(endingScan\) return\s*finishSheet\?\.close\(\)\s*void stopScan\(\)\s*$/)
   // Keep scanning after AR stopped under Finish goes back paused, and Keep the scan open after AR stopped while the scan was
   // saving says so then, since the handler said nothing.
   const stopScan = code(main.slice(main.indexOf('async function stopScan(): Promise<void> {'), stopButton))

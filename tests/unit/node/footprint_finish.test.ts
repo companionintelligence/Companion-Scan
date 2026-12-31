@@ -196,6 +196,19 @@ test('after leaving XR, Back asks before discarding and never resumes the camera
   assert.deepEqual(review.saved, [{ name: 'Living room' }])
 })
 
+test('a scan kept after AR ended says phone only when that AR was on a phone', () => {
+  for (const [handheld, device, other] of [[true, 'phone', 'headset'], [false, 'headset', 'phone']] as const) {
+    const { fakeDoc, doc, stack } = page()
+    const finish = openFinishSheet(doc, facts({ xrEnded: true, handheld }), deps().d, stack)
+    const sheet = sheetOf(fakeDoc)
+    finish.ended({ kind: 'kept-model', name: 'Living room', open: () => {} })
+    assert.equal(sheet.querySelector('.fp-sheet-title')!.textContent, `Saved on this ${device}`)
+    finish.ended({ kind: 'refused', server: 'beta-red', tooBig: false, details: null, tryAgain: null, scans: () => {} })
+    assert.match(sheet.textContent, new RegExp(`on this ${device}`))
+    assert.doesNotMatch(sheet.textContent, new RegExp(other))
+  }
+})
+
 test('an empty immersive preview can be discarded, and a read-only preview can exit with Back', () => {
   const { fakeDoc, doc, stack } = page()
   const empty = deps({ emptyNow: true })
