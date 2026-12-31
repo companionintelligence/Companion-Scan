@@ -34,6 +34,14 @@ The app needs the platform's WebView: WebView2 on Windows (the installers carry 
 their size, and install it if it is missing), WKWebView on macOS 12 or later, and WebKitGTK 4.1 on
 Linux (`libwebkit2gtk-4.1-dev` and the rest of Tauri's prerequisites to build).
 
+## Open the installed editor
+
+| First launch | No server configured |
+| --- | --- |
+| [![Scan server address prompt in the Linux app](../docs/images/screens/devices/linux-editor.png)](../docs/images/screens/devices/linux-editor.png) | [![Empty editor offering to set a server or open a room file](../docs/images/screens/devices/linux-local.png)](../docs/images/screens/devices/linux-local.png) |
+
+Enter your Scan server address, or close the prompt and choose **Open a room file** to inspect an existing model. **Account** lets you return to server setup and **Help** lists keyboard shortcuts. See the [Linux editor gallery](../docs/images/screens/devices/README.md#linux-editor) for both menus and capture instructions. These screenshots show the Tauri app on Linux in a virtual display. Check the native file picker and sign-in return separately on Windows and macOS. [Shell checks](../tests/mock-device-ui.spec.ts) · [Editor opening](../tests/mock-editor-opening.spec.ts) · [Desktop configuration](tests/native-config.test.mjs)
+
 ## Review a saved space
 
 [![Editor showing selected room evidence and Find desk in Place](../docs/images/screens/current/evidence.png)](../docs/images/screens/current/README.md)

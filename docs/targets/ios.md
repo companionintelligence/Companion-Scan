@@ -1,8 +1,12 @@
 # iOS app
 
-The iOS app: the Scan web app inside the Capacitor 8 shell (`mobile/`), with the phone's own ARKit
-session as the AR runtime. It is the scanner and the editor, for iPhone. The full shell reference
-is [mobile/README.md](../../mobile/README.md).
+The iPhone and iPad apps run the Scan scanner and editor in the [Capacitor 8 shell](../../mobile/README.md). The native camera uses ARKit on supported devices. [Shell configuration](../../mobile/tests/native-config.test.mjs) · [Native camera checks](../../tests/mock-native-ar.spec.ts)
+
+| iPhone address sheet | iPad address card | iPad Rooms |
+| --- | --- | --- |
+| [![Type the address on a phone](../images/screens/devices/iphone-address.png)](../images/screens/devices/iphone-address.png) | [![The same dialog centered on the tablet](../images/screens/devices/ipad-address.png)](../images/screens/devices/ipad-address.png) | [![Four simulated rooms and the scan menu](../images/screens/devices/ipad-home.png)](../images/screens/devices/ipad-home.png) |
+
+The [WebKit gallery](../images/screens/devices/README.md#iphone-and-ipad-layouts) shows setup, photo consent, a floor plan and rotation with a simulated iOS bridge. When testing a real iPad, rotate during a walk and verify that the camera, controls and tags stay aligned. [Dialog checks](../../tests/mock-tablet-dialogs.spec.ts) · [Device tests](#test)
 
 ## What it is
 

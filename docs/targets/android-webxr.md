@@ -14,6 +14,12 @@ what its documents state, and what the first run there must find out:
 
 Plan: [wave 17](../factory/17-xr-device-targets/README.md).
 
+## First launch
+
+[<img src="../images/screens/devices/android-webxr.png" width="260" alt="Scan WebXR welcome with Enter code or scan QR">](../images/screens/devices/android-webxr.png)
+
+The installed **Scan WebXR** APK shows **Scan with your headset** and **Enter code or scan QR** on the Android 16 emulator. [Compare the Android packages](../images/screens/devices/README.md#android-variants). The welcome screen verifies the package UI. Use the [headset tests](#test) to establish whether the device can enter an XR session. [Package checks](../../mobile/tests/native-config.test.mjs) · [Pairing tests](../../tests/mock-device-ui.spec.ts)
+
 ## What it is
 
 - **Scan WebXR** on the launcher, with a badged icon (`mobile/android/app/src/runtime-webxr/res`). Its

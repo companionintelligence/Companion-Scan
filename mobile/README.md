@@ -8,6 +8,16 @@ Capacitor 8 iOS and Android shell around the Scan web app in the repo root.
 
 On Android, [choose Local, Hybrid or Server](../docs/testing/ANDROID_SCAN_MODES.md) in **Settings → Scan mode** before starting a walk.
 
+## Choose how to start
+
+| Android phone | Android scan mode | iPhone layout | iPad layout |
+| --- | --- | --- | --- |
+| [![Connect or use Local mode](../docs/images/screens/devices/android-start.png)](../docs/images/screens/devices/android-start.png) | [![Choose Local, Hybrid or Server](../docs/images/screens/devices/android-modes.png)](../docs/images/screens/devices/android-modes.png) | [![Manual address sheet](../docs/images/screens/devices/iphone-address.png)](../docs/images/screens/devices/iphone-address.png) | [![Floor plan with four rooms and more ways to scan](../docs/images/screens/devices/ipad-home.png)](../docs/images/screens/devices/ipad-home.png) |
+
+For a quick tour, choose **Try a simulated room** and switch between [Scene, Depth and Mesh](../docs/images/screens/devices/README.md#try-the-built-in-room). To keep an Android walk on the device, choose **Use Local mode → Try it without a server** and check the Local banner on Home. To connect a server by hand, use **Type the address**. The phone shows a bottom sheet and the tablet centers the same form. [Simulation checks](../tests/mock-footprint-simulation.spec.ts) · [Device setup](../tests/mock-device-ui.spec.ts) · [Dialog tests](../tests/mock-tablet-dialogs.spec.ts)
+
+The [device gallery](../docs/images/screens/devices/README.md) compares three Android packages on an Android 16 emulator and iPhone and iPad layouts in WebKit with a simulated iOS bridge. It includes [Android tablet landscape](../docs/images/screens/devices/README.md#android-tablet) and [iPad rotation](../docs/images/screens/devices/README.md#iphone-and-ipad-layouts). Check camera permissions and tracking on each physical device.
+
 ## First walk
 
 | Account | Portrait camera | Find a tag |
