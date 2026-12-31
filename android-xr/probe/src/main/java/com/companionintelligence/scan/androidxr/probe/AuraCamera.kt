@@ -53,7 +53,8 @@ class AuraCamera(private val context: Context, private val listener: Listener) {
 
     private val thread = HandlerThread("aura-camera").apply { start() }
     private val handler = Handler(thread.looper)
-    private val executor = Executor { handler.post(it) }
+    // shutdown() ends the thread. A camera that opens only after that still has to be closed.
+    private val executor = Executor { if (!handler.post(it)) it.run() }
 
     // Touched on the camera thread only.
     private var device: CameraDevice? = null
@@ -99,21 +100,34 @@ class AuraCamera(private val context: Context, private val listener: Listener) {
                 }, handler)
                 reader = imageReader
                 manager.openCamera(choice.id, executor, object : CameraDevice.StateCallback() {
+                    /**
+                     * True when this open is no longer wanted, as in the Quest app's PassthroughCamera: close() ran while the
+                     * camera was opening, so [imageReader] is closed and its surface abandoned, or a newer open() replaced it.
+                     */
+                    private fun stale() = reader !== imageReader
+
                     override fun onOpened(camera: CameraDevice) {
+                        if (stale()) {
+                            Log.i(TAG, "camera ${choice.id} opened after it was closed; closing it again")
+                            camera.close()
+                            return
+                        }
                         device = camera
                         startSession(camera, imageReader, facts)
                         listener.onCameraOpened(facts, clock)
                     }
 
                     override fun onDisconnected(camera: CameraDevice) {
-                        closeOnThread()
                         camera.close()
+                        if (stale()) return
+                        closeOnThread()
                         listener.onCameraState("Camera ${choice.id} disconnected", true)
                     }
 
                     override fun onError(camera: CameraDevice, error: Int) {
-                        closeOnThread()
                         camera.close()
+                        if (stale()) return
+                        closeOnThread()
                         listener.onCameraState("Camera ${choice.id} error $error (CameraDevice.StateCallback.ERROR_*)", true)
                     }
                 })
@@ -172,7 +186,13 @@ class AuraCamera(private val context: Context, private val listener: Listener) {
             }
         }
         val callback = object : CameraCaptureSession.StateCallback() {
+            private fun stale() = reader !== imageReader || device !== camera
+
             override fun onConfigured(s: CameraCaptureSession) {
+                if (stale()) {
+                    s.close()
+                    return
+                }
                 session = s
                 try {
                     val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
@@ -186,11 +206,13 @@ class AuraCamera(private val context: Context, private val listener: Listener) {
                     listener.onCameraState("setRepeatingRequest: CameraAccessException ${e.reason}: ${e.message}", true)
                 } catch (e: IllegalStateException) {
                     listener.onCameraState("setRepeatingRequest: IllegalStateException: ${e.message}", true)
+                } catch (e: IllegalArgumentException) {
+                    listener.onCameraState("setRepeatingRequest: IllegalArgumentException: ${e.message}", true)
                 }
             }
 
             override fun onConfigureFailed(s: CameraCaptureSession) {
-                listener.onCameraState("Camera ${facts.id}: the capture session could not be configured", true)
+                if (!stale()) listener.onCameraState("Camera ${facts.id}: the capture session could not be configured", true)
             }
         }
         try {
@@ -199,6 +221,11 @@ class AuraCamera(private val context: Context, private val listener: Listener) {
             )
         } catch (e: CameraAccessException) {
             listener.onCameraState("createCaptureSession: CameraAccessException ${e.reason}: ${e.message}", true)
+        } catch (e: IllegalArgumentException) {
+            // The reader's surface is gone ("Surface was abandoned"): report it instead of crashing the camera thread.
+            listener.onCameraState("createCaptureSession: IllegalArgumentException: ${e.message}", true)
+        } catch (e: IllegalStateException) {
+            listener.onCameraState("createCaptureSession: IllegalStateException: ${e.message}", true)
         }
     }
 
