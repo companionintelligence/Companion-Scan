@@ -6,15 +6,19 @@ Planned on 2026-11-29 from a comparison with room-capture products and from the 
 the [mobile room-scan parity review](../../audits/2026-11-27-mobile-room-scan-parity.md). On a LiDAR iPhone, Apple's
 [RoomPlan](https://developer.apple.com/documentation/roomplan) runs on the scan's own ARKit session and gives measured
 walls, doors, windows, openings and furniture. They go into the room scene the server already draws floor plans from.
-Nothing of this plan is built.
 
-A prototype is, for R-18 of the 2026-12-02 iOS review: **Room**, off by default. With it on, on a LiDAR iPhone, Stop runs
-RoomPlan on the scan's own session after the walk, and RoomPlan's room goes up with the scan and is kept beside it as
-`<scan>.roomplan.json`, which nothing reads yet ([docs/targets/ios.md](../../targets/ios.md),
-`tests/unit/node/native_ar_room_plan.test.ts`, `tests/unit/server/room_plan.test.ts`). It uses this plan's names, the
-capability `roomPlan` and `ROOM_MODEL_KEY`, but not its design: RoomPlan runs after the walk, not beside it, and its room
-does not enter the room scene. Its device run (Checklist D row 23) answers some of 0001's questions: how long RoomPlan
-takes to build a room, and whether its room stays in the scan's frame.
+**Built since (2026-12-30), another way than planned.** RoomPlan runs after the walk, as the scan is saved, on the scan's
+own session, not beside it. It is on by default on a device with LiDAR, with Skip on its screen. Its room and furniture
+enter the room scene (`src/ar/room-plan-scene.ts`), so 0003 and most of 0004 are done: the floor plan, the things,
+Companion Memory and the assistant's tools have them (`tests/unit/node/room_plan_scene.test.ts`). Three choices differ from
+the tickets. The scene's own `source` stays `arkit`, because the sync point and paired plans are matched by it, and only
+the planes and volumes say `roomplan`. An open doorway is an opening of kind `door` with `doorless`, so readers that know
+doors and windows still see the way through. RoomPlan replaces ARKit's planes only in the room it measured, so a whole-home
+walk keeps the others. The room is also kept beside the scan as RoomPlan gave it, `<scan>.roomplan.json`.
+
+**Nothing of it has run on a device.** Checklist D row 23 is still to do: how long RoomPlan takes to build a room, whether
+its room stays in the scan's frame, and its walls against a tape measure. Not built: 0002's events beside the walk, 0005,
+0006, and merging rooms.
 
 ## Why little else has to change
 
@@ -75,8 +79,8 @@ Each is the owner's to change before building.
 |---|---|---|---|---|
 | 0001 | [Device spike: RoomPlan beside our ARKit session](0001-device-spike.md) | none | a LiDAR iPhone and about 30 minutes of walking | planned |
 | 0002 | [iOS plugin: room capture, events and finishRoom](0002-ios-room-plugin.md) | 0001 passes | none | planned |
-| 0003 | [Room scene from RoomPlan](0003-room-scene.md) | 0002 | none | planned |
-| 0004 | [Floor plan openings and privacy](0004-floor-plan-openings.md) | 0003 | none | planned |
+| 0003 | [Room scene from RoomPlan](0003-room-scene.md) | 0002 | none | done, after the walk; not run on a device |
+| 0004 | [Floor plan openings and privacy](0004-floor-plan-openings.md) | 0003 | none | done, as `doorless`; not run on a device |
 | 0005 | [DXF for floor plans drawn from planes](0005-scene-plan-dxf.md) | 0004 | none | planned |
 | 0006 | [Walking guidance and a room outline](0006-guidance-and-outline.md) | 0002, 0003 | a device check | planned |
 | 0007 | [Accuracy against a tape measure](0007-accuracy-check.md) | 0003, 0004 | a tape measure and about 30 minutes | planned |

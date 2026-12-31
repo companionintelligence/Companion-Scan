@@ -1,7 +1,6 @@
 /**
- * The RoomPlan room an upload may carry (R-18 of the 2026-12-02 iOS review, a prototype): on an iPhone with LiDAR, with
- * Room turned on in the scanner's More sheet (off by default), the iOS app takes the room with Apple's RoomPlan as the scan
- * ends and sends it with the scan, as the upload's `roomPlan` part, JSON text beside `file` and `metadata`
+ * The RoomPlan room an upload may carry: the iOS app takes it with Apple's RoomPlan as a scan is saved on an iPhone or iPad
+ * with LiDAR (src/ar/room-model.ts), and sends it as the upload's `roomPlan` part, JSON text beside `file` and `metadata`
  * (src/export/gltf.ts). Its shape is RoomPlanRoom (src/world/types.ts), read by src/world/room-plan.ts.
  *
  * The server keeps it beside the scan as `<base>.roomplan.json`, written before the scan's `.glb` appears
@@ -13,11 +12,8 @@
  * (`roomPlanRejected`). No 4xx, because the page's queue, like public/sw.js, drops a queued upload on most 4xx answers, and
  * that would lose a scan the phone was told is safe.
  *
- * Nothing reads the room yet: the floor plan is still drawn from the scan's planes (server/floor_plan.ts, `sceneGraph` in
- * the sidecar). How it could be: each wall's transform and dimensions give a segment in plan axes (u, v) = (x, −z), as a
- * wall plane does in `floorPlanFromScenePlanes`; a door, window or opening goes on the wall its `parentId` names; and a
- * floor's polygon corners, carried into the room's frame by its transform, give the room's outline. Whether RoomPlan's room
- * replaces the planes for that is the owners' decision, after a run on a phone.
+ * This is RoomPlan's own answer, kept as it came. The floor plan, the things and Companion Memory do not read it: they have
+ * the room already, through the sidecar's `sceneGraph`, which the page put it in (src/ar/room-plan-scene.ts).
  */
 import { readRoomPlanRoom, roomPlanSurfaceCount } from '../src/world/room-plan.ts'
 

@@ -1883,6 +1883,8 @@ export interface ScenePlane {
   outline: Array<[number, number, number]>
   areaM2: number
   source: SceneSource
+  /** How sure RoomPlan was of it. Only its planes have one. */
+  confidence?: RoomPlanSurface['confidence']
   /** The runtime's change time (WebXR lastChangedTime), when it reports one. */
   lastChangedTime?: number
   epoch?: number
@@ -1914,6 +1916,8 @@ export interface SceneVolume {
   /** Full side lengths along the box's own x, y (up), z, metres. */
   size: Vec3
   source: SceneSource
+  /** How sure RoomPlan was of it. Only its volumes have one. */
+  confidence?: RoomPlanSurface['confidence']
   epoch?: number
 }
 
@@ -1934,14 +1938,13 @@ export interface SceneGraphSummary {
   roomSetup?: { offered: boolean; started: boolean }
 }
 
-// ─── A RoomPlan room (R-18 of the 2026-12-02 iOS review, a prototype) ────────
+// ─── A RoomPlan room ─────────────────────────────────────────────────────────
 //
-// What Apple's RoomPlan found of the room on an iPhone with LiDAR, on RoomPlan's own screen right after the walk, when the
-// person turned Room on in the scanner's More sheet (off by default). It goes up with the scan as the upload's `roomPlan`
-// part, and the server keeps it beside the scan as `<base>.roomplan.json` (server/room_plan.ts). Each surface is kept as
-// RoomPlan gives it, dimensions and 4×4 transform, because which local axis of a surface is its width is still to be
-// measured on a phone (docs/factory/23-roomplan-capture/0001-device-spike.md). Nothing reads it yet: the floor plan is
-// still drawn from the scan's planes (SceneGraphSummary, above). Read with readRoomPlanRoom (./room-plan.ts).
+// What Apple's RoomPlan found of the room on an iPhone or iPad with LiDAR, on RoomPlan's own screen right after the walk,
+// unless the person turned Room outline off or skipped it. The page puts it in the scan's room scene
+// (src/ar/room-plan-scene.ts), which is what the floor plan and the things are made from. It also goes up as RoomPlan
+// gives it, dimensions and 4×4 transform, as the upload's `roomPlan` part, and the server keeps that beside the scan as
+// `<base>.roomplan.json` (server/room_plan.ts). Read with readRoomPlanRoom (./room-plan.ts).
 
 /** One of RoomPlan's surfaces: a wall, a door, a window, an opening or a floor. */
 export interface RoomPlanSurface {
@@ -1960,6 +1963,19 @@ export interface RoomPlanSurface {
   parentId?: string
   /** RoomPlan's `polygonCorners`, [x, y, z] metres in the surface's own frame, where it gives them (a floor, a wall that is not a rectangle). */
   polygonCorners?: Array<[number, number, number]>
+}
+
+/** One piece of furniture RoomPlan found: its box, whose own y is up. */
+export interface RoomPlanObject {
+  /** RoomPlan's identifier for it, a lowercase UUID. */
+  id: string
+  /** RoomPlan's category, as Swift names it: 'sofa', 'refrigerator', 'washerDryer'... */
+  category: string
+  /** Metres: width, height, depth. */
+  dimensions: [number, number, number]
+  /** The box's pose about its centre: 16 numbers, column-major, in the room's frame. */
+  transform: number[]
+  confidence: RoomPlanSurface['confidence']
 }
 
 /** A room as RoomPlan built it, with what is needed to place it against the scan it came with. */
@@ -1984,6 +2000,8 @@ export interface RoomPlanRoom {
   windows: RoomPlanSurface[]
   openings: RoomPlanSurface[]
   floors: RoomPlanSurface[]
+  /** The furniture. Absent in a room taken before the app sent it. */
+  objects?: RoomPlanObject[]
 }
 
 export interface DetectionObservation {

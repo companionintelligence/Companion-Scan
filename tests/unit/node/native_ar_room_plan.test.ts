@@ -1,7 +1,7 @@
 /**
- * Room, the RoomPlan prototype (R-18 of the 2026-12-02 iOS review): on an iPhone with LiDAR, with Room turned on in More,
- * Stop takes the room with Apple's RoomPlan on the scan's own ARKit session, and the room goes up with the scan as the
- * upload's `roomPlan` part. Off by default, and offered only where the plugin says RoomPlan runs.
+ * Room outline: on an iPhone or iPad with LiDAR, saving a walk first takes the room with Apple's RoomPlan on the scan's own
+ * ARKit session. The room joins the scan's scene (./room_plan_scene.test.ts) and goes up as the upload's `roomPlan` part. On
+ * unless the person turned it off, and offered only where the plugin says RoomPlan runs.
  *
  * What runs here: the setting (src/ar/room-model.ts), the native provider's captureRoom() over the fake plugin
  * (./support/fake-scan-ar.ts), and exportToGLB's upload in node. What is read as text: the Swift plugin's surface, the Xcode
@@ -52,7 +52,8 @@ const FLOOR = {
   confidence: 'high',
   polygonCorners: [[-2, -1.5, 0], [2, -1.5, 0], [2, 1.5, 0], [-2, 1.5, 0]],
 }
-/** What the plugin answers: one wall that is not well formed, and fields the reader does not name. */
+const SOFA = { id: 'A1B2C3D4-0000-4000-8000-000000000004', category: 'sofa', dimensions: [2, 0.8, 0.9], transform: translation(0, 0.4, 0), confidence: 'high' }
+/** What the plugin answers: a wall and a sofa that are not well formed, and a field the reader does not name. */
 const SENT = {
   version: 1,
   source: 'roomplan',
@@ -65,7 +66,7 @@ const SENT = {
   windows: [],
   openings: [],
   floors: [FLOOR],
-  objects: [{ id: 'sofa', category: 'sofa' }],
+  objects: [SOFA, { id: 'sofa', category: 'sofa' }],
   deviceName: 'not a field of the room',
 }
 
@@ -97,14 +98,14 @@ test('Room is offered only where the native session runs the scan and the plugin
   assert.equal(roomModelOffered(null, true), false, 'no native layer')
 })
 
-test('Room is off until the person turns it on, and reads off when storage cannot say', () => {
+test('Room is on until the person turns it off, and reads on when storage cannot say', () => {
   assert.equal(ROOM_MODEL_KEY, 'companion-scan-room-model', 'the name wave 23 planned for the setting')
-  assert.equal(roomModelWanted(storage()), false, 'off by default')
+  assert.equal(roomModelWanted(storage()), true, 'on by default')
   assert.equal(roomModelWanted(storage({ [ROOM_MODEL_KEY]: 'on' })), true)
   assert.equal(roomModelWanted(storage({ [ROOM_MODEL_KEY]: 'off' })), false)
-  assert.equal(roomModelWanted(storage({ [ROOM_MODEL_KEY]: 'yes' })), false, 'only "on" turns it on')
-  assert.equal(roomModelWanted(storage({}, true)), false, 'storage that throws')
-  assert.equal(roomModelWanted(null), false, 'no storage')
+  assert.equal(roomModelWanted(storage({ [ROOM_MODEL_KEY]: 'yes' })), true, 'only "off" turns it off')
+  assert.equal(roomModelWanted(storage({}, true)), true, 'storage that throws')
+  assert.equal(roomModelWanted(null), true, 'no storage')
   const kept = storage()
   rememberRoomModel(true, kept)
   assert.equal(kept.kept.get(ROOM_MODEL_KEY), 'on')
@@ -141,6 +142,7 @@ test('Save room takes the room before the save, only with Room on and a provider
   assert.match(capture, /^async function captureRoomForScan\(\): Promise<void> \{\n\s*if \(!canOutlineRoom\(\) \|\| !roomModelWanted\(\) \|\| !\(provider instanceof NativeARProvider\) \|\| !provider\.canCaptureRoom\(\)\) return\n/,
     'nothing runs unless this walk allows an outline, Room is on and the native provider can')
   assert.match(capture, /roomForUpload = room\.room/)
+  assert.match(capture, /followRoomScene\(\)\s*await sceneObjects\?\.syncNow\(\)/, 'its furniture is in the things the save reads')
   // Once the room capture has ended the session, the Person button says that AR stopped, as after a failure.
   assert.match(capture, /if \(room\.outcome !== 'unavailable'\) \{\n\s*arStopped = true\n\s*locationWatch\.end\(\)\n\s*autoCapture\.paused = true\n(\s*\/\/.*\n)*\s*if \(!clipRecorder\) setPersonCaptureUI\(false, ''\)\n\s*\}/,
     'ending AR closes the location window, pauses capture and updates the Person control')
@@ -219,12 +221,16 @@ test('a LiDAR iPhone is asked, the room is read by the contract reader, and the 
   const expected = readRoomPlanRoom(SENT)
   assert.ok('room' in expected)
   assert.deepEqual(result.room, expected.room)
-  assert.equal(result.dropped, 1, 'the wall without dimensions is left out and counted')
+  assert.equal(result.dropped, 2, 'the wall and the sofa without dimensions are left out and counted')
   assert.equal(result.room.walls.length, 1)
   assert.equal(result.room.walls[0]?.id, WALL_ID.toLowerCase())
   assert.equal(result.room.doors[0]?.parentId, WALL_ID.toLowerCase())
   assert.equal(result.room.frame, 'scan')
-  assert.equal('objects' in result.room, false, 'RoomPlan objects are not kept: a thing in a scan is a detection (ADR 0001)')
+  assert.deepEqual(result.room.objects?.map((object) => object.category), ['sofa'])
+  // Kept after the session ends, for the save that follows.
+  const scene = provider.sceneGraph?.snapshot()
+  assert.deepEqual(scene?.planes.map((plane) => plane.semanticLabel), ['wall', 'door'])
+  assert.deepEqual(scene?.volumes.map((volume) => volume.semanticLabel), ['sofa'])
   assert.equal('deviceName' in result.room, false, 'nothing the reader does not name rides along')
   await settle()
   assert.equal(room.plugin.stopped, 1, 'the provider stops the session the room was taken on')
@@ -401,11 +407,11 @@ test('RoomPlan runs on the scan\'s own session, which keeps running for the page
   assert.match(code(plugin), /private func tearDown\(\) \{\s*endRoomCapture\(/, 'a session that ends closes RoomPlan\'s screen first')
 })
 
-test('the room the Swift writes is the shape the reader reads, with RoomPlan\'s version, and no objects and nothing on disk', () => {
+test('the room the Swift writes is the shape the reader reads, with RoomPlan\'s version and its furniture, and nothing on disk', () => {
   const swift = code(roomSwift)
-  const roomObject = swift.slice(swift.indexOf('static func roomObject'), swift.indexOf('private static func surfaceObject'))
+  const roomObject = swift.slice(swift.indexOf('static func roomObject'), swift.indexOf('private static func furnitureObject'))
   const keys = [...roomObject.matchAll(/^\s*"(\w+)":/gm)].map((m) => m[1])
-  assert.deepEqual(keys, ['version', 'source', 'roomPlanVersion', 'osVersion', 'capturedAt', 'frame', 'walls', 'doors', 'windows', 'openings', 'floors'])
+  assert.deepEqual(keys, ['version', 'source', 'roomPlanVersion', 'osVersion', 'capturedAt', 'frame', 'walls', 'doors', 'windows', 'openings', 'floors', 'objects'])
   assert.match(roomObject, /"version": 1,/)
   assert.equal(ROOM_PLAN_VERSION, 1, 'the version the Swift writes is the one the reader reads')
   assert.match(roomObject, /"source": "roomplan",/)
@@ -413,7 +419,8 @@ test('the room the Swift writes is the shape the reader reads, with RoomPlan\'s 
   const surface = swift.slice(swift.indexOf('private static func surfaceObject'), swift.indexOf('private static func confidenceName'))
   const surfaceKeys = [...surface.matchAll(/"(\w+)"/g)].map((m) => m[1])
   assert.deepEqual([...new Set(surfaceKeys)], ['id', 'dimensions', 'transform', 'confidence', 'isOpen', 'curved', 'parentId', 'polygonCorners'])
-  assert.doesNotMatch(swift, /room\.objects|\.objects\b/, 'RoomPlan\'s objects are left out')
+  const furniture = swift.slice(swift.indexOf('private static func furnitureObject'), swift.indexOf('private static func numbers'))
+  assert.deepEqual([...furniture.matchAll(/^\s*"(\w+)":/gm)].map((m) => m[1]), ['id', 'category', 'dimensions', 'transform', 'confidence'])
   assert.doesNotMatch(swift, /FileManager|write\(to:|\.worldmap|ScanWorldMaps|CoreMotion|CMMotion/, 'nothing is written on the phone, and no motion data is read')
   assert.match(swift, /case \.scan|"scan"/, 'the frame check can say scan')
   assert.match(swift, /return "unverified"/, 'and says unverified otherwise')

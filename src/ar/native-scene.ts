@@ -12,14 +12,16 @@
  * tags are worked out again for every snapshot. The raw label is the runtime's class, else the type name, unchanged.
  *
  * A plane the plugin stops sending (tracking paused, or stopped) stays, as the contract says: the scan keeps what was
- * seen. A plane named in `subsumed` goes: another plane holds its area now. There are no meshes, no volumes and no room
- * setup: neither plugin sends any.
+ * seen. A plane named in `subsumed` goes: another plane holds its area now. There are no meshes and no room setup: neither
+ * plugin sends any. The room Apple's RoomPlan takes as an iPhone scan ends (setRoomPlan) joins the snapshot, and its
+ * furniture gives the only volumes (./room-plan-scene.ts).
  *
  * NOT RUN ON A DEVICE. tests/unit/node/native_scene.test.ts drives it with events in the plugin's shape.
  */
 import type { SceneCapability, SceneMeshGeometry } from './provider.ts'
-import type { SceneGraphSummary, ScenePlane, ScenePose } from '../world/types.ts'
+import type { RoomPlanRoom, SceneGraphSummary, ScenePlane, ScenePose } from '../world/types.ts'
 import type { NativePlanesEvent } from './native-bridge.ts'
+import { sceneWithRoomPlan } from './room-plan-scene.ts'
 import { FLOOR_TOLERANCE_M, labelForArcorePlane, type ArcorePlaneType } from '../shared/scene-labels.ts'
 import { cleanPolygon, isUsablePose, planeNormal, planeOutline, polygonArea, poseChange, unitQuat } from './scene-geometry.ts'
 
@@ -87,6 +89,7 @@ export class NativeScene implements SceneCapability {
   private readonly listeners = new Set<() => void>()
   private warnedMalformed = false
   private latestEpoch = 0
+  private room: { plan: RoomPlanRoom; epoch: number } | null = null
 
   /** Whose planes these are: ARCore on Android, ARKit on iOS. */
   private readonly source: 'arcore' | 'arkit'
@@ -132,8 +135,16 @@ export class NativeScene implements SceneCapability {
   /** A new native session: its planes are another session's frame, so the old ones go. */
   clear(): void {
     this.latestEpoch = 0
-    if (this.planes.size === 0) return
+    if (this.planes.size === 0 && !this.room) return
     this.planes.clear()
+    this.room = null
+    this.notify()
+  }
+
+  /** The room RoomPlan took on this session, in the frame of `epoch`. One in no known frame changes nothing. */
+  setRoomPlan(plan: RoomPlanRoom, epoch: number): void {
+    if (plan.frame !== 'scan') return
+    this.room = { plan, epoch }
     this.notify()
   }
 
@@ -194,7 +205,7 @@ export class NativeScene implements SceneCapability {
       if (record.epoch === this.latestEpoch && plane.semanticLabel === 'ceiling' && (!ceiling || plane.areaM2 > ceiling.areaM2)) ceiling = plane
       planes.push(plane)
     }
-    return {
+    const scene: SceneGraphSummary = {
       version: 1,
       source: this.source,
       referenceSpace: `${this.source}-world`,
@@ -205,6 +216,7 @@ export class NativeScene implements SceneCapability {
       volumes: [],
       roomSetup: { offered: false, started: false },
     }
+    return this.room ? sceneWithRoomPlan(scene, this.room.plan, this.room.epoch) : scene
   }
 
   meshGeometry(_id: string): SceneMeshGeometry | null {
@@ -212,7 +224,9 @@ export class NativeScene implements SceneCapability {
   }
 
   counts(): { planes: number; meshes: number; volumes: number } {
-    return { planes: this.planes.size, meshes: 0, volumes: 0 }
+    if (!this.room) return { planes: this.planes.size, meshes: 0, volumes: 0 }
+    const { planes, volumes } = this.snapshot()
+    return { planes: planes.length, meshes: 0, volumes: volumes.length }
   }
 
   /** ARCore has no room setup. */

@@ -35,7 +35,7 @@ export type ObjectOrigin = 'vision' | 'user' | 'scene'
 export type ObjectBoxBasis = 'scene-volume' | 'scene-mesh' | 'bbox-at-distance' | 'manual'
 
 /** The AR runtime that reported a scene's planes, meshes and volumes. */
-export type SceneSource = 'webxr' | 'arcore' | 'arkit' | 'meta-openxr'
+export type SceneSource = 'webxr' | 'arcore' | 'arkit' | 'meta-openxr' | 'roomplan'
 
 export interface PipelineManifestBase {
   schemaVersion: number
@@ -413,6 +413,8 @@ export interface FloorPlanOpening {
   planeId: string
   /** Index into `walls` of the wall it is in, when one is within a few centimetres and turned the same way. */
   wallIndex?: number
+  /** A `'door'` that is an open doorway: RoomPlan found the way through and no door in it. Drawn as a gap. */
+  doorless?: true
 }
 
 /** One object on the plan: its plan point, what it is called, and its footprint when it has a box. */
