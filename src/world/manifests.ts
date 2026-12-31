@@ -394,6 +394,8 @@ export interface FloorPlanRoom {
   areaM2: number
   method: 'rectilinear' | 'supported-contour' | 'convex-hull' | 'scene-plane' | 'wall-loop'
   planeId?: string
+  /** RoomPlan measured this floor, out to the room's walls. Any other 'scene-plane' is only the patch the runtime tracked. */
+  measuredBy?: 'roomplan'
   /** Estimated from adjusted Quest wall extents. An occluded side needing another
    * observation runs from polygon[rescanEdge] to the next vertex, wrapping at the end. */
   meshFit?: { adjustedExtents: true; rescanEdge?: number }

@@ -105,8 +105,12 @@ function memoryStore() {
     async list() {
       return [...rows.values()].map((record) => structuredClone(record))
     },
-    async add(record, scanBody) {
+    async add(record, scanBody, replaces) {
       if (rows.has(record.localId)) throw new Error('ConstraintError: the row already exists')
+      if (replaces !== undefined) {
+        rows.delete(replaces)
+        bodies.delete(replaces)
+      }
       rows.set(record.localId, structuredClone(record))
       bodies.set(record.localId, structuredClone(scanBody))
     },
@@ -1530,4 +1534,92 @@ test('a concurrent identity read during health or room creation cannot lose or t
       assert.equal(h.sent.length, answer === 'original' ? 1 : 0, phase + ' ' + answer)
     }
   }
+})
+
+// ── A walk held while Apple's room screen is open (captureRoomForScan in src/main.ts) ─────────────
+
+const heldWalk = (overrides: Partial<CapturedScan> = {}): CapturedScan =>
+  scan('held', { hold: true, walk: { sessionId: 'sess-abc', arRunId: 'run-1' }, ...overrides })
+
+test('a held walk is whole on the phone and this page does not send it; the next page does, once', async () => {
+  const h = harness()
+  const kept = await h.outbox.capture(heldWalk())
+  assert.equal(kept.outcome, 'queued')
+  assert.deepEqual([...h.memory.bodies.values()], [body(16, 'held')], 'the points, the path and the photos are stored')
+  for (const trigger of ['load', 'timer', 'visible', 'online'] as const) await h.outbox.flush(trigger)
+  assert.equal(h.sent.length, 0)
+  assert.deepEqual(h.notices, [])
+  // The app ends on Apple's screen, and is opened again.
+  const next = harness({ store: h.memory })
+  await next.outbox.start()
+  await next.outbox.flush('timer')
+  assert.deepEqual(next.sent.map((s) => s.filename), ['room-scan-held.glb'])
+  assert.deepEqual((await next.outbox.list()).map((r) => [r.state, r.walk]), [['synced', { sessionId: 'sess-abc', arRunId: 'run-1' }]])
+})
+
+test('the save after a held walk takes its place in one write, and only that save is sent', async () => {
+  for (const online of [true, false]) {
+    const h = harness({ online })
+    await h.outbox.capture(heldWalk())
+    const stored: string[][] = []
+    const { add } = h.memory.store
+    h.memory.store.add = async (...args) => {
+      await add(...args)
+      stored.push([...h.memory.rows.values()].map((r) => r.filename))
+    }
+    await h.outbox.capture(scan('other', { scanKey: 'entry-2' }))
+    await h.outbox.capture(scan('with-room'))
+    assert.deepEqual(stored, [['room-scan-held.glb', 'room-scan-other.glb'], ['room-scan-other.glb', 'room-scan-with-room.glb']], 'another scan leaves it alone')
+    h.setOnline(true)
+    await h.outbox.flush('online')
+    const next = harness({ store: h.memory })
+    await next.outbox.start()
+    assert.deepEqual([...h.sent, ...next.sent].map((s) => s.filename).sort(), ['room-scan-other.glb', 'room-scan-with-room.glb'])
+  }
+})
+
+test('a walk that cannot be held says so, and is neither sent nor told of: the save goes on without the room', async () => {
+  const h = harness()
+  const { add } = h.memory.store
+  h.memory.store.add = async () => { throw new Error('QuotaExceededError') }
+  assert.equal((await h.outbox.capture(heldWalk())).outcome, 'failed')
+  assert.equal(h.sent.length, 0)
+  assert.deepEqual(h.notices, [])
+  h.memory.store.add = add
+  assert.equal((await h.outbox.capture(scan('after'))).outcome, 'uploaded')
+  assert.deepEqual(h.sent.map((s) => s.filename), ['room-scan-after.glb'])
+})
+
+test('a save that cannot be kept is sent as it is, and the held walk stays until the server has that save', async () => {
+  const h = harness()
+  await h.outbox.capture(heldWalk())
+  h.memory.store.add = async () => { throw new Error('QuotaExceededError') }
+  h.answerWith(async () => json(400, { error: 'no' }))
+  assert.equal((await h.outbox.capture(scan('with-room'))).outcome, 'failed')
+  assert.deepEqual(h.notices, [], 'the walk is on this phone, so nobody is told that it is not')
+  assert.deepEqual([...h.memory.rows.values()].map((r) => r.filename), ['room-scan-held.glb'])
+  h.answerWith(async () => json(200, { filename: 'server-2.glb' }))
+  // The page starts again as soon as it hears this, so the copy is gone by then.
+  const { remove } = h.memory.store
+  h.memory.store.remove = async (localId) => { await new Promise<void>((resolve) => setTimeout(resolve, 20)); await remove(localId) }
+  assert.equal((await h.outbox.capture(scan('with-room'))).outcome, 'uploaded')
+  assert.deepEqual([h.memory.rows.size, h.memory.bodies.size], [0, 0])
+})
+
+test('a held walk is sent on a retry, and Discard deletes it with its body', async () => {
+  const h = harness()
+  await h.outbox.capture(heldWalk())
+  const [kept] = await h.outbox.list()
+  assert.equal(await h.outbox.retry(kept!.localId), true)
+  await h.outbox.flush('retry')
+  assert.deepEqual(h.sent.map((s) => s.filename), ['room-scan-held.glb'])
+  assert.equal((await h.outbox.list())[0]!.state, 'synced')
+  const discarded = harness()
+  await discarded.outbox.capture(heldWalk())
+  await discarded.outbox.capture(scan('other', { scanKey: 'entry-2' }))
+  await discarded.outbox.discardAutosaves('entry-1')
+  assert.deepEqual((await discarded.outbox.list()).map((r) => r.filename), ['room-scan-other.glb'])
+  const reload = harness({ store: discarded.memory })
+  await reload.outbox.start()
+  assert.equal(reload.sent.length, 0)
 })

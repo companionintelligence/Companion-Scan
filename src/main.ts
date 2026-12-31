@@ -133,7 +133,7 @@ import { previousRunNotice } from './ui/previous-run'
 import { renderFtueStatus, SIGN_IN_FAILED } from './ui/ftue-status'
 import { followServerState } from './ui/no-server.ts'
 import { mountStartPrivacyLink, openInAppSheet } from './ui/legal-notices.ts'
-import { canKeepModels, keepModel, keptModelPrefix, mountKeptModels, partialRoom, shareKeptModel } from './ui/kept-models.ts'
+import { canKeepModels, deleteKeptModel, keepModel, keptModelPrefix, mountKeptModels, partialRoom, shareKeptModel } from './ui/kept-models.ts'
 import { mountScanOutbox } from './ui/scan-outbox-ui.ts'
 import { deviceModelSource } from './ui/fp/device-model.ts'
 import { PhotoRecognition } from './capture/photo-recognition.ts'
@@ -1444,6 +1444,9 @@ async function main() {
   // Whether the last save waits for a sign-in rather than the network, for what Stop says about it.
   let savedScanNeedsSignIn = false
   let savedPartialRoom = false
+  // The file name of the whole scan as captureRoomForScan kept it before Apple's room screen opened. The save after it takes
+  // its place. A save that fails leaves it, and then it is the scan that was saved (showOutcome).
+  let keptBeforeRoom: string | null = null
 
   // Camera samples continue under Finish. Honor an explicit partial save unless RoomPlan added real surfaces.
   function localRoomIsPartial(partialAtReview = false): boolean {
@@ -1502,8 +1505,9 @@ async function main() {
   })
 
   // One scan, one frame (src/ar/reanchor-flow.ts). The scan half of the flow's host: how this page saves a scan and begins
-  // the next one (src/ar/reanchor-host.ts), on the export, the store and the reset it already has.
-  const makeScanHost = (review?: SaveReview, partialAtReview = false): ReturnType<typeof createScanHost> => createScanHost({
+  // the next one (src/ar/reanchor-host.ts), on the export, the store and the reset it already has. With `hold` the scan is
+  // only kept on this phone, for captureRoomForScan.
+  const makeScanHost = (review?: SaveReview, partialAtReview = false, hold = false): ReturnType<typeof createScanHost> => createScanHost({
     store,
     exclusive: withoutAutosave,
     hasContent: () => pointCloud.count > 0 || store.currentRunDetections().size > 0 || poseHistory.length > 0,
@@ -1517,11 +1521,16 @@ async function main() {
       const partial = noServer && localRoomIsPartial(partialAtReview)
       const result = await exportToGLB(
         { store, pointCloud, poseHistory, scanEntry, reviewedSync: review?.sync, omitPhoneSync: endingScan && nativeActive && !review, ...geoSession.exportFields(geoTracker.snapshot()), ...addressAnswer(geoTracker), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, onUploadProgress: finishUploadProgress, roomPlan: roomForUpload, roomOutline, walkUpload: { destination: walkDestination, send: scanFetch }, ...(store.arRunId ? { walk: { sessionId: store.sessionId, arRunId: store.arRunId } } : {}) },
-        { download: false, upload: !noServer, filenamePrefix: noServer ? keptModelPrefix(partial) : 'room-scan', autoSaved: false },
+        { download: false, upload: !noServer, filenamePrefix: noServer ? keptModelPrefix(partial) : 'room-scan', autoSaved: false, hold },
       ).catch((error: unknown) => {
         if (review && error instanceof SyncReviewChanged) review.invalid = true
         throw error
       })
+      if (hold && !noServer) {
+        if (!result.keptOnDevice) return { upload: 'failed' }
+        keptBeforeRoom = result.filename
+        return { upload: 'kept' }
+      }
       if (review && result.upload === 'uploaded') review.receipt = result.syncPointStatus ?? 'unconfirmed'
       savedScanNeedsSignIn = result.heldForSignIn === true
       if (androidMode() === 'hybrid' && canKeepModels()) {
@@ -1532,6 +1541,9 @@ async function main() {
       if (!noServer || !canKeepModels()) return result
       await keepModel(result.glb, result.filename, roomForUpload)
       savedPartialRoom = partial
+      const before = keptBeforeRoom
+      keptBeforeRoom = hold ? result.filename : null
+      if (before) await deleteKeptModel(before).catch((error: unknown) => console.warn('[finish] the scan without its room stays too:', error))
       return { upload: 'kept' }
     },
     recordUploaded: async (filename) => {
@@ -1635,6 +1647,8 @@ async function main() {
     latestKeyframeCount = 0
     keyframeCountClosed = true
     currentSessionGlbFilename = undefined
+    // A copy of the scan being left stays on this phone: the next scan's save does not take its place.
+    keptBeforeRoom = null
     roomSweep.reset()
     roomPhotoViews.reset()
     qualityMonitor.reset()
@@ -3145,17 +3159,24 @@ async function main() {
 
   /**
    * With Room on, where the native session can (NativeARProvider.canCaptureRoom), RoomPlan takes the room on this scan's own
-   * session before the save, which sends it with the scan. A photo still being taken or read first gets the time the save
-   * gives it, since it needs the session. The session ends with the room capture, however that ends: AR has stopped under the
-   * scan, as after a failure, so a scan kept open after a failed save says so and takes nothing more. With Room off, or where
-   * it is not offered, nothing here runs.
+   * session before the save, which sends it with the scan. The whole scan is kept on this phone first, as the save would send
+   * it: the app can end on Apple's screen, and the 3D dots, the camera path and the surfaces are nowhere else. A scan that
+   * can't be kept is saved without its room. A photo still being taken or read first gets the time the save gives it, since it
+   * needs the session. The session ends with the room capture, however that ends: AR has stopped under the scan, as after a
+   * failure, so a scan kept open after a failed save says so and takes nothing more. With Room off, or where it is not
+   * offered, nothing here runs.
    */
-  async function captureRoomForScan(): Promise<void> {
+  async function captureRoomForScan(review?: SaveReview, partialRoom = false): Promise<void> {
     if (!canOutlineRoom() || !roomModelWanted() || !(provider instanceof NativeARProvider) || !provider.canCaptureRoom()) return
-    const until = Date.now() + END_SCAN_CAPTURE_WAIT_MS
-    while ((captureInFlight || unread > 0) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 100))
-    // The walk is not sent yet. If the app is closed on Apple's screen, its photos and things are still on this device.
-    await keepSnapshot(store)
+    const notMeasured = 'The room was not measured. Saving the scan…'
+    if (await makeScanHost(review, partialRoom, true).finishScan(END_SCAN_CAPTURE_WAIT_MS) === 'failed') {
+      roomOutline = { outcome: 'unavailable', reason: 'The scan could not be kept on this device first.' }
+      overlay.setStatus(notMeasured, 'sticky')
+      return
+    }
+    // The walk is saved from here on. An app that ends on Apple's screen sends it at the next start, which must not take it up
+    // again as a walk that was cut short and say that its things were not exported.
+    markScanEnded()
     overlay.setStatus('Measuring the room…', 'sticky')
     const room = await provider.captureRoom()
     const reason = 'stopped' in room ? room.stopped : 'reason' in room ? room.reason : undefined
@@ -3178,7 +3199,7 @@ async function main() {
     } else {
       console.warn(`[room] no room goes with this scan: ${room.outcome}${'reason' in room ? ` (${room.reason})` : ''}`)
     }
-    const told = room.outcome === 'kept' || room.outcome === 'cancelled' ? 'Saving the scan…' : 'The room was not measured. Saving the scan…'
+    const told = room.outcome === 'kept' || room.outcome === 'cancelled' ? 'Saving the scan…' : notMeasured
     overlay.setStatus(told, 'sticky')
   }
 
@@ -3409,7 +3430,7 @@ async function main() {
       ended.areaId = room?.areaId ?? null
       await fileWalk(place, room, name)
       // With Room on, RoomPlan takes the room first, and the save carries it.
-      await captureRoomForScan()
+      await captureRoomForScan(review, answer.partialRoom)
     } catch (error) {
       // A failed Place write can stop the save before the exporter has a chance to report a failure.
       console.warn('[finish] could not prepare the scan:', error)
@@ -3681,6 +3702,14 @@ async function main() {
       return
     }
     if (outcome === 'failed') {
+      // What captureRoomForScan kept is still on this phone, so that is saved, without the room.
+      if (keptBeforeRoom !== null) {
+        if (row?.filename === keptBeforeRoom) {
+          void closeWalk(end)
+          return sendAgain(end, row)
+        }
+        if (appHasNoServer()) return showOutcome(end, 'kept')
+      }
       // Nothing was kept, so ending the walk would lose its 3D dots: Try again, or Keep the scan open.
       sheet.ended({
         kind: 'no-copy', failure,
@@ -4065,6 +4094,7 @@ async function main() {
     const entry = sessionScanEntry ?? await pendingAutosaveEntry?.catch(() => null)
     try {
       if (entry) await scanOutbox?.discardAutosaves(entry.scanId)
+      if (keptBeforeRoom && appHasNoServer()) await deleteKeptModel(keptBeforeRoom)
     } catch (error) {
       // A reload could still send the stored scan. Leave the walk open for a retry.
       console.warn('[discard] could not remove the pending scan:', error)

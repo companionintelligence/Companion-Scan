@@ -70,7 +70,8 @@ const CAPTURE_POLL_MS = 100
 
 /**
  * What of an export the host reads: the same shape `exportToGLB` (src/export/gltf.ts) answers with. 'kept' is the page's
- * own, for a phone app with no Scan server: it kept the model on the phone instead (src/ui/kept-models.ts). `keptOnDevice`
+ * own, for a scan it kept on the phone and did not send: with no Scan server, as a model (src/ui/kept-models.ts), and before
+ * Apple's room screen opens (captureRoomForScan in src/main.ts). `keptOnDevice`
  * with 'failed' is a scan the server refused and the scan outbox kept (src/capture/scan-outbox.ts): 'held'.
  */
 export interface ExportedScan {

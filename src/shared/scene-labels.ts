@@ -56,6 +56,7 @@ const SCENE_LABEL_TAGS: Record<string, string | null> = {
   'dryer': 'appliance',
   'dishwasher': 'appliance',
   'washer dryer': 'appliance',
+  'washing machine': 'appliance',
   'sink': 'sink',
   'toilet': 'toilet',
   'bathtub': 'tub',

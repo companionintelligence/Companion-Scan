@@ -108,7 +108,7 @@ test('a drift check reads its taps through sampleTap, with the host\'s own hit t
 
 // ── The scan half of the host ───────────────────────────────────────────────────────────────────────
 
-const ports = (): string => main.slice(at('const makeScanHost = (review?: SaveReview, partialAtReview = false): ReturnType<typeof createScanHost> => createScanHost({'), at('const reanchor = new ReanchorFlow('))
+const ports = (): string => main.slice(at('const makeScanHost = (review?: SaveReview, partialAtReview = false, hold = false): ReturnType<typeof createScanHost> => createScanHost({'), at('const reanchor = new ReanchorFlow('))
 
 test('a scan is ended through the export the autosave uses, uploaded (kept on the phone with no server) and not downloaded, with its frame epochs and its calibration', () => {
   const body = ports()
@@ -119,9 +119,9 @@ test('a scan is ended through the export the autosave uses, uploaded (kept on th
   assert.match(body, /frameEpochs: scanFrameEpochs\.snapshot\(pointCloud\)/, 'its sidecar says which stretches of tracking it was recorded in')
   assert.match(body, /const noServer = appHasNoServer\(\)/)
   assert.match(body, /const partial = noServer && localRoomIsPartial\(partialAtReview\)/, 'server uploads keep their original names')
-  assert.match(body, /\{ download: false, upload: !noServer, filenamePrefix: noServer \? keptModelPrefix\(partial\) : 'room-scan', autoSaved: false \}/)
+  assert.match(body, /\{ download: false, upload: !noServer, filenamePrefix: noServer \? keptModelPrefix\(partial\) : 'room-scan', autoSaved: false, hold \}/)
   // A phone app with no Scan server keeps the model, and the room RoomPlan took, instead of losing them.
-  assert.match(body, /await keepModel\(result\.glb, result\.filename, roomForUpload\)\n\s+savedPartialRoom = partial\n\s+return \{ upload: 'kept' \}/)
+  assert.match(body, /await keepModel\(result\.glb, result\.filename, roomForUpload\)\n\s+savedPartialRoom = partial\n[\s\S]*?\n\s+return \{ upload: 'kept' \}/)
   assert.match(body, /hasContent: \(\) => pointCloud\.count > 0 \|\| store\.currentRunDetections\(\)\.size > 0 \|\| poseHistory\.length > 0,/, 'the same emptiness the autosave tests')
 })
 

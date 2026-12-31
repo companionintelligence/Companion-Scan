@@ -21,7 +21,7 @@ export const ROOM_COPY = {
   notLinedUp: 'Not lined up',
   lineUp: 'Line up',
   planCaption: 'Rough plan from your walk',
-  planMeasured: 'Drawn from the walls your phone measured',
+  planMeasured: 'Drawn from the measured walls',
   planReading: 'Drawing your map…',
   planWaiting: 'Your map comes here once this scan is on your server.',
   planNone: 'This scan has no floor to draw. Scan the room again to get a map.',

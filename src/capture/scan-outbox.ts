@@ -34,6 +34,9 @@
  * place is asked for the room just before the scan's first send, so a walk is on the phone before anything waits for the
  * server and the name typed offline goes with it.
  *
+ * A scan can be held (`hold`): it is kept and this page does not send it, since the scan's next save takes its place in one
+ * write. Nothing on the row says so. A page that starts with one sends it, because the page that held it has ended.
+ *
  * Imports only the upload contract and types, so plain node tests run the queue against fakes.
  */
 import { isQueuedOffline } from '../shared/offline-queue.ts'
@@ -378,6 +381,11 @@ export interface CapturedScan {
   objectIds: readonly string[]
   /** Set by the save that ends a walk, never by an autosave or an export the walk goes on after. */
   walk?: FinishedWalk
+  /**
+   * Kept and not sent: the walk as it is just before Apple's room screen opens, where the app can end (captureRoomForScan in
+   * src/main.ts). The scan's next save takes its place. This page sends it only on a retry, and the next page as any other.
+   */
+  hold?: boolean
   syncPointRequested?: boolean
   /** The room the scan is saved into, when its place may not have it yet. The sidecar names its id. */
   newRoom?: NewRoom
@@ -411,8 +419,11 @@ export type FlushTrigger = 'load' | 'online' | 'timer' | 'visible' | 'retry'
 /** The store the outbox writes through. The page's is IndexedDB (scan-outbox-page.ts); a test passes one in memory. */
 export interface ScanOutboxStore {
   list(): Promise<ScanOutboxRecord[]>
-  /** Stores a new scan and its body in one step. Refuses a localId already stored: a captured scan is never overwritten. */
-  add(record: ScanOutboxRecord, body: ScanBody): Promise<void>
+  /**
+   * Stores a new scan and its body in one step. Refuses a localId already stored: a captured scan is never overwritten.
+   * The same step removes `replaces`, the copy of this walk held until now, so a phone never sends both.
+   */
+  add(record: ScanOutboxRecord, body: ScanBody, replaces?: string): Promise<void>
   body(localId: string): Promise<ScanBody | null>
   put(record: ScanOutboxRecord): Promise<void>
   /** Takes the object photos out of a body. Resolves false when it holds none. */
@@ -461,7 +472,7 @@ export interface ScanOutboxEnv {
 export interface ScanOutbox {
   /** Keeps a captured scan, then tries to send it now. Resolves with what became of that try. */
   capture(scan: CapturedScan): Promise<CaptureResult>
-  /** Cancels this walk's pending autosaves and resolves once their records and bodies have been deleted. */
+  /** Cancels this walk's pending autosaves and its held copy, and resolves once their records and bodies have been deleted. */
   discardAutosaves(scanKey: string): Promise<void>
   /**
    * Deletes each scan of these server sessions that the server doesn't hold yet, because the person deleted the walks'
@@ -515,6 +526,9 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     (scan.autoSaved && scan.scanKey !== null && discardedWalks.has(scan.scanKey))
     || discardedSessions.has('uploadKey' in scan ? sessionOfKey(scan.uploadKey) : scan.sessionId ?? NO_SESSION)
   const cancelled: CaptureResult = { outcome: 'failed', reason: 'the walk was discarded', localId: null }
+  /** The row held for each scan (CapturedScan.hold), by its scan key. In memory only, so the next page sends what this one left. */
+  const held = new Map<string, string>()
+  const isHeld = (row: ScanOutboxRecord): boolean => row.scanKey !== null && held.get(row.scanKey) === row.localId
   let writes: Promise<unknown> = Promise.resolve()
   /** One send at a time: a scan's upload never overlaps another's. */
   let lane: Promise<unknown> = Promise.resolve()
@@ -577,7 +591,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
   }
 
   const sendable = (row: ScanOutboxRecord, at: number, force: boolean): boolean =>
-    !discarded(row) && (row.state === 'local' || row.state === 'queued') && (force || row.nextAttemptAt <= at)
+    !discarded(row) && !isHeld(row) && (row.state === 'local' || row.state === 'queued') && (force || row.nextAttemptAt <= at)
 
   const inLane = <T>(work: () => Promise<T>): Promise<T> => {
     const run = lane.then(work)
@@ -819,6 +833,8 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       return false
     })
     if (discarded(scan)) return cancelled
+    const { scanKey } = scan
+    const before = scanKey === null ? undefined : held.get(scanKey)
     const record: ScanOutboxRecord = {
       localId,
       ...(destination ? { destination } : {}),
@@ -846,16 +862,30 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     try {
       if (!readable) throw new Error('the outbox is not readable')
       // Kept before anything is sent: a page that dies mid-upload leaves the scan here, not in memory.
-      await write(() => env.store.add(record, scan.body))
+      await write(() => env.store.add(record, scan.body, before))
     } catch (error) {
       console.warn('[scan-outbox] the scan could not be kept on this phone:', error)
-      notify({ type: 'offline-queue-failed', url: UPLOAD_PATH, message: NOT_KEPT })
-      return inLane(() => sendUnkept({ ...scan, destination }, uploadKey))
+      if (scan.hold) return { outcome: 'failed', reason: 'it could not be kept on this phone', localId: null }
+      // With a held copy the walk is not lost if this send fails.
+      if (before === undefined) notify({ type: 'offline-queue-failed', url: UPLOAD_PATH, message: NOT_KEPT })
+      const sent = await inLane(() => sendUnkept({ ...scan, destination }, uploadKey))
+      if (before !== undefined && sent.outcome === 'uploaded') {
+        await remove(before)
+        // Deleted before the page hears that the scan is up and starts again: the next page would send this copy too.
+        await writes
+      }
+      return sent
     }
     if (discarded(scan)) return cancelled
     rows.set(localId, record)
+    if (before !== undefined) rows.delete(before)
+    if (scanKey !== null) {
+      if (scan.hold) held.set(scanKey, localId)
+      else held.delete(scanKey)
+    }
     supersedeOlder(record)
     announce()
+    if (scan.hold) return { outcome: 'queued', localId }
     if (!online) {
       notify({ type: 'offline-queued', queueId: localId, url: UPLOAD_PATH, method: 'POST', kind: 'scan' })
       return { outcome: 'queued', localId }
@@ -923,6 +953,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     await load()
     const row = rows.get(localId)
     if (!row || discarded(row) || (row.state !== 'failed' && row.state !== 'queued' && row.state !== 'local')) return false
+    if (row.scanKey !== null && isHeld(row)) held.delete(row.scanKey)
     persist(nextRecord(row, { type: 'retry', at: env.now() }))
     void flush('retry')
     return true
@@ -936,11 +967,12 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     // Await the actual deletion before Home can reload and start another pass.
     await write(async () => {
       for (const row of await env.store.list()) {
-        if (row.scanKey !== scanKey || !row.autoSaved || row.state === 'synced') continue
+        if (row.scanKey !== scanKey || !(row.autoSaved || isHeld(row)) || row.state === 'synced') continue
         await env.store.remove(row.localId)
         rows.delete(row.localId)
       }
     })
+    held.delete(scanKey)
     announce()
   }
 

@@ -160,7 +160,7 @@ test('when AR stops under a scan, the scanner says why, and its answer ends the 
   assert.doesNotMatch(main, /Stop scanning\?/)
   // A failure stops tracking. Room capture and Finish & exit both release the session before review.
   const setters = [...main.matchAll(/\barStopped = true\b/g)].map((match) => match.index)
-  const roomCapture = main.indexOf('async function captureRoomForScan(): Promise<void> {')
+  const roomCapture = main.indexOf('async function captureRoomForScan(')
   assert.notEqual(roomCapture, -1, 'the scanner has the room capture')
   const roomCaptureEnd = main.indexOf('\n  }\n', roomCapture)
   assert.equal(setters.length, 3, 'only failure, room capture and explicit XR exit stop tracking')

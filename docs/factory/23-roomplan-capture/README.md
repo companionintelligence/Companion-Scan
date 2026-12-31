@@ -14,7 +14,8 @@ Companion Memory and the assistant's tools have them (`tests/unit/node/room_plan
 the tickets. The scene's own `source` stays `arkit`, because the sync point and paired plans are matched by it, and only
 the planes and volumes say `roomplan`. An open doorway is an opening of kind `door` with `doorless`, so readers that know
 doors and windows still see the way through. RoomPlan replaces ARKit's planes only in the room it measured, so a whole-home
-walk keeps the others. The room is also kept beside the scan as RoomPlan gave it, `<scan>.roomplan.json`.
+walk keeps the others; where one ARKit floor lies under that room and others too, or RoomPlan gives no floor, ARKit's floor
+stays and RoomPlan's is left out. The room is also kept beside the scan as RoomPlan gave it, `<scan>.roomplan.json`.
 
 **Nothing of it has run on a device.** Checklist D row 23 is still to do: how long RoomPlan takes to build a room, whether
 its room stays in the scan's frame, and its walls against a tape measure. Not built: 0002's events beside the walk, 0005,

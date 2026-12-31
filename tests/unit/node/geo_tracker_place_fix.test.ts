@@ -134,9 +134,10 @@ test('both walk ends drop an earlier walk\'s fix first, then mark the end New pl
   const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
   assert(main.includes('newPlaceFix = () => (locationGranted ? geoTracker.placeFix(readWalkEndedHere()) : geoTracker.snapshot())'))
   assert(main.includes('  const markWalkEnded = (): void => {\n    geoTracker.forgetEarlierWalkFix(readWalkEndedHere())\n    markScanEnded()\n    markWalkEndedHere()\n  }\n'))
-  // Keeping a walk (closeWalk) and discarding one both end it here. Nothing else marks a walk ended.
+  // Keeping a walk (closeWalk) and discarding one both end it here. Only a walk kept before Apple's room screen marks the scan
+  // ended earlier (captureRoomForScan), for the next start: the app can end there.
   assert.equal(main.match(/if \(!readOnlyScanner\) markWalkEnded\(\)\n/g)?.length, 2)
-  assert.equal(main.match(/\bmarkScanEnded\(\)/g)?.length, 2, 'its definition and markWalkEnded')
+  assert.equal(main.match(/\bmarkScanEnded\(\)/g)?.length, 3, 'its definition, markWalkEnded and captureRoomForScan')
   assert.equal(main.match(/\bmarkWalkEndedHere\(\)/g)?.length, 2, 'its definition and markWalkEnded')
 })
 

@@ -91,8 +91,12 @@ export function indexedDbOutboxStore(factory: IDBFactory): ScanOutboxStore {
       const rows = await transact<ScanOutboxRecord[]>(factory, [SCANS], 'readonly', (tx) => tx.objectStore(SCANS).getAll())
       return [...(rows ?? [])]
     },
-    add: async (record, body) => {
+    add: async (record, body, replaces) => {
       await transact(factory, [SCANS, BODIES], 'readwrite', (tx) => {
+        if (replaces !== undefined) {
+          tx.objectStore(SCANS).delete(replaces)
+          tx.objectStore(BODIES).delete(replaces)
+        }
         tx.objectStore(SCANS).add(record)
         const stored: StoredBody = { ...body, localId: record.localId }
         tx.objectStore(BODIES).add(stored)
@@ -256,13 +260,13 @@ function askingForPersistence(store: ScanOutboxStore): ScanOutboxStore {
   let asked = false
   return {
     ...store,
-    add: (record, body) => {
+    add: (record, body, replaces) => {
       if (!asked) {
         asked = true
         const persist = typeof navigator === 'undefined' ? undefined : navigator.storage?.persist
         if (persist) void persist.call(navigator.storage).catch(() => false)
       }
-      return store.add(record, body)
+      return store.add(record, body, replaces)
     },
   }
 }

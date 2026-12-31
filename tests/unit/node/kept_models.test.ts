@@ -7,7 +7,7 @@
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
-import { PART_BYTES, canKeepModels, keepModel, listKeptModels, roomFileName, shareKeptModel } from '../../../src/ui/kept-models.ts'
+import { PART_BYTES, canKeepModels, deleteKeptModel, keepModel, listKeptModels, roomFileName, shareKeptModel } from '../../../src/ui/kept-models.ts'
 import type { RoomPlanRoom } from '../../../src/world/types.ts'
 
 interface Part { name: string, data: string, index: number, last: boolean, paired?: boolean }
@@ -111,6 +111,12 @@ test('shareKeptModel: the model and its room are offered together', async () => 
   await inApp({ shareKeptFiles: async ({ names }: { names: string[] }) => { shared.push(names) } }, () => shareKeptModel('a.glb'))
   assert.deepEqual(shared, [['a.glb', roomFileName('a.glb')]])
   assert.equal(roomFileName('a.glb'), 'a.roomplan.json')
+})
+
+test('deleteKeptModel: a model goes with its room, and no other does', async () => {
+  const deleted: string[][] = []
+  await inApp({ deleteKeptFiles: async ({ names }: { names: string[] }) => { deleted.push(names) } }, () => deleteKeptModel('a.glb'))
+  assert.deepEqual(deleted, [['a.glb', 'a.roomplan.json']])
 })
 
 test('the Android ScanAR plugin implements the complete kept-model bridge with read-only sharing', () => {

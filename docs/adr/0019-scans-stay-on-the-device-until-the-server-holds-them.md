@@ -50,6 +50,11 @@ records why a large body does not go through that queue: it is held on the devic
   A native shell sends through the fetch from before the page queue, so the page queue keeps none either.
 - A newer autosave of a walk replaces every older autosave of that walk the server does not hold, waiting or refused, but
   never one being sent. A manual export is never replaced.
+- Before Apple's RoomPlan screen opens, the finished walk is written here and held (added 2026-12-30). The app can end on that
+  screen, and the walk's 3D points, camera path and planes were only in memory until then. The page that holds it does not
+  send it: the save that follows carries the room and takes its place in one transaction. If the page ends first, the next
+  one sends the held walk, without the room, as it sends any other (`tests/unit/node/scan_outbox.test.ts`,
+  `tests/unit/node/scan_outbox_page.test.ts`). A walk saved with Room outline on is therefore written twice.
 - Once the server holds a finished walk, the phone also deletes its own record of that walk, its things and photos in
   `ci-xr-scan` (`src/capture/walk-records.ts`, added 2026-12-15). The save that ends a walk marks its row with the record
   and the AR run. The record goes when every such row of it is on the server and no thing or photo in it is from another

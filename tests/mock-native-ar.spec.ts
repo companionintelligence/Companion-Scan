@@ -14,6 +14,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import type { FloorMark } from '../src/ar/floor-mark.ts'
 import { AUTO_CAPTURE_KEY, ROOM_MODEL_KEY, SCAN_OUTBOX_DB_NAME, SCAN_SERVER_KEY, SHELL_SESSION_KEY } from '../src/shared/storage-keys'
+import { FINISH_COPY } from '../src/ui/fp/finish-copy'
 import { WALK_COPY } from '../src/ui/fp/walk-copy'
 import { openScanHistory, openScanMore } from './support/scan-more'
 import { openScanSheet } from './support/scan-sheet'
@@ -29,6 +30,9 @@ interface ScanARCounters {
   stopped: number
   captures: number
   roomCaptures: number
+  /** The models the phone keeps with no Scan server, by file name: now, and as RoomPlan's screen opened. */
+  models: string[]
+  modelsAtRoom: string[]
   /** The rect start() answered with. Null until a session has started. */
   rect: Rect | null
   /** What hitTest() was asked, in order: a point as fractions of that rect. */
@@ -48,13 +52,15 @@ interface FakeScanAROptions {
   syncFloor?: 'arkit' | 'arcore'
   /** Stand in for a LiDAR iPhone with Apple's RoomPlan. */
   roomPlan?: boolean
+  /** RoomPlan's screen never answers: the app ends while it is open. */
+  roomNeverEnds?: boolean
 }
 
 /** Installs a Capacitor shell with a fake ScanAR plugin before any page script runs. */
 async function installFakeScanAR(page: Page, options: FakeScanAROptions): Promise<void> {
   await page.addInitScript((opts: FakeScanAROptions) => {
     const w = window as unknown as Record<string, unknown>
-    const counters: ScanARCounters = { started: 0, stopped: 0, captures: 0, roomCaptures: 0, rect: null, hits: [] }
+    const counters: ScanARCounters = { started: 0, stopped: 0, captures: 0, roomCaptures: 0, models: [], modelsAtRoom: [], rect: null, hits: [] }
     w.__scanAR = counters
     const listeners = new Map<string, Array<(e: unknown) => void>>()
     const emit = (name: string, data: unknown) => {
@@ -102,6 +108,8 @@ async function installFakeScanAR(page: Page, options: FakeScanAROptions): Promis
       },
       async captureRoom() {
         counters.roomCaptures += 1
+        counters.modelsAtRoom = [...counters.models]
+        if (opts.roomNeverEnds) return new Promise<never>(() => {})
         return { room: {
           version: 1, source: 'roomplan', frame: 'scan', roomPlanVersion: 2,
           osVersion: '18.0', capturedAt: '2026-12-03T10:00:00Z',
@@ -186,6 +194,16 @@ async function installFakeScanAR(page: Page, options: FakeScanAROptions): Promis
           transform,
           projection: perspective(60, aspect),
         }
+      },
+      async writeKeptFile(part: { name: string; last: boolean }) {
+        if (counters.models.includes(part.name)) throw new Error('A model is never overwritten')
+        if (part.last) counters.models.push(part.name)
+      },
+      async listKeptFiles() {
+        return { files: counters.models.map((name) => ({ name, bytes: 1024, createdAt: '2026-12-30T08:00:00Z' })) }
+      },
+      async deleteKeptFiles({ names }: { names: string[] }) {
+        counters.models = counters.models.filter((name) => !names.includes(name))
       },
       async hitTest(point: { x: number; y: number }) {
         counters.hits.push({ x: point.x, y: point.y })
@@ -663,6 +681,110 @@ test.describe('native AR runtime', () => {
     expect((await scanAR(page)).roomCaptures).toBe(0)
   })
 
+  /** The scans whose bytes this phone holds for the server: whether each has the walk's dots, its path and RoomPlan's room. */
+  const scansOnPhone = (page: Page) => page.evaluate(async (name) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = indexedDB.open(name)
+      open.onsuccess = () => resolve(open.result)
+      open.onerror = () => reject(open.error)
+    })
+    const bodies = await new Promise<Array<{ metadata: string; roomPlan: string | null }>>((resolve, reject) => {
+      const read = db.transaction('bodies').objectStore('bodies').getAll()
+      read.onsuccess = () => resolve(read.result)
+      read.onerror = () => reject(read.error)
+    })
+    db.close()
+    return bodies.map(({ metadata, roomPlan }) => {
+      const { pointCount, poseCount } = JSON.parse(metadata) as { pointCount: number; poseCount: number }
+      return { dots: pointCount > 0, path: poseCount > 0, room: roomPlan !== null }
+    })
+  }, SCAN_OUTBOX_DB_NAME)
+  const WITHOUT_ROOM = { dots: true, path: true, room: false }
+
+  /** A server that answers each scan with `status`, and what it was sent. */
+  async function scanUploads(page: Page, status = 200) {
+    const uploads: Array<{ dots: boolean; path: boolean; room: boolean; outline: string | undefined; captures: number }> = []
+    await page.route('**/health', (route) => route.fulfill({ json: { status: 'ok', model: 'mock' } }))
+    await mockHome(page)
+    await page.route('**/upload-scan', async (route) => {
+      const body = route.request().postDataBuffer()?.toString('latin1') ?? ''
+      const { pointCount, poseCount } = JSON.parse(/name="metadata"\r\n(?:[^\r]+\r\n)*\r\n(.*?)\r\n--/s.exec(body)?.[1] ?? '{}')
+      uploads.push({
+        dots: pointCount > 0, path: poseCount > 0, room: body.includes('name="roomPlan"'),
+        outline: /"roomOutline":\{"outcome":"(\w+)"/.exec(body)?.[1], captures: (await scanAR(page)).roomCaptures,
+      })
+      await route.fulfill(status === 200 ? { json: { filename: 'room-scan-test.glb' } } : { status, json: { error: 'no' } })
+    })
+    return uploads
+  }
+
+  test('the walk is on this phone before Apple\'s room screen opens, so an app that ends there still sends it, whole and once', async ({ page }) => {
+    await installFakeScanAR(page, { failStart: null, roomPlan: true, roomNeverEnds: true })
+    const uploads = await scanUploads(page)
+    await startArScan(page, { url: '/?ar=native&mock=xr8' })
+    await skipMarks(page)
+    await page.evaluate((name) => window.dispatchEvent(new CustomEvent(name, { detail: { worldPos: { x: 0, y: -0.5, z: -1.5 }, label: 'sofa' } })), 'scan:add-manual-tag')
+    await expect(page.locator('#things-btn')).toHaveAttribute('aria-label', 'Things, 1')
+    await saveWalk(page)
+    await expect.poll(async () => (await scanAR(page)).roomCaptures, { timeout: 15_000 }).toBe(1)
+    expect(await scansOnPhone(page)).toEqual([WITHOUT_ROOM])
+    // What waits on this phone goes as soon as there is a connection. This walk waits for its room.
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await page.waitForTimeout(1_000)
+    expect(uploads).toEqual([])
+    await page.reload()
+    await expect.poll(() => uploads.length, { timeout: 30_000 }).toBe(1)
+    await expect.poll(() => scansOnPhone(page), { message: 'the server has it, so its bytes leave the phone' }).toEqual([])
+    expect(uploads).toEqual([{ ...WITHOUT_ROOM, outline: undefined, captures: 0 }])
+    // It was sent, so Home does not say that an earlier scan was kept and not exported.
+    await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
+    await expect(page.locator('#home-notice-kept-walk')).toHaveCount(0)
+  })
+
+  test('a phone with no space to keep the walk saves it without Apple\'s room screen, and the scan says why', async ({ page }) => {
+    await installFakeScanAR(page, { failStart: null, roomPlan: true })
+    await fullOutbox(page, 0)
+    const uploads = await scanUploads(page)
+    await startArScan(page, { url: '/?ar=native&mock=xr8' })
+    await skipMarks(page)
+    await saveWalk(page)
+    await expect.poll(() => uploads.length, { timeout: 15_000 }).toBe(1)
+    expect(uploads).toEqual([{ ...WITHOUT_ROOM, outline: 'unavailable', captures: 0 }])
+  })
+
+  test('a save that fails after Apple\'s room screen leaves the walk on this phone, and the sheet says it is there', async ({ page }) => {
+    await installFakeScanAR(page, { failStart: null, roomPlan: true })
+    await fullOutbox(page, 1)
+    const uploads = await scanUploads(page, 503)
+    await startArScan(page, { url: '/?ar=native&mock=xr8' })
+    await skipMarks(page)
+    const sheet = await saveWalk(page)
+    await expect(sheet).toContainText(FINISH_COPY.keptLine, { timeout: 30_000 })
+    expect(await scansOnPhone(page)).toEqual([WITHOUT_ROOM])
+    // The save with its room, then the walk as it was kept. The outbox may ask a server that refused it once more.
+    const [first, ...later] = uploads.map(({ room }) => room)
+    expect([first, ...new Set(later)]).toEqual([true, false])
+  })
+
+  test('with no Scan server the walk is a model on this phone before Apple\'s room screen opens, and the saved one takes its place', async ({ page, baseURL }) => {
+    await installFakeScanAR(page, { failStart: null, roomPlan: true })
+    // The app's own bundle is https://localhost with no port. Only there does a page have no server at all, so the dev
+    // page is served at that address, file by file.
+    await page.route('https://localhost/**', async (route) => {
+      const url = new URL(route.request().url())
+      await route.fulfill({ response: await route.fetch({ url: `${new URL(baseURL!).origin}${url.pathname}${url.search}` }) })
+    })
+    await startArScan(page, { url: 'https://localhost/?ar=native&mock=xr8' })
+    const sheet = await saveWalk(page)
+    await expect(sheet.locator('.fp-sheet-title')).toContainText('Saved on this phone', { timeout: 30_000 })
+    const { roomCaptures, modelsAtRoom, models } = await scanAR(page)
+    expect(roomCaptures).toBe(1)
+    expect(modelsAtRoom).toEqual([expect.stringMatching(/^room-scan-.+\.glb$/)])
+    const saved = models.find((name) => name.endsWith('.glb'))!
+    expect(models).toEqual([saved.replace(/\.glb$/, '.roomplan.json'), saved])
+    expect(modelsAtRoom).not.toContain(saved)
+  })
+
   test('Finish saves the walk, with no photo taken, then stops the session and starts fresh', async ({ page }) => {
     await installFakeScanAR(page, { failStart: null })
     const uploads: Array<{ body: string; stoppedYet: string | null }> = []
@@ -731,15 +853,19 @@ test.describe('native AR runtime', () => {
     expect(keys).toEqual([keys[0], keys[0]])
   })
 
+  /** The outbox can write nothing once RoomPlan's screen has opened `after` times. */
+  const fullOutbox = (page: Page, after: number) => page.addInitScript(([outbox, rooms]) => {
+    const transaction = IDBDatabase.prototype.transaction
+    IDBDatabase.prototype.transaction = function (...args) {
+      const full = (window as unknown as { __scanAR: ScanARCounters }).__scanAR.roomCaptures >= rooms
+      if (full && this.name === outbox && args[1] === 'readwrite') throw new DOMException('Out of space', 'QuotaExceededError')
+      return transaction.apply(this, args)
+    }
+  }, [SCAN_OUTBOX_DB_NAME, after] as const)
+
   test('a refused upload and full outbox keep the native walk open', async ({ page }) => {
     await installFakeScanAR(page, { failStart: null })
-    await page.addInitScript((outbox) => {
-      const transaction = IDBDatabase.prototype.transaction
-      IDBDatabase.prototype.transaction = function (...args) {
-        if (this.name === outbox && args[1] === 'readwrite') throw new DOMException('Out of space', 'QuotaExceededError')
-        return transaction.apply(this, args)
-      }
-    }, SCAN_OUTBOX_DB_NAME)
+    await fullOutbox(page, 0)
     await page.route('**/upload-scan', (route) => route.fulfill({ status: 400, json: { error: 'no' } }))
     await startArScan(page, { url: '/?ar=native&mock=xr8' })
     const sheet = await saveWalk(page)

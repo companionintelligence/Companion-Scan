@@ -61,7 +61,8 @@ export async function shareKeptModel(name: string): Promise<void> {
   await scanARPlugin()?.shareKeptFiles?.({ names: [name, roomFileName(name)] })
 }
 
-async function deleteKeptModel(name: string): Promise<void> {
+/** Deletes a model, and its room when it has one. */
+export async function deleteKeptModel(name: string): Promise<void> {
   await scanARPlugin()?.deleteKeptFiles?.({ names: [name, roomFileName(name)] })
 }
 
