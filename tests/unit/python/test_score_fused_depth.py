@@ -27,7 +27,7 @@ class SupplementalSupportTests(unittest.TestCase):
         self.gray = np.full((1, 3), .5, dtype=np.float32)
 
     def floor(self, count=1):
-        return {'frames.json': json.dumps([self.frame]), '0.u16': self.depth.tobytes()}, count
+        return {'floor': {'frames.json': json.dumps([self.frame]), '0.u16': self.depth.tobytes()}}, count
 
     def test_original_support_rule_is_unchanged_without_accepted_floor(self):
         self.check(self.point, np.array([.05501]))
@@ -52,3 +52,21 @@ class SupplementalSupportTests(unittest.TestCase):
         self.frame[-1] = np.eye(4).tolist()
         with self.assertRaisesRegex(ValueError, 'downward'):
             self.check(self.point, self.distances, self.gray, self.floor())
+
+    def test_joint_neutral_count_requires_accepted_measurements_from_both_groups(self):
+        floor, _ = self.floor()
+        pose = [[1, 0, 0, .2], [0, 0, -1, 1.25], [0, 1, 0, -.4], [0, 0, 0, 1]]
+        frame = self.frame[:-1] + [pose]
+        sweep = {'sweep': {'frames.json': json.dumps([frame]), '0.u16': self.depth.tobytes()}}
+        upper = np.array([[.2+40.5*1.25/350, 2.5, -.4+19.5*1.25/350]])
+        self.check(upper, self.distances, self.gray, (sweep, 1))
+        points = np.vstack([self.point, upper])
+        arrays = points, np.array([.2, .2]), np.vstack([self.gray, self.gray])
+        self.check(*arrays, ({**floor, **sweep}, 2))
+        for one_group in (floor, sweep):
+            with self.assertRaisesRegex(ValueError, 'unsupported'):
+                self.check(*arrays, (one_group, 2))
+        with self.assertRaisesRegex(ValueError, 'uncolored'):
+            self.check(*arrays, ({**floor, **sweep}, 1))
+        with self.assertRaisesRegex(ValueError, 'upward'):
+            self.check(*arrays, ({'sweep': floor['floor']}, 2))

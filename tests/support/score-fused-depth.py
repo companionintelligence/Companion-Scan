@@ -86,40 +86,57 @@ def first_hit(scene, session):
                 within5cm=within, over10cm=over)
 
 
-def accepted_floor(folder, room, output):
+def accepted_returns(folder, room, output):
     """Use the replay harness' verified bytes, never held-out or rejected views."""
     replay = runpy.run_path(str(Path(__file__).with_name('replay-fused-depth.py')))
     session, count = replay['first_pass'](room)
     fused = replay['verify'](output, count)['fusedDepth']
     overhead = replay['supplemental_files'](folder, session)
     replay['supplemental_summary'](fused, len(overhead) - 1)
-    floor = folder / 'floor'
-    files = replay['supplemental_files'](floor, session, floor=True) if floor.exists() or floor.is_symlink() else {}
-    summary = replay['supplemental_summary'](fused, len(files) - 1 if files else 0, floor=True)
-    if not summary['accepted']:
+    groups = {}
+    for name in ('floor', 'sweep'):
+        path = folder / name
+        flag = {name: True}
+        files = replay['supplemental_files'](path, session, **flag) if path.exists() or path.is_symlink() else {}
+        offered = len(files) - 1 if files else 0
+        if replay['supplemental_summary'](fused, offered, **flag)['accepted']:
+            groups[name] = files
+    if not groups:
         if 'uncolored' in fused:
-            raise ValueError('No accepted floor frames for uncolored vertices')
+            raise ValueError('No accepted depth returns for uncolored vertices')
         return None
-    return files, fused['uncolored']
+    return groups, fused.get('uncolored')
 
 
-def check_support(vertices, distances, colors=None, floor=None):
-    """Only declared neutral vertices can use registered supplemental floor depth."""
-    if floor is None:
+def check_support(vertices, distances, colors=None, returns=None):
+    """Verify neutral vertices against the union of accepted registered depth returns."""
+    if returns is None:
         if distances.max() > .05501:
             raise ValueError('A vertex is unsupported')
         return
-    files, count = floor
+    groups, count = returns
     # Match the worker's strict color cutoff before applying the scorer's
     # existing small float32 tolerance to geometric support.
     missing = distances > .055
     if (type(count) is not int or count != int(missing.sum()) or colors is None
             or colors.shape != vertices.shape or not (colors[missing] == .5).all()):
-        raise ValueError('Unexpected uncolored floor vertices')
+        raise ValueError('Unexpected uncolored vertices')
     remaining = vertices[missing]
+    for name, files in groups.items():
+        if name not in ('floor', 'sweep'):
+            raise ValueError('Invalid depth return group')
+        remaining = unsupported(remaining, files, name)
+    if len(remaining):
+        raise ValueError('A supplemental vertex is unsupported')
+
+
+def unsupported(remaining, files, name):
+    """Discard supported vertices incrementally to bound the depth search index."""
     for i, (w, h, fx, fy, cx, cy, transform) in enumerate(json.loads(files['frames.json'])):
         pose = np.asarray(transform)
-        if pose[1, 2] < .70:
+        if name == 'sweep' and pose[1, 2] > -.85:
+            raise ValueError('Expected upward supplemental depth')
+        if name == 'floor' and pose[1, 2] < .70:
             raise ValueError('Expected downward supplemental depth')
         if not len(remaining):
             continue
@@ -130,18 +147,17 @@ def check_support(vertices, distances, colors=None, floor=None):
         measured = camera @ pose[:3, :3].T + pose[:3, 3]
         nearest = cKDTree(measured).query(remaining)[0]
         remaining = remaining[nearest > .05501]
-    if len(remaining):
-        raise ValueError('A supplemental floor vertex is unsupported')
+    return remaining
 
 
 def score(model, holdout, session=None, also_second=False, supplemental=None):
-    floor = accepted_floor(supplemental, session.parent, model.parent) if supplemental is not None else None
-    points, vertices, faces, *colors = layers(model, with_colors=floor is not None)
+    returns = accepted_returns(supplemental, session.parent, model.parent) if supplemental is not None else None
+    points, vertices, faces, *colors = layers(model, with_colors=returns is not None)
     # The viewer includes a capped sample of the cloud. Check the mesh against
     # the full input that the TSDF worker received, then score the visible layers.
     full = np.fromfile(holdout.with_name('first.f32'), dtype='<f4').reshape(-1,3)
     support = cKDTree(full).query(vertices)[0]
-    check_support(vertices, support, colors[0] if colors else None, floor)
+    check_support(vertices, support, colors[0] if colors else None, returns)
     scene = o3d.t.geometry.RaycastingScene(nthreads=2)
     scene.add_triangles(o3d.core.Tensor(vertices), o3d.core.Tensor(faces))
     samples = np.fromfile(holdout, dtype='<f4').reshape(-1, 3)

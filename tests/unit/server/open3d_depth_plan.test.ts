@@ -62,7 +62,7 @@ test('every depth row is validated before sampling, even when it would be skippe
   const records = Array.from({ length: 95 }, (_, i) => view(i))
   for (const override of [{ arRunId: 'reset' }, { epoch: 3 }, { poseUnavailable: true }, { scaleMode: 'unknown' },
     { pose: null }, { file: '../kf-00001.jpg' }, { ...records[2] }, { depth: { ...records[1].depth, unit: 'm' } }]) {
-    assert.deepEqual(depthPlan([records[0], { ...records[1], ...override }, ...records.slice(2)]), { rows: [], followup: [], floor: [] })
+    assert.deepEqual(depthPlan([records[0], { ...records[1], ...override }, ...records.slice(2)]), { rows: [], followup: [], floor: [], sweep: [] })
   }
   for (const extra of [{ epoch: 3, arRunId: 'walk' }, { epoch: 2, arRunId: 'reset' }]) {
     const plan = depthPlan([...records, extra])
@@ -71,11 +71,21 @@ test('every depth row is validated before sampling, even when it would be skippe
   }
 })
 
-test('only explicitly counted floor samples may omit a color reference', () => {
+test('only explicitly counted depth samples may omit a color reference', () => {
   const cloud = new Float32Array([1, 0, 0, 0, 1, 0])
   const ids = new Uint32Array([1, 2, 0])
   assert.deepEqual([...surfaceColors(cloud, ids, 1)], [0, 1, 0, .5, .5, .5, 1, 0, 0])
   assert.throws(() => surfaceColors(cloud, ids), /index/)
   assert.throws(() => surfaceColors(cloud, new Uint32Array([3]), 1), /index/)
   for (const count of [0, 2, -1, '1', null]) assert.throws(() => surfaceColors(cloud, ids, count), /count/)
+})
+
+test('the overhead sweep uses distinct spare cameras and respects the 18 view limit', () => {
+  for (const count of [48, 60, 62, 78, 144]) {
+    const records = Array.from({ length: count }, (_, i) => view(i, 75))
+    const { rows, followup, sweep } = depthPlan(records)
+    assert.equal(sweep.length, Math.min(18, Math.max(0, count - 60)))
+    assert.equal(new Set([...rows, ...followup, ...sweep]).size, Math.min(count, 78))
+    assert.deepEqual(rows, depthInputs(records))
+  }
 })

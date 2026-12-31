@@ -1,7 +1,8 @@
 """Build and verify one Open3D room GLB per render-geometry-pairs.mjs fixture.
 
 SCAN_TSDF_PYTHON=/path/to/venv/bin/python python3 tests/support/replay-fused-depth.py rgbd fused
-Optional --supplemental PATH takes supplemental-overhead.mjs output on POSIX.
+Optional --supplemental PATH takes supplemental-overhead.mjs output on POSIX,
+including any supplemental-floor.mjs and supplemental-sweep.mjs subdirectories.
 """
 import argparse
 from contextlib import contextmanager
@@ -100,7 +101,24 @@ def calibrated(frame, lens):
     return all(abs(a[i-2]*b[i-1] - a[i-1]*b[i-2] - c[i]) <= 1e-5 for i in range(3))
 
 
-def supplemental_files(folder, session, *, floor=False):
+def sweep_poses(rows):
+    """Re-derive the 18 sector poses from the original ring, without evaluating a scene."""
+    ring = [[row['pose']['position'][axis] for axis in 'xyz'] for row in rows[:18]]
+    if not all(type(v) in (int, float) and math.isfinite(v) and abs(v) <= 50 for p in ring for v in p):
+        raise ValueError('Invalid first pass ring')
+    centre = [sum(col) / 18 for col in zip(*ring)]
+    pitch = math.radians(68)
+    c, s = math.cos(pitch), math.sin(pitch)
+    for i, p in enumerate(ring):
+        radius = .68 if i % 2 else .53
+        x, y, z = [mid + radius * (a + (b - a) * .5 - mid)
+                   for mid, a, b in zip(centre, p, ring[(i+1) % 18])]
+        yaw = math.atan2(x-centre[0], z-centre[2])
+        u, v = math.cos(yaw), math.sin(yaw)
+        yield [[u, v*s, v*c, x], [0, c, -s, y-.07], [-v, u*s, u*c, z]]
+
+
+def supplemental_files(folder, session, *, floor=False, sweep=False):
     """Validate a single simulated first pass. Never trust paths from metadata."""
     if folder.is_symlink() or not folder.is_dir():
         raise ValueError('Invalid supplemental directory')
@@ -117,13 +135,24 @@ def supplemental_files(folder, session, *, floor=False):
             or meta.get('firstPassSha256') != hashlib.sha256(manifest).hexdigest()
             or meta.get('framesSha256') != hashlib.sha256(poses).hexdigest()
             or not isinstance(captures, list) or len(captures) != len(frames)
-            or not 2 <= len(frames) <= 12 or len(frames) % 2):
+            or (floor and sweep) or len(frames) % 2
+            or (len(frames) != 18 if sweep else not 2 <= len(frames) <= 12)):
         raise ValueError('Invalid supplemental provenance or count')
-    if floor:
-        target, indices = meta.get('target'), meta.get('poses')
+    if floor or sweep:
         overhead = json.loads(bounded(folder.parent / 'provenance.json', 16384))
+        if (not isinstance(overhead, dict) or overhead.get('kind') != 'simulator-overhead-depth-v1'
+                or overhead.get('room') != meta['room'] or overhead.get('firstPassSha256') != meta['firstPassSha256']
+                or overhead.get('sourceMeshSha256') != meta['sourceMeshSha256']):
+            raise ValueError('Mismatched supplemental provenance')
+    if sweep:
+        if (meta.get('kind') != 'simulator-sweep-depth-v1' or meta.get('unit') != 'millimetre'
+                or meta.get('type') != 'uint16le' or meta.get('anchor') not in (45, 46, 47)
+                or meta['anchor'] != overhead.get('anchor')):
+            raise ValueError('Invalid sweep provenance')
+        expected = list(sweep_poses(rows))
+    elif floor:
+        target, indices = meta.get('target'), meta.get('poses')
         if (meta.get('kind') != 'simulator-floor-depth-v1' or len(frames) != 4
-                or overhead.get('sourceMeshSha256') != meta['sourceMeshSha256']
                 or not isinstance(target, list) or len(target) != 3
                 or not all(type(v) in (int, float) and math.isfinite(v) for v in target)
                 or not isinstance(indices, list) or len(indices) != 2
@@ -139,7 +168,12 @@ def supplemental_files(folder, session, *, floor=False):
         name = f'{i}.u16'
         if not isinstance(record, dict) or record.get('file') != name or not calibrated(frame, lens):
             raise ValueError(f'Invalid supplemental camera {i}')
-        if not floor:
+        if sweep:
+            if (type(record.get('sourceIndex')) is not int or record['sourceIndex'] != i
+                    or any(abs(a-b) > 1e-8 for row, actual in zip(expected[i], frame[6])
+                           for a, b in zip(row, actual))):
+                raise ValueError(f'Invalid sweep camera {i}')
+        elif not floor:
             index = record.get('sourceIndex')
             if (type(index) is not int or not 0 <= index < 48 or (index != source if i % 2 else index <= source)
                     or record.get('side') != (1 if i % 2 else -1)):
@@ -162,7 +196,7 @@ python, worker = json.loads((base / 'config.json').read_bytes())
 cwd = Path.cwd()
 if sys.argv[1:] != [worker, 'fuse'] or cwd.parent != base.parent or not cwd.name.startswith('scan-geometry-'):
     raise SystemExit('Unexpected simulator worker invocation')
-groups = ('followup', 'floor')
+groups = ('followup', 'floor', 'sweep')
 if any(os.path.lexists(g) for g in groups) or len(json.loads(Path('frames.json').read_bytes())) != 48:
     raise SystemExit('Expected an unmodified 48-view worker')
 for group in groups:
@@ -177,15 +211,15 @@ os.execv(python, [python, *sys.argv[1:]])
 
 
 @contextmanager
-def replay_python(python, out, files, floor_files=None, session=None):
-    if not files and not floor_files:
+def replay_python(python, out, files, floor_files=None, session=None, *, sweep_files=None):
+    if not files and not floor_files and not sweep_files:
         yield python
         return
     if os.name != 'posix':
         raise ValueError('Supplemental replay needs a POSIX simulator host')
     with tempfile.TemporaryDirectory(prefix='.replay-', dir=out) as temp:
         base = Path(temp)
-        for group, payload in (('followup', files), ('floor', floor_files)):
+        for group, payload in (('followup', files), ('floor', floor_files), ('sweep', sweep_files)):
             if not payload:
                 continue
             staged = base / group
@@ -202,7 +236,7 @@ def replay_python(python, out, files, floor_files=None, session=None):
             manifest = bounded(session / 'keyframes.jsonl', 4 << 20)
             guide.touch(mode=0o600, exist_ok=False)
         yield launcher
-        if (base / 'followup').exists() or (base / 'floor').exists():
+        if any((base / group).exists() for group in ('followup', 'floor', 'sweep')):
             raise ValueError('Supplemental frames were not staged')
         if guide.exists() and guide.stat().st_size:
             suggestion = json.loads(bounded(guide, 4096))
@@ -211,9 +245,9 @@ def replay_python(python, out, files, floor_files=None, session=None):
                 json.dump(suggestion, handle, allow_nan=False)
 
 
-def supplemental_summary(fused, offered, *, floor=False):
-    accepted = fused.get('floorFrames' if floor else 'followupFrames', 0)
-    if type(accepted) is not int or accepted not in (0, offered):
+def supplemental_summary(fused, offered, *, floor=False, sweep=False):
+    accepted = fused.get('sweepFrames' if sweep else 'floorFrames' if floor else 'followupFrames', 0)
+    if type(accepted) is not int or accepted not in (0, offered) or (sweep and offered not in (0, 18)):
         raise ValueError('Unexpected accepted supplemental frame count')
     return dict(offered=offered, accepted=accepted)
 
@@ -222,7 +256,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('fixtures', type=Path, help='render-geometry-pairs.mjs output')
     parser.add_argument('output', type=Path, help='new directory outside the fixtures')
-    parser.add_argument('--supplemental', type=Path, help='Optional virtual overhead and floor exposures by room')
+    parser.add_argument('--supplemental', type=Path, help='Optional virtual overhead, floor and sweep exposures by room')
     args = parser.parse_args()
     if not os.environ.get('SCAN_TSDF_PYTHON'):
         parser.error('Set SCAN_TSDF_PYTHON to a Python interpreter with Open3D installed')
@@ -250,15 +284,17 @@ def main():
         out.mkdir(mode=0o700)
         request = dict(filename='sample.glb', sessionDir=str(session))
         (out / 'input.json').write_text(json.dumps(request))
-        files, floor_files = {}, {}
+        files, floor_files, sweep_files = {}, {}, {}
         if args.supplemental is not None:
             folder = args.supplemental / out.name
             if folder.exists():
                 files = supplemental_files(folder, session)
                 if os.path.lexists(folder / 'floor'):
                     floor_files = supplemental_files(folder / 'floor', session, floor=True)
+                if os.path.lexists(folder / 'sweep'):
+                    sweep_files = supplemental_files(folder / 'sweep', session, sweep=True)
         start = time.monotonic()
-        with replay_python(python, out, files, floor_files, session) as executable:
+        with replay_python(python, out, files, floor_files, session, sweep_files=sweep_files) as executable:
             subprocess.run(['node', 'scripts/reconstruct-room.mjs', str(out)], cwd=ROOT,
                            env=dict(env, SCAN_TSDF_PYTHON=str(executable)), check=True, timeout=300)
         result = verify(out, count)
@@ -267,6 +303,9 @@ def main():
             if floor_files or 'floorFrames' in result['fusedDepth']:
                 result['floor'] = supplemental_summary(result['fusedDepth'], len(floor_files) - 1 if floor_files else 0,
                                                        floor=True)
+            if sweep_files or 'sweepFrames' in result['fusedDepth']:
+                result['sweep'] = supplemental_summary(result['fusedDepth'], len(sweep_files) - 1 if sweep_files else 0,
+                                                       sweep=True)
         print(json.dumps(dict(result, seconds=round(time.monotonic()-start, 2))), flush=True)
     print(f'Verified {len(rooms)} rooms')
 

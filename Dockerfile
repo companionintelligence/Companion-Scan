@@ -116,7 +116,7 @@ COPY scripts/setup-libreyolo26.mjs scripts/libreyolo26_export.py scripts/require
 COPY scripts/grounded_sam2_worker.py scripts/grounding_dino_server.py scripts/mask_recovery.py ./scripts/
 COPY scripts/inat_species.py scripts/inat-field-v1.json ./scripts/
 COPY scripts/megadetector.py scripts/object_mesh.py scripts/generate_object_mesh.py ./scripts/
-COPY scripts/open3d_geometry.py scripts/open3d_detail.py scripts/open3d_budget.py scripts/open3d_floor.py scripts/open3d_ceiling.py scripts/open3d_completion.py scripts/open3d_silhouette.py scripts/open3d_rescan.py scripts/requirements-open3d.txt ./scripts/
+COPY scripts/open3d_geometry.py scripts/open3d_detail.py scripts/open3d_budget.py scripts/open3d_floor.py scripts/open3d_ceiling.py scripts/open3d_completion.py scripts/open3d_sweep.py scripts/open3d_return_edges.py scripts/open3d_silhouette.py scripts/open3d_rescan.py scripts/requirements-open3d.txt ./scripts/
 COPY scripts/vps_rgbd.py scripts/requirements-vps-cpu.txt ./scripts/
 COPY scripts/setup-grounded-sam2.mjs scripts/requirements-grounded-sam2.txt ./scripts/
 # The repo's Python workers import this sibling to stop when the server is gone. Without it they still run, and say

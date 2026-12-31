@@ -1,6 +1,7 @@
 """Exercise the simulator adapter without Open3D, external assets or a device."""
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import runpy
@@ -32,7 +33,9 @@ class SupplementalReplayTests(unittest.TestCase):
         for path in (self.out, self.session, self.folder):
             path.mkdir(parents=True)
         lens = dict(width=480, height=360, fx=350, fy=350, cx=240, cy=180)
-        rows = [dict(intrinsics=lens, epoch=0, index=i, arRunId='virtual-example-first') for i in range(48)]
+        rows = [{'intrinsics': lens, 'epoch': 0, 'index': i, 'arRunId': 'virtual-example-first',
+                     'pose': {'position': {'x': math.sin(i*math.pi/9), 'y': 1.5, 'z': math.cos(i*math.pi/9)}}}
+                for i in range(48)]
         manifest = ''.join(json.dumps(r) + '\n' for r in rows).encode()
         (self.session / 'keyframes.jsonl').write_bytes(manifest)
         self.frames = []
@@ -130,6 +133,43 @@ class SupplementalReplayTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             summary(dict(floorFrames=2), 4, floor=True)
 
+    def write_sweep(self):
+        sweep = self.folder / 'sweep'
+        sweep.mkdir()
+        rows = [json.loads(line) for line in (self.session/'keyframes.jsonl').read_bytes().splitlines()]
+        frames = [self.frames[0][:6] + [pose + [[0, 0, 0, 1]]] for pose in replay['sweep_poses'](rows)]
+        data = json.dumps(frames).encode()
+        (sweep / 'frames.json').write_bytes(data)
+        meta = dict(self.meta, kind='simulator-sweep-depth-v1', framesSha256=digest(data), captures=[])
+        for i in range(18):
+            file = f'{i}.u16'
+            os.link(self.folder / '0.u16', sweep / file)
+            meta['captures'].append({'sourceIndex': i, 'file': file, 'depthSha256': self.meta['captures'][0]['depthSha256']})
+        (sweep / 'provenance.json').write_text(json.dumps(meta))
+        return sweep, meta
+
+    def test_sweep_requires_all_sectors_in_their_planned_poses_and_same_source(self):
+        sweep, meta = self.write_sweep()
+        files = supplemental_files(sweep, self.session, sweep=True)
+        self.assertEqual(len(files), 19)
+        self.assertEqual(summary({'sweepFrames': 18}, 18, sweep=True), {'offered': 18, 'accepted': 18})
+        self.assertEqual(summary({}, 18, sweep=True)['accepted'], 0)
+        for offered, accepted in [(18, 12), (12, 12), (0, 18)]:
+            with self.assertRaises(ValueError):
+                summary({'sweepFrames': accepted}, offered, sweep=True)
+        for change in ({'anchor': 47}, {'sourceMeshSha256': digest(b'other')}, {'type': 'float'},
+                       {'captures': meta['captures'][:-1]}, {'captures': meta['captures'][::-1]}):
+            (sweep / 'provenance.json').write_text(json.dumps({**meta, **change}))
+            with self.assertRaises(ValueError):
+                supplemental_files(sweep, self.session, sweep=True)
+        frames = json.loads(files['frames.json'])
+        frames[17] = frames[0]
+        data = json.dumps(frames).encode()
+        (sweep / 'frames.json').write_bytes(data)
+        (sweep / 'provenance.json').write_text(json.dumps(dict(meta, framesSha256=digest(data))))
+        with self.assertRaisesRegex(ValueError, 'sweep camera'):
+            supplemental_files(sweep, self.session, sweep=True)
+
     def test_no_supplement_keeps_interpreter_and_separate_counts(self):
         with replay_python(Path(sys.executable), self.out, {}) as actual:
             self.assertEqual(str(actual), sys.executable)
@@ -153,7 +193,9 @@ class SupplementalReplayTests(unittest.TestCase):
         worker = self.root / 'scripts/open3d_geometry.py'
         worker.parent.mkdir()
         worker.write_text('import json, sys\nprint(json.dumps([sys.executable, *sys.argv]))\n')
-        wrapper = replay_python(python, self.out, files, floor_files)
+        sweep, _ = self.write_sweep()
+        sweep_files = supplemental_files(sweep, self.session, sweep=True)
+        wrapper = replay_python(python, self.out, files, floor_files, sweep_files=sweep_files)
         with patch.dict(replay_python.__wrapped__.__globals__, ROOT=self.root), wrapper as launcher:
             (self.folder / '0.u16').write_bytes(b'changed since validation')
             run = subprocess.run([str(launcher), str(worker), 'fuse'], cwd=cwd, capture_output=True,
@@ -164,6 +206,7 @@ class SupplementalReplayTests(unittest.TestCase):
             self.assertEqual({p.name for p in staged.iterdir()}, {'0.u16', '1.u16', 'frames.json'})
             self.assertEqual((staged / '0.u16').read_bytes(), files['0.u16'])
             self.assertEqual({p.name: p.read_bytes() for p in (cwd / 'floor').iterdir()}, floor_files)
+            self.assertEqual({p.name: p.read_bytes() for p in (cwd / 'sweep').iterdir()}, sweep_files)
         self.assertFalse(launcher.exists())
         (self.folder / '0.u16').write_bytes(files['0.u16'])
         link = self.folder / '1.u16'
