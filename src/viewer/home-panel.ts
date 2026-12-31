@@ -12,17 +12,18 @@ import { drawPlacePlan, fpEmptyPlan, type PlacedRoom } from '../ui/fp/footprint.
 import { notesNudge, ROOM_COPY } from '../ui/fp/room-copy.ts'
 import { thingThumbs } from '../ui/fp/thing-rows.ts'
 import type { LucideName } from '../ui/icons.ts'
+import { makeOrb } from '../agents/scene-orb.ts'
 import {
   apartLine, noRoomsLine, notScannedLine, PANEL_COPY, planBlocks, roomHereLine, roomRowLine, thingGroups, thingLine, type PanelFloor, type PanelRoom,
   type PanelThing,
 } from './home-panel-model.ts'
 
-export type PanelTab = 'rooms' | 'things' | 'scans' | 'photos' | 'notes'
+export type PanelTab = 'ask' | 'rooms' | 'things' | 'scans' | 'photos' | 'notes'
 
-export const TAB_WORDS: Readonly<Record<PanelTab, string>> = { rooms: 'Rooms', things: 'Things', scans: 'Scans', photos: 'Photos', notes: 'Notes' }
-const TAB_ICONS: Readonly<Record<PanelTab, LucideName>> = { rooms: 'map', things: 'box', scans: 'footprints', photos: 'images', notes: 'notebook-pen' }
+export const TAB_WORDS: Readonly<Record<PanelTab, string>> = { ask: 'Ask', rooms: 'Rooms', things: 'Things', scans: 'Scans', photos: 'Photos', notes: 'Notes' }
+export const TAB_ICONS: Readonly<Record<PanelTab, LucideName>> = { ask: 'message-circle-question', rooms: 'house', things: 'box', scans: 'footprints', photos: 'images', notes: 'notebook-pen' }
 
-/** The lists the panel has: a place's, or a room's. */
+/** The lists the panel has: a place's, or a room's. Ask Companion's page is before them, for who may ask (`HomePanelHost.ask`). */
 export function panelTabs(room: string | null): PanelTab[] {
   return room === null ? ['rooms', 'things', 'photos', 'notes'] : ['things', 'scans', 'photos', 'notes']
 }
@@ -65,6 +66,8 @@ export interface HomePanelHost {
   whyNone(room: PanelRoom): { headline: string; detail: string } | null
   notes(): readonly PanelNote[]
   canEdit(): boolean
+  /** Ask Companion's page: there, there once the place is in, or not for this link or place. Absent, there is none. */
+  ask?(): 'ready' | 'waiting' | 'none'
   /** Whether a note can be added: an editor may and so may a link that can comment. */
   canComment(): boolean
   lineUp(room: PanelRoom): void
@@ -318,15 +321,22 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
 
   // ---- the tabs and the rail
   const drawTabs = (): void => {
-    const shown = panelTabs(host.here())
+    const ask = host.ask?.() ?? 'none'
+    const shown: PanelTab[] = [...(ask === 'none' ? [] : ['ask' as const]), ...panelTabs(host.here())]
     for (const [id, word] of Object.entries(TAB_WORDS) as Array<[PanelTab, string]>) {
       const tab = at<HTMLButtonElement>(`tab-btn-${id}`)
       tab.hidden = !shown.includes(id) || host.failed() || (host.ready() && host.rooms().length === 0)
-      if (!tab.querySelector('svg')) tab.replaceChildren(iconEl(doc, TAB_ICONS[id], 17), word)
+      if (id === 'ask') tab.disabled = ask !== 'ready'
+      if (!tab.querySelector('svg')) tab.replaceChildren(id === 'ask' ? makeOrb() : iconEl(doc, TAB_ICONS[id], 17), word)
     }
     const entry = (id: PanelTab, lead: Element): HTMLElement => {
       const el = h(doc, 'button', '', { type: 'button', 'data-rail': id, 'data-key': id }, [lead, TAB_WORDS[id]])
-      el.addEventListener('click', () => host.openTab(id === 'rooms' && host.here() !== null ? host.tab() : id))
+      if (id === 'ask') {
+        el.setAttribute('aria-label', 'Ask Companion')
+        el.toggleAttribute('disabled', ask !== 'ready')
+      }
+      // In a room the plan's button opens the list it was left on.
+      el.addEventListener('click', () => host.openTab(id === 'rooms' && host.here() !== null ? (host.tab() === 'ask' ? 'things' : host.tab()) : id))
       return el
     }
     const mini = h(doc, 'span', 'ed-rail-plan')
@@ -339,7 +349,7 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
       mini.append(svg)
     } else if (!host.failed() && (!host.ready() || opening())) mini.append(waitBar(null, ' is-thumb'))
     else mini.append(iconEl(doc, 'map', 20))
-    fill(rail, [entry('rooms', mini), ...shown.filter((id) => id !== 'rooms').map((id) => entry(id, iconEl(doc, TAB_ICONS[id], 20)))])
+    fill(rail, [...(ask === 'none' ? [] : [entry('ask', makeOrb())]), entry('rooms', mini), ...shown.filter((id) => id !== 'ask' && id !== 'rooms').map((id) => entry(id, iconEl(doc, TAB_ICONS[id], 20)))])
   }
   const drawFloors = (): void => {
     const floors = host.floors()

@@ -50,12 +50,12 @@ test('every palette label is drawn in its palette colour', () => {
   }
 })
 
-test('an alias shares its palette label\'s colour, and the labels the palette lacks keep the GLB\'s old ones', () => {
+test('an alias shares its palette label\'s colour, and the labels the palette lacks keep the GLB\'s old ones, but a desk is no longer a plant\'s green', () => {
   assert.deepEqual(labelDisplayRgb('couch'), labelDisplayRgb('sofa'))
   assert.deepEqual(labelDisplayRgb('monitor'), labelDisplayRgb('tv'))
   assert.deepEqual(labelDisplayRgb('bookcase'), labelDisplayRgb('shelf'))
   // gltf.ts's LABEL_COLORS at e897380, for the labels CV_PALETTE has no entry for.
-  const before: Record<string, number> = { desk: 0xa5d6a7, door: 0xffcc80, window: 0x80deea, wall: 0x78909c, floor: 0x546e7a, ceiling: 0x90a4ae }
+  const before: Record<string, number> = { desk: 0xff8a65, door: 0xffcc80, window: 0x80deea, wall: 0x78909c, floor: 0x546e7a, ceiling: 0x90a4ae }
   for (const [label, hex] of Object.entries(before)) assert.equal(labelDisplayHex(label), hex, label)
   assert.equal(labelDisplayHex('mystery object'), 0xb0bec5, 'the old default grey')
   assert.deepEqual(labelDisplayRgb('mystery object'), [...LABEL_DISPLAY_DEFAULT_RGB])
@@ -68,7 +68,7 @@ test('a label is matched by the first key it contains, lowercased, in the order 
   assert.equal(labelDisplayHex('floor lamp'), labelDisplayHex('lamp'), 'lamp comes before floor')
   assert.equal(labelDisplayHex('bookshelf'), labelDisplayHex('shelf'))
   assert.equal(labelDisplayHex('TV stand'), labelDisplayHex('tv'))
-  assert.equal(labelDisplayHex('standing desk'), 0xa5d6a7)
+  assert.equal(labelDisplayHex('standing desk'), 0xff8a65)
   assert.equal(labelDisplayHex(''), 0xb0bec5)
   assert.equal(labelDisplayHex(undefined as unknown as string), 0xb0bec5, 'a missing label is the default, not a throw')
 })

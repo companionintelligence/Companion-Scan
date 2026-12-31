@@ -1,15 +1,18 @@
 import { test, expect } from '@playwright/test'
+import { askPage, openAsk } from './support/editor-page'
 import { openSampleHome, sampleHome } from './support/sample-home'
 
 test.use({ serviceWorkers: 'block' })
 for (const width of [1440, 390]) {
   test('the assistant stands in the scene, with one conversation and one text box, at ' + width, async ({ page }) => {
+    // Three figures are fetched and drawn, here without a graphics card.
+    test.setTimeout(120_000)
     await page.setViewportSize({ width, height: 844 })
     const home = await sampleHome(page)
     await openSampleHome(page)
     await expect(page.getByRole('button', { name: 'Guide', exact: true }), 'the assistant is the only one in the bar').toHaveCount(0)
-    await page.locator('#editor-companion').getByRole('button', { name: 'Ask Companion' }).click()
-    const panel = page.getByRole('dialog', { name: 'Ask Companion' })
+    await openAsk(page)
+    const panel = askPage(page)
     const asset = (guide: string) =>
       page.waitForResponse((r) => new URL(r.url()).pathname === '/guides/' + guide + '.glb' && r.ok())
     const actor = asset('oscar')
@@ -21,6 +24,22 @@ for (const width of [1440, 390]) {
       await panel.getByRole('button', { name, exact: true }).click()
       await next
       await expect(panel.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true')
+    }
+    if (width === 390) {
+      // The lists and the assistant share the sheet: a tab away from each other, with a way out, and the figure stays up.
+      await page.locator('#tab-btn-rooms').click()
+      await expect(panel).toBeHidden()
+      await expect(page.locator('#sidebar-close')).toBeInViewport({ ratio: 1 })
+      for (const height of [844, 568]) {
+        await page.setViewportSize({ width: height === 844 ? 390 : 320, height })
+        await page.locator('#rooms-list .ed-row-main').first().click({ trial: true })
+        await expect(page.locator('#rooms-list .ed-row-main').first()).toBeInViewport({ ratio: 1 })
+      }
+      await page.setViewportSize({ width, height: 844 })
+      await page.locator('#sidebar-close').click()
+      await expect(page.locator('#sidebar')).toHaveClass(/collapsed/)
+      await openAsk(page)
+      await expect(panel.getByRole('button', { name: 'Iris', exact: true })).toHaveAttribute('aria-pressed', 'true')
     }
     await panel.getByRole('button', { name: 'Move here' }).click()
     await panel.getByRole('button', { name: 'Face guide' }).click()
@@ -51,8 +70,8 @@ test('with no Hub, a count is answered from the scan\'s labels, and any other qu
   await sampleHome(page)
   await page.route('**/worlds/*/ask', (route) => route.fulfill({ status: 503, json: { code: 'unconfigured' } }))
   await openSampleHome(page)
-  await page.locator('#editor-companion').getByRole('button', { name: 'Ask Companion' }).click()
-  const panel = page.getByRole('dialog', { name: 'Ask Companion' })
+  await openAsk(page)
+  const panel = askPage(page)
   const input = panel.getByRole('textbox', { name: 'Question' })
   await input.fill('How many unicorns in my house?')
   await input.press('Enter')

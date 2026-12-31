@@ -4,7 +4,23 @@ import { openSampleHome, sampleHome } from './support/sample-home'
 
 test.use({ serviceWorkers: 'block' })
 
-test('More gives the open menu focus and Escape returns it to the visible trigger', async ({ page }) => {
+test('? opens Help at once when there is no account behind it, and shuts it again', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await sampleHome(page)
+  await openSampleHome(page)
+  const help = page.locator('#rest-menu > summary')
+  await help.click()
+  await expect(page.locator('#help-menu .ed-pop-title').first()).toBeFocused()
+  await expect(page.locator('#rest-menu')).toHaveJSProperty('open', false)
+  await help.click()
+  await expect(page.locator('#help-menu')).toHaveJSProperty('open', false)
+  await help.press('Enter')
+  await expect(page.locator('#help-menu')).toHaveJSProperty('open', true)
+  await page.keyboard.press('Escape')
+  await expect(help).toBeFocused()
+})
+
+test('? gives the open menu focus and Escape returns it to the visible trigger', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await sampleHome(page, { account: true })
   await openSampleHome(page)
@@ -27,12 +43,13 @@ test('the panel icons keep their names and keyboard navigation skips hidden tabs
   await openSampleHome(page)
   const tabs = page.locator('#sidebar-tabs')
   await expect(tabs.locator('.ed-tab:visible svg[aria-hidden="true"]')).toHaveCount(4)
+  await expect(tabs.locator('.ed-tab:visible .sc-orb')).toHaveCount(1)
   await tabs.getByRole('tab', { name: 'Rooms' }).focus()
-  for (const [key, name] of [['ArrowLeft', 'Notes'], ['Home', 'Rooms'], ['ArrowRight', 'Things'], ['ArrowRight', 'Photos'], ['End', 'Notes']] as const) {
+  for (const [key, name] of [['ArrowLeft', 'Ask Companion'], ['ArrowLeft', 'Notes'], ['Home', 'Ask Companion'], ['ArrowRight', 'Rooms'], ['ArrowRight', 'Things'], ['ArrowRight', 'Photos'], ['End', 'Notes']] as const) {
     await page.keyboard.press(key)
     const selected = tabs.getByRole('tab', { selected: true, name })
     await expect(selected).toBeFocused()
-    await expect(page.locator('#tab-' + name.toLowerCase())).toBeVisible()
+    await expect(page.locator('#tab-' + name.toLowerCase().split(' ')[0])).toBeVisible()
     await expect(tabs.locator('.ed-tab:visible[tabindex="0"]')).toHaveCount(1)
   }
 })
@@ -112,11 +129,54 @@ test.describe('compact editor', () => {
     })
   }
 
-  test('all five tools fit without scrolling and layer labels remain usable tap targets', async ({ page }) => {
+  test('the tools keep their size and the picked button its row when a thing is picked', async ({ page }) => {
+    await sampleHome(page)
+    await openSampleHome(page)
+    await page.locator('#sidebar-reopen-tab').tap()
+    await page.locator('#tab-btn-things').tap()
+    await page.locator('#things-list .ed-row-main').first().tap()
+    const picked = page.locator('#details-reopen-tab')
+    await expect(picked).toBeVisible()
+    for (const [width, height] of [[320, 568], [320, 460], [375, 460], [500, 320], [568, 320]] as const) {
+      await page.setViewportSize({ width, height })
+      const tools = await page.locator('#tool-dock .ed-tool').evaluateAll(all => all.map(el => {
+        const box = el.getBoundingClientRect()
+        return { name: el.textContent!.trim(), width: box.width, wordFits: el.scrollWidth <= el.clientWidth,
+          size: Number.parseFloat(getComputedStyle(el).fontSize), onScreen: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight }
+      }))
+      expect(tools).toHaveLength(6)
+      for (const { name, width: wide, wordFits, onScreen, size } of tools) {
+        expect.soft(size, `${name} at ${width}x${height}`).toBeGreaterThanOrEqual(13)
+        expect.soft({ wordFits, onScreen }, `${name} at ${width}x${height}`).toEqual({ wordFits: true, onScreen: true })
+        expect.soft(wide, `${name} at ${width}x${height}`).toBeGreaterThanOrEqual(40)
+      }
+      await page.screenshot({ path: test.info().outputPath(`picked-${width}x${height}.png`) })
+      if (height > 500) expect((await picked.boundingBox())!.width).toBe(width - 24)
+    }
+  })
+
+  test('on its side, the list button brings back the list that Show lay over', async ({ page }) => {
+    await page.setViewportSize({ width: 568, height: 320 })
+    await sampleHome(page)
+    await openSampleHome(page)
+    const list = page.locator('#sidebar-reopen-tab')
+    const rows = page.locator('#rooms-list .ed-row-main').first()
+    await list.tap()
+    await expect(rows).toBeVisible()
+    await page.locator('#show-menu > summary').tap()
+    await expect(rows).toBeHidden()
+    await list.tap()
+    await expect(page.locator('#show-panel')).toBeHidden()
+    await expect(rows).toBeVisible()
+    await list.tap()
+    await expect(page.locator('#sidebar')).toHaveClass(/collapsed/)
+  })
+
+  test('the list button and all five tools fit without scrolling and layer labels remain usable tap targets', async ({ page }) => {
     await sampleHome(page)
     await openSampleHome(page)
     const tools = page.locator('#tool-dock .ed-tool')
-    await expect(tools).toHaveCount(5)
+    await expect(tools).toHaveCount(6)
     for (const button of await tools.all()) {
       await expect(button).toBeInViewport({ ratio: 1 })
       expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44)
@@ -136,4 +196,15 @@ test.describe('compact editor', () => {
     await expect(toggle).toBeChecked({ checked: !before })
     await expect(page.locator('#show-panel')).toBeInViewport({ ratio: 1 })
   })
+})
+
+test('the editor wears the app icon\'s own logo', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await sampleHome(page)
+  await openSampleHome(page)
+  const logo = page.getByRole('img', { name: 'Companion Scan', exact: true })
+  await expect(logo).toBeVisible()
+  await expect(logo).toHaveAttribute('src', '/brand-mark.svg')
+  expect(await logo.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+  await page.locator('#top-toolbar').screenshot({ path: test.info().outputPath('bar.png') })
 })

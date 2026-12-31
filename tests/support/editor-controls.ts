@@ -34,10 +34,12 @@ export const SCREENS = {
   Show: async (page) => {
     await openShow(page)
     await page.locator('#show-scans').selectOption('ticked')
+    // The colour is the dots' own, so it is there with them.
+    await page.locator('[data-look="dots"]').click()
   },
   'the map of places': async (page) => {
-    await openShow(page)
-    await page.locator('[data-show="streetMap"]').click()
+    await menu('place-menu')(page)
+    await page.locator('#place-menu-map').click()
   },
   Help: menu('help-menu'),
   Share: (page) => page.locator('#btn-share').click(),
@@ -91,16 +93,16 @@ export const ON_SCREEN: Record<ScreenName, ReadonlyArray<string | readonly [was:
     ['#sidebar-collapse-btn', '#btn-panel'], ['#sidebar-reopen-tab', '#btn-panel'], '#tab-btn-things', '#tab-btn-photos',
     '#btn-measure', '#btn-add-object', '#btn-reset-camera', ['#btn-schematic-map', '#btn-plan'], ['#schematic-map-add', '#btn-add-object'], ['#schematic-map-fit', '#btn-reset-camera'],
   ],
-  'the place menu': ['#place-menu [data-place]', '#place-menu-settings'],
+  'the place menu': ['#place-menu [data-place]', '#place-menu-settings', ['#view-toggle-map', '#place-menu-map']],
   Show: [
     ['#view-toggle-points', '[data-look="dots"]'], ['#layer-toggle-points', '[data-look="dots"]'], ['#btn-toggle-cloud', '[data-look="dots"]'],
     ['#view-toggle-mesh', '[data-look="model"]'], ['#layer-toggle-mesh', '[data-show="mesh"]'],
     ['#view-toggle-path', '[data-show="path"]'], ['#layer-toggle-cameraPath', '[data-show="path"]'],
     ['#view-toggle-frustums', '[data-show="photos"]'], ['#layer-toggle-cameraFrustums', '[data-show="photos"]'], ['#layer-toggle-rgbFrames', '[data-show="photos"]'],
     ['#view-toggle-detections', '[data-show="shapes"]'], ['#layer-toggle-detections', '[data-show="shapes"]'], ['#btn-toggle-bounds', '[data-show="shapes"]'],
-    ['#view-toggle-floor', '[data-show="surfaces"]'], ['#layer-toggle-floor', '[data-show="surfaces"]'],
+    ['#view-toggle-floor', '[data-show="floor"]'], ['#layer-toggle-floor', '[data-show="floor"]'],
     ['#view-toggle-labels', '[data-show="things"]'], ['#layer-toggle-labels', '[data-show="things"]'], ['#btn-toggle-labels', '[data-show="names"]'],
-    ['#view-toggle-grid', '[data-show="floorGrid"]'], ['#view-toggle-map', '[data-show="streetMap"]'], '#view-toggle-map-plane',
+    ['#view-toggle-grid', '[data-show="floor"]'], ['#view-toggle-map-plane', '[data-show="streetMap"]'],
     ['#view-toggle-anchors', '[data-show="marks"]'], ['#layer-toggle-anchor', '[data-show="marks"]'],
     ['#view-mode-select', '#show-colour'], ['#timeline-start', '#show-scans'], ['#timeline-end', '#show-scans'],
     ['summary: Scene layers', 'summary: More layers'], ['.scan-item input[type=checkbox]', '#show-ticks input'], 'summary: Scan layers', 'summary: Previous reference', '#frame-previous-toggle',

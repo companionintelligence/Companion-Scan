@@ -370,18 +370,40 @@ export function mentionedKinds(text: string) {
   return found
 }
 
+/** A house is a label a scan can have. "In my house" is where the chairs are. */
+const withoutWhereabouts = (text: string) => text.replace(/\b(?:in|inside|around|throughout) (?:my|our|the|this) (?:whole )?house\b/gi, ' ')
+
+const aboutThePlace = /\b(?:rooms|floors|scans)\b|^\W*what(?:'s|’s| is| are| do (?:i|we) have)\b.*\b(?:in|inside|around) (?:my|our|the|this) (?:whole )?(?:house|home|place)\b/i
+
 /** History may identify a subject, never supply its count or assert it exists.
- * Stop at a topic switch or ambiguous reference. Ignore assistant claims. */
-export function followUpKind(task: SceneTask, question: string, history: Message[]) {
-  if (!refersToPriorKind(question) || mentionedKinds(question).size) return
+ * Stop at a topic switch or ambiguous reference. Ignore assistant claims.
+ * `questions` runs from the one that named the kind to the latest: "it" can be the red one that was asked for.
+ * `subjectOf` (described.ts `describedSubject`) says which kind a question is about where it names two. */
+export function followUp(task: SceneTask, question: string, history: Message[],
+  subjectOf: (question: string) => { kind?: string; back: boolean } | undefined = () => undefined): { kind: string; questions: string[] } | undefined {
+  /** The kind a question is about: undefined for none of its own, and null where it can't be told. */
+  const about = (text: string) => {
+    const kinds = mentionedKinds(withoutWhereabouts(text))
+    if (!kinds.size) return
+    const subject = subjectOf(text)
+    if (subject?.back) return
+    return kinds.size === 1 ? [...kinds][0]! : subject?.kind ?? null
+  }
+  const questions: string[] = []
+  if (!refersToPriorKind(question) || about(question) !== undefined) return
   for (const message of history.slice().reverse()) {
     if (message.role !== 'user') continue
     const topic = taskFor({ question: message.content, history: [] })
     if (topic !== 'overview' && topic !== task) return
-    const kinds = mentionedKinds(message.content)
-    if (kinds.size) return kinds.size === 1 ? [...kinds][0] : undefined
+    const kind = about(message.content)
+    questions.unshift(message.content)
+    if (kind !== undefined) return kind === null ? undefined : { kind, questions }
+    // An older kind is not what "they" means after a question about the house. "And in my house?" is still about it.
+    if (!refersToPriorKind(message.content) && aboutThePlace.test(message.content)) return
   }
 }
+
+export const followUpKind = (task: SceneTask, question: string, history: Message[]) => followUp(task, question, history)?.kind
 
 export const asksForChanges = (text: string) =>
   /\b(what(?:'s| has)? changed|what(?:'s| is) different|changes since|compare (?:the |these |both )?(?:two )?(?:walks|scans|rescans))\b/i.test(text)
@@ -445,7 +467,8 @@ function groupBreakdown(facts: SceneFacts, query: string, previous?: string) {
   return answer(scope + summary + rows.map(row => row.kind + ' · ' + row.uncertain + ' flagged of ' + row.count + ' total').join('\n'))
 }
 
-function boundsFor(task: SceneTask, query: string) {
+/** What no scan can settle, whatever a label or a description says. */
+export function boundsFor(task: SceneTask, query: string) {
   if (task === 'garden' && /\b(species|identify (?:it|them|this plant)|what kind of plant)\b/.test(query))
     return 'A plant label cannot establish the species. Photograph the whole plant and take a close-up of both sides of a leaf or frond for a separate identification check.'
   if (task === 'fort' && /\b(weight|hold|support|stable|safe|climb)\b/.test(query))

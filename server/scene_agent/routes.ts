@@ -9,8 +9,9 @@ import type { PlaceSource } from '../agent_mcp/mcp_server.ts'
 import { isJsonContentType, readTextCapped } from '../wp-a-body.ts'
 import { roomIdeaLabels, wantsRoomIdea } from './room_idea.ts'
 import { askSceneHub, sceneHubModels, SceneHubError } from './hub.ts'
-import { asksForChanges, checkLiveAnswer, compareScans, evidenceAnswer, followUpKind, mentionedKinds } from './evidence.ts'
+import { asksForChanges, boundsFor, checkLiveAnswer, compareScans, evidenceAnswer, followUp, mentionedKinds } from './evidence.ts'
 import { savedMemoryAnswer } from './saved_memory.ts'
+import { describedAnswer, describedNote, describedSubject, personDescriptions, withoutDescriptions } from './described.ts'
 import { captureAnswer } from './capture.ts'
 import { savedSightings, sightingQuery, supportingExamples, type SavedSightings } from './saved_sightings.ts'
 import { liveFacts, liveQuestion, savedFacts, savedQuestion, sceneTurn, taskFor } from './scene.ts'
@@ -96,6 +97,7 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
         facts = savedFacts(brief, inputs.length, index)
         compare = () => compareScans(world, inputs)
         memory = savedSightings(world, inputs, await source.areas(world))
+        facts.context.notes.push(...describedNote(memory))
       }
       const safe = await source.redact({ question: turn.question, history: turn.history }, worlds)
       if ('live' in turn && withholdLiveInventory(safe.question)) {
@@ -106,7 +108,8 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
         if (!await check()) return c.json(stale, 409)
         return c.json(reply)
       }
-      const focus = followUpKind(task, safe.question, safe.history)
+      const earlier = followUp(task, safe.question, safe.history, memory ? describedSubject(memory) : undefined)
+      const focus = earlier?.kind
       const current = async () => {
         if (!await check()) changed = true
         return !changed
@@ -115,17 +118,24 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
       const previous = 'live' in turn && turn.previousLive && task !== 'workshop' && wantsPreviousLive(safe.question)
         ? compareLiveReports(turn.previousLive, turn.live) : null
       const diagnostic = task !== 'workshop' && !previous ? captureAnswer(safe.question, facts.diagnostic) : null
-      const recall = memory && !diagnostic && task !== 'workshop' ? savedMemoryAnswer(memory, safe.question, focus) : null
+      // Redacted before it is matched or cut: a cut through an address would leave a part the redaction does not know.
+      const said = memory ? await source.redact(personDescriptions(memory), worlds) : []
+      // "It" keeps the words of the earlier questions, "load-bearing" among them, so their limit is kept too.
+      const limit = boundsFor(task, [safe.question, ...earlier?.questions ?? []].join('\n').toLowerCase())
+      const recall = memory && !diagnostic && task !== 'workshop'
+        ? describedAnswer(memory, said, safe.question, earlier, limit) ?? savedMemoryAnswer(memory, safe.question, focus, said)
+        : null
       const direct: ReturnType<typeof evidenceAnswer> = previous ?? diagnostic ?? recall ?? (compare && task !== 'workshop' && asksForChanges(safe.question)
         ? compare() : evidenceAnswer(facts, safe.question, focus, safe.history))
       const subject = focus && facts.index.find(row => row.kind === focus)
       if (direct?.kind) await call('find_kind', { kind: direct.kind }, c.req.raw.signal)
       const replyFromScene = direct ?? await askSceneHub(deps.env, {
-        ...safe, modelId, context: subject ? { ...facts.context, focus: subject } : facts.context, tools, call, current, signal: c.req.raw.signal,
+        ...safe, history: withoutDescriptions(safe.history), modelId, context: subject ? { ...facts.context, focus: subject } : facts.context, tools, call, current, signal: c.req.raw.signal,
       })
       const result = direct ?? checkLiveAnswer(facts, replyFromScene.answer, safe.question, safe.history) ?? replyFromScene
       // Only observed category names. The editor resolves actual objects in its current scope.
-      const references = !live && !diagnostic ? [...mentionedKinds(result.answer.slice(0, 2000))]
+      // An answer from descriptions names other things too ("by the table"), which are not what was asked for.
+      const references = recall?.about ? [recall.about] : !live && !diagnostic ? [...mentionedKinds(result.answer.slice(0, 2000))]
         .filter(kind => facts.index.some(row => row.kind === kind)).slice(0, 4) : []
       // Model prose is never a source of target IDs. Only point back to
       // visible sightings in the authorized snapshot. Cards stay out of history.
@@ -134,6 +144,7 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
       const reply = await source.redact({
         ...(citations.length ? { citations } : {}),
         ...(references.length ? { references } : {}),
+        ...(recall?.savedText ? { savedText: true } : {}),
         answer: result.answer, toolsUsed: result.toolsUsed, mode: result.mode,
         source: facts.source + (result.mode === 'evidence' ? ' · Scan evidence' : ' · Companion Hub'),
         evidence: idea ?? facts.evidence,

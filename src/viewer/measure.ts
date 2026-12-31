@@ -89,6 +89,11 @@ export class MeasureTool {
     return this._points.length
   }
 
+  /** An end is on a dot of a point cloud. */
+  get onDots(): boolean {
+    return this._sources.some((source) => source?.onDots)
+  }
+
   /** The finished distance in words, or null before the second point. */
   get label(): string | null {
     return this._lastDistance === null ? null : this.labelWords(distanceLabel(this._lastDistance, this._sources))

@@ -28,12 +28,17 @@ function request(question: string, focus?: string) {
 const date = (time: number) => new Date(time).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
 type Citation = SavedCitation & { distanceM?: number, from?: string, fromReference?: string, displacement?: DisplacementClaim }
 
-export function savedMemoryAnswer(memory: SavedSightings, question: string, focus?: string) {
+/** Before one object's description in its answer (described.ts `withoutDescriptions` looks for it). */
+export const SAID_OF_ONE = '\nIts saved description: '
+
+/** `said` is what people wrote of the objects (described.ts `personDescriptions`), redacted. */
+export function savedMemoryAnswer(memory: SavedSightings, question: string, focus?: string, said: readonly string[] = []) {
   const query = request(question, focus)
   if (!query) return null
   const { kind, radiusM } = query
   const response = (answer: string, find = false, citations: Citation[] = []) => ({
     answer, mode: 'evidence' as const, toolsUsed: find ? ['find_kind'] : [], ...(find ? { kind } : {}), citations,
+    about: undefined as string | undefined, savedText: answer.includes(SAID_OF_ONE),
   })
   if (!kind || kind === 'object') return response('Which saved object label should I look for? Choose one from Things.')
   if (!(radiusM > 0 && radiusM <= 100)) return response('Please give a distance above zero and up to 100 metres.')
@@ -50,7 +55,9 @@ export function savedMemoryAnswer(memory: SavedSightings, question: string, focu
   if (!last && query.day) return response('No dated match for “' + kind + '” on that UTC date. This does not establish absence.')
   if (!last || last.time === sightings[1]?.time || matches[0]!.sightings.some(s => memory.undated.has(s.scanId)))
     return response('I can’t isolate one dated sighting for “' + kind + '”. Select a single dated scan and try again.', true)
-  const lead = 'The latest match for “' + kind + '” in this selection was recorded on ' + date(last.time) + '.'
+  const words = said[inventory.things.indexOf(matches[0]!)]
+  const lead = 'The latest match for “' + kind + '” in this selection was recorded on ' + date(last.time) + '.' +
+    (words ? SAID_OF_ONE + (words.length > 200 ? words.slice(0, 199).trimEnd() + '…' : words) : '')
   const tail = '\nThis is a past sighting. Check the spot before assuming it is still there.'
   const anchor = last.point
   if (query.history) {

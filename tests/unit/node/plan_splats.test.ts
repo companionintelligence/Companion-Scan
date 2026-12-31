@@ -4,6 +4,7 @@ import test from 'node:test'
 import * as THREE from 'three'
 import * as spark from '@sparkjsdev/spark'
 import { createPlanView, PLAN_CUT_M } from '../../../src/viewer/plan-view.ts'
+import { SceneEditor } from '../../../src/viewer/editor.ts'
 import { attachSparkRenderer } from '../../../src/viewer/splat-viewer.ts'
 
 function setup() {
@@ -63,6 +64,22 @@ test('a late splat and subsequent frames use the current Plan height, then retur
   assert.equal(update(), 0)
   assert.equal(edits().length, 0)
   assert.ok(mesh.visible)
+})
+
+test('no view mode draws the splat compositor as a surface', async (t) => {
+  const { scene, attach, dispose } = setup()
+  t.after(dispose)
+  await spark.SplatMesh.staticInitialized
+  attach()
+  const compositor = scene.children.find((obj) => obj instanceof spark.SparkRenderer)!
+  const own = compositor.material
+  const editor = new SceneEditor()
+  editor.setScene(scene)
+  for (const mode of ['wireframe', 'semantic'] as const) {
+    editor.setMode(mode)
+    assert.equal(compositor.material, own, mode)
+    assert.equal(compositor.children.length, 0, 'and no edges round its quad')
+  }
 })
 
 test('leaving Plan before decode cancels the pending cut, and no floor means no cut', async (t) => {

@@ -16,6 +16,7 @@
 import { EDITOR_PANELS_KEY } from '../shared/storage-keys.ts'
 import type { LucideName } from '../ui/icons.ts'
 import { h, iconEl } from '../ui/fp/dom.ts'
+import { TAB_ICONS, type PanelTab } from './home-panel.ts'
 
 /** How long a sheet takes to come up, before the view is told of it, in ms (app.css). */
 export const DRAWER_TRANSITION_MS = 250
@@ -102,8 +103,10 @@ export function nameSidebarTab(name: string, label: string, doc: Document = docu
   const word = reopen?.querySelector('span')
   if (!reopen || !word) return
   word.textContent = label
-  reopen.title = `Show ${label.toLowerCase()}`
-  reopen.setAttribute('aria-label', reopen.title)
+  if (Object.hasOwn(TAB_ICONS, name)) reopen.querySelector('svg')?.replaceWith(iconEl(doc, TAB_ICONS[name as PanelTab], 18))
+  // It opens and shuts the list, which aria-expanded says.
+  reopen.title = label
+  reopen.setAttribute('aria-label', label)
 }
 
 /** The left panel's button in the top bar: what a press does next. */
@@ -115,8 +118,10 @@ const PANEL_BUTTON: Readonly<Record<LeftPanel, { word: string; icon: LucideName;
 
 export interface EditorPanels {
   readonly left: LeftPanel
-  /** Opens, closes or lays the left panel over the view. A person's own choice is remembered. */
-  setLeft(state: LeftPanel): void
+  /** Opens, closes or lays the left panel over the view. A person's own choice is remembered, unless `keep` is false. */
+  setLeft(state: LeftPanel, keep?: boolean): void
+  /** `run` hears each time the left panel opens or closes, by whatever closed it. */
+  whenLeft(run: () => void): void
   /** Closes the left panel when it lies over the view. True when it did. */
   letGo(): boolean
   readonly rightOpen: boolean
@@ -174,17 +179,23 @@ export function createEditorPanels(
       grip.setAttribute('aria-valuenow', String(Math.round(value)))
     }
   }
+  let onLeft: () => void = () => {}
+  let was: LeftPanel = state
   const change = (): void => {
     draw()
+    if (was !== state) {
+      was = state
+      onLeft()
+    }
     // A sheet takes height from the view once it is up. A panel beside it takes nothing from the canvas.
     if (sheets()) win.setTimeout(() => win.dispatchEvent(new Event('resize')), DRAWER_TRANSITION_MS)
     else moved()
   }
-  const setLeft = (next: LeftPanel): void => {
+  const setLeft = (next: LeftPanel, keep = true): void => {
     if (state === next) return
     state = next
     if (sheets() && state !== 'rail') rightOpen = false
-    if (keeps() && next !== 'over') keepPanels(win, { drawers: { [left.id]: next === 'rail' ? 'closed' : 'open' } })
+    if (keep && keeps() && next !== 'over') keepPanels(win, { drawers: { [left.id]: next === 'rail' ? 'closed' : 'open' } })
     change()
   }
   const setRight = (open: boolean): void => {
@@ -246,7 +257,14 @@ export function createEditorPanels(
   edge(rightGrip, RIGHT)
 
   button.addEventListener('click', () => setLeft(PANEL_BUTTON[state].next))
-  leftReopen.addEventListener('click', () => setLeft('open'))
+  // In the row of tools over its own sheet, so a second press puts the sheet down again. On a phone on its side Show lies
+  // over an open sheet and hides it (editor-chrome.css): a press then brings the sheet back.
+  leftReopen.addEventListener('click', () => {
+    const show = doc.getElementById('show-menu') as HTMLDetailsElement | null
+    const covered = show?.open === true && sheets() && is(SHORT_LAYOUT_QUERY)
+    if (show) show.open = false
+    setLeft(state === 'rail' || covered ? 'open' : 'rail')
+  })
   doc.getElementById('sidebar-close')!.addEventListener('click', () => setLeft('rail'))
   rightReopen.addEventListener('click', () => setRight(true))
   // Beside the view the panel is there for as long as something is picked: closing it lets go of that (viewer.ts).
@@ -258,7 +276,7 @@ export function createEditorPanels(
   })
 
   // How they start.
-  if (!startsOpen(win, left.id)) state = 'rail'
+  if (!startsOpen(win, left.id)) was = state = 'rail'
   draw()
   // public/editor-start.js drew the page by the same rule before this ran. From here the panels are drawn here.
   const root = doc.documentElement as HTMLElement | null
@@ -283,6 +301,7 @@ export function createEditorPanels(
   return {
     get left() { return state },
     setLeft,
+    whenLeft(run) { onLeft = run },
     letGo() {
       if (state !== 'over') return false
       setLeft('rail')
@@ -297,6 +316,12 @@ export function createEditorPanels(
 /** The top bar's menus and Show. Each is a <details>, which stays open until its own summary is pressed again. */
 const MENUS = ['place-menu', 'jobs-menu', 'help-menu', 'account-menu', 'rest-menu', 'show-menu']
 
+/** The ? button's one entry, when Help is all it holds: a press goes straight there. Null when Account is behind it too. */
+function onlyBehindHelp(doc: Document): HTMLDetailsElement | null {
+  const shown = Array.from(doc.querySelectorAll<HTMLElement>('[data-opens]')).filter((entry) => !entry.hidden)
+  return shown.length === 1 ? doc.getElementById(shown[0]!.dataset['opens']!) as HTMLDetailsElement | null : null
+}
+
 /**
  * A press outside an open menu closes it, and so does Escape, which then does nothing else. A tap on the 3D view that
  * closes a menu selects nothing there.
@@ -309,8 +334,13 @@ export function wireMenuDismiss(doc: Document = document): void {
   let spent: EventTarget | null = null
   doc.addEventListener('pointerdown', (event) => {
     let closed = false
+    const button = doc.getElementById('rest-menu')
+    // The ? button shuts what it opened itself, or its click would open it again.
+    const own = button?.contains(event.target as Node) ? onlyBehindHelp(doc) : null
     for (const menu of open()) {
-      if (!menu.contains(event.target as Node)) { menu.open = false; closed = true }
+      // The list's button shuts Show itself, once it has seen whether Show was over the list.
+      if (menu.id === 'show-menu' && doc.getElementById('sidebar-reopen-tab')?.contains(event.target as Node)) continue
+      if (menu !== own && !menu.contains(event.target as Node)) { menu.open = false; closed = true }
     }
     spent = closed && (event.target as Element | null)?.tagName === 'CANVAS' ? event.target : null
   }, { capture: true })
@@ -397,7 +427,7 @@ export function arrangeEditorLayout(moved: () => void = () => {}, doc: Document 
   for (const slot of doc.querySelectorAll<HTMLElement>('[data-icon]')) slot.replaceWith(iconEl(doc, slot.dataset['icon'] as LucideName, 18))
   wireMenuDismiss(doc)
   wireMenuPanels(doc)
-  // In a narrow window Help and Account are behind More, which opens them in its own place.
+  // In a narrow window Help and Account are behind one ? button, which opens them in its own place.
   for (const entry of doc.querySelectorAll<HTMLElement>('[data-opens]')) {
     entry.addEventListener('click', () => {
       ;(doc.getElementById('rest-menu') as HTMLDetailsElement).open = false
@@ -415,5 +445,19 @@ export function arrangeEditorLayout(moved: () => void = () => {}, doc: Document 
       menu.open = true
     })
   }
+  doc.querySelector('#rest-menu > summary')?.addEventListener('click', (event) => {
+    const only = onlyBehindHelp(doc)
+    if (!only) return
+    event.preventDefault()
+    if (only.open) only.open = false
+    else doc.querySelector<HTMLElement>(`[data-opens="${only.id}"]`)?.click()
+  })
+  // Help open from the ? button is that button's own state, though the menu in it never opened.
+  const help = doc.getElementById('help-menu') as HTMLDetailsElement | null
+  help?.addEventListener('toggle', () => {
+    const button = doc.querySelector('#rest-menu > summary')
+    if (onlyBehindHelp(doc) === help) button?.setAttribute('aria-expanded', String(help.open))
+    else button?.removeAttribute('aria-expanded')
+  })
   return createEditorPanels(moved, doc)
 }

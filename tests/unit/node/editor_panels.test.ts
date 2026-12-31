@@ -185,6 +185,9 @@ test('on a phone one sheet is up at a time, covers nothing of the frame and tell
   el['sidebar-close']!.click()
   assert.deepEqual(shut(), [true, true])
   assert.deepEqual(events, ['resize', 'resize', 'resize', 'resize'])
+  el['sidebar-reopen-tab']!.click()
+  el['sidebar-reopen-tab']!.click()
+  assert.deepEqual(shut(), [true, true], 'its button puts it down again')
   assert.equal((el['home-rail'] as unknown as { hidden: boolean }).hidden, true, 'no rail on a phone')
 })
 
@@ -201,7 +204,7 @@ test('the tab is remembered and named on the button that brings a sheet back; a 
   const { doc, el } = editor({ kept })
   el['sidebar-reopen-tab']!.append(doc.createElement('span'))
   nameSidebarTab('things', 'Things', asDocument(doc), { localStorage: kept })
-  assert.deepEqual([el['sidebar-reopen-tab']!.textContent, el['sidebar-reopen-tab']!.getAttribute('aria-label')], ['Things', 'Show things'])
+  assert.deepEqual([el['sidebar-reopen-tab']!.textContent, el['sidebar-reopen-tab']!.getAttribute('aria-label')], ['Things', 'Things'])
   assert.equal(keptSidebarTab({ localStorage: kept }), 'things')
   kept.held.set(EDITOR_PANELS_KEY, 'not json')
   assert.deepEqual([editor({ kept }).panels.left, keptSidebarTab({ localStorage: kept }), keptSidebarTab({})], ['open', null, null])

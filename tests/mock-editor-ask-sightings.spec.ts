@@ -1,5 +1,6 @@
 /** Real editor, generated GLB and frame set. No requests to a live Place or an LLM. */
 import { test, expect } from '@playwright/test'
+import { askPage, openAsk } from './support/editor-page'
 import { homeWorld, openSampleHome, ROOMS, sampleHome } from './support/sample-home'
 import { roomGlb } from './support/room-glb'
 
@@ -30,9 +31,8 @@ test('Ask leads from a saved measurement to its object and recorded frame, then 
   })
   await openSampleHome(page)
   await page.locator('.ed-row[data-room="living"] .ed-row-main').click()
-  const trigger = page.locator('#editor-companion').getByRole('button', { name: 'Ask Companion' })
-  const chat = page.getByRole('dialog', { name: 'Ask Companion' })
-  await trigger.click()
+  const chat = askPage(page)
+  await openAsk(page)
   const input = chat.getByRole('textbox', { name: 'Question' })
   await input.fill('What was near my sofa?')
   await input.press('Enter')
@@ -46,8 +46,8 @@ test('Ask leads from a saved measurement to its object and recorded frame, then 
   await chat.getByRole('button', { name: /^Show in 3D · sofa/ }).click()
   await expect(page.locator('.label3d.is-picked:visible')).toHaveText('Sofa')
   expect(queries).toEqual([{ reference: sofa.reference, scanIds: ['s-living'] }])
-  await expect(chat).toBeHidden()
-  await trigger.click()
+  await expect(chat, 'the conversation stays beside what it shows').toBeVisible()
+  await openAsk(page)
   await page.route('**' + path, route => route.fulfill({ status: 409, json: {} }), { times: 1 })
   await chat.getByRole('button', { name: /^Show in 3D · lamp/ }).click()
   await expect(chat).toContainText('Sighting unavailable')
@@ -60,12 +60,12 @@ test('Ask leads from a saved measurement to its object and recorded frame, then 
   await expect(chat).toContainText('Sighting unavailable')
   await expect(page.locator('.label3d.is-evidence-source:visible')).toHaveCount(0)
   await both.click()
-  await expect(chat).toBeHidden()
+  await expect(chat, 'the conversation stays beside what it shows').toBeVisible()
   await expect(page.locator('.label3d.is-picked:visible')).toHaveText(/lamp/i)
   await expect(page.locator('.label3d.is-evidence-source:visible')).toHaveText('Sofa')
   expect(queries.at(-1)).toEqual({reference: lamp.reference, fromReference:sofa.reference, scanIds:['s-living']})
   await page.screenshot({path: test.info().outputPath('Ask-pair.png')})
-  await trigger.click()
+  await openAsk(page)
   await chat.getByRole('button', { name: /^Check photos · sofa/ }).click()
   await expect(page.locator('.label3d.is-evidence-source:visible')).toHaveCount(0)
   await expect(page.locator('#photos-summary')).toContainText('Recorded photo for sofa')

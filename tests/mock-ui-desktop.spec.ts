@@ -11,7 +11,7 @@
  *     npx playwright test --project=chromium-mock mock-ui-desktop
  */
 import { expect, test } from '@playwright/test'
-import { openEditorTab, openPlaceSettings, openScanPanel, openShow, showSwitch, unfold } from './support/editor-page'
+import { openEditorTab, openPlaceSettings, openScanPanel, unfold } from './support/editor-page'
 import { uiFlowPath } from './support/pipeline-screenshot'
 
 test.use({ viewport: { width: 1440, height: 900 } })
@@ -89,10 +89,10 @@ test.describe('desktop editor flow screenshots', () => {
     await page.screenshot({ path: uiFlowPath('desktop', '08-measure.png') })
   })
 
-  test('09 the street map', async ({ page }) => {
+  test('09 the map of places', async ({ page }) => {
     await openEditor(page)
-    await openShow(page)
-    await showSwitch(page, 'streetMap').check()
+    await page.locator('#place-menu > summary').click()
+    await page.locator('#place-menu-map').click()
     await expect(page.locator('#geomap-drawer')).toHaveClass(/geomap-open/)
     await page.waitForTimeout(1200)
     await page.screenshot({ path: uiFlowPath('desktop', '09-street-map.png') })

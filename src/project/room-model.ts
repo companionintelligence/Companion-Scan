@@ -34,6 +34,9 @@ export interface RoomPhoto {
   v: number
   width: number
   height: number
+  /** Which keyframe of which scan it is, to open it. */
+  scanId?: string
+  frameId?: string
 }
 
 /** How much of a photo's width a thing's crop shows round it. */
@@ -215,7 +218,9 @@ function readPhoto(value: unknown): RoomPhoto | null {
   const width = num(photo['width'])
   const height = num(photo['height'])
   if (!url || u === null || v === null || !width || !height) return null
-  return { url, u, v, width, height }
+  const scanId = text(photo['scanId'])
+  const frameId = text(photo['frameId'])
+  return { url, u, v, width, height, ...(scanId && frameId ? { scanId, frameId } : {}) }
 }
 
 /** The inventory's rows, as `GET /worlds/:slug/inventory` answers them; null for an answer that isn't a list of rows. */

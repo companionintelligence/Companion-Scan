@@ -111,6 +111,8 @@ export interface InventoryRow {
   tag: string | null
   notes: string | null
   description: string | null
+  /** The description a person wrote, in the editor or on the phone. Absent for none and for the vision model's. */
+  said?: string
   origin: ObjectOrigin
   /** The scan the row's position and fields come from. */
   scanId: string
@@ -141,6 +143,8 @@ interface ScanObject {
   facts?: ObjectFacts
   factSources?: ObjectFactSources
   description?: string
+  /** A person typed `description` on the phone. */
+  described?: boolean
   confidence: number | null
   origin: ObjectOrigin
   /** Placed by a person (origin 'user', placement 'manual'): in the editor, or as a tag in the scanner. */
@@ -175,7 +179,7 @@ function readScan(input: InventoryScan, world: InventoryWorld): ReadScan {
       ...(detection.aiLabel ? { aiLabel: detection.aiLabel } : {}),
       ...(detection.facts ? { facts: detection.facts } : {}),
       ...(detection.factSources ? { factSources: detection.factSources } : {}),
-      ...(detection.description ? { description: detection.description } : {}),
+      ...(detection.description ? { description: detection.description, described: detection.descriptionSource === 'user' } : {}),
       confidence: detection.confidence,
       origin: detection.origin ?? 'vision',
       manual: detection.origin === 'user' && detection.placement === 'manual',
@@ -260,6 +264,13 @@ function taggedCategory(tag: ResolvedThingTag, scan: string | undefined): { pers
   return tag.factSources?.category === 'vision' ? { person: undefined, scan: tag.facts?.category } : { person: tag.facts?.category, scan }
 }
 
+/** What a person wrote of it: in the editor, else on the phone in its latest scan that has any. */
+function saidOf(tag: ResolvedThingTag, objects: ReadonlyArray<ScanObject | undefined>): { said?: string } {
+  const said = tag.description ? (tag.descriptionSource === 'vision' ? '' : tag.description)
+    : objects.findLast((object) => object?.described)?.description
+  return said ? { said } : {}
+}
+
 /** A row for one object of one scan, with what a person set on it. */
 function objectRow(read: ReadScan, object: ScanObject, edits: ResolvedEdits, photoLimit: number): InventoryRow {
   const edit = edits.objects.get(objectKey(object.scanId, object.targetId))
@@ -280,6 +291,7 @@ function objectRow(read: ReadScan, object: ScanObject, edits: ResolvedEdits, pho
     tag: tag.category ?? null,
     notes: tag.notes ?? null,
     description: tag.description ?? object.description ?? null,
+    ...saidOf(tag, [object]),
     origin: object.origin,
     scanId: object.scanId,
     scanIds: [object.scanId],
@@ -323,6 +335,7 @@ function thingRow(resolved: ResolvedThing, reads: Map<string, ReadScan>, photoLi
     tag: tag.category ?? null,
     notes: tag.notes ?? null,
     description: tag.description ?? thing.description ?? null,
+    ...saidOf(tag, [...seen].sort((a, b) => (a.observedAt ?? '').localeCompare(b.observedAt ?? '')).map((one) => reads.get(one.scanId)?.objects.get(one.targetId))),
     origin: thing.origin === 'user' ? 'user' : object?.origin ?? 'vision',
     scanId: latest?.scanId ?? thing.lastSeenScanId,
     scanIds: [...new Set(seen.map((observation) => observation.scanId))],

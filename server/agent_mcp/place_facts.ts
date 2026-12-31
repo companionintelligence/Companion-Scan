@@ -172,6 +172,11 @@ export interface PlaceThing {
   hidden?: ThingObservation[]
   facts?: ObjectFacts
   factSources?: ObjectFactSources
+  /**
+   * What a person wrote of it, on one line. Never the vision model's words, one a person kept with Fill with AI among
+   * them (see taggedAs). Not on `object`, so no agent's answer has it: only the editor's own Ask reads it (scene_agent/described.ts).
+   */
+  said?: string
 }
 
 export interface PlaceObjects {
@@ -354,6 +359,12 @@ function taggedAs(row: InventoryRow): {
   }
 }
 
+/** The description a person wrote (InventoryRow `said`), for PlaceThing `said`. */
+function saidOf(row: InventoryRow): { said?: string } {
+  const said = oneLine(row.said ?? '')
+  return said ? { said } : {}
+}
+
 /** An edit or a guessed position can remove evidence after matching. Use the same representative rule as pruning. */
 function visibleNeedsReview({ thing, sightings, hidden }: ResolvedThing): boolean {
   if (!hidden.length && sightings.length === thing.observationIds.length) return thing.review !== undefined
@@ -530,11 +541,12 @@ export function placeObjects(
     const byThing = new Map(rows.flatMap((row) => (row.thingId ? [[row.thingId, row] as const] : [])))
     for (const thing of matched.things) {
       const row = byThing.get(thing.thingId)
-      if (row) things.push(toPlaceThing(row, edits.things.get(thing.thingId)!, frame, placements, units))
+      if (!row) continue
+      things.push({ ...toPlaceThing(row, edits.things.get(thing.thingId)!, frame, placements, units), ...saidOf(row) })
     }
     for (const row of rows) {
       const added = row.thingId === null ? addedThing(row, frame, units, photoIds) : null
-      if (added) things.push(added)
+      if (added) things.push({ ...added, ...saidOf(row) })
     }
   }
 

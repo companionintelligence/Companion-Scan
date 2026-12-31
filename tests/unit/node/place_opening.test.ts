@@ -26,6 +26,11 @@ function page() {
     element.id = id
     doc.body.append(element)
   }
+  for (const id of ['sidebar-reopen-tab', 'btn-plan']) {
+    const tool = doc.createElement('button')
+    tool.id = id
+    doc.getElementById('tool-dock')!.append(tool)
+  }
   doc.body.classList.add('is-opening')
   doc.getElementById('loading-overlay')!.classList.add('visible')
   const clock = new FakeClock()
@@ -140,10 +145,11 @@ test('a slow place says it is still opening and stops saying so when it opens', 
 test('search and the tools wait while it opens and come on with the view', () => {
   const { doc, opening, el } = page()
   opening.start('Maple House')
-  assert.deepEqual([doc.body.classList.contains('is-opening'), el('find-thing').disabled, el('tool-dock').hasAttribute('inert'), el('loading-overlay').classList.contains('visible')], [true, true, true, true])
+  assert.deepEqual([doc.body.classList.contains('is-opening'), el('find-thing').disabled, el('btn-plan').hasAttribute('inert'), el('loading-overlay').classList.contains('visible')], [true, true, true, true])
   assert.equal(opening.opening, true)
+  assert.equal(el('sidebar-reopen-tab').hasAttribute('inert'), false, 'the list can be opened meanwhile')
   opening.end()
-  assert.deepEqual([doc.body.classList.contains('is-opening'), el('find-thing').disabled, el('tool-dock').hasAttribute('inert'), el('loading-overlay').classList.contains('visible')], [false, false, false, false])
+  assert.deepEqual([doc.body.classList.contains('is-opening'), el('find-thing').disabled, el('btn-plan').hasAttribute('inert'), el('loading-overlay').classList.contains('visible')], [false, false, false, false])
   assert.equal(opening.opening, false)
 })
 

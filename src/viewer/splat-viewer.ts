@@ -47,6 +47,8 @@ export function attachSparkRenderer(renderer: THREE.WebGLRenderer, scene: THREE.
   spark.name = 'spark-renderer'
   // Spark's compositor mesh draws the splats. Its own triangles are not scene geometry.
   spark.raycast = () => {}
+  // Nor a surface: a view mode that gave it another material (SceneEditor.setMode) would draw that quad for every splat.
+  spark.userData['overView'] = true
   scene.add(spark)
   const edit = new api.SplatEdit({ name: 'plan-splat-cut' })
   const plane = new api.SplatEditSdf({ type: api.SplatEditSdfType.PLANE, opacity: 0 })

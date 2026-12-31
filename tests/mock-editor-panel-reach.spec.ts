@@ -320,7 +320,7 @@ test.describe('editor side panels', () => {
       }
       await each('open')
       await page.locator('#btn-panel').click()
-      await page.locator('#home-rail button').first().click()
+      await page.locator('#home-rail [data-rail="rooms"]').click()
       await expect(page.locator('#sidebar')).toHaveClass(/is-over/)
       await each('over the view')
     })
@@ -391,7 +391,7 @@ test.describe('editor side panels', () => {
 
 /** The top bar's menus. Show is beside the tools, where nothing clips it. */
 const MENUS = ['place-menu', 'help-menu', 'account-menu']
-/** These two are behind More where the bar has no room for them. */
+/** These two are behind the ? button where the bar has no room for them. */
 const BEHIND_MORE = ['help-menu', 'account-menu']
 
 /** Opens a menu on a phone, as a person would. */
@@ -443,7 +443,7 @@ test.describe('the top bar\'s menus', () => {
       test.setTimeout(180_000)
       await openEditor(page)
       await tapOpen(page, 'help-menu')
-      await expect(page.locator('#rest-menu'), 'More closes as it opens Help').toHaveJSProperty('open', false)
+      await expect(page.locator('#rest-menu'), 'the ? menu closes as it opens Help').toHaveJSProperty('open', false)
       await expect.poll(async () => (await panelState(page, 'help-menu')).popover).toBe(true)
       await tapOpen(page, 'place-menu')
       await expect(page.locator('#help-menu')).toHaveJSProperty('open', false)

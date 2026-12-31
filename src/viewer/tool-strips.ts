@@ -13,8 +13,8 @@ export function pressed(words: string, touch: boolean): string {
 }
 
 /** What to do next while measuring, or what was measured. */
-export function measureSays(view: MeasureView, touch: boolean): string {
-  if (view.missed) return pressed(VIEW_COPY.miss, touch)
+export function measureSays(view: MeasureView, touch: boolean, miss: string = VIEW_COPY.miss): string {
+  if (view.missed) return pressed(miss, touch)
   if (view.result !== null) return view.result
   if (view.kind === 'distance') return pressed(view.points === 1 ? VIEW_COPY.tapSecond : VIEW_COPY.tapTwo, touch)
   if (view.closed) return 'These corners make no shape. Take one back, or clear them.'
@@ -29,6 +29,8 @@ export const notAnswering = (server: string): string =>
 export const asksForSignIn = (server: string): string =>
   `${serverProblemText({ kind: 'sign-in' }, server)} What you change isn't saved until you do, so keep this page open.`
 
+const MEASURED_ON = { dots: VIEW_COPY.onDots, model: VIEW_COPY.onModel, surface: VIEW_COPY.onSurface }
+
 export interface StripsHost {
   touch: boolean
   serverName(): string
@@ -38,7 +40,10 @@ export interface StripsHost {
   stopAdding(): void
   /** What is being measured, or null while nothing is. */
   measuring(): MeasureView | null
-  onModel(): boolean
+  /** What the measured points are on: the look alone doesn't say, as Outlines can draw a scan without its dots. */
+  measuredOn(): 'dots' | 'model' | 'surface'
+  /** What a press that hit nothing says. */
+  miss(): string
   measure(kind: 'distance' | 'area' | null): void
   undoPoint(): void
   clearPoints(): void
@@ -88,11 +93,11 @@ export function mountToolStrips(host: StripsHost, doc: Document = document): Too
     at('measure-distance').setAttribute('aria-pressed', String(!area))
     at('measure-area').setAttribute('aria-pressed', String(area))
     const say = at('measure-say')
-    const words = measureSays(view, host.touch)
+    const words = measureSays(view, host.touch, host.miss())
     if (say.textContent !== words) say.textContent = words
     const rough = at('measure-rough')
     rough.hidden = view.result === null || view.missed
-    rough.textContent = host.onModel() ? VIEW_COPY.onModel : VIEW_COPY.onDots
+    rough.textContent = MEASURED_ON[host.measuredOn()]
     at('measure-close').hidden = !area || view.closed || view.points < 3
     at('measure-undo').hidden = !area || view.points === 0
     at('measure-clear').hidden = view.points === 0

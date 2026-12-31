@@ -453,9 +453,9 @@ test.describe('Plan, details and objects added by hand', () => {
     const state = await mockPlace(page, newState(), { points: true })
     await openEditor(page)
 
-    // The planes are the flat surfaces of Show; nothing about them reads as a detection.
+    // The planes are part of the Floor in Show; nothing about them reads as a detection.
     await openShow(page)
-    await expect(showSwitch(page, 'surfaces')).toBeEnabled()
+    await expect(showSwitch(page, 'floor')).toBeEnabled()
     await closeShow(page)
 
     expect(await plan(page)).toBeNull()

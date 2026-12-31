@@ -24,6 +24,7 @@ import {
   MapNudge,
   mapPlaneSetup,
   mapPlaneToggle,
+  ROUGH_MAP,
   metricGridLines,
   northArrow,
   northDirection,
@@ -63,7 +64,9 @@ import {
   type MapPlaneFrame,
   type TileId,
 } from '../../../src/viewer/map-plane-math.ts'
+import { createEditorMapPlane, sourceOf } from '../../../src/viewer/map-plane-panel.ts'
 import { compassNeedleRad } from '../../../src/world/enu.ts'
+import { georeferenceOriginAsGeoPose } from '../../../src/world/georef.ts'
 import { anchorOfDraft, GeoPlacementEditor } from '../../../src/viewer/geo-placement-model.ts'
 import { fetchScanGeoPose, saveScanGeoPose, type ScanGeoClientEnv } from '../../../src/world/scan-geo-client.ts'
 import {
@@ -75,7 +78,7 @@ import {
   type FootprintShape,
 } from '../../../src/world/scan-geo.ts'
 import { BASEMAP_CONSENT_KEY } from '../../../src/shared/storage-keys.ts'
-import type { ConsentStorage } from '../../../src/geo/consent.ts'
+import { readConsent, writeConsent, type ConsentStorage } from '../../../src/geo/consent.ts'
 import type { TileAccess } from '../../../src/geo/tile-access.ts'
 import type { BasemapConfig, TileSample } from '../../../src/geo/tile-source.ts'
 import type { RayCamera } from '../../../src/ar/ground-gate.ts'
@@ -125,7 +128,8 @@ function worldOf(options: { bearingDeg?: number | null; zAxis?: 'south' | 'north
     worldId: 'world-1', name: 'Kitchen', shareSlug: 'kitchen', projectId: 'proj-1', originGeoPose: origin,
     localFrame: { type: 'ENU_Y_UP', origin, units: 'meters', axes: { x: 'east', y: 'up', z: options.zAxis ?? 'south' } },
     georeference: bearing === null ? null : georef(bearing), georefVersion: bearing === null ? 0 : 1,
-    scans: [scanRow(options.matrix ?? IDENTITY)], things: [], thingObservations: [], members: [], jobs: [], editPatches: [],
+    // An origin that is a phone's fix is its scan's own (resolveWorldOrigin, server/world/world_origin.ts).
+    scans: [{ ...scanRow(options.matrix ?? IDENTITY), ...(bearing === null ? { geoPose: { ...origin } } : {}) }], things: [], thingObservations: [], members: [], jobs: [], editPatches: [],
     createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z',
   } as unknown as WorldProject
 }
@@ -224,9 +228,17 @@ test('a Place with no georeference gets the plane off until it is turned on, and
   assert.equal(off.title, NO_GEOREFERENCE_TITLE)
   assert.equal(mapPlaneToggle(approximate, true).on, true)
 
+  // The desktop editor has it on there too, and its panel says what it is worth. A person's own choice still wins.
+  const rough = mapPlaneToggle(approximate, null, true)
+  assert.deepEqual([rough.enabled, rough.on, rough.title], [true, true, ROUGH_MAP])
+  assert.equal(mapPlaneToggle(approximate, false, true).on, false)
+
   // After Clear location the origin is the cleared georeference's, where a person put it, and no phone's fix: the world keeps it
-  // and its placements (applyPlaceGeoreference), and does not say where it came from. The toggle claims no GPS fix either way.
+  // and its placements (applyPlaceGeoreference). The toggle claims no GPS fix either way.
   const cleared = worldOf()
+  // The scan has a fix of its own at the very spot, from another moment.
+  cleared.scans[0]!.geoPose = { ...cleared.originGeoPose, fixedAt: '2026-11-30T09:00:00.000Z' }
+  cleared.originGeoPose = georeferenceOriginAsGeoPose(cleared.georeference!)
   const host = { maxRadiusM: 200, metaFor: () => undefined, geoPoseFor: () => assert.fail('nothing is placed again'), matrixFor: () => null }
   assert.equal(applyPlaceGeoreference(cleared, { georeference: null, georefVersion: 0, frameMethod: 'ground-tap-compass' }, host), true)
   assert.equal(cleared.georeference, undefined)
@@ -234,6 +246,10 @@ test('a Place with no georeference gets the plane off until it is turned on, and
   const afterClear = mapPlaneToggle(mapPlaneSetup(cleared), null)
   assert.deepEqual([afterClear.enabled, afterClear.on, afterClear.title], [true, false, NO_GEOREFERENCE_TITLE])
   assert.doesNotMatch(afterClear.title, /GPS|phone|tens of metres/)
+  // Clear location says the scans are no longer on the map, so the desktop editor does not go on drawing them on it.
+  const deskAfterClear = mapPlaneToggle(mapPlaneSetup(cleared), null, true)
+  assert.deepEqual([deskAfterClear.enabled, deskAfterClear.on], [true, false])
+  assert.equal(mapPlaneToggle(mapPlaneSetup(cleared), true, true).on, true, 'until it is asked for')
 
   const legacy = mapPlaneSetup(worldOf({ zAxis: 'north' }))
   assert.equal(legacy.ok, false)
@@ -244,6 +260,7 @@ test('a Place with no georeference gets the plane off until it is turned on, and
   const nowhere = mapPlaneToggle(mapPlaneSetup(worldOf({ bearingDeg: null, originLat: null })), null)
   assert.deepEqual([nowhere.enabled, nowhere.on], [false, false])
   assert.match(nowhere.title, /no location yet/)
+  assert.match(nowhere.why ?? '', /^This Place has no location yet/, 'Show says why in a line of its own')
   assert.deepEqual(mapPlaneToggle(null, true), { enabled: false, on: false, title: 'Open a Place to show the map under its scans.' })
 })
 
@@ -627,6 +644,61 @@ test('storage that refuses the answer (a private window) does not ask again on t
   assert.equal((await rig.basemap.retry()).state, 'ready')
 })
 
+test('a no on another map ends the plane\'s tiles at once and holds in the next Place, also where storage keeps the earlier yes', async () => {
+  const YES = { host: 'tiles.example.com', allowed: true }
+  const NO = { host: 'tiles.example.com', allowed: false }
+  for (const full of [false, true]) {
+    const storage = memoryStorage()
+    const rig = basemapRig(async () => ({ basemap: THIRD_PARTY }), { storage })
+    await rig.basemap.start(LONDON)
+    await rig.basemap.allow()
+    if (full) storage.setItem = () => { throw new Error('full') }
+    writeConsent(storage, BASEMAP_CONSENT_KEY, { host: 'other.example.com', allowed: false })
+    assert.equal(rig.basemap.status.state, 'ready', 'a no to another host is not about this one')
+    writeConsent(storage, BASEMAP_CONSENT_KEY, NO)
+    assert.deepEqual(rig.basemap.status, { state: 'declined', host: 'tiles.example.com' })
+    assert.equal(rig.basemap.tiles, null, 'the plane has no source to ask with')
+    assert.equal(rig.accesses[0]!.disposed, 1)
+    const asked = rig.fetched.length
+    if (full) assert.deepEqual(JSON.parse(storage.saved.get(BASEMAP_CONSENT_KEY)!), YES, 'the no could not be saved over it')
+    assert.equal((await rig.basemap.start(LONDON)).state, 'declined', 'another Place')
+    assert.equal(rig.fetched.length, asked, 'and the host is asked for nothing more')
+  }
+
+  // A no that comes while the tiles are being checked: the check that then passes draws nothing.
+  const storage = memoryStorage()
+  storage.setItem(BASEMAP_CONSENT_KEY, JSON.stringify(YES))
+  const rig = basemapRig(async () => ({ basemap: THIRD_PARTY }), {
+    storage,
+    tile: (url) => { writeConsent(storage, BASEMAP_CONSENT_KEY, NO); return mapTile(url) },
+  })
+  assert.equal((await rig.basemap.start(LONDON)).state, 'declined')
+  assert.equal(rig.basemap.tiles, null)
+})
+
+test('a no given in another tab ends the plane\'s tiles too', async () => {
+  const heard = new Set<(event: { key: string }) => void>()
+  const page = globalThis as unknown as Record<string, unknown>
+  page['addEventListener'] = (_type: string, listener: (event: { key: string }) => void) => heard.add(listener)
+  page['removeEventListener'] = (_type: string, listener: (event: { key: string }) => void) => heard.delete(listener)
+  try {
+    const storage = memoryStorage()
+    const rig = basemapRig(async () => ({ basemap: THIRD_PARTY }), { storage })
+    await rig.basemap.start(LONDON)
+    await rig.basemap.allow()
+    storage.setItem(BASEMAP_CONSENT_KEY, JSON.stringify({ host: 'tiles.example.com', allowed: false }))
+    for (const listener of heard) listener({ key: BASEMAP_CONSENT_KEY })
+    assert.equal(rig.basemap.status.state, 'declined')
+    assert.equal(rig.basemap.tiles, null)
+    assert.equal(readConsent(storage, BASEMAP_CONSENT_KEY)?.allowed, false)
+    rig.basemap.dispose()
+    assert.equal(heard.size, 0)
+  } finally {
+    delete page['addEventListener']
+    delete page['removeEventListener']
+  }
+})
+
 test('a basemap that fails its check, or stops loading, is reported with its way back, and the access of a failed check is ended', async () => {
   const refused = basemapRig(async () => ({ basemap: PROXIED }), { tile: () => ({ ...mapTile('x'), status: 403 }) })
   const at = await refused.basemap.start(LONDON)
@@ -953,6 +1025,48 @@ test('the plane is hidden until shown, 3 cm under the floor; with no basemap it 
   assert.ok(Math.abs(grid.material.opacity - 0.4 * 0.45) < 1e-9)
   plane.dispose()
   assert.equal(plane.group.parent, null)
+})
+
+test('the desktop editor darkens tiles that come as pictures, and leaves the street map, drawn dark already, as it is', async () => {
+  const counters = { tileLoaded: () => undefined, tileFailed: () => undefined }
+  const colourOf = async (kind: 'raster' | 'vector', desk: boolean) => {
+    const config = { ...(kind === 'vector' ? { ...PROXIED, requiresKey: false } : THIRD_PARTY), kind } as unknown as BasemapConfig
+    const source = sourceOf({ config, access: fakeAccess(config) }, counters, desk)
+    const plane = new MapPlane({ loadImage: () => ({ image: Promise.resolve(PICTURE), cancel: () => undefined }) })
+    plane.setSetup(setupOf(worldOf()))
+    plane.setVisible(true)
+    plane.setSource(source.draw ? { ...source, draw: async () => PICTURE } : source)
+    plane.update(downView(120), 0)
+    await settle()
+    return tilesOf(plane)[0]!.material.color.getHex()
+  }
+  assert.equal(await colourOf('raster', true), 0x6a7280)
+  assert.equal(await colourOf('vector', true), 0xffffff, 'its roads stay as far from the land as its palette puts them')
+  assert.equal(await colourOf('raster', false), 0xffffff, 'the headset editor shows them as they are')
+})
+
+test('with no basemap the desktop editor\'s map draws no second metre grid, only the north arrow, and stays off after Clear location', () => {
+  const frame = (desk: boolean, world: WorldProject) => {
+    const scene = new THREE.Scene()
+    const renderer = { capabilities: { getMaxAnisotropy: () => 1 }, domElement: { parentElement: null, clientHeight: 600 } } as unknown as THREE.WebGLRenderer
+    const camera = downView(30).camera
+    const editor = createEditorMapPlane({
+      scene: () => scene, world: () => world, camera: () => camera, renderer: () => renderer, selectedScanId: () => null, scanRoot: () => null,
+      nudged: () => undefined, placed: () => undefined, worldSlug: () => world.shareSlug, env: () => ({}) as ScanGeoClientEnv, footprintOf: () => [], desk,
+    }, { getElementById: () => null } as unknown as Document)
+    editor.frame()
+    return { on: editor.toggle().on, grid: !!scene.getObjectByName('Map metric grid'), arrow: !!scene.getObjectByName('Map north arrow') }
+  }
+  // Floor has the desktop editor's metre grid, and turning Floor off leaves none.
+  assert.deepEqual(frame(true, worldOf({ bearingDeg: null })), { on: true, grid: false, arrow: true })
+  assert.deepEqual(frame(false, worldOf()), { on: true, grid: true, arrow: true }, 'another view has the plane\'s own')
+  const cleared = worldOf()
+  cleared.originGeoPose = georeferenceOriginAsGeoPose(cleared.georeference!)
+  cleared.georeference = null
+  assert.equal(frame(true, cleared).on, false)
+
+  assert.equal(planeBasemapWords({ state: 'none' }, false).detail, 'A north arrow shows instead.')
+  assert.match(planeBasemapWords({ state: 'needs-consent', host: 'tiles.example.com' }, false).detail, /Say no and a north arrow shows instead\.$/)
 })
 
 test('tiles: one textured quad per tile the view shows, at its exact corners, asked for four at a time, nearest first', async () => {

@@ -671,9 +671,15 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     return scan && object ? framesSeeing(scan.frames, scanPosition(object.node, scan.root)).map((sighting) => sighting.frame.frameId) : []
   }
 
+  /** Whether `show` has this photo to open. */
+  function has(scanId: string, frameId: string): boolean {
+    return host.scans().some((scan) => scan.scanId === scanId && scan.frames.some((frame) => frame.frameId === frameId))
+  }
+
   return {
     render,
     show,
+    has,
     seeing,
     close,
     page,

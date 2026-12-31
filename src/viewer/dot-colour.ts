@@ -1,12 +1,11 @@
 /**
- * The 3D dots coloured by height (Show > Colour): deep teal at the floor to sage at the ceiling, over the scene's own heights,
+ * The 3D dots coloured by height (Show > Colour): blue at the floor through pink to amber at the ceiling, over the scene's own heights,
  * so a wall reads as one sweep in a scan whose photos gave it patchy colours. A scan's own colours are kept beside it.
  */
 import * as THREE from 'three'
 
-/** The floor's colour and, this far up and over, the top's. */
-const LOW = new THREE.Color(0x12636a)
-const HIGH = new THREE.Color(0xc5e8dc)
+/** The floor's colour, the middle's and the top's. */
+const RAMP = [new THREE.Color(0x4866d8), new THREE.Color(0xd45d9c), new THREE.Color(0xffd06b)] as const
 
 type Kept = { own: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | null; vertexColors: boolean }
 
@@ -34,7 +33,9 @@ export function colourByHeight(cloud: THREE.Points, range: { low: number; high: 
   const tall = Math.max(range.high - range.low, 0.01)
   for (let i = 0; i < position.count; i++) {
     point.fromBufferAttribute(position, i).applyMatrix4(cloud.matrixWorld)
-    colour.lerpColors(LOW, HIGH, Math.min(1, Math.max(0, (point.y - range.low) / tall))).toArray(colours, i * 3)
+    const up = Math.min(1, Math.max(0, (point.y - range.low) / tall)) * 2
+    const half = up < 1 ? 0 : 1
+    colour.lerpColors(RAMP[half], RAMP[half + 1]!, up - half).toArray(colours, i * 3)
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3))
   material.vertexColors = true

@@ -8,7 +8,7 @@
  */
 import { readFile } from 'node:fs/promises'
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { openEditorTab, openScanPanel, unfold } from './support/editor-page'
+import { askPage, openAsk, openEditorTab, openScanPanel, unfold } from './support/editor-page'
 import { actAsDesktop, actAsPhone, CORRECTED_PLAN, HUB_SLUG, HUB_TOKEN, PLAN_SVG, startHubServer, tinySplat, type HubServer } from './support/hub-server'
 import { tinyPlaceLoaded } from './support/tiny-place'
 
@@ -307,12 +307,11 @@ for (const app of ['desktop', 'phone'] as const) {
     const authoring = page.locator('#scene-authoring')
     await authoring.locator('button', { hasText: 'Refresh' }).dispatchEvent('click')
     await expect(authoring).toContainText(asks)
-    await page.locator('#editor-companion').getByRole('button', { name: 'Ask Companion' }).click()
-    const companion = page.getByRole('dialog', { name: 'Ask Companion' })
+    await openAsk(page)
+    const companion = askPage(page)
     await companion.getByRole('textbox', { name: 'Question' }).fill('What is on the desk?')
     await page.keyboard.press('Enter')
     await expect(companion).toContainText(app === 'desktop' ? 'Sign in to Scan to ask Companion.' : asks)
-    await companion.getByRole('button', { name: 'Close companion' }).click()
 
     await page.locator('#btn-share').click()
     const share = page.locator('#share-sheet')

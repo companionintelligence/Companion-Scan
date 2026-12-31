@@ -471,3 +471,13 @@ test('with sign-in off, a walk question says Hub answers need sign-in on and Gui
   t.mock.method(globalThis, 'fetch', refuse(401))
   await assert.rejects(askScene({ live }, question, [], signal), { message: 'Sign in to Scan to ask Companion.' })
 })
+
+test('an answer in the words people wrote of their things is marked to stay out of the next question', async t => {
+  const reply = { answer: 'I have 1 label for “chair”.\nred, by the door', mode: 'evidence', savedText: true, references: ['chair'], actions: [], evidence: [] }
+  t.mock.method(globalThis, 'fetch', async () => Response.json(reply))
+  const target = { slug: 'default', token: 'synthetic', scanIds: ['scan-1'] }
+  const ask = () => askScene(target, 'Where is the chair?', [], new AbortController().signal)
+  assert.equal((await ask()).savedEvidence, true)
+  reply.savedText = false
+  assert.equal((await ask()).savedEvidence, undefined)
+})

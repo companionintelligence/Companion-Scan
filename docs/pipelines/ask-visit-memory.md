@@ -12,6 +12,18 @@ Open a saved Place with editor access. Choose a room or use the Show controls to
 | “Has it moved?” | The separation of the two measured endpoints when the saved alignment allows a comparison. Position error or a matching mistake can also explain a difference. |
 | “Where was the lamp on 2026-11-10?” | The latest sighting on that UTC date. Substitute a day with a saved scan. |
 
+Ask can also read back what people wrote about their things in **More details → Description**.
+
+| Try asking | What to check |
+| --- | --- |
+| “Where are the chairs?” or “What do they look like?” | The saved descriptions, one per labelled object. Text the vision model wrote is left out, because it can quote what it read in a photo. |
+| “Which chair has the green scarf?” or “How many chairs are in the kitchen?” | The descriptions that contain those words. An object nobody described is not in the list. |
+| “Where is the red chair?”, then “What does it look like?” | The same descriptions again. “It” and “they” keep the words of the question before. Where Ask can't tell which ones were meant, it doesn't list them all as an answer. |
+
+Ask finds words. It does not work out what they are about: a chair “by the wooden cabinet” is listed for “wooden chairs”, so the answer shows each description and says to read it. A description kept from the vision model with a build from before 25 December 2026 carries no mark of it, so it reads as a person's.
+
+These answers come from the server without a model, and the server takes them out of the recent chat before a later question goes to the Hub ([test](../../tests/unit/server/scene_agent_described.test.ts)).
+
 Expand **Saved sightings** in an answer. Each card identifies an observation, capture time in UTC and confidence. A card can include the room, device family and distance when available. For a general Hub answer, these are examples of recorded labels mentioned in the answer. They do not verify advice or unobserved details.
 
 * **Show in 3D** selects the exact recorded object in the editor.

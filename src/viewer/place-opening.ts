@@ -85,7 +85,8 @@ export function createPlaceOpening(changed: () => void, doc: Document = document
     doc.body.classList.toggle('is-opening', waiting)
     const field = at<HTMLInputElement>('find-thing')
     if (field) field.disabled = waiting
-    at('tool-dock')?.toggleAttribute('inert', waiting)
+    // The list of rooms can be read while they come in, so the button that brings it up on a phone stays on.
+    for (const tool of Array.from(at('tool-dock')?.children ?? [])) if (tool.id !== 'sidebar-reopen-tab') tool.toggleAttribute('inert', waiting)
   }
   const draw = (): void => {
     if (!opening) return

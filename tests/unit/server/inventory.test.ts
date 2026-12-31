@@ -433,3 +433,17 @@ test('a moved object stands where a person put it, whichever editor moved it and
   assertEquals([byId(before, on(WALK_A, 'chair')).position, byId(before, on(WALK_A, 'chair')).moved], [{ x: 12, y: 0.5, z: -3 }, true])
   assertEquals([byId(before, added).position, byId(before, added).moved], [{ x: 4, y: 0.5, z: 3 }, true])
 })
+
+test('a description says it is a person\'s when they wrote it, in the editor or on the phone, and never for the vision model\'s', () => {
+  const walk = scan(SCAN, [
+    detection('chair', 'chair_001', 0, -1.5, { description: 'typed on the phone', descriptionSource: 'user' }),
+    detection('lamp', 'lamp_001', -3, 2, { description: 'the model\'s own' }),
+    detection('monitor', 'monitor_001', 0.4, -2.5, { description: 'the model\'s own', descriptionSource: 'vision' }),
+  ], [])
+  const said = (editPatches: EditPatch[]) => Object.fromEntries(buildInventory({ editPatches }, [walk]).map((row) => [row.label, row.said]))
+  assertEquals(said([]), { chair: 'typed on the phone', lamp: undefined, monitor: undefined })
+  assertEquals(said([
+    patch({ targetId: CHAIR, description: 'typed in the editor' }),
+    patch({ targetId: MONITOR, description: 'kept from the model', descriptionSource: 'vision' }),
+  ]), { chair: 'typed in the editor', lamp: undefined, monitor: undefined })
+})

@@ -554,9 +554,20 @@ test('phone photo actions are above the sheet handles and the photo can be close
   await openPhoto(page)
   await expect(page.locator('#sidebar')).toHaveClass(/collapsed/)
   await page.getByRole('button', { name: /^(Copy|Save) for Photo Time Machine$/ }).click({ trial: true })
+  // The list comes back over the open photo, to choose another, and goes again.
+  const list = page.locator('#sidebar-reopen-tab')
+  const picked = page.locator('#details-reopen-tab')
+  await picked.click({ trial: true })
+  expect((await list.boundingBox())!.x + (await list.boundingBox())!.width).toBeLessThanOrEqual((await picked.boundingBox())!.x)
+  await page.screenshot({ path: test.info().outputPath('photo-phone.png') })
+  await list.click()
+  await expect(page.locator('.photo-card')).toBeInViewport()
+  await expect(page.locator('#photo-viewer')).toBeVisible()
+  await list.click()
+  await expect(page.locator('#sidebar')).toHaveClass(/collapsed/)
   await page.getByRole('button', { name: 'Close photo', exact: true }).click()
   await expect(page.locator('#photo-viewer')).toBeHidden()
-  await expect(page.locator('#sidebar-reopen-tab')).toBeVisible()
+  await expect(list).toBeVisible()
 })
 
 test('a saved frame without a camera pose opens for Photo without projecting tags or inventing a camera', async ({ page }) => {

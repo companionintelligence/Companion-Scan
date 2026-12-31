@@ -115,7 +115,7 @@ export function describeHit(object: THREE.Object3D, scanOf: ScanLookup, edits: O
   const rootScale = root ? root.getWorldScale(new THREE.Vector3()) : null
   const scan = scanId ? scanOf(scanId) : undefined
   const edited = root !== null && wasEdited(object, root, edits)
-  return { scale: classifyPointScale({ reconstruction, scan, rootScale, edited }), scanId, standIn }
+  return { scale: classifyPointScale({ reconstruction, scan, rootScale, edited }), scanId, standIn, ...(object instanceof THREE.Points ? { onDots: true } : {}) }
 }
 
 export type ClickOutcome = 'added' | 'closed' | 'missed' | 'repeated'

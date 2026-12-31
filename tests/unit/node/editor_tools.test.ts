@@ -12,6 +12,7 @@ import { makeRows } from '../../../src/project/room-model.ts'
 import { innerBackStack } from '../../../src/ui/fp/back-stack.ts'
 import { h } from '../../../src/ui/fp/dom.ts'
 import { openPage } from '../../../src/ui/fp/page.ts'
+import { VIEW_COPY } from '../../../src/ui/fp/view-copy.ts'
 import { colourByHeight } from '../../../src/viewer/dot-colour.ts'
 import { jobLines, jobsHeadline, madeFor, mountJobsLine, type JobLine, type JobScan } from '../../../src/viewer/jobs-line.ts'
 import { createPlanView, PLAN_CUT_M, stripGeometry, type PlanScan } from '../../../src/viewer/plan-view.ts'
@@ -30,9 +31,9 @@ const facts = (over: Partial<Record<keyof LayerFacts, LayerType[]>> = {}): Layer
   ({ drawn: new Set(over.drawn), loading: new Set(over.loading), unread: new Set(over.unread) })
 const switchOf = (key: string) => [...SHOW_SWITCHES, ...MORE_SWITCHES].find((one) => one.key === key)!
 
-test('Show: rooms whose photo-real 3D is too big are named and stay as dots', () => {
-  assert.equal(tooBigToShow(['Kitchen']), 'The photo-real 3D of Kitchen is too big to show here, so you see its dots.')
-  assert.equal(tooBigToShow(['Kitchen', 'Hall', 'Bedroom']), 'The photo-real 3D of Kitchen, Hall and Bedroom is too big to show here, so you see their dots.')
+test('Show: rooms whose photo-real 3D is too big are named', () => {
+  assert.equal(tooBigToShow(['Kitchen']), 'The photo-real 3D of Kitchen is too big to show here.')
+  assert.equal(tooBigToShow(['Kitchen', 'Hall', 'Bedroom']), 'The photo-real 3D of Kitchen, Hall and Bedroom is too big to show here.')
 })
 
 test('Show: a switch says why it has nothing to draw and nothing once a scan has some', () => {
@@ -40,9 +41,9 @@ test('Show: a switch says why it has nothing to draw and nothing once a scan has
   assert.equal(whyNotShown(switchOf('path'), facts({ drawn: ['cameraPath'] })), null)
   // One of its two layers is enough.
   assert.equal(whyNotShown(switchOf('photos'), facts({ drawn: ['rgbFrames'] })), null)
-  // Names, floor tiles and wires belong to no scan's layer, so they are never out of reach.
+  // Names and the floor belong to no scan's layer, so they are never out of reach. The street map says why itself (noMap).
   assert.equal(whyNotShown(switchOf('names'), facts()), null)
-  assert.equal(whyNotShown(switchOf('floorTiles'), facts()), null)
+  assert.equal(whyNotShown(switchOf('floor'), facts()), null)
 })
 
 test('Show: a scan\'s own meshes have a switch under More layers', () => {
@@ -236,6 +237,30 @@ test('measuring: the strip says the next step, what was measured or that the pre
   assert.notEqual(measureSays(view({ points: 2, result: '2.8 m', missed: true }), false), '2.8 m')
   assert.match(measureSays(view({ kind: 'area', points: 2 }), false), /^Click the corners/)
   assert.equal(measureSays(view({ kind: 'area', points: 4, closed: true }), false), 'These corners make no shape. Take one back, or clear them.')
+})
+
+test('measuring: the strip names what was hit, and dots only where there are some', () => {
+  const doc = new FakeDocument()
+  for (const id of ['measure-strip', 'measure-numbers', 'measure-say', 'measure-rough', 'strip-add', 'strip-hint', 'strip-again', 'strip-live-ok', 'strip-add-say',
+    'strip-add-cancel', 'measure-distance', 'measure-area', 'measure-close', 'measure-undo', 'measure-clear', 'measure-done']) {
+    const element = doc.createElement('button')
+    element.id = id
+    doc.body.append(element)
+  }
+  let measured: MeasureView = view({ points: 2, result: '2.8 m' })
+  let on: 'dots' | 'model' | 'surface' = 'surface'
+  const host = { touch: false, measuring: () => measured, adding: () => false, onPlan: () => false, measuredOn: () => on, miss: () => VIEW_COPY.missNoDots }
+  const strips = mountToolStrips(host as unknown as StripsHost, asDocument(doc))
+  const rough = () => { strips.draw(); return doc.getElementById('measure-rough')!.textContent }
+  assert.equal(rough(), VIEW_COPY.onSurface)
+  assert.doesNotMatch(rough()!, /dots/)
+  on = 'dots'
+  assert.equal(rough(), VIEW_COPY.onDots)
+  on = 'model'
+  assert.equal(rough(), VIEW_COPY.onModel)
+  measured = view({ missed: true })
+  strips.draw()
+  assert.equal(doc.getElementById('measure-say')!.textContent, 'No surface there. Click on something in the room.')
 })
 
 test('a server that does not answer is named, with what still works', () => {

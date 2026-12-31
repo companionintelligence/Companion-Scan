@@ -467,18 +467,18 @@ hasn't got. Where it is off they take the request from anybody, so only the edit
 
 **Scan with a phone**, under Add a room in the left panel, gives a link and a QR to the scanner for this Place, naming the Place (`?world=` and `?project=`) and holding no key: a phone signs in, and a signed-in account holds a role on every Place. Where the server has no sign-in and asks for a key all the same, the link is the scanner link the server gave, with the Place named as well. A copy the page cannot make itself (plain http) leaves the text selected in a field (`src/viewer/device-link.ts`, `src/viewer/scanner-share.ts`; `tests/unit/node/phone_scan_link.test.ts`, `tests/unit/server/phone_scan_link.test.ts`).
 
-In a window under 1100 px Help and Account are behind **More**. A menu closes on a press outside it or on Escape.
+In a window under 1100 px Help and Account are behind the **?** button, which opens Help at once where there is no account. A menu closes on a press outside it or on Escape.
 
 #### The tools
 
-One row at the foot of the view, with the compass and the scale bar beside it. While a tool is on, a strip over the row says what to click next and Escape steps back (`src/viewer/tool-strips.ts`, `tests/mock-editor-tools.spec.ts`).
+One row at the foot of the view. The compass and the scale bar are at the top right of the view, beside the name of the room it is in. While a tool is on, a strip over the row says what to click next and Escape steps back (`src/viewer/tool-strips.ts`, `tests/mock-editor-tools.spec.ts`).
 
 | Tool | What it does | Source |
 |---|---|---|
 | **Plan** | Looks straight down with everything above 2 m cut off and draws the walls, doors and windows where a scan has them. Pressed again, the view is back where it was. | `#btn-plan`, `src/viewer/plan-view.ts` |
 | **Measure** | A distance or an area (below). | `#btn-measure` |
 | **Add a thing** | A click where it is, in 3D or on Plan, then its name. | `#btn-add-object`, `src/viewer/add-object-tool.ts` |
-| **Show** | What is drawn: 3D dots, the 3D model or photo-real, a switch for each thing over them, the dots' colour, which scans and **More layers**. What can't be shown says why. With a scan picked, **One layer alone** draws one of its layers by itself, with a dot size and **See through the near walls**. A person's 4D sequence has **Play 4D** and a slider there. A press on another switch ends it. | `#show-menu`, `src/viewer/show-menu.ts`, `src/viewer/space-views.ts`; `tests/mock-editor-space-views.spec.ts` |
+| **Show** | What is drawn: outlines, 3D dots, the 3D model or photo-real, and a switch each for things, their names, the floor, the street map, the path you walked and where photos were taken. **More layers** has the raw LiDAR, which starts off, the dots' colour and which scans. What can't be shown says why. With a scan picked, **One layer alone** draws one of its layers by itself, with a dot size and **See through the near walls**. A person's 4D sequence has **Play 4D** and a slider there. A press on another switch ends it. | `#show-menu`, `src/viewer/show-menu.ts`, `src/viewer/space-views.ts`; `tests/mock-editor-space-views.spec.ts` |
 | **Recenter** | Back to the room the view is in, or the whole Place. | `#btn-reset-camera` |
 
 #### Phones, tablets and short screens

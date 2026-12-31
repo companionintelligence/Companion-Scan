@@ -38,7 +38,7 @@
  */
 import { apiBase, apiCredentials, apiUrl } from '../shared/api-base.ts'
 import { BASEMAP_CONSENT_KEY } from '../shared/storage-keys.ts'
-import { browserConsentStorage, readConsent, writeConsent, type ConsentAnswer, type ConsentStorage } from './consent.ts'
+import { browserConsentStorage, onConsent, readConsent, writeConsent, type ConsentAnswer, type ConsentStorage } from './consent.ts'
 import { createTileAccess, TILE_TOKEN_KEY, type TileAccess } from './tile-access.ts'
 import type { VectorTiles } from './vector-tiles.ts'
 import {
@@ -358,7 +358,6 @@ export function attachBasemap(host: { L: LeafletModule; map: LeafletMap }, overr
   /** How the latest check and its layer ask for tiles; its token renewals stop when the layer goes. */
   let access: TileAccess | null = null
   let status: BasemapStatus = { state: 'checking' }
-  let remembered: ConsentAnswer | null = null
   let revocable = false
   let generation = 0
   let disposed = false
@@ -377,12 +376,14 @@ export function attachBasemap(host: { L: LeafletModule; map: LeafletMap }, overr
     access?.dispose()
     access = null
   }
-  const answerFor = (tileHostName: string): ConsentAnswer | null =>
-    [remembered, readAnswer(deps.storage)].find((answer) => answer?.host === tileHostName) ?? null
-  const remember = (tileHostName: string, allowed: boolean): void => {
-    remembered = { host: tileHostName, allowed }
-    writeAnswer(deps.storage, remembered)
-  }
+  // A no for this host ends its tiles, whichever map on the device it was given on (./consent.ts).
+  const stopListening = onConsent(deps.storage, BASEMAP_CONSENT_KEY, () => {
+    const answer = readAnswer(deps.storage)
+    if (!revocable || !answer || answer.allowed || answer.host !== hostOf()) return
+    generation++
+    removeLayer()
+    show({ state: 'declined', host: answer.host })
+  })
 
   /**
    * The check looked at two tiles once. This hears of every tile the map asks for afterwards, so a
@@ -468,15 +469,11 @@ export function attachBasemap(host: { L: LeafletModule; map: LeafletMap }, overr
 
   const actions: Actions = {
     allow: () => {
-      remember(hostOf(), true)
+      writeAnswer(deps.storage, { host: hostOf(), allowed: true })
       run = guarded()
     },
-    decline: () => {
-      const declined = hostOf()
-      remember(declined, false)
-      removeLayer()
-      show({ state: 'declined', host: declined })
-    },
+    // This map hears the no as the others do, and stops there.
+    decline: () => writeAnswer(deps.storage, { host: hostOf(), allowed: false }),
     retry: () => {
       show({ state: 'checking' })
       run = guarded()
@@ -539,8 +536,8 @@ export function attachBasemap(host: { L: LeafletModule; map: LeafletMap }, overr
     const origin = tileOrigin(config.urlTemplate)
     if (origin === null || !deps.ownOrigins().includes(origin)) {
       revocable = true
-      const answer = answerFor(tileHostName)
-      if (answer === null) return show({ state: 'needs-consent', host: tileHostName })
+      const answer = readAnswer(deps.storage)
+      if (answer?.host !== tileHostName) return show({ state: 'needs-consent', host: tileHostName })
       if (!answer.allowed) return show({ state: 'declined', host: tileHostName })
     }
     return await check(tileHostName, mine)
@@ -558,6 +555,7 @@ export function attachBasemap(host: { L: LeafletModule; map: LeafletMap }, overr
     dispose: () => {
       disposed = true
       generation++
+      stopListening()
       removeLayer()
       box.remove()
     },

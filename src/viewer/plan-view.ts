@@ -22,7 +22,7 @@ const WALL_M = 0.06
 /** The plan's lines lie this far over the floor. */
 const OVER_FLOOR_M = 0.01
 // The design's sage for walls and its control edge for what is open in them.
-const WALL_COLOUR = 0xc5e8dc
+const WALL_COLOUR = 0xdbe2ec
 const OPENING_COLOUR = 0x4c9aa3
 
 /** A scan in the scene and the plan it has. */

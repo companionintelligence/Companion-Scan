@@ -185,7 +185,7 @@ test('things: the inventory\'s rows the room\'s scans saw, split into Things, Ch
   const toy = model.things!.unsure[0]!
   assert.equal(toy.objectId, 'toy')
   assert.equal(toy.filename, 's-new.glb', 'the tag edit goes to the scan that holds it')
-  assert.deepEqual(toy.photo, { url: '/sessions/a/keyframes/toy.jpg', u: 100, v: 80, width: 640, height: 480 })
+  assert.deepEqual(toy.photo, { url: '/sessions/a/keyframes/toy.jpg', u: 100, v: 80, width: 640, height: 480, scanId: 's-new', frameId: 'f' })
   assert.equal(model.things!.sure[0]!.description, 'Wall-mounted, black')
 })
 

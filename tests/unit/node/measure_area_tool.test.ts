@@ -227,6 +227,7 @@ test('each point records its scan, unit, resize, reconstruction and stand-in mod
   group.add(cloud)
   sceneWith(scanRoot('webxr', group))
   assert.equal(describeHit(cloud, scans).scale, 'reconstruction')
+  assert.equal(describeHit(cloud, scans).onDots, true, 'a dot of a cloud. The meshes above are none')
 
   // The shape upgradeSemanticMeshes() builds: the captured mesh as one level, a catalogue stand-in as another.
   const lod = new THREE.LOD()

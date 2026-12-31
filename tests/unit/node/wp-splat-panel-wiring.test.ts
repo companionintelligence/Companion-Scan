@@ -62,8 +62,8 @@ test('ticking "Show trained splat" in the panel, or choosing a look in Show, red
   // Ticked by hand, it takes the place of the selected scan's Scan layers splat.
   assert.match(source, /getElementById\('splat-layer-toggle'\)\?\.addEventListener\('change', \(e\) => \{\n\s*const on = [^\n]*\n[^\n]*\n\s*if \(on && selectedScanId\) scanLayers\.hideSplats\(selectedScanId\)\n\s*setScanSplatVisible\(on\)/)
   // A row going on or off moves the trained splat, on every layer change.
-  assert.match(fnBody('applyLayerVisibility'), /scanLayers\.applyVisibility\(dots\)\n\s*syncTrainedSplats\(\)/)
-  assert.match(fnBody('setLook'), /setScanSplatVisible\(look === 'photoReal'\)/)
+  assert.match(fnBody('applyLayerVisibility'), /scanLayers\.applyVisibility\(true\)\n\s*syncTrainedSplats\(\)/)
+  assert.match(fnBody('drawLook'), /setScanSplatVisible\(look === 'photoReal'\)/)
 })
 
 test('the line is made again only for the splat the panel is showing: a new selection or another Place forgets it', () => {

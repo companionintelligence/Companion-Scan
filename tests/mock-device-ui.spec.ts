@@ -180,7 +180,7 @@ test('Show and the left panel\'s tabs fit on phones, tablets and computers', asy
   }
 })
 
-test('a loaded Place keeps the tools clear of both drawer controls', async ({ page }) => {
+test('a loaded Place keeps the list button in the tools, clear of the button for what is picked', async ({ page }) => {
   await mockTinyPlace(page, [{ id: 'loft', name: 'Loft', capturedAt: '2026-12-01T00:00:00.000Z' }])
   await openTinyPlace(page, 1)
   await tinyPlaceLoaded(page)
@@ -190,10 +190,10 @@ test('a loaded Place keeps the tools clear of both drawer controls', async ({ pa
   await expect(page.locator('#details-reopen-tab')).toBeVisible()
   for (const [width, height] of [[320, 568], [360, 640], [393, 852], [568, 320]] as const) {
     await page.setViewportSize({ width, height })
-    const scans = (await page.locator('#sidebar-reopen-tab').boundingBox())!
     const details = (await page.locator('#details-reopen-tab').boundingBox())!
     const tools = (await page.locator('#tool-dock').boundingBox())!
-    expect.soft(tools.y + tools.height <= scans.y || (tools.x >= scans.x + scans.width && tools.x + tools.width <= details.x), 'tools at ' + width).toBe(true)
+    expect.soft(tools.y + tools.height <= details.y || tools.x + tools.width <= details.x, 'tools at ' + width).toBe(true)
+    await expect(page.locator('#tool-dock > #sidebar-reopen-tab')).toBeInViewport({ ratio: 1 })
   }
 })
 

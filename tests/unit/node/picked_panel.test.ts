@@ -257,3 +257,21 @@ test('the keyboard stays on a button that is drawn again', () => {
   draw.show({ ...view, title: 'Couch' })
   assert.equal(doc.activeElement?.id, 'thing-remove')
 })
+
+test('a whole photo is aimed at the thing in it and the scan\'s own crop of a thing is not', async () => {
+  const { draw, pages } = page()
+  const top = pages.thing!.section
+  const at = { u: 581, v: 1874, width: 1440, height: 1920 }
+  const view = (photo: ThingPanel['photo']): PickedView => ({ page: 'thing', key: 'sofa-1', title: 'Sofa', where: '', top: thingParts(panel({ photo })), foot: [] })
+  draw.show(view({ read: async () => 'blob:whole', open: null, at }))
+  await new Promise((done) => setTimeout(done, 0))
+  const whole = top.querySelector('.ed-picture')!
+  assert.ok(whole.classList.contains('is-aimed'))
+  assert.deepEqual(['--photo-ratio', '--photo-u', '--photo-v'].map((name) => Number(whole.style.getPropertyValue(name)).toFixed(3)), ['0.750', '0.403', '0.976'])
+  // The 3D file came in with a crop: another picture, with nothing to aim at.
+  draw.show(view({ read: async () => 'blob:crop', open: null }))
+  await new Promise((done) => setTimeout(done, 0))
+  const crop = top.querySelector('.ed-picture')!
+  assert.equal(crop.classList.contains('is-aimed'), false)
+  assert.equal(crop.querySelector('img')!.getAttribute('src'), 'blob:crop')
+})

@@ -1,7 +1,8 @@
 /**
  * The 1:1 map plane (G26, WP-13): basemap tiles drawn as textured quads on the Place floor, at true scale about the Place's
  * georeference origin, under the scans of the editor's 3D view and of the headset editor. With no basemap it is a metric grid
- * along true north and east and a north arrow at the origin.
+ * along true north and east and a north arrow at the origin. The desktop editor has a metre grid of its own: there it is only
+ * the arrow.
  *
  * Everything this decides is src/viewer/map-plane-model.ts's, which is tested without a page (wp-geo-map-plane.test.ts):
  * which frame the plane is in, each tile's exact corners and its picture's corners on them, which tiles a view shows and
@@ -49,6 +50,8 @@ export interface MapPlaneTileSource {
   maxZoom: number
   /** Whether a failed tile is asked for once more: the Scan server's own tile route, which may refuse a burst for a moment. */
   retry: boolean
+  /** What each tile's picture is multiplied by: a grey darkens a bright street map to suit a dark view. White when not given. */
+  tint?: number
   /** A tile drew. */
   loaded(): void
   /** A tile did not load, after its one retry where it has one. */
@@ -108,7 +111,7 @@ function unpickable<T extends THREE.Object3D>(object: T): T {
   return object
 }
 
-const GRID_COLOR = 0xc5e8dc
+const GRID_COLOR = 0x8b9bb0
 const ARROW_COLOR = 0xffd166
 
 export class MapPlane {
@@ -131,6 +134,7 @@ export class MapPlane {
   private generation = 0
   private readonly loadImage: TileImageLoader
   private readonly anisotropy: number
+  private readonly gridLines: boolean
   private readonly position = new THREE.Vector3()
   private readonly quaternion = new THREE.Quaternion()
   /** The basemap's credit on the floor ahead of the viewer, in a headset session (`setCredit`). */
@@ -138,10 +142,14 @@ export class MapPlane {
   private credit: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null
   private creditText: string | null = null
 
-  constructor(options: { anisotropy?: number; loadImage?: TileImageLoader } = {}) {
+  /** `gridLines`: false where the view has a metre grid of its own, so with no basemap only the north arrow is drawn. */
+  constructor(options: { anisotropy?: number; loadImage?: TileImageLoader; gridLines?: boolean } = {}) {
+    this.gridLines = options.gridLines ?? true
     this.loadImage = options.loadImage ?? loadTileImage
     this.anisotropy = Math.max(1, options.anisotropy ?? 1)
     this.group.name = 'Map plane'
+    // A view mode draws the scans' surfaces its own way, never the map (SceneEditor.setMode).
+    this.group.userData['overView'] = true
     this.group.position.y = -MAP_PLANE_DROP_M
     this.group.visible = false
     this.tilesGroup.name = 'Map tiles'
@@ -350,7 +358,7 @@ export class MapPlane {
     texture.colorSpace = THREE.SRGBColorSpace
     texture.anisotropy = this.anisotropy
     texture.needsUpdate = true
-    const material = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false })
+    const material = new THREE.MeshBasicMaterial({ map: texture, color: this.source?.tint ?? 0xffffff, toneMapped: false })
     const mesh = unpickable(new THREE.Mesh(geometry, material))
     mesh.name = `Map tile ${quad.key}`
     // First of all, opaque or see-through: a splat drawn after it blends over the ground, as it should.
@@ -430,13 +438,16 @@ export class MapPlane {
     if (!setup) return
     this.clearGrid()
     this.gridStep = stepM
-    const lines: number[] = []
-    for (const [a, b] of metricGridLines(setup.frame, MAP_PLANE_RADIUS_M, stepM)) lines.push(a.x, 0, a.z, b.x, 0, b.z)
-    const grid = new THREE.BufferGeometry()
-    grid.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3))
-    const gridLines = unpickable(new THREE.LineSegments(grid, new THREE.LineBasicMaterial({ color: GRID_COLOR, transparent: true, opacity: this.opacity * 0.45 })))
-    gridLines.name = 'Map metric grid'
-    gridLines.renderOrder = -1
+    if (this.gridLines) {
+      const lines: number[] = []
+      for (const [a, b] of metricGridLines(setup.frame, MAP_PLANE_RADIUS_M, stepM)) lines.push(a.x, 0, a.z, b.x, 0, b.z)
+      const grid = new THREE.BufferGeometry()
+      grid.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3))
+      const gridLines = unpickable(new THREE.LineSegments(grid, new THREE.LineBasicMaterial({ color: GRID_COLOR, transparent: true, opacity: this.opacity * 0.45 })))
+      gridLines.name = 'Map metric grid'
+      gridLines.renderOrder = -1
+      this.gridGroup.add(gridLines)
+    }
     const arrow = northArrow(setup.frame, Math.max(2, stepM * 2))
     const arrowGeometry = new THREE.BufferGeometry()
     arrowGeometry.setAttribute('position', new THREE.Float32BufferAttribute([
@@ -447,7 +458,7 @@ export class MapPlane {
     const arrowLines = unpickable(new THREE.LineSegments(arrowGeometry, new THREE.LineBasicMaterial({ color: ARROW_COLOR, transparent: true, opacity: this.opacity })))
     arrowLines.name = 'Map north arrow'
     arrowLines.renderOrder = -1
-    this.gridGroup.add(gridLines, arrowLines)
+    this.gridGroup.add(arrowLines)
   }
 
   /** Takes the plane out of the scene and gives back everything it holds. */

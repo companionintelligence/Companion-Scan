@@ -26,12 +26,13 @@
            wires the menus, find-box.ts and jobs-line.ts what is in two of them). -->
       <header id="top-toolbar">
         <div id="bar-place">
-          <img class="editor-symbol" src="/brand-mark.svg" width="32" height="32" alt="Companion Scan" />
+          <img class="editor-symbol" src="/brand-mark.svg" width="40" height="40" alt="Companion Scan" draggable="false" />
         <details id="place-menu">
           <summary class="toolbar-project" id="toolbar-project" title="Places"><span id="toolbar-project-name"><span class="ed-wait" aria-hidden="true"></span><span class="ed-sr">Loading project</span></span><svg class="editor-symbol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></summary>
           <div class="ed-menu">
             <ul id="place-menu-list" aria-label="Places"></ul>
-            <hr data-edit />
+            <hr />
+            <button type="button" class="ed-btn is-text is-wide" id="place-menu-map"><svg class="fp-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" data-icon="map"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/></svg><span>Places on a map</span></button>
             <button type="button" class="ed-btn is-text is-wide" id="place-menu-settings" data-edit><svg class="fp-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" data-icon="settings"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg><span>Place settings</span></button>
             <button type="button" class="ed-btn is-text is-wide" id="place-export" aria-describedby="place-export-note" hidden><svg class="fp-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg><span>Export whole Place (GLB)</span></button>
             <div id="place-export-note" class="ed-say" role="status" hidden></div>
@@ -97,7 +98,7 @@
           </div>
         </details>
         <details id="rest-menu">
-          <summary class="ed-btn" aria-label="More" title="More"><svg class="fp-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" data-icon="ellipsis"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></summary>
+          <summary class="ed-btn" aria-label="Help and account" title="Help and account"><svg class="fp-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" data-icon="circle-help"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></summary>
           <div class="ed-menu">
             <button type="button" class="ed-btn is-wide" data-presses="scan-room-guide" hidden><svg class="fp-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" data-icon="person-standing"><circle cx="12" cy="5" r="1"/><path d="m9 20 3-6 3 6"/><path d="m6 8 6 2 6-2"/><path d="M12 10v4"/></svg><span>Guide</span></button>
             <button type="button" class="ed-btn is-wide" data-opens="help-menu"><svg class="fp-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" data-icon="circle-help"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg><span>Help</span></button>
@@ -143,6 +144,7 @@
             <div id="home-note" class="ed-note" hidden></div>
           </div>
           <div id="sidebar-tabs" class="ed-tabs" role="tablist" aria-label="In this place">
+            <button class="ed-tab" data-tab="ask" role="tab" aria-selected="false" id="tab-btn-ask" aria-controls="tab-ask" aria-label="Ask Companion" type="button" disabled><span class="sc-orb" aria-hidden="true"></span>Ask</button>
             <button class="ed-tab" data-tab="rooms" role="tab" aria-selected="true" id="tab-btn-rooms" aria-controls="tab-rooms" type="button">Rooms</button>
             <button class="ed-tab" data-tab="things" role="tab" aria-selected="false" id="tab-btn-things" aria-controls="tab-things" type="button">Things</button>
             <button class="ed-tab" data-tab="scans" role="tab" aria-selected="false" id="tab-btn-scans" aria-controls="tab-scans" type="button" hidden>Scans</button>
@@ -151,6 +153,11 @@
             <button class="ed-tab" data-tab="places" role="tab" aria-selected="false" id="tab-btn-places" aria-controls="tab-places" type="button" hidden><svg class="fp-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" data-icon="map-pin"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg>Places</button>
           </div>
           <div id="sidebar-body">
+            <!-- Ask Companion (src/agents/scene-companion.ts), put here once the place's record is in. -->
+            <div class="sidebar-panel" id="tab-ask" role="tabpanel" aria-labelledby="tab-btn-ask">
+              <p class="ed-say">You can ask once the place is open.</p>
+            </div>
+
             <div class="sidebar-panel active" id="tab-rooms" role="tabpanel" aria-labelledby="tab-btn-rooms">
               <div id="rooms-list" aria-busy="true"><div class="ed-row" aria-hidden="true"><span class="ed-row-main"><span class="ed-row-words"><span class="ed-wait"></span><span class="ed-wait ed-row-sub"></span></span></span></div><div class="ed-row" aria-hidden="true"><span class="ed-row-main"><span class="ed-row-words"><span class="ed-wait"></span><span class="ed-wait ed-row-sub"></span></span></span></div><div class="ed-row" aria-hidden="true"><span class="ed-row-main"><span class="ed-row-words"><span class="ed-wait"></span><span class="ed-wait ed-row-sub"></span></span></span></div><div class="ed-row" aria-hidden="true"><span class="ed-row-main"><span class="ed-row-words"><span class="ed-wait"></span><span class="ed-wait ed-row-sub"></span></span></span></div></div>
               <div id="frame-banner" class="ed-note" role="status" hidden></div>
@@ -215,7 +222,7 @@
           <button id="sidebar-close" class="ed-btn is-quiet is-small" type="button" aria-label="Close rooms and things" title="Close rooms and things"><svg class="fp-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" data-icon="x"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
           <div class="ed-grip" id="sidebar-grip" role="separator" aria-orientation="vertical" aria-label="Width of the left panel" aria-controls="sidebar" tabindex="0"></div>
         </div>
-        <nav id="home-rail" aria-label="Rooms and things, closed"><button type="button" data-rail="rooms"><span class="ed-rail-plan"><span class="ed-wait is-thumb" aria-hidden="true"></span></span>Rooms</button><button type="button" data-rail="things"><svg class="fp-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>Things</button><button type="button" data-rail="photos"><svg class="fp-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m22 11-1.296-1.296a2.4 2.4 0 0 0-3.408 0L11 16"/><path d="M4 8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2"/><circle cx="13" cy="7" r="1" fill="currentColor"/><rect x="8" y="2" width="14" height="14" rx="2"/></svg>Photos</button><button type="button" data-rail="notes"><svg class="fp-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4"/><path d="M2 6h4"/><path d="M2 10h4"/><path d="M2 14h4"/><path d="M2 18h4"/><path d="M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z"/></svg>Notes</button></nav>
+        <nav id="home-rail" aria-label="Rooms and things, closed"><button type="button" data-rail="ask" aria-label="Ask Companion" disabled><span class="sc-orb" aria-hidden="true"></span>Ask</button><button type="button" data-rail="rooms"><span class="ed-rail-plan"><span class="ed-wait is-thumb" aria-hidden="true"></span></span>Rooms</button><button type="button" data-rail="things"><svg class="fp-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>Things</button><button type="button" data-rail="photos"><svg class="fp-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m22 11-1.296-1.296a2.4 2.4 0 0 0-3.408 0L11 16"/><path d="M4 8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2"/><circle cx="13" cy="7" r="1" fill="currentColor"/><rect x="8" y="2" width="14" height="14" rx="2"/></svg>Photos</button><button type="button" data-rail="notes"><svg class="fp-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4"/><path d="M2 6h4"/><path d="M2 10h4"/><path d="M2 14h4"/><path d="M2 18h4"/><path d="M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z"/></svg>Notes</button></nav>
 
         <!-- Add a room, under its button at the foot of the panel -->
         <div id="add-room" class="ed-pop" role="dialog" aria-labelledby="add-room-title" popover>
@@ -227,7 +234,6 @@
           <a href="/" id="scan-place-link" class="ed-row is-link"><span class="ed-row-words"><span class="ed-row-title">From a video or photos</span><span class="ed-row-sub">The room's shape from files on this computer.</span></span></a>
           <a href="/webxr.html" id="webxr-link" class="ed-row is-link"><span class="ed-row-words"><span class="ed-row-title">With a headset</span><span class="ed-row-sub">Open this page in the headset's browser.</span></span></a>
         </div>
-        <button id="sidebar-reopen-tab" class="ed-btn is-line" type="button" aria-label="Show rooms" aria-expanded="false" title="Show rooms"><svg class="fp-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" data-icon="panel-left-open"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m14 9 3 3-3 3"/></svg><span>Rooms</span></button>
 
         <!-- Viewport -->
         <div id="viewport">
@@ -237,12 +243,28 @@
           <div id="sa-layer" aria-label="Scene objects and overlays"></div>
           <!-- What stays put over the view: between the panels, whose widths are --ed-cover-left and --ed-cover-right. -->
           <div id="view-frame">
+          <!-- Along the top: the room the view is in on the left, the compass and the scale on the right. -->
+          <div id="view-top">
           <!-- The room the view is in and the way back to the whole place (goToRoom, src/viewer/viewer.ts). -->
           <div id="room-here" hidden>
             <button type="button" id="btn-room-home" class="ed-btn is-text is-small" title="The whole place (Esc)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 7-5 5 5 5"/></svg><span id="room-here-place">Home</span></button>
             <strong id="room-here-name"></strong>
             <span id="room-here-apart" hidden></span>
             <button type="button" id="room-here-do" class="ed-btn is-line is-small" data-edit hidden></button>
+          </div>
+          <div id="world-hud">
+            <div id="compass-widget" aria-label="Compass">
+              <div id="compass-arrow"></div>
+            </div>
+            <div id="scale-widget">
+              <div id="scale-bar"></div>
+              <span id="scale-label">scale not confirmed</span>
+            </div>
+            <div id="coord-readout" hidden></div>
+            <div id="placement-flag" hidden></div>
+          </div>
+          <!-- The street map under the scans: its credit and, opened, its opacity, basemap and a scan's nudge (src/viewer/map-plane-panel.ts) -->
+          <section id="map-plane-panel" hidden></section>
           </div>
 
           <div id="viewer-placeholder" class="is-hidden">
@@ -257,7 +279,7 @@
           <section id="photo-viewer" aria-label="Photo" hidden></section>
 
 
-          <!-- The compass and the scale, one row of tools and over the row what the tool in use asks for (src/viewer/tool-strips.ts). -->
+          <!-- One row of tools and over the row what the tool in use asks for (src/viewer/tool-strips.ts). -->
           <div id="view-dock">
           <div id="dock-strips">
             <div id="banner-slot"></div>
@@ -288,34 +310,30 @@
             </div>
           </div>
           <div id="dock-row">
-          <div id="world-hud">
-            <div id="compass-widget" aria-label="Compass">
-              <div id="compass-arrow"></div>
-            </div>
-            <div id="scale-widget">
-              <div id="scale-bar"></div>
-              <span id="scale-label">scale not confirmed</span>
-            </div>
-            <div id="coord-readout" hidden></div>
-            <div id="placement-flag" hidden></div>
-          </div>
-          <div id="tool-dock" role="toolbar" aria-label="Tools" inert>
-            <button id="btn-plan" class="ed-tool" type="button" title="Plan: from above, without the ceilings" aria-pressed="false"><svg class="fp-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" data-icon="map"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/></svg><span>Plan</span></button>
-            <button id="btn-measure" class="ed-tool" type="button" title="Measure a distance or an area" aria-pressed="false"><svg class="fp-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" data-icon="ruler"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z"/><path d="m14.5 12.5 2-2"/><path d="m11.5 9.5 2-2"/><path d="m8.5 6.5 2-2"/><path d="m17.5 15.5 2-2"/></svg><span>Measure</span></button>
-            <button id="btn-add-object" data-edit class="ed-tool" type="button" title="Add a thing the AI missed" aria-pressed="false"><svg class="fp-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" data-icon="plus"><path d="M5 12h14"/><path d="M12 5v14"/></svg><span>Add<span class="is-wide"> a thing</span></span></button>
-            <details id="show-menu">
+          <div id="tool-dock" role="toolbar" aria-label="Tools">
+            <!-- A phone has no rail: this brings the left panel up as a sheet, and names the list it was on (nameSidebarTab, src/viewer/editor-layout.ts). -->
+            <button id="sidebar-reopen-tab" class="ed-tool" type="button" aria-label="Rooms" aria-expanded="false" title="Rooms"><svg class="fp-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" data-icon="house"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Rooms</span></button>
+            <button id="btn-plan" inert class="ed-tool" type="button" title="Plan: from above, without the ceilings" aria-pressed="false"><svg class="fp-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" data-icon="map"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/></svg><span>Plan</span></button>
+            <button id="btn-measure" inert class="ed-tool" type="button" title="Measure a distance or an area" aria-pressed="false"><svg class="fp-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" data-icon="ruler"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z"/><path d="m14.5 12.5 2-2"/><path d="m11.5 9.5 2-2"/><path d="m8.5 6.5 2-2"/><path d="m17.5 15.5 2-2"/></svg><span>Measure</span></button>
+            <button id="btn-add-object" inert data-edit class="ed-tool" type="button" title="Add a thing the AI missed" aria-pressed="false"><svg class="fp-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" data-icon="plus"><path d="M5 12h14"/><path d="M12 5v14"/></svg><span>Add<span class="is-wide"> a thing</span></span></button>
+            <details id="show-menu" inert>
               <summary class="ed-tool" title="What the view shows"><svg class="fp-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" data-icon="layers"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg><span>Show</span></summary>
               <div class="ed-menu" id="show-panel">
                 <h2 class="ed-pop-title">Show</h2>
                 <div class="ed-seg" role="group" aria-label="What the rooms are drawn as">
-                  <button type="button" data-look="dots" aria-pressed="true">3D dots</button>
+                  <button type="button" data-look="outlines" aria-pressed="true">Outlines</button>
+                  <button type="button" data-look="dots" aria-pressed="false">3D dots</button>
                   <button type="button" data-look="model" aria-pressed="false">3D model</button>
                   <button type="button" data-look="photoReal" aria-pressed="false">Photo-real</button>
                 </div>
                 <button id="preview-open" class="ed-btn is-line is-wide" type="button" aria-haspopup="dialog" hidden>Scene preview</button>
                 <p id="show-look-say" class="ed-say" hidden></p>
                 <div id="show-switches"></div>
-                <label class="ed-line"><span>Colour</span><select id="show-colour" aria-label="Colour"><option value="own">Each scan's own</option><option value="height">By height</option><option value="kind">By kind</option></select></label>
+                <details class="ed-fold" id="show-more">
+                  <summary class="ed-line"><span>More layers</span><span id="show-more-on">None on</span></summary>
+                  <div class="ed-fold-body">
+                    <div id="show-layers"></div>
+                <label class="ed-line"><span>Colour of the dots</span><select id="show-colour" aria-label="Colour of the dots"><option value="own">Each scan's own</option><option value="height">By height</option><option value="kind">By kind</option></select></label>
                 <label class="ed-line"><span>Scans</span><select id="show-scans" aria-label="Scans"><option value="all">All scans</option><option value="newest">Newest of each room</option><option value="room">Only this room</option><option value="ticked">The ones you tick</option></select></label>
                 <div id="show-ticks" role="group" aria-label="Scans to show" hidden></div>
                 <!-- One layer of the picked scan by itself and its 4D sequence (src/viewer/space-views.ts). Neither changes a switch. -->
@@ -330,11 +348,6 @@
                     <span id="space-position"></span>
                   </div>
                 </div>
-                <details class="ed-fold" id="show-more">
-                  <summary class="ed-line"><span>More layers</span><span id="show-more-on">None on</span></summary>
-                  <div class="ed-fold-body">
-                    <div id="show-layers"></div>
-                    <label class="ed-line" title="Open a place to show the map under its scans."><span>Map under the scans</span><input id="view-toggle-map-plane" class="ed-switch" type="checkbox" role="switch" /></label>
             <details class="ed-fold" id="scan-layers-section">
               <summary><span class="ed-row-words"><span class="ed-row-title">Scan layers</span><span class="ed-row-sub">LiDAR points and the Gaussian splat made for the selected scan.</span></span></summary>
               <div class="ed-fold-body">
@@ -405,13 +418,11 @@
                 </details>
               </div>
             </details>
-            <button id="btn-reset-camera" class="ed-tool" type="button" title="See all of it"><svg class="fp-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" data-icon="locate-fixed"><line x1="2" x2="5" y1="12" y2="12"/><line x1="19" x2="22" y1="12" y2="12"/><line x1="12" x2="12" y1="2" y2="5"/><line x1="12" x2="12" y1="19" y2="22"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/></svg><span>Recenter</span></button>
+            <button id="btn-reset-camera" inert class="ed-tool" type="button" title="See all of it"><svg class="fp-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" data-icon="locate-fixed"><line x1="2" x2="5" y1="12" y2="12"/><line x1="19" x2="22" y1="12" y2="12"/><line x1="12" x2="12" y1="2" y2="5"/><line x1="12" x2="12" y1="19" y2="22"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/></svg><span>Recenter</span></button>
           </div>
           </div>
           </div>
 
-          <!-- The map at true scale under the scans: its opacity, basemap and credit, and a scan's nudge (src/viewer/map-plane-panel.ts) -->
-          <section id="map-plane-panel" hidden></section>
 
           <!-- The name of an object added by hand (src/viewer/object-prompt.ts). -->
           <div id="add-object-prompt" class="add-object-prompt" role="dialog" aria-labelledby="add-object-title" hidden>

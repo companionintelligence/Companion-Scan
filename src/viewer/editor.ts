@@ -2,20 +2,23 @@
  * SceneEditor — semantic tagging and view-mode management for the 3D viewer.
  *
  * Features:
- *   - View modes: points | solid | wireframe | semantic
+ *   - View modes: solid | wireframe (outlines in each kind's colour) | semantic
  *   - Raycast object selection with highlight
  *   - Semantic tag assignment (written back to node.userData)
  *   - Object rename and notes
  *   - Inspector data extraction from GLTF node.userData
  *
  * The room's own surfaces from the AR runtime (`xr_plane` and `xr_mesh` nodes, ./scene-nodes.ts) are context, not edit
- * targets: a pick passes through them to the object behind, and Semantic mode colours them by their tag.
+ * targets: a pick passes through them to the object behind, and the outlines and Semantic mode colour them by their tag.
  */
 
 import * as THREE from 'three'
 import { scanGeometryBounds } from './scan-geometry-bounds.ts'
 import type { FactSource, LabelSource, ObjectFacts, ObjectFactSources, ObjectOrigin } from '../world/types.ts'
+import { baseMaterial } from './compare-style.ts'
 import { UNDRAWN_THING_LAYER } from './detections.ts'
+import { kindColour } from './kind-colours.ts'
+import { objectNodeSet, resolveEditTarget } from './object-edits.ts'
 import { isSceneStructure, sceneNodeOf, sceneNodeTag } from './scene-nodes.ts'
 import { aimRay } from './view-ray.ts'
 
@@ -40,38 +43,19 @@ export type SemanticTag = typeof SEMANTIC_TAGS[number] | string
 
 export type ViewMode = 'solid' | 'wireframe' | 'semantic'
 
-/** The design's sage. */
-const WIRE_COLOUR = 0xc5e8dc
-// Colour palette for semantic view mode
-const SEMANTIC_COLORS: Partial<Record<SemanticTag, number>> = {
-  wall:       0x78909c,
-  floor:      0x546e7a,
-  ceiling:    0x90a4ae,
-  window:     0x80deea,
-  door:       0xffcc80,
-  chair:      0x4fc3f7,
-  table:      0x81c784,
-  sofa:       0xff8a65,
-  bed:        0xce93d8,
-  desk:       0xa5d6a7,
-  monitor:    0x80cbc4,
-  tv:         0x80cbc4,
-  shelf:      0xc5e1a5,
-  lamp:       0xfff176,
-  plant:      0x66bb6a,
-  countertop: 0xffab91,
-  cabinet:    0xffccbc,
-  appliance:  0xb0bec5,
-  sink:       0x80deea,
-  toilet:     0xf8bbd0,
-  stair:      0xbcaaa4,
-  column:     0xa1887f,
-  picture:    0xf48fb1,
-  structural: 0xef9a9a,
-  clutter:    0xbdbdbd,
-  unknown:    0x757575,
-}
-const DEFAULT_SEMANTIC_COLOR = 0x9e9e9e
+/** How see-through a surface is drawn between its outlines, and the picked thing's. */
+const OUTLINE_FILL = 0.1
+const PICKED_FILL = 0.38
+/** A mesh with more corners than this (a room's own scan mesh) is drawn as its wires: finding its edges would stop the page. */
+const OUTLINE_CORNERS = 60_000
+/** Only a fold sharper than this is an edge, so a flat wall is its outline and not every triangle in it. */
+const OUTLINE_FOLD_DEG = 25
+/** What outlines leave out: the exporter's own wires, with a diagonal over each face, and a box's sample points. */
+const NOT_DRAWN = new THREE.MeshBasicMaterial({ visible: false })
+/** Layers whose marks keep their look in every mode: photos, the walked path and line-up marks. */
+const OWN_LOOK: ReadonlySet<unknown> = new Set(['cameraPath', 'cameraFrustums', 'rgbFrames', 'anchor'])
+
+type Drawn = THREE.Object3D & { material: THREE.Material | THREE.Material[]; geometry: THREE.BufferGeometry }
 
 export interface TagInfo {
   tag: SemanticTag
@@ -140,7 +124,7 @@ export class SceneEditor {
   private _selected: THREE.Object3D | null = null
   private _tags = new Map<string, TagInfo>()
   /** Cloned materials saved before wireframe/semantic mode changes them */
-  private _origMaterials = new Map<string, THREE.Material | THREE.Material[]>()
+  private _origMaterials = new WeakMap<THREE.Object3D, THREE.Material | THREE.Material[]>()
   /** Raycaster for click picking. It finds a thing the view names but doesn't draw too. */
   private _raycaster = new THREE.Raycaster()
 
@@ -155,7 +139,6 @@ export class SceneEditor {
   setScene(scene: THREE.Scene): void {
     this._scene = scene
     this._selected = null
-    this._origMaterials.clear()
     this._tags.clear()
 
     // Pre-populate tags from node.userData (written by a previous edit session)
@@ -177,17 +160,103 @@ export class SceneEditor {
   /** How the scans' surfaces are drawn: as they are, as wires or in a colour for each kind of thing. */
   setMode(mode: ViewMode): void {
     this._mode = mode
+    // The highlight is on the materials this replaces, so it is taken off them and put on the new ones.
+    const picked = this._selected
+    this._clearSelection()
     const draw = (obj: THREE.Object3D): void => {
       // The plan's walls, the floor tiles and the tools' own marks are drawn over the scans and keep their look.
       if (obj.userData['overView'] || obj.userData['measureOverlay'] || (obj as { isTransformControlsRoot?: boolean }).isTransformControlsRoot) return
-      if (obj instanceof THREE.Mesh) {
-        if (mode === 'semantic') this._applySemanticMaterial(obj)
-        else this._restoreOriginalMaterial(obj)
-        if (mode === 'wireframe') this._setMaterial(obj, new THREE.MeshBasicMaterial({ color: WIRE_COLOUR, wireframe: true }))
-      }
-      for (const child of obj.children) draw(child)
+      if (OWN_LOOK.has(obj.userData['layerType']) || obj.userData['panopticTier'] !== undefined) return
+      this._drawAs(obj, mode)
+      for (const child of [...obj.children]) draw(child)
     }
     if (this._scene) draw(this._scene)
+    if (picked) this._selectObject(picked)
+  }
+
+  /** Gives everything under a root its own materials back, before the root is freed with them. */
+  release(root: THREE.Object3D): void {
+    root.traverse((obj) => this._restoreOriginalMaterial(obj as Drawn))
+  }
+
+  /** Draws what was added since the mode was set, such as a stand-in model that came in late, as everything else is. */
+  drawLate(root: THREE.Object3D): void {
+    if (this._mode !== 'solid') this._drawAgain(root)
+  }
+
+  /** Draws everything under a root in the mode there is, the picked thing highlighted as it was. */
+  private _drawAgain(root: THREE.Object3D): void {
+    root.traverse((obj) => {
+      this._drawAs(obj, this._mode)
+      if (this._selected && isWithin(obj, this._selected)) this._highlight(obj)
+    })
+  }
+
+  private _drawAs(obj: THREE.Object3D, mode: ViewMode): void {
+    if (obj.userData['editorOutline']) return
+    const drawn = obj as Drawn
+    const mesh = obj instanceof THREE.Mesh
+    const outline = obj.children.find((child) => child.userData['editorOutline']) as THREE.LineSegments | undefined
+    if (outline) outline.visible = mode === 'wireframe'
+    if (mesh && mode === 'semantic') {
+      this._applySemanticMaterial(obj)
+      return
+    }
+    if (!mesh && !(obj instanceof THREE.Line) && !(obj instanceof THREE.Points)) return
+    this._restoreOriginalMaterial(drawn)
+    // A thing's own box edges (addDetectionBounds) are lines in every mode, in the colour of what the thing is now. The
+    // compare tools' tinted copy is taken off first: they put it on again over the new colour.
+    if (obj.userData['kindOutline']) {
+      const edges = baseMaterial(drawn.material as THREE.Material) as THREE.LineBasicMaterial
+      edges.color.setHex(kindColour(this._kindOf(obj)))
+      drawn.material = edges
+      return
+    }
+    if (mode !== 'wireframe') return
+    if (!mesh) {
+      if (this._kindOf(obj) !== null) this._setMaterial(drawn, NOT_DRAWN)
+      return
+    }
+    if ([obj.material].flat().every((material) => (material as THREE.MeshBasicMaterial).wireframe)) {
+      this._setMaterial(drawn, NOT_DRAWN)
+      return
+    }
+    const color = kindColour(this._kindOf(obj))
+    const corners = obj.geometry.index?.count ?? obj.geometry.getAttribute('position')?.count ?? 0
+    if (corners > OUTLINE_CORNERS) {
+      this._setMaterial(drawn, new THREE.MeshBasicMaterial({ color, wireframe: true, transparent: true, opacity: 0.35 }))
+      return
+    }
+    const fill = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: OUTLINE_FILL, depthWrite: false })
+    fill.userData['outlineFill'] = true
+    this._setMaterial(drawn, fill)
+    if (outline) (outline.material as THREE.LineBasicMaterial).color.setHex(color)
+    else if (corners > 0 && !obj.children.some((child) => child.userData['kindOutline'])) this._addOutline(obj, color)
+  }
+
+  private _addOutline(mesh: THREE.Mesh, color: number): void {
+    const lines = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, OUTLINE_FOLD_DEG), new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.85 }))
+    lines.name = 'Outline'
+    lines.userData['editorOutline'] = true
+    // A pick and a measured point are on the surface, never on its drawn edge.
+    lines.raycast = () => {}
+    lines.layers.mask = mesh.layers.mask
+    lines.renderOrder = 2
+    mesh.add(lines)
+  }
+
+  /**
+   * What an object is, from its tag or that of the thing or the wall it is part of. Null when nothing says. A thing's is
+   * read where its edits are written: its box and the labelled node above keep the label the scan came with.
+   */
+  private _kindOf(obj: THREE.Object3D): string | null {
+    for (let at: THREE.Object3D | null = obj; at; at = at.parent) {
+      const node = at.userData['label'] ? resolveEditTarget(at) : at
+      const data = node.userData as Record<string, unknown>
+      const kind = this._tags.get(node.uuid)?.tag ?? data['tag'] ?? data['label']
+      if (typeof kind === 'string' && kind) return kind
+    }
+    return sceneNodeTag(sceneNodeOf(obj))
   }
 
   /** Perform a raycast pick at normalised device coordinates.
@@ -347,7 +416,8 @@ export class SceneEditor {
   /**
    * Brings this editor's record of an object back in step with its userData, after the viewer changed the label, tag
    * or notes there (a live edit, a revert, a new object added by hand). An object with no tag keeps no record, as in
-   * setScene. `manualOverride` true marks a tag a person chose, as tagObject does. Semantic mode recolours it.
+   * setScene. `manualOverride` true marks a tag a person chose, as tagObject does. What is drawn in its kind's colour is
+   * drawn again, with its box edges, which an optimized scan has beside the object and under the labelled node above both.
    */
   syncFromUserData(obj: THREE.Object3D, manualOverride?: boolean): void {
     const ud = obj.userData as Record<string, unknown>
@@ -366,11 +436,7 @@ export class SceneEditor {
         manualOverride: manualOverride ?? existing?.manualOverride ?? !!ud['manualOverride'],
       })
     }
-    if (this._mode === 'semantic') {
-      obj.traverse((child) => {
-        if (child instanceof THREE.Mesh) this._applySemanticMaterial(child)
-      })
-    }
+    this._drawAgain(objectNodeSet(obj).at(-1)!)
   }
 
   getInspectorData(obj: THREE.Object3D): InspectorData {
@@ -435,20 +501,23 @@ export class SceneEditor {
   private _selectObject(obj: THREE.Object3D): void {
     this._clearSelection()
     this._selected = obj
-    obj.traverse((child) => {
-      if (child instanceof THREE.Mesh) {
-        const mat = Array.isArray(child.material) ? child.material : [child.material]
-        for (const m of mat) {
-          if ('emissive' in m) {
-            const anyM = m as any
-            if (anyM._origEmissive === undefined) {
-              anyM._origEmissive = anyM.emissive ? anyM.emissive.getHex() : 0
-            }
-            anyM.emissive?.set(0x334466)
-          }
+    obj.traverse((child) => this._highlight(child))
+  }
+
+  /** Marks one node of what is picked. A whole scan keeps its light fills, so a thing picked in it stands out. */
+  private _highlight(node: THREE.Object3D): void {
+    if (!(node instanceof THREE.Mesh)) return
+    const mat = Array.isArray(node.material) ? node.material : [node.material]
+    for (const m of mat) {
+      if (m.userData['outlineFill'] && this._selected?.userData['scope'] !== 'scan-root') m.opacity = PICKED_FILL
+      if ('emissive' in m) {
+        const anyM = m as any
+        if (anyM._origEmissive === undefined) {
+          anyM._origEmissive = anyM.emissive ? anyM.emissive.getHex() : 0
         }
+        anyM.emissive?.set(0x334466)
       }
-    })
+    }
   }
 
   private _clearSelection(): void {
@@ -457,6 +526,7 @@ export class SceneEditor {
         if (child instanceof THREE.Mesh) {
           const mat = Array.isArray(child.material) ? child.material : [child.material]
           for (const m of mat) {
+            if (m.userData['outlineFill']) m.opacity = OUTLINE_FILL
             if ('emissive' in m) {
               const anyM = m as any
               const orig = anyM._origEmissive !== undefined ? anyM._origEmissive : 0
@@ -469,29 +539,27 @@ export class SceneEditor {
     this._selected = null
   }
 
-  private _saveOriginalMaterial(obj: THREE.Mesh): void {
-    if (!this._origMaterials.has(obj.uuid)) {
-      this._origMaterials.set(obj.uuid,
+  private _saveOriginalMaterial(obj: Drawn): void {
+    if (!this._origMaterials.has(obj)) {
+      this._origMaterials.set(obj,
         Array.isArray(obj.material) ? [...obj.material] : obj.material)
     }
   }
 
-  private _restoreOriginalMaterial(obj: THREE.Mesh): void {
-    const orig = this._origMaterials.get(obj.uuid)
-    if (orig !== undefined) obj.material = orig as typeof obj.material
+  private _restoreOriginalMaterial(obj: Drawn): void {
+    const orig = this._origMaterials.get(obj)
+    if (orig === undefined) return
+    obj.material = orig
+    this._origMaterials.delete(obj)
   }
 
-  private _setMaterial(obj: THREE.Mesh, mat: THREE.Material): void {
+  private _setMaterial(obj: Drawn, mat: THREE.Material): void {
     this._saveOriginalMaterial(obj)
     obj.material = mat
   }
 
   private _applySemanticMaterial(obj: THREE.Mesh): void {
-    const ud = obj.userData as Record<string, unknown>
-    const tagInfo = this._tags.get(obj.uuid)
-    // A room plane or mesh has no `tag`: its runtime's label is its tag (a mesh hoisted out of the node finds it above).
-    const tag = tagInfo?.tag ?? (ud['tag'] as SemanticTag | undefined) ?? sceneNodeTag(sceneNodeOf(obj)) ?? undefined
-    const color = tag ? (SEMANTIC_COLORS[tag] ?? DEFAULT_SEMANTIC_COLOR) : DEFAULT_SEMANTIC_COLOR
+    const color = kindColour(this._kindOf(obj))
     const mat = new THREE.MeshStandardMaterial({
       color,
       transparent: true,

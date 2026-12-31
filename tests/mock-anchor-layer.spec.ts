@@ -460,22 +460,22 @@ test.describe('calibration anchors on a mocked Place', () => {
     const allShown = (anchors: Anchors, expected: boolean) =>
       everyAnchor(anchors).every(([, s]) => s!.shown === expected)
 
-    // The layer is off by default. The red decal and pins have always honoured that;
-    // the white pins stood on screen alone, with nothing to be compared against.
+    // The layer is on from the start in the editor, and one switch has red and white alike.
     expect(everyAnchor(initial).length, 'three red anchors on each of three scans, one on the fourth, two white').toBe(3 * 3 + 1 + 2)
-    expect(shownByName(initial), 'off by default: red and white alike').toEqual(
-      Object.fromEntries(everyAnchor(initial).map(([name]) => [name, false])),
+    expect(shownByName(initial), 'on from the start: red and white alike').toEqual(
+      Object.fromEntries(everyAnchor(initial).map(([name]) => [name, true])),
     )
-    expect(initial.expected!.group, 'the white group itself is hidden').toBe(false)
-    await expect(showSwitch(page, 'marks')).not.toBeChecked()
-
-    await setAnchorsLayer(page, true)
-    await expect.poll(async () => allShown((await readAnchors(page))!, true), { message: 'switched on: red and white alike' }).toBe(true)
-    expect((await readAnchors(page))!.expected!.group, 'the white group is shown').toBe(true)
+    expect(initial.expected!.group, 'the white group itself is shown').toBe(true)
+    await openShow(page)
+    await expect(showSwitch(page, 'marks')).toBeChecked()
 
     await setAnchorsLayer(page, false)
-    await expect.poll(async () => allShown((await readAnchors(page))!, false), { message: 'switched off again: red and white alike' }).toBe(true)
-    expect((await readAnchors(page))!.expected!.group, 'the white group is hidden again').toBe(false)
+    await expect.poll(async () => allShown((await readAnchors(page))!, false), { message: 'switched off: red and white alike' }).toBe(true)
+    expect((await readAnchors(page))!.expected!.group, 'the white group is hidden').toBe(false)
+
+    await setAnchorsLayer(page, true)
+    await expect.poll(async () => allShown((await readAnchors(page))!, true), { message: 'switched on again: red and white alike' }).toBe(true)
+    await setAnchorsLayer(page, false)
 
     // The other layers keep working while the anchors are off: the white group
     // must not have taken scan roots down with it.
@@ -494,6 +494,7 @@ test.describe('calibration anchors on a mocked Place', () => {
     await openEditor(page, pageErrors, { places: () => [place], onPlacesRequest: () => { placeRequests += 1 } })
     const loaded = await loadedAnchors(page)
     expect(loaded.expected, 'nothing is stored yet, so there are no white pins to draw').toBeNull()
+    await setAnchorsLayer(page, false)
 
     /** The Place changes on the server, then its scan arrives; resolves once the editor has asked for the Places again. */
     const storeAndRefresh = async (next: Project): Promise<void> => {
@@ -518,8 +519,8 @@ test.describe('calibration anchors on a mocked Place', () => {
     const first = (await readAnchors(page))!.expected!
     expect(gap(first.landmark!.world, origin), 'white landmark, at project zero').toBeLessThan(tolerance)
     expect(gap(first.heading!.world, [0, 0, STORED_SEPARATION_M]), 'white heading marker, on +Z at the stored separation').toBeLessThan(tolerance)
-    // They are in the Calibration anchors layer like the ones drawn at load, so they arrive hidden while it is off.
-    expect(first.group, 'the layer is off by default, so the white pins that arrived late are hidden').toBe(false)
+    // They are in the Calibration anchors layer like the ones drawn at load, so they arrive hidden while it is switched off.
+    expect(first.group, 'the layer is off, so the white pins that arrived late are hidden').toBe(false)
     await setAnchorsLayer(page, true)
     await expect.poll(async () => {
       const white = (await readAnchors(page))?.expected

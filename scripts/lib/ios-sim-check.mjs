@@ -7,7 +7,8 @@ import { inflateSync } from 'node:zlib'
 
 /** What the editor's top bar opens on a phone, in the order the script opens them. `name` is the button's label. */
 export const MENUS = Object.freeze([
-  Object.freeze({ id: 'rest-menu', name: 'More' }),
+  // Named for Help alone when the server has no account to sign in to.
+  Object.freeze({ id: 'rest-menu', name: 'Help and account', alone: 'Help' }),
   Object.freeze({ id: 'btn-share', name: 'Share' }),
 ])
 
@@ -132,6 +133,8 @@ export function parseProbe(stdout) {
  * The menu buttons among probe answers: the centre of each button's label, and the lowest point of them. `loading` is
  * true while the project button still reads "Loading project", which is the page before its scripts have run.
  */
+export const isMenuLabel = (menu, label) => label != null && (label === menu.name || label === menu.alone)
+
 export function findMenuButtons(hits) {
   const buttons = {}
   let bottom = 0
@@ -139,7 +142,7 @@ export function findMenuButtons(hits) {
   for (const hit of hits) {
     if (!hit?.label) continue
     if (hit.label === 'Loading project') loading = true
-    const menu = MENUS.find((candidate) => candidate.name === hit.label)
+    const menu = MENUS.find((candidate) => isMenuLabel(candidate, hit.label))
     if (!menu || buttons[menu.name]) continue
     buttons[menu.name] = { x: hit.frame.x + hit.frame.width / 2, y: hit.frame.y + hit.frame.height / 2 }
     bottom = Math.max(bottom, hit.frame.y + hit.frame.height)
