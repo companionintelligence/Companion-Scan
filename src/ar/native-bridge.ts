@@ -445,11 +445,12 @@ export interface ScanARPlugin {
   shareSplat?(options: { id: string }): Promise<void>
   /**
    * Shows RoomPlan's screen on the running scan's ARKit session, and resolves with the room once the person keeps it
-   * (RoomPlanRoom, src/world/types.ts, read with readRoomPlanRoom), or `cancelled: true`. The scan session stops sending
+   * (RoomPlanRoom, src/world/types.ts, read with readRoomPlanRoom), or `cancelled: true`. `stopped` is why RoomPlan did
+   * not finish the room, which is then the room as far as it had got. The scan session stops sending
    * events from the call on, and the provider stops it afterwards: the walk is over. iOS only, where
    * capabilities().roomPlan is true (ScanARPlugin+RoomPlan.swift).
    */
-  captureRoom?(): Promise<{ room?: unknown; cancelled?: boolean }>
+  captureRoom?(): Promise<{ room?: unknown; stopped?: string; cancelled?: boolean }>
   /**
    * Core Location's latest heading (`CLHeading`), from true north once Core Location has a location, for the geo tracker
    * (src/geo/native-heading.ts, G31). It starts Core Location's heading on the first call, once the app has location

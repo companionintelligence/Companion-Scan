@@ -7,7 +7,7 @@ import simd
 /// RoomPlan's room of a scan, taken unless the person turned Room outline off in the scanner's More sheet (src/main.ts). On
 /// an iPhone or iPad with LiDAR, when the person saves the scan, the page calls captureRoom() first. Apple's RoomPlan screen
 /// (RoomCaptureView) opens full screen on the scan's own ARKit session, the person walks the room's walls with it and taps
-/// Done, then Save room, or Skip at any point. The room goes back to the page, which puts it in the scan's room scene
+/// Done, or Skip. The room goes back to the page, which puts it in the scan's room scene
 /// (src/ar/room-plan-scene.ts) and sends it up with the scan as the upload's `roomPlan` part (src/export/gltf.ts). Nothing
 /// here runs unless the page asks, so a scan made without it is what it always was.
 ///
@@ -32,9 +32,10 @@ extension ScanARPlugin {
     /// Whether RoomPlan runs on this device: an iPhone or iPad with LiDAR. False on the Simulator.
     static var canCaptureRooms: Bool { RoomCaptureSession.isSupported }
 
-    /// Opens RoomPlan's screen on the running scan's session. Resolves `{ room }` once the person keeps the room, and
-    /// `{ cancelled: true }` when they cancel. Rejects when RoomPlan cannot run here, no scan is running, something is shown
-    /// over the app, RoomPlan stops with an error, or the session ends first. The call is answered once, however it ends.
+    /// Opens RoomPlan's screen on the running scan's session. Resolves `{ room }` once RoomPlan has built the room,
+    /// `{ room, stopped }` with the room as far as it got when RoomPlan stopped or never finished it, and `stopped` the
+    /// reason, and `{ cancelled: true }` when the person skips. Rejects when RoomPlan cannot run here, no scan is running,
+    /// something is shown over the app, RoomPlan stops before it has a wall, or the session ends first. The call is answered once, however it ends.
     @objc func captureRoom(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard ScanARPlugin.canCaptureRooms else {
@@ -83,6 +84,9 @@ extension ScanARPlugin {
             switch outcome {
             case .kept(let room):
                 call.resolve(["room": ScanARPlugin.roomObject(room, frame: frame)])
+            case .unfinished(let room, let reason):
+                self?.reportDiagnostic(.roomFailed)
+                call.resolve(["room": ScanARPlugin.roomObject(room, frame: frame), "stopped": reason])
             case .cancelled:
                 call.resolve(["cancelled": true])
             case .sessionEnded(let reason):
@@ -197,20 +201,25 @@ extension ScanARPlugin {
 }
 
 /// RoomPlan's screen: Apple's RoomCaptureView, with its coaching and its model of the room as it grows, on the scan's own
-/// session, a line saying what this is for, and two buttons. Done stops RoomPlan, which builds the room and shows it; Save
-/// room then sends it, and Skip closes the screen without a room at any point. It ends once, however it ends, and answers its caller then.
-final class RoomCaptureController: UIViewController, RoomCaptureViewDelegate {
+/// session, a line saying what this is for, and two buttons. Done stops RoomPlan, which builds the room and
+/// shows it for a moment before it is sent. Skip closes the screen without a room until then. RoomPlan's room as it grows is
+/// held too: when RoomPlan stops with an error, or never finishes, what it had measured is sent and not lost. It ends once,
+/// however it ends, and answers its caller then.
+final class RoomCaptureController: UIViewController, RoomCaptureViewDelegate, RoomCaptureSessionDelegate {
     enum Outcome {
         case kept(CapturedRoom)
+        case unfinished(CapturedRoom, String)
         case cancelled
         case sessionEnded(String)
         case failed(String)
     }
 
-    /// How long RoomPlan may take to build the room after Done before the capture gives up, in seconds, so the scan's save
-    /// never waits for ever. Not measured: how long RoomPlan takes to build one room is an open question of
+    /// How long RoomPlan may take to build the room after Done before the room as it grew is sent instead, in seconds, so the
+    /// scan's save never waits for ever. Not measured: how long RoomPlan takes to build one room is an open question of
     /// docs/factory/23-roomplan-capture/0001-device-spike.md, and Checklist D row 23 records it.
     private static let buildTimeout: TimeInterval = 30
+    /// How long the finished room shows before it is sent, in seconds. Save room sends it sooner.
+    private static let showFor: TimeInterval = 2.5
 
     private let session: ARSession
     private let onEnd: (Outcome) -> Void
@@ -221,6 +230,8 @@ final class RoomCaptureController: UIViewController, RoomCaptureViewDelegate {
     private var isRunning = false
     private var isStopped = false
     private var built: CapturedRoom?
+    /// The room as RoomPlan last had it, while it ran.
+    private var growing: CapturedRoom?
     private var hasEnded = false
 
     init(session: ARSession, onEnd: @escaping (Outcome) -> Void) {
@@ -239,6 +250,7 @@ final class RoomCaptureController: UIViewController, RoomCaptureViewDelegate {
         let captureView = RoomCaptureView(frame: view.bounds, arSession: session)
         captureView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         captureView.delegate = self
+        captureView.captureSession.delegate = self
         view.addSubview(captureView)
         self.captureView = captureView
 
@@ -302,7 +314,7 @@ final class RoomCaptureController: UIViewController, RoomCaptureViewDelegate {
         doneButton.setTitle("Building…", for: .normal)
         DispatchQueue.main.asyncAfter(deadline: .now() + RoomCaptureController.buildTimeout) { [weak self] in
             guard let self = self, self.built == nil else { return }
-            self.end(.failed("RoomPlan did not finish the room in time."))
+            self.endUnfinished("RoomPlan did not finish the room in time.")
         }
     }
 
@@ -329,28 +341,50 @@ final class RoomCaptureController: UIViewController, RoomCaptureViewDelegate {
         onEnd(outcome)
     }
 
+    /// RoomPlan will not finish this room. A wall is what makes the room as it grew worth keeping.
+    private func endUnfinished(_ reason: String) {
+        if let room = growing, !room.walls.isEmpty {
+            end(.unfinished(room, reason))
+        } else {
+            end(.failed(reason))
+        }
+    }
+
+    // MARK: - RoomCaptureSessionDelegate
+
+    /// RoomPlan's room as it grows. RoomPlan does not say which queue it calls on.
+    func captureSession(_ session: RoomCaptureSession, didUpdate room: CapturedRoom) {
+        DispatchQueue.main.async { self.growing = room }
+    }
+
     // MARK: - RoomCaptureViewDelegate
 
     /// RoomPlan has stopped, after Done or by itself. With an error (the room too large, tracking lost, the phone too hot)
-    /// there is no room to keep; the scan is saved without one.
+    /// it builds nothing.
     func captureView(shouldPresent roomDataForProcessing: CapturedRoomData, error: (any Error)?) -> Bool {
         if let error = error {
-            end(.failed("RoomPlan stopped: \(error.localizedDescription)"))
+            endUnfinished("RoomPlan stopped: \(error.localizedDescription)")
             return false
         }
         return !hasEnded
     }
 
-    /// RoomPlan has built the room and shows it. Save room sends it.
+    /// RoomPlan has built the room and shows it. It is sent in a moment, or at once with Save room: nobody loses it by not
+    /// tapping a second button, or by tapping Skip to be done.
     func captureView(didPresent processedResult: CapturedRoom, error: (any Error)?) {
         if let error = error {
-            end(.failed("RoomPlan could not build the room: \(error.localizedDescription)"))
+            endUnfinished("RoomPlan could not build the room: \(error.localizedDescription)")
             return
         }
         guard !hasEnded else { return }
         built = processedResult
+        hint.isHidden = true
+        cancelButton.isHidden = true
         doneButton.isEnabled = true
         doneButton.setTitle("Save room", for: .normal)
+        DispatchQueue.main.asyncAfter(deadline: .now() + RoomCaptureController.showFor) { [weak self] in
+            self?.end(.kept(processedResult))
+        }
     }
 
     private func style(_ button: UIButton, title: String, action: Selector) {
