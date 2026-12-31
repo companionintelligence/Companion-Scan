@@ -258,7 +258,8 @@ test.describe('Home', () => {
   test('a server that can\'t build rooms says so with the ways that need it', async ({ page }) => {
     await scanServer(page, { places: [place('empty', 'Home', [])], worlds: {}, builds: false })
     await openHome(page)
-    await expect(page.locator('#home-ways-rebuild')).toHaveText('localhost can\'t build rooms from these yet.', { timeout: 15_000 })
+    const server = new URL(page.url()).hostname
+    await expect(page.locator('#home-ways-rebuild')).toHaveText(`${server} can't build rooms from these yet.`, { timeout: 15_000 })
   })
 
   test('A06b1: with no live scanning, Tripod control leads and Whole home and Object wait apart', async ({ page }) => {
