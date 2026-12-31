@@ -15,6 +15,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { withoutSavedPlaces } from './support/start-scan'
 import { AUTO_CAPTURE_KEY, SCAN_DB_NAME, SCAN_OUTBOX_DB_NAME } from '../src/shared/storage-keys'
 import { OTHER_LABEL, TAG_MENU } from '../src/shared/thing-categories'
+import { NAMED_THINGS } from '../src/ar/xr-panel-layout'
 
 type Vec3 = { x: number; y: number; z: number }
 interface PanelHook {
@@ -147,8 +148,6 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
 
     // Pinch alone must give both a visible aim preview and a select event.
     await page.evaluate(() => { (window as never as { __iwerDevice: any }).__iwerDevice.primaryInputMode = 'hand' })
-    // Add tag: the one tag menu (wave 27, 0004). Its groups in its order: Next steps to the second, Previous back to the
-    // first. Open it, one step along its labels, then the floor 1.5 m ahead.
     await pressButton(page, 'more')
     await pressButton(page, 'tag-sync')
     await expect.poll(async () => (await panel(page))?.state.tag?.sync).toBe('origin')
@@ -158,15 +157,10 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
     await expect.poll(async () => (await panel(page))?.state.walk?.page).toBe('things')
     await pressButton(page, 'add-tag')
     await expect.poll(async () => (await panel(page))?.state.mode).toBe('tag')
-    expect((await panel(page))!.state.tag).toMatchObject({ group: TAG_MENU[0]!.name, label: null })
-    await pressButton(page, 'tag-next')
-    await expect.poll(async () => (await panel(page))?.state.tag?.group).toBe(TAG_MENU[1]!.name)
-    await pressButton(page, 'tag-prev')
-    await expect.poll(async () => (await panel(page))?.state.tag?.group).toBe(TAG_MENU[0]!.name)
-    await pressButton(page, 'tag-open')
-    await expect.poll(async () => (await panel(page))?.state.tag?.label).toBe(TAG_MENU[0]!.labels[0])
-    await pressButton(page, 'tag-next')
-    const label = TAG_MENU[0]!.labels[1]!
+    // One press on the grid picks a thing, then the floor 1.5 m ahead.
+    expect((await panel(page))!.state.tag).toMatchObject({ grid: 'things', label: null })
+    const label = 'table'
+    await pressButton(page, `pick-${NAMED_THINGS.indexOf(label)}`)
     await expect.poll(async () => (await panel(page))?.state.tag?.label).toBe(label)
     await point(page, { x: 0.15, y: 0, z: -1.5 })
     await expect.poll(async () => (await panel(page))?.state.tag?.aim, { timeout: 10_000 }).toBe('floor')
@@ -182,10 +176,11 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
     await expect.poll(async () => (await storedUserTags(page)).map((det) => [det.label, det.facts?.['category'], det.factSources?.['category']]), { timeout: 15_000 })
       .toEqual([[label, 'Furniture', 'user']])
 
-    // `other` is in every group, so only the group it was picked in can file it: two steps back from the second label
-    // wraps to the last, `other`, and it is stored under Furniture (src/main.ts passes the panel's category on).
-    await pressButton(page, 'tag-prev')
-    await pressButton(page, 'tag-prev')
+    // A thing with no name of its own: More, then its group, which files it (src/main.ts passes the panel's category on).
+    await pressButton(page, 'tag-back')
+    await pressButton(page, 'tag-more')
+    await expect.poll(async () => (await panel(page))?.state.tag?.grid).toBe('groups')
+    await pressButton(page, `pick-${TAG_MENU.findIndex((group) => group.category === 'Office')}`)
     await expect.poll(async () => (await panel(page))?.state.tag?.label).toBe(OTHER_LABEL)
     await point(page, { x: -0.15, y: 0, z: -1.5 })
     await expect.poll(async () => (await panel(page))?.state.tag?.aim, { timeout: 10_000 }).toBe('floor')
@@ -194,7 +189,7 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
     await expect.poll(async () => (await storedUserTags(page))
       .map((det) => [det.label, det.facts?.['category'], det.factSources?.['category']])
       .sort((x, y) => String(x[0]).localeCompare(String(y[0]))), { timeout: 15_000 })
-      .toEqual([[OTHER_LABEL, 'Furniture', 'user'], [label, 'Furniture', 'user']])
+      .toEqual([[OTHER_LABEL, 'Office', 'user'], [label, 'Furniture', 'user']])
 
     // Done, and a trigger at the floor no longer tags.
     await pressButton(page, 'tag-done')

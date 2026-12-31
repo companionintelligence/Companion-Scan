@@ -8,6 +8,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   buttonAt,
+  GROUP_PAGES,
+  NAMED_THINGS,
   PANEL_DISTANCE_M,
   PANEL_DROP_M,
   PANEL_PX,
@@ -19,6 +21,7 @@ import {
   rayPanelHit,
 } from '../../../src/ar/xr-panel-layout.ts'
 import type { PanelState } from '../../../src/ar/xr-panel-layout.ts'
+import { TAG_MENU, TAG_MENU_LABELS } from '../../../src/shared/thing-categories.ts'
 import { readWalk } from '../../../src/ar/xr-walk-hud.ts'
 
 const close = (a: number, b: number, eps = 1e-9) => Math.abs(a - b) < eps
@@ -205,20 +208,39 @@ test('the card says whether the camera records and what the room holds, and the 
   assert.deepEqual(panelTextArea(SCAN), { top: 96, bottom: PANEL_PX.height - 40 - 120 - 12, lineHeight: 36, fontPx: 28 }, 'the one-row card as before')
 })
 
-test('tag mode: the group being chosen, then the label a press places, what the ray is on, and the five buttons', () => {
-  const choosing: PanelState = { ...ROOM, mode: 'tag', tag: { group: 'Furniture', groupNumber: 1, groups: 31, label: null, aim: 'floor' } }
-  assert.deepEqual(panelButtons(choosing).map((b) => [b.action, b.label]), [['tag-prev', 'Previous'], ['tag-next', 'Next'], ['tag-open', 'Open'], ['tag-done', 'Done'], ['finish-scan', 'Finish & exit']])
-  assert.ok(laidOut(panelButtons(choosing)))
-  assert.deepEqual(panelLines(choosing), [
-    'Add a thing',
-    'Furniture',
-    '1 of 31',
-  ])
-  const tagging: PanelState = { ...choosing, tag: { ...choosing.tag!, label: 'sofa' } }
-  assert.deepEqual(panelButtons(tagging).map((b) => [b.action, b.label]), [['tag-prev', 'Previous'], ['tag-next', 'Next'], ['tag-back', 'Groups'], ['tag-done', 'Done'], ['finish-scan', 'Finish & exit']])
-  assert.ok(laidOut(panelButtons(tagging)))
-  assert.deepEqual(panelLines(tagging), ['Add a thing', 'Sofa', 'Aiming at: floor', 'Pinch or pull the trigger to place it there'])
-  assert.equal(panelLines({ ...tagging, tag: { ...tagging.tag!, aim: null } })[2], 'Aim at the floor, a wall or a piece of furniture')
+test('tag mode: a grid of the named things, the menu\'s groups behind More, then what a press places', () => {
+  const finish = ['finish-scan', 'Finish & exit']
+  const things: PanelState = { ...ROOM, mode: 'tag', tag: { grid: 'things', page: 0, group: 'Furniture', label: null, aim: null } }
+  const first = panelButtons(things)
+  assert.deepEqual(first.map((b) => b.label), ['Chair', 'Table', 'Sofa', 'Bed', 'Lamp', 'TV', 'Shelf', 'Desk', 'Plant', 'Door', 'Window', 'More', 'Done', 'Finish & exit'])
+  assert.deepEqual([...NAMED_THINGS].sort(), [...TAG_MENU_LABELS].sort(), 'every label of the one menu is a press away')
+  assert.ok(laidOut(first))
+  assert.deepEqual(panelLines(things), ['Add a thing'])
+  assert.deepEqual(panelLines({ ...things, note: 'Choose a thing first' }), ['Add a thing', 'Choose a thing first'])
+
+  // The groups' pages hold every group once, whole names, with the way back and Finish on each.
+  const seen: string[] = []
+  for (let page = 0; page < GROUP_PAGES; page++) {
+    const groups: PanelState = { ...things, tag: { ...things.tag!, grid: 'groups', page } }
+    const buttons = panelButtons(groups)
+    assert.ok(laidOut(buttons), `page ${page + 1}`)
+    assert.deepEqual(panelLines(groups), ['Add a thing', `${page + 1} of ${GROUP_PAGES}`])
+    assert.deepEqual(buttons.filter((b) => !b.action.startsWith('pick-')).map((b) => [b.action, b.label, b.enabled !== false]), [
+      ['tag-back', 'Back', true], ['tag-prev', 'Previous', page > 0], ['tag-next', 'Next', page + 1 < GROUP_PAGES], [...finish, true],
+    ])
+    for (const b of buttons.filter((b) => b.action.startsWith('pick-'))) {
+      assert.equal(b.action, `pick-${seen.length}`)
+      seen.push(b.label)
+    }
+  }
+  assert.deepEqual(seen, TAG_MENU.map((group) => group.category ?? 'Something else'))
+
+  const placing: PanelState = { ...things, tag: { ...things.tag!, label: 'sofa', aim: 'floor' } }
+  assert.deepEqual(panelButtons(placing).map((b) => [b.action, b.label]), [['tag-back', 'Change'], ['tag-done', 'Done'], finish])
+  assert.ok(laidOut(panelButtons(placing)))
+  assert.deepEqual(panelLines(placing), ['Add a thing', 'Sofa', 'Aiming at: floor', 'Pinch or pull the trigger to place it there'])
+  assert.equal(panelLines({ ...placing, tag: { ...placing.tag!, aim: null } })[2], 'Aim at the floor, a wall or a piece of furniture')
+  assert.equal(panelLines({ ...placing, tag: { ...placing.tag!, group: 'Food', label: 'other' } })[1], 'Food', 'a thing with no name of its own goes by its group')
   // The consent question wins over everything.
   assert.deepEqual(panelButtons({ ...ROOM, mode: 'consent' }).map((b) => b.action), ['consent-allow', 'consent-decline'])
 })

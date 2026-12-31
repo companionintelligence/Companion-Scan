@@ -343,7 +343,7 @@ test('PICO preview shows room planes while keeping photo acquisition disabled', 
   expect(ui?.state.walk?.coach).toBe('Preview only. Camera images unavailable.')
   await expect.poll(() => page.evaluate(() => window.__xrSessionPanel?.buttons.map(b => b.action)))
     .toEqual(['more', 'ask', 'things', 'finish-scan'])
-  for (const action of ['more', 'tag-sync', 'tag-back', 'more', 'back', 'things', 'add-tag', 'tag-open', 'tag-done', 'finish-scan']) {
+  for (const action of ['more', 'tag-sync', 'tag-back', 'more', 'back', 'things', 'add-tag', 'tag-more', 'pick-0', 'tag-done', 'finish-scan']) {
     await pressButton(page, action, 'controller')
     if (action !== 'finish-scan') {
       await expect.poll(() => page.evaluate(() => window.__xrSessionPanel?.pressed.at(-1))).toBe(action)
