@@ -27,7 +27,7 @@ You can also open **Place → Review a room proposal** in Scan and choose **Open
 - Use one continuous MP4, MOV or WebM shot up to 180 seconds and 4 GiB, or up to 480 numbered frames from one visit. The decoder rejects network streams, playlists and oversized frames. Use a short shot to start.
 - Avoid spinning in place, zooming, fast pans and scene cuts. If a long input contains disconnected sections, `--best-segment` explicitly permits the longest run of overlapping keyframes. Review the omitted count and selected range in the report. Recover additional rooms separately.
 - The default selects up to 32 training views after removing blur and near-repeats. Try `--max-frames 64` for longer walks. Increase actual overlap before increasing the limit. The allowed range is 8–96. At least six distinct, connected, usable views must survive.
-- Try `--stereo` on a sideways walk for additional depth samples supported in three views. A forward walk may add none. Use `--fast` to skip the second optical flow pass instead. The two options are exclusive. Omit `--focal-px` unless the focal length at the resized working resolution is calibrated.
+- Try `--stereo` on a sideways walk for additional depth samples supported in three views. A forward walk may add none. [Dense mode](dense-room.md) includes stereo and searches for more supported patches. Use `--fast` to skip the second optical flow pass. Pick at most one of these three modes. Omit `--focal-px` unless the focal length at the resized working resolution is calibrated.
 
 ## Interpret the result
 
