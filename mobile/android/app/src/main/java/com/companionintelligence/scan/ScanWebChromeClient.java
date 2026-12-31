@@ -22,7 +22,7 @@ import com.getcapacitor.util.PermissionHelper;
  *
  * The rest (file choosers, dialogs, the console) stays Capacitor's. Only the bundled app may ask for permissions:
  * the camera for video, the microphone for audio, fine and coarse location for a position. One already granted is
- * answered at once without waiting for a question on screen.
+ * answered at once without waiting for a question on screen, approximate location alone included.
  */
 public class ScanWebChromeClient extends BridgeWebChromeClient {
     private static final String[] LOCATION = { Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION };
@@ -82,7 +82,8 @@ public class ScanWebChromeClient extends BridgeWebChromeClient {
             callback.invoke(origin, false, false);
             return;
         }
-        if (PermissionHelper.hasPermissions(bridge.getContext(), LOCATION)) {
+        // Asked again, approximate location alone would bring up Android's question to change it to precise.
+        if (PermissionHelper.hasPermissions(bridge.getContext(), LOCATION) || approximateAllowed()) {
             callback.invoke(origin, true, false);
             return;
         }

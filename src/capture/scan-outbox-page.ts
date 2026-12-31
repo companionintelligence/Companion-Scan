@@ -8,6 +8,8 @@
  */
 import { apiUrl, sendWalkRequest } from '../shared/api-base.ts'
 import { destinationCurrent, destinationServer, pendingDestination, primeDestination, verifyDestination, type ScanDestination } from '../shared/scan-destination.ts'
+import { appLaunch } from '../shared/app-launch.ts'
+import { boundedSignal } from '../shared/bounded-signal.ts'
 import { CROP_FIELD_PREFIX } from '../shared/scan-crops.ts'
 import { SCAN_OUTBOX_DB_NAME } from '../shared/storage-keys.ts'
 import { ROOM_PLAN_PART } from '../world/room-plan.ts'
@@ -105,6 +107,20 @@ export function indexedDbOutboxStore(factory: IDBFactory): ScanOutboxStore {
     put: async (record) => {
       await transact(factory, [SCANS], 'readwrite', (tx) => tx.objectStore(SCANS).put(record))
     },
+    dropCrops: async (localId) => {
+      let dropped = false
+      await transact(factory, [BODIES], 'readwrite', (tx) => {
+        const bodies = tx.objectStore(BODIES)
+        const read = bodies.get(localId) as IDBRequest<StoredBody | undefined>
+        read.onsuccess = () => {
+          if (!read.result?.crops.length) return
+          dropped = true
+          bodies.put({ ...read.result, crops: [] })
+        }
+        return null
+      })
+      return dropped
+    },
     dropBody: async (localId) => {
       await transact(factory, [BODIES], 'readwrite', (tx) => tx.objectStore(BODIES).delete(localId))
     },
@@ -116,6 +132,19 @@ export function indexedDbOutboxStore(factory: IDBFactory): ScanOutboxStore {
       })
     },
   }
+}
+
+/**
+ * Takes the object photos out of the scans a run of the app other than `run` kept, and says how many scans had some. The
+ * scans stay and are sent without them. One at a time: a body is read whole, and may be hundreds of megabytes. Called as
+ * the app is opened (./held-frames.ts).
+ */
+export async function forgetOutboxPictures(run: string, store: Pick<ScanOutboxStore, 'list' | 'dropCrops'> = indexedDbOutboxStore(indexedDB)): Promise<number> {
+  let cleaned = 0
+  for (const row of await store.list()) {
+    if (row.run !== run && await store.dropCrops(row.localId)) cleaned += 1
+  }
+  return cleaned
 }
 
 /** The multipart body of one try: the GLB, the sidecar, the RoomPlan room and each photo crop, as the server reads them. */
@@ -149,14 +178,14 @@ export function destinationFetch(send: typeof fetch, target: ScanDestination): t
 /** An XHR can follow a redirect with the entire model. Fetch keeps redirects off.
  * Mark the send as started for Finish's slow-upload action, without guessing a byte count. */
 export async function sendScan(
-  send: typeof fetch, body: ScanBody, filename: string, uploadKey: string, onProgress?: UploadProgress,
+  send: typeof fetch, body: ScanBody, filename: string, uploadKey: string, onProgress?: UploadProgress, stop?: AbortSignal,
 ): Promise<Response> {
   const sending = send(UPLOAD_PATH, {
     method: 'POST',
     headers: { [UPLOAD_KEY_HEADER]: uploadKey, ...noQueueHeaders() },
     body: scanForm(body, filename),
     redirect: 'error',
-    signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
+    signal: boundedSignal(UPLOAD_TIMEOUT_MS, stop),
   })
   onProgress?.(0, 0)
   const reply = await sending
@@ -207,6 +236,8 @@ export interface ScanOutboxPageOptions {
   notify: (notice: QueueNotice) => void
   /** A scan the server took in the background: its file name and tags (src/export/gltf.ts). */
   synced: (filename: string, objectIds: readonly string[], sync?: 'saved' | 'rejected' | 'unconfirmed') => void
+  /** A scan that left this phone unsent, because the server said that the person deleted its walk. */
+  withdrawn?: (record: ScanOutboxRecord) => void
 }
 
 let current: ScanOutbox | null = null
@@ -251,17 +282,19 @@ export async function openScanOutbox(options: ScanOutboxPageOptions): Promise<Sc
     console.warn('[scan-outbox] the outbox could not be opened; scans are sent as they were before it:', error)
     return null
   }
+  const { run } = await appLaunch()
   const outbox = createScanOutbox({
     store: askingForPersistence(store),
     verifyDestination,
     pendingDestination,
     destinationCurrent,
-    send: (body, filename, uploadKey, onProgress, target) =>
-      sendScan(destinationFetch(options.fetch, target), body, filename, uploadKey, onProgress),
+    send: (body, filename, uploadKey, onProgress, target, stop) =>
+      sendScan(destinationFetch(options.fetch, target), body, filename, uploadKey, onProgress, stop),
     addRoom: (room, target) => addBoundRoom(options.fetch, target, room),
     online: () => typeof navigator === 'undefined' || navigator.onLine !== false,
     serverAnswers: () => scanServerAnswers(options.fetch),
     server: destinationServer,
+    run,
     now: () => Date.now(),
     random: () => Math.random(),
     notify: options.notify,
@@ -269,6 +302,7 @@ export async function openScanOutbox(options: ScanOutboxPageOptions): Promise<Sc
       if (record.serverFilename !== null) options.synced(record.serverFilename, record.objectIds,
         record.syncPointRequested ? record.syncPointStatus ?? 'unconfirmed' : undefined)
     },
+    ...(options.withdrawn ? { withdrawn: options.withdrawn } : {}),
   })
   current = outbox
   const sendDue = (trigger: FlushTrigger) => () => {

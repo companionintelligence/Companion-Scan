@@ -13,7 +13,9 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  forgetOutboxPictures,
   indexedDbOutboxStore,
+  openScanOutbox,
   scanForm,
   scanServerAnswers,
   sendScan,
@@ -30,8 +32,11 @@ import {
   type ScanBody,
   type ScanOutboxRecord,
 } from '../../../src/capture/scan-outbox.ts'
+import { forgetFramesFromBeforeLaunch } from '../../../src/capture/held-frames.ts'
+import { appLaunch } from '../../../src/shared/app-launch.ts'
 import { primeDestination, forgetDestination } from '../../../src/shared/scan-destination.ts'
 import { SCAN_OUTBOX_DB_NAME } from '../../../src/shared/storage-keys.ts'
+import { FakeIndexedDB } from './support/fake-indexeddb.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
@@ -254,6 +259,69 @@ test('the row is written as it is changed, so the state a page last wrote is the
   assert.equal(listed!.reason, 'the server refused it (400)')
 })
 
+test('the object photos an earlier run kept go, its scans stay whole otherwise, and what this run keeps is left alone', async () => {
+  const store = indexedDbOutboxStore(fakeIndexedDb().factory)
+  await store.add(sampleRecord('before', { run: 'run-1' }), sampleBody())
+  await store.add(sampleRecord('older-build'), sampleBody())
+  await store.add(sampleRecord('now', { run: 'run-2' }), sampleBody())
+  const rows = await store.list()
+  assert.equal(await forgetOutboxPictures('run-2', store), 2)
+  for (const id of ['before', 'older-build']) assert.deepEqual(await store.body(id), { ...sampleBody(), crops: [] }, id)
+  assert.deepEqual(await store.body('now'), sampleBody())
+  assert.deepEqual(await store.list(), rows, 'no row is written: the page that sends them keeps the rows')
+  assert.equal(await forgetOutboxPictures('run-2', store), 0, 'and a second pass finds nothing')
+})
+
+test('the app opened again deletes the object photos of a scan that waited, and sends the scan without them', async (t) => {
+  const idb = new FakeIndexedDB()
+  const server = 'https://home.example'
+  const destination = { server, subject: null }
+  idb.seed(SCAN_OUTBOX_DB_NAME, 1, [
+    { name: 'scans', keyPath: 'localId', rows: [{ ...sampleRecord('scan-1', { destination, run: 'run-before' }) }] },
+    { name: 'bodies', keyPath: 'localId', rows: [{ ...sampleBody(), localId: 'scan-1' }] },
+  ])
+  const storage = () => {
+    const data = new Map<string, string>()
+    return { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => void data.set(key, value) }
+  }
+  const page: Record<string, unknown> = {
+    indexedDB: idb.factory,
+    localStorage: storage(),
+    sessionStorage: storage(),
+    location: new URL(server),
+    addEventListener: () => {},
+    setInterval: () => 0,
+    fetch: async (input: unknown) => String(input).endsWith('/authenticate/status') ? Response.json({ enabled: false }) : new Response(null, { status: 404 }),
+  }
+  const before = Object.keys(page).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
+  for (const [name, value] of Object.entries(page)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+  t.after(() => {
+    forgetDestination()
+    for (const [name, was] of before) {
+      if (was) Object.defineProperty(globalThis, name, was)
+      else delete (globalThis as Record<string, unknown>)[name]
+    }
+  })
+  // As the scanner's page starts (src/main.ts).
+  assert.equal((await appLaunch()).opened, true)
+  await forgetFramesFromBeforeLaunch()
+  assert.deepEqual(idb.rows(SCAN_OUTBOX_DB_NAME, 'bodies').map(({ crops }) => crops), [[]], 'the phone holds none')
+
+  const forms: FormData[] = []
+  const stored = Promise.withResolvers<string>()
+  await openScanOutbox({
+    fetch: (async (_input: unknown, init?: RequestInit) => {
+      if (!(init?.body instanceof FormData)) return new Response(null, { status: 200 })
+      forms.push(init.body)
+      return Response.json({ filename: 'server-1.glb' })
+    }) as typeof fetch,
+    notify: () => {},
+    synced: (filename) => stored.resolve(filename),
+  })
+  assert.equal(await stored.promise, 'server-1.glb')
+  assert.deepEqual(forms.map((form) => [...form.keys()]), [['file', 'metadata', 'roomPlan']])
+})
+
 // ── The upload ────────────────────────────────────────────────────────────────────────────────────
 
 test('one try is a multipart body with the GLB, the sidecar, the RoomPlan room and each crop, as the server reads them', () => {
@@ -304,6 +372,19 @@ test('Finish refuses redirects and preserves the slow-upload action without esti
   const failed = await sendScan(async () => new Response(null, { status: 500 }), sampleBody(), 'room.glb', 'key')
   assert.equal(failed.status, 500)
   await assert.rejects(sendScan(async () => { throw new Error('offline') }, sampleBody(), 'room.glb', 'key'))
+})
+
+test('a try is given up when the outbox stops it', async () => {
+  const stop = new AbortController()
+  let signal: AbortSignal | null | undefined
+  const send: typeof fetch = async (_, init) => {
+    signal = init?.signal
+    return Response.json({ filename: 'saved.glb' })
+  }
+  await sendScan(send, sampleBody(), 'room.glb', 'key', undefined, stop.signal)
+  assert.equal(signal?.aborted, false)
+  stop.abort()
+  assert.equal(signal?.aborted, true)
 })
 
 test('only a matching destination can send a walk or add its room, including after a logout between GET and PUT', async () => {
@@ -384,7 +465,7 @@ test('the page keeps the fetch from before the page queue, and only the writer p
   const pageQueue = main.indexOf('installPageUploadQueue({ flush: !readOnlyScanner')
   assert.ok(scanFetch > 0, 'the outbox takes the fetch the page had')
   assert.ok(scanFetch < pageQueue, 'before the page queue is put in front of it, so a native shell\'s queue never holds a scan')
-  assert.match(main, /const openOutbox = \(\): void => \{\n\s*if \(outboxOpening \|\| readOnlyScanner \|\| appHasNoServer\(\)\) return\n\s*outboxOpening = true\n\s*const opening = openScanOutbox\(\{\n\s*fetch: scanFetch,\n(?:\s*\/\/.*\n)*\s*notify: \(notice\) => \{\n\s*showQueueNotice\(notice\)\n\s*if \(finishSending && notice\.type === 'offline-queue-failed'\) finishSending\.notKept = true\n\s*else sayOutboxNews\(notice\)\n\s*\},\n\s*synced: \(filename, objectIds, sync\) => \{\n\s*announceScanUploaded\(filename, objectIds\)\n\s*if \(sync\) showToast\(document, syncNews\(sync\)\)\n\s*void clearWalks\(\)\n\s*\},\n\s*\}\)\.then\(\(outbox\) => \{\n\s*if \(!outbox\) return\n\s*mountScanOutbox\(outbox, openOutboxPage\)/)
+  assert.match(main, /const openOutbox = \(\): void => \{\n\s*if \(outboxOpening \|\| readOnlyScanner \|\| appHasNoServer\(\)\) return\n\s*outboxOpening = true\n\s*const opening = openScanOutbox\(\{\n\s*fetch: scanFetch,\n(?:\s*\/\/.*\n)*\s*notify: \(notice\) => \{\n\s*showQueueNotice\(notice\)\n\s*if \(finishSending && notice\.type === 'offline-queue-failed'\) finishSending\.notKept = true\n\s*else sayOutboxNews\(notice\)\n\s*\},\n\s*synced: \(filename, objectIds, sync\) => \{\n\s*announceScanUploaded\(filename, objectIds\)\n\s*if \(sync\) showToast\(document, syncNews\(sync\)\)\n\s*void clearWalks\(\)\n\s*\},\n\s*withdrawn: \(row\) => \{ void clearWalks\(\{ deleted: row \}\) \},\n\s*\}\)\.then\(\(outbox\) => \{\n\s*if \(!outbox\) return\n\s*mountScanOutbox\(outbox, openOutboxPage\)/)
   // At boot and when a phone app connects its first server: that does not load the page again.
   assert.match(main, /\n  openOutbox\(\)\n(?:\s*\/\/.*\n)*\s*globalThis\.addEventListener\(SCAN_SERVER_CHANGE_EVENT, openOutbox\)/)
   // Home's first read waits for it, so a room that is only on this phone is there when a save's reload opens it.

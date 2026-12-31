@@ -5,9 +5,11 @@
  *
  * A client that names its upload with an `Idempotency-Key` header gets the first upload's reply for a repeat of it, and
  * nothing is stored or queued again. A repeat comes from the same account, with the same key, GLB, metadata, room and
- * accepted crops. A changed payload is a new upload. It must come within UPLOAD_REPLAY_WINDOW_MS of the first
- * reply. A repeat that arrives while the first is still being stored waits for it. An upload that failed is forgotten,
- * so its retry stores it, and so is one whose scan was deleted since. A request without the header is stored as before.
+ * accepted crops, or with none of the crops: once the Scan app has been opened again, it sends a scan that waited without
+ * them (src/capture/scan-outbox.ts). Any other changed payload is a new upload. It must come within
+ * UPLOAD_REPLAY_WINDOW_MS of the first reply. A repeat that arrives while the first is still being stored waits for it.
+ * An upload that failed is forgotten, so its retry stores it, and so is one whose scan was deleted since. A request
+ * without the header is stored as before.
  *
  * The private restart cache contains only digests and completed replies. One server owns its data directory. The
  * bounded window covers a lost response after commit, not a crash between writing the GLB and recording its job.
@@ -21,7 +23,7 @@ export const UPLOAD_KEY_HEADER = 'Idempotency-Key'
 export const UPLOAD_REPLAYED_HEADER = 'Idempotent-Replayed'
 /** How long a stored upload's reply answers a repeat: longer than a client's whole retry run (3 tries of 180 s). */
 export const UPLOAD_REPLAY_WINDOW_MS = 15 * 60_000
-/** Most keys kept at once. The oldest goes first. */
+/** Most keys kept at once. The oldest goes first. An upload with photos has two, its own and the one without them. */
 export const UPLOAD_REPLAY_MAX_KEYS = 256
 /** Longest key used. A longer one, or one with a space or a character outside printable ASCII, is ignored. */
 export const UPLOAD_KEY_MAX_CHARS = 200
@@ -320,9 +322,14 @@ export class ScanUploadReplays {
   /**
    * Gives a repeat of a stored upload that upload's reply (`replay`). Any other request with a key holds the key until
    * it calls `stored` or `release`, and a repeat that comes meanwhile waits. `stillStored` is asked before a reply is
-   * given again: when it says no, the upload is stored anew. A request with no key (null) holds nothing.
+   * given again: when it says no, the upload is stored anew. A request with no key (null) holds nothing. `withoutCrops` is
+   * the key this upload would have without its photos: a repeat that has it is one of this upload too.
    */
-  async claim(key: string | null, stillStored: (reply: ScanUploadReply, replacementCount?: number) => Promise<boolean>): Promise<UploadClaim> {
+  async claim(
+    key: string | null,
+    stillStored: (reply: ScanUploadReply, replacementCount?: number) => Promise<boolean>,
+    withoutCrops: string | null = null,
+  ): Promise<UploadClaim> {
     if (key === null) return nothingToRecord(null)
     this.forgetExpired()
     let earlier = this.entries.get(key)
@@ -339,19 +346,24 @@ export class ScanUploadReplays {
     }
 
     let settle!: (reply: ScanUploadReply | null) => void
-    const entry: Entry = { at: null, done: new Promise((resolve) => { settle = resolve }) }
-    this.entries.set(key, entry)
+    const done = new Promise<ScanUploadReply | null>((resolve) => { settle = resolve })
+    const keys = withoutCrops === null || this.entries.has(withoutCrops) ? [key] : [withoutCrops, key]
+    const held = new Map(keys.map((name): [string, Entry] => [name, { at: null, done }]))
+    for (const [name, entry] of held) this.entries.set(name, entry)
     let settled = false
     return {
       replay: null,
       stored: async (reply, replacementCount) => {
         if (settled) return
         settled = true
-        entry.at = this.now()
-        entry.saved = { key, at: entry.at, reply, replacementCount }
-        // Order by completion, not arrival. Never evict a pending upload to make space.
-        this.entries.delete(key)
-        this.entries.set(key, entry)
+        const at = this.now()
+        for (const [name, entry] of held) {
+          entry.at = at
+          entry.saved = { key: name, at, reply, replacementCount }
+          // Order by completion, not arrival. Never evict a pending upload to make space.
+          this.entries.delete(name)
+          this.entries.set(name, entry)
+        }
         this.keepAtMost(this.maxKeys)
         try {
           await this.persist()
@@ -362,7 +374,7 @@ export class ScanUploadReplays {
       release: () => {
         if (settled) return
         settled = true
-        if (this.entries.get(key) === entry) this.entries.delete(key)
+        for (const [name, entry] of held) if (this.entries.get(name) === entry) this.entries.delete(name)
         settle(null)
       },
     }

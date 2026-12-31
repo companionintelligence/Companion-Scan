@@ -117,6 +117,12 @@ function memoryStore() {
     async put(record) {
       rows.set(record.localId, structuredClone(record))
     },
+    async dropCrops(localId) {
+      const found = bodies.get(localId)
+      if (!found?.crops.length) return false
+      bodies.set(localId, { ...found, crops: [] })
+      return true
+    },
     async dropBody(localId) {
       bodies.delete(localId)
     },
@@ -140,8 +146,9 @@ interface Sent {
 }
 
 /** A page with an outbox: its clock, its connection, its server, and what it tells the person. */
-function harness(options: { online?: boolean; random?: number; maxGlbBytes?: number; store?: ReturnType<typeof memoryStore> } = {}) {
+function harness(options: { online?: boolean; random?: number; maxGlbBytes?: number; store?: ReturnType<typeof memoryStore>; run?: string } = {}) {
   const memory = options.store ?? memoryStore()
+  const { run } = options
   let now = T0
   let online = options.online ?? true
   let there = true
@@ -181,6 +188,7 @@ function harness(options: { online?: boolean; random?: number; maxGlbBytes?: num
     notify: (notice) => notices.push(notice),
     synced: (record) => synced.push(record),
     maxGlbBytes: options.maxGlbBytes,
+    ...(run !== undefined ? { run: () => run } : {}),
   }
   const outbox = createScanOutbox(env)
   return {
@@ -731,6 +739,21 @@ test('restart: a page that stopped mid-send leaves its scan due again, and the n
   assert.equal((await second.outbox.list())[0]!.state, 'synced')
 })
 
+test('a scan is sent with the photos of its objects by the run of the app that took them alone, and without them once the app is opened again', async () => {
+  for (const [kept, now, photos] of [['run-1', 'run-1', 1], ['run-1', 'run-2', 0], [undefined, 'run-2', 0]] as const) {
+    const memory = memoryStore()
+    const first = harness({ online: false, store: memory, ...(kept ? { run: kept } : {}) })
+    await first.outbox.capture(scan('a'))
+    const captured = [...memory.bodies.values()][0]!
+    assert.equal(captured.crops.length, 1, 'the run that took them can still send them')
+    const next = harness({ online: true, store: memory, run: now })
+    await next.outbox.start()
+    const why = `kept by ${kept ?? 'an older build'}, sent by ${now}`
+    assert.deepEqual(next.sent.map(({ body }) => body), [{ ...captured, crops: captured.crops.slice(0, photos) }], why)
+    assert.equal((await next.outbox.list())[0]!.state, 'synced', why)
+  }
+})
+
 test('one send at a time: two passes at once send each scan once, never together', async () => {
   const h = harness({ online: false })
   await h.outbox.capture(scan('a'))
@@ -985,6 +1008,112 @@ test('Discard reports a failed deletion and keeps the walk from uploading while 
   h.memory.store.remove = remove
   await h.outbox.discardAutosaves('entry-1')
   assert.equal(h.memory.rows.size, 0)
+  assert.equal(h.memory.bodies.size, 0)
+})
+
+test('Deleting walks with their scans takes each scan of them the phone holds unsent, and no other', async () => {
+  const h = harness()
+  const gone = { sessionId: 'sess-gone' }
+  await h.outbox.capture(scan('sent', gone))
+  h.answerWith(async () => json(400, { error: 'no' }))
+  await h.outbox.capture(scan('refused', gone))
+  h.setOnline(false)
+  await h.outbox.capture(scan('waiting', gone))
+  await h.outbox.capture(scan('autosaved', { ...gone, autoSaved: true }))
+  await h.outbox.capture(scan('kept', { sessionId: 'sess-kept' }))
+  await h.outbox.capture(scan('unnamed', { sessionId: null }))
+  const dropped = await h.outbox.discardSessions(['sess-gone', 'sess-never-saved'])
+  assert.deepEqual(dropped.map((r) => r.filename).sort(), ['room-scan-autosaved.glb', 'room-scan-refused.glb', 'room-scan-waiting.glb'])
+  assert.deepEqual((await h.outbox.list()).map((r) => r.filename).sort(), ['room-scan-kept.glb', 'room-scan-sent.glb', 'room-scan-unnamed.glb'])
+  assert.equal(h.memory.bodies.size, 2, 'and their bytes are gone from the phone')
+  const reload = harness({ store: h.memory })
+  await reload.outbox.start()
+  assert.deepEqual(reload.sent.map((s) => s.filename).sort(), ['room-scan-kept.glb', 'room-scan-unnamed.glb'])
+})
+
+test('Deleting walks with their scans stops the upload of one, and a scan of them still being saved is not kept', async () => {
+  const h = harness()
+  let stopped = false
+  h.env.send = (_body, _filename, _uploadKey, _onProgress, _target, stop) => new Promise((_, reject) => {
+    stop.addEventListener('abort', () => {
+      stopped = true
+      reject(stop.reason)
+    })
+  })
+  const sending = h.outbox.capture(scan('uploading', { sessionId: 'sess-gone' }))
+  await settle()
+  assert.equal((await h.outbox.list())[0]?.state, 'uploading')
+  const { add } = h.memory.store
+  let resume = (): void => {}
+  const wait = new Promise<void>((resolve) => { resume = resolve })
+  h.memory.store.add = async (...args) => {
+    await wait
+    await add(...args)
+  }
+  const saving = h.outbox.capture(scan('writing', { sessionId: 'sess-gone' }))
+  await settle()
+  const discard = h.outbox.discardSessions(['sess-gone'])
+  await settle()
+  resume()
+  await Promise.all([discard, sending, saving])
+  assert.equal(stopped, true)
+  await h.outbox.capture(scan('late', { sessionId: 'sess-gone' }))
+  await h.outbox.flush('online')
+  assert.deepEqual([h.memory.rows.size, h.memory.bodies.size, await h.outbox.list()], [0, 0, []])
+})
+
+test('Deleting walks with their scans leaves a walk whose scan another account saved on this phone', async () => {
+  const h = harness({ online: false })
+  const other = { server: original.server, subject: 'other' }
+  await h.outbox.capture(scan('theirs', { sessionId: 'sess-theirs', destination: other }))
+  await h.outbox.capture(scan('mine', { sessionId: 'sess-mine' }))
+  h.env.destinationCurrent = (target) => sameDestination(target, original)
+  assert.deepEqual((await h.outbox.discardSessions(['sess-theirs', 'sess-mine'])).map((r) => r.filename), ['room-scan-mine.glb'])
+  assert.deepEqual((await h.outbox.list()).map((r) => r.filename), ['room-scan-theirs.glb'])
+  h.env.destinationCurrent = (target) => sameDestination(target, other)
+  h.setOnline(true)
+  await h.outbox.flush('online')
+  assert.deepEqual(h.sent.map((s) => s.filename), ['room-scan-theirs.glb'], 'and it is still sent once that account is back')
+})
+
+test('a scan the server refuses because its walk was deleted with its scans leaves the phone, and one a proxy refuses stays', async () => {
+  const withdrawn = { error: 'This scan was not saved, because its walk was deleted together with its scans.', withdrawn: true }
+  const h = harness({ online: false })
+  await h.outbox.capture(scan('waited'))
+  h.env.send = async () => json(410, withdrawn)
+  const told: string[] = []
+  h.env.withdrawn = (record) => { told.push(record.filename) }
+  h.setOnline(true)
+  await h.outbox.flush('online')
+  assert.deepEqual([h.memory.rows.size, h.memory.bodies.size, await h.outbox.list()], [0, 0, []])
+  assert.deepEqual(told, ['room-scan-waited.glb'], 'so that the phone\'s record of the walk goes too (src/capture/walk-records.ts)')
+  assert.deepEqual(h.notices.filter((notice) => notice.type === 'offline-rejected'), [], 'the person asked for it, so nobody is told to send it again')
+  const saved = await h.outbox.capture(scan('now'))
+  assert.deepEqual([saved.outcome, h.memory.rows.size], ['failed', 0], 'a save that waits for its answer is not called kept')
+
+  h.env.send = async () => new Response('Gone', { status: 410 })
+  await h.outbox.capture(scan('proxy'))
+  assert.deepEqual((await h.outbox.list()).map((r) => [r.filename, r.state]), [['room-scan-proxy.glb', 'failed']])
+})
+
+test('Deleting walks with their scans asks who is signed in once the app has a new token', async () => {
+  let token = 1
+  const guard = destinationGuard({
+    origin: () => original.server,
+    ready: async () => {},
+    session: () => {
+      const mine = token
+      return { signed: true, current: () => mine === token }
+    },
+    read: async () => Response.json({ sub: original.subject }),
+  })
+  const h = harness()
+  Object.assign(h.env, { verifyDestination: guard.verify, pendingDestination: guard.pending, destinationCurrent: guard.current })
+  h.env.send = async () => json(400, { error: 'x' })
+  await h.outbox.capture(scan('refused'))
+  assert.deepEqual((await h.outbox.list()).map((r) => r.state), ['failed'], 'never sent again by itself')
+  token = 2
+  assert.deepEqual((await h.outbox.discardSessions(['sess-abc'])).map((r) => r.filename), ['room-scan-refused.glb'])
   assert.equal(h.memory.bodies.size, 0)
 })
 

@@ -401,11 +401,18 @@ test("the iOS privacy manifest's required-reason APIs are the splat solve's, as 
   assert.match(privacy, /system boot time 35F9\.1, file timestamps C617\.1, disk space E174\.1/)
 })
 
-test('the iOS prompts explain local QR reading, optional depth, geocoding and sound on upload', () => {
+test('the iOS prompts explain local QR reading, optional depth, geocoding, voice notes and sound on upload', () => {
   const info = parsePlist(read('mobile/ios/App/App/Info.plist')) as { [key: string]: PlistValue }
   assert.match(String(info.NSCameraUsageDescription), /QR.*on this device.*LiDAR.*depth points.*server/i)
   assert.match(String(info.NSLocationWhenInUseUsageDescription), /server.*if you agree.*rounded to about 11 m.*OpenCage/i)
-  assert.match(String(info.NSMicrophoneUsageDescription), /upload.*sound.*server/i)
+  // Everything in the app that records sound: Quick capture's Voice (src/ui/fp/observation-media.ts), and a video the person
+  // records in the file picker. A new use belongs in the prompt, and in PRIVACY.md sections 2, 8 and 9.
+  const microphone = String(info.NSMicrophoneUsageDescription)
+  for (const use of [/voice notes in Quick capture/, /videos you record can include sound/, /when you send.*server/i]) assert.match(microphone, use)
+  const privacy = read('docs/operations/PRIVACY.md').replace(/\s+/g, ' ')
+  assert.match(privacy, /The microphone prompt describes voice notes in Quick capture and sound in recorded videos\./)
+  assert.match(privacy, / ### Quick capture .*a voice note: at most 45 seconds, recorded with the microphone once the person taps \*\*Voice\*\*/, 'what it sends')
+  assert.match(privacy, /\| Audio data \([^|]*voice notes in Quick capture\) \|/, 'the App Store answers')
 })
 
 // ── No motion prompt on iOS ──────────────────────────────────────────────────
@@ -621,6 +628,8 @@ test('the Android app answers the WebView\'s permission questions with its own c
     assert.match(client, new RegExp(`public void ${method}\\(`), method)
     assert.doesNotMatch(client, new RegExp(`super\\.${method}\\(`), `${method} never reaches Capacitor's shared listener`)
   }
+  // Asked for both with approximate location allowed, Android asks to change it to precise, over the walk's camera.
+  assert.match(client, /if \(PermissionHelper\.hasPermissions\(bridge\.getContext\(\), LOCATION\) \|\| approximateAllowed\(\)\) \{\s+callback\.invoke\(origin, true, false\);\s+return;/, 'approximate location alone is answered at once, without another question')
   assert.match(client, /queue\.cancel\(request\)/, 'a question the WebView takes back is not answered')
   assert.match(client, /public void onGeolocationPermissionsHidePrompt\(\)[^}]*queue\.cancel\(locationAsked\)/, 'a location question the WebView takes back is not put to Android')
   // WebView 124 doesn't take the old page's location question back when a new page starts. It shows only its first open

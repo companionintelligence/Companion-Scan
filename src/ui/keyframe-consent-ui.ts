@@ -22,6 +22,9 @@ import {
   firstRunWhere,
   deleteSentFrames,
   waitingDeletedText,
+  waitingScansDeletedText,
+  type DropScans,
+  dropWaitingScans,
   KEYFRAME_CONSENT_COPY,
   KeyframeConsent,
   KeyframeSessionLedger,
@@ -255,6 +258,16 @@ function keptFrames(consent: KeyframeConsent, page: { row?: () => ConsentRow | n
   })
 }
 
+/** Deletes every frame kept on this device, for a page with no store of its own open. Resolves how many. Never throws. */
+async function forgetKeptFrames(consent: KeyframeConsent): Promise<number> {
+  try {
+    return await keptFrames(consent, {})?.clear() ?? 0
+  } catch (error) {
+    console.warn('[keyframes] could not delete the frames waiting on this phone:', error)
+    return 0
+  }
+}
+
 /** Sends what is kept: now, when the network or the person is back, when another server is set, and every minute. */
 function sendKeptFrames(held: HeldFrames): void {
   const send = (): void => { void held.send() }
@@ -304,6 +317,8 @@ export interface KeyframeFramesOptions {
   canStreamNow: () => boolean
   /** Asks before photos are sent the first time: `askKeyframeConsent`, unless a test answers. */
   ask?: () => Promise<boolean>
+  /** Deletes the scans of these walks that wait on this phone to be sent. */
+  dropScans?: DropScans
 }
 
 /** What main.ts holds on to: the answer, and the four calls it makes into the rules. */
@@ -368,6 +383,7 @@ export function mountKeyframeFrames(opts: KeyframeFramesOptions): KeyframeFrames
     confirmDelete: (streaming, sessions, waiting) => confirm(confirmDeleteText({ sessions, streaming, waiting })),
     waitingFrames: async () => await held?.waitingCount() ?? 0,
     confirmDeleteScans: () => confirm(CONFIRM_DELETE_SCANS_TEXT),
+    dropScans: opts.dropScans,
     readOnly: opts.readOnly,
     canStreamNow: opts.canStreamNow,
   })
@@ -424,8 +440,11 @@ export interface SettingsPhotos {
   walks: number
   /** The switch, which carries A04's words. */
   set(on: boolean): Promise<void>
-  /** Delete photos this phone sent, after Settings' confirm: the frames and the scans made from them. */
-  deleteSent(): Promise<string>
+  /**
+   * Delete photos this phone sent, after Settings' confirm: the frames and the scans made from them. `dropScans` deletes
+   * those that wait on this phone, where no scanner has mounted with its own.
+   */
+  deleteSent(dropScans?: DropScans): Promise<string>
 }
 
 /**
@@ -444,10 +463,14 @@ export function settingsPhotos(): SettingsPhotos {
       if (frames) await frames.setPhotos(on)
       else recordFirstRunAnswer(on)
     },
-    deleteSent: async () => {
+    deleteSent: async (dropScans) => {
       if (frames) return frames.deletePhotos()
       const hadAny = ledger.count > 0
-      return deleteResultText(await deleteSentFrames(ledger, undefined, { withScans: true }), hadAny, true)
+      // Photos not sent yet go too, and first, as in KeyframeConsentController.deleteAll. With no walk to name nothing was asked.
+      const kept = hadAny ? await forgetKeptFrames(consent) : 0
+      const unsent = await dropWaitingScans(ledger, dropScans)
+      const said = deleteResultText(await deleteSentFrames(ledger, undefined, { withScans: true }), hadAny, true)
+      return [said, waitingDeletedText(kept), waitingScansDeletedText(unsent)].filter(Boolean).join(' ')
     },
   }
 }

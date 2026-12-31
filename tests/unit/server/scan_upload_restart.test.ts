@@ -27,12 +27,12 @@ test('lost reply survives a server restart for the original account and exact ac
     await server.stop()
     await rm(appDir, { recursive: true, force: true })
   })
-  const send = (bearer: string, pixel = 1, reverse = false) => {
+  const send = (bearer: string, pixel = 1, reverse = false, photos = true) => {
     const body = new FormData()
     body.append('file', new Blob([glb]), 'room.glb')
     body.append('metadata', JSON.stringify({ scanName: 'private-title', owner: { sub: 'ignored', email: second } }))
     const crops = ['chair', 'couch']
-    for (const id of reverse ? crops.reverse() : crops) {
+    for (const id of !photos ? [] : reverse ? crops.reverse() : crops) {
       const bytes = image.slice()
       if (id === 'chair') bytes[3] = pixel
       body.append('crop:' + id, new Blob([bytes]), id + '.jpg')
@@ -49,7 +49,8 @@ test('lost reply survives a server restart for the original account and exact ac
   await server.stop()
   server = await start()
 
-  const repeated = await Promise.all([send(me), send(me, 1, true)])
+  // The last as the Scan app sends it once it has been opened again: without the photos.
+  const repeated = await Promise.all([send(me), send(me, 1, true), send(me, 1, false, false)])
   for (const reply of repeated) {
     assert.equal(reply.status, 200, reply.text)
     assert.equal(reply.headers.get('Idempotent-Replayed'), 'true')

@@ -515,6 +515,17 @@ Row 16 checks on the device what `tests/unit/node/person_clip_camera.test.ts` re
 scan, from the moment the native runtime is chosen, the Person button is off and a tap never asks for the camera; on a
 web runtime it is on. Not run on a device.
 
+**Coming back to a walk, and location.** Rows 18 and 19 are for the Android app. Run row 18 in Chrome at `/?ar=8thwall` too.
+
+| # | Step | Expected result |
+|---|------|-----------------|
+| 18 | On the 8th Wall build (row 12), walk until tracking reads NORMAL. Lock the phone for 30 s, unlock it and walk on. Then finish and save | The camera picture moves again by itself within a few seconds. Where Android had ended the camera, the console logs `[8thwall] The camera ended while the page was away — starting the engine again` and new `[8thwall] Camera status:` lines. Either way a `[8thwall] frame discontinuity` line follows, photos are taken again, and the scan has what was seen before and after the lock. If the camera cannot be opened again, the "AR stopped" sheet opens, and **Save and end** keeps the walk |
+| 19 | On a fresh install, tap **Scan a room** and allow location while using the app. Finish and save. Start another walk, then open **New place** on Home. Do it all again with **Approximate** chosen | The second walk asks nothing. Each scan's `.json` sidecar in the scans folder has `geoLat` and `geoLng`, and `GET /projects/<id>` gives the new place a `geoPose` |
+
+Row 18 checks on the device what `tests/unit/node/frame_epoch_eighthwall.test.ts` plays with a stand-in for the engine, and
+row 19 what `tests/unit/node/wp-walk-location.test.ts` and `tests/unit/node/mobile_shell_config.test.ts` read in the code. Not
+run on a device.
+
 ## Checklist F — Meta Quest 3 scene scanner (WebXR, `/quest.html`)
 
 The web scanner in scene mode: the WebXR session asks for the room the headset already knows from Space Setup

@@ -3,8 +3,8 @@ import type { CapacitorConfig } from '@capacitor/cli';
 /**
  * Capacitor config for the Companion Scan iOS + Android shell.
  *
- * SCAFFOLD, NOT FOR STORE SUBMISSION. README.md lists the gates: a device
- * measurement step, the xr.js licence check, and Apple 4.2 and 4.2.1.
+ * README.md lists the checks before a store submission: a device measurement
+ * step, the xr.js licence check, and Apple 4.2 and 4.2.1.
  *
  * The shell ships the web build as it is. `npm run build` in this directory
  * builds ../src with VITE_DISABLE_PWA set (no service worker, no manifest) into

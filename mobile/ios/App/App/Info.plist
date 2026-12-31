@@ -86,7 +86,7 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Scan can save your location with a walkthrough or Place on your Scan server. If you agree to look up an address, your Scan server sends a position rounded to about 11 m to OpenCage.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Walkthrough videos you record can include sound. Uploading a video sends its sound to your Scan server.</string>
+	<string>You can record voice notes in Quick capture, and videos you record can include sound. When you send a note or a video, its sound goes to your Scan server.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>Companion Scan reads the phone's orientation to record which way the camera faced during the walkthrough.</string>
 	<key>UIViewControllerBasedStatusBarAppearance</key>

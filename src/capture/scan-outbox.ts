@@ -5,14 +5,19 @@
  * worker could queue it: public/sw.js keeps 24 writes, drops the oldest, and gives up on a write after five tries,
  * deleting its bytes. A native shell has no worker, so there the GLB existed only in memory. Now a scan's bytes are
  * written to IndexedDB (companion-scan-outbox) before anything is sent, and each row is sent until the server holds
- * it, as a Place's frame waits in its own row (src/project/frame-sync.ts). The outbox never deletes a scan the server
- * refused: the person keeps the only copy and decides, in the list, between Retry and Delete.
+ * it, as a Place's frame waits in its own row (src/project/frame-sync.ts). The outbox deletes no scan the server
+ * refused (but for one whose walk the person deleted with its scans): the person keeps the only copy and decides, in the list, between Retry and Delete. Deleting what this phone sent,
+ * with the scans made from it, takes the scans of those walks that still wait here too (discardSessions).
  *
  * Every try names its upload with the Idempotency-Key the server answers a repeat from (server/scan_upload_replay.ts):
  * the session (or `no-session`), a colon and the row's id, fixed when the scan is captured. The server keys a repeat by
  * that header and by a hash of the bytes, so a try whose reply was lost is answered with the first reply, and nothing is
  * stored twice, within the server's 15-minute window. companion-unity sends its session and the GLB's SHA-256 instead;
  * the row id stands in for the hash here, because SubtleCrypto is not there in an insecure page.
+ *
+ * The photos of the objects in a scan belong to the run of the app that took them (src/shared/app-launch.ts), as the camera
+ * frames it holds do: once the app has been opened again they are deleted (forgetOutboxPictures) and the scan is sent
+ * without them. The server answers a repeat without them from the same reply.
  *
  * States:
  *   local      saved, and the device had no connection when the scan was captured
@@ -100,6 +105,8 @@ export interface ScanOutboxRecord {
   filename: string
   createdAt: number
   updatedAt: number
+  /** The run of the app that kept it (AppLaunch.run). Absent on a row an older build wrote, which counts as an earlier run's. */
+  run?: string
   /** The GLB's size. Kept here so the list and the size check need no body. */
   sizeBytes: number
   /** The tags the scan holds: the server's copy is told of them when the outbox sends it in the background. */
@@ -175,6 +182,8 @@ export type SendVerdict =
   | { kind: 'waiting' }
   | { kind: 'tried-again'; reason: string; status: number }
   | { kind: 'refused'; reason: string; status: number }
+  /** The person deleted the scan's walk together with its scans, so this copy goes too. */
+  | { kind: 'withdrawn'; reason: string }
 
 function illegal(row: ScanOutboxRecord, event: ScanOutboxEvent): Error {
   return new Error(`scan outbox: ${event.type} is not a change from ${row.state} (${row.localId})`)
@@ -290,6 +299,10 @@ export async function verdictOf(response: Response): Promise<SendVerdict> {
     const limit = typeof body?.maxBytes === 'number' ? body.maxBytes : UPLOAD_MAX_BYTES
     return { kind: 'refused', reason: `too large for the server (it takes up to ${megabytes(limit)} MB)`, status }
   }
+  // Only in the server's own words: a proxy can answer 410 as well, and that scan is kept.
+  if (status === 410 && (await response.json().catch(() => null) as { withdrawn?: unknown } | null)?.withdrawn === true) {
+    return { kind: 'withdrawn', reason: 'its walk was deleted together with its scans' }
+  }
   return { kind: 'refused', reason: `the server refused it (${status})`, status }
 }
 
@@ -402,6 +415,8 @@ export interface ScanOutboxStore {
   add(record: ScanOutboxRecord, body: ScanBody): Promise<void>
   body(localId: string): Promise<ScanBody | null>
   put(record: ScanOutboxRecord): Promise<void>
+  /** Takes the object photos out of a body. Resolves false when it holds none. */
+  dropCrops(localId: string): Promise<boolean>
   dropBody(localId: string): Promise<void>
   remove(localId: string): Promise<void>
 }
@@ -414,9 +429,9 @@ export interface ScanOutboxEnv {
   destinationCurrent(target: ScanDestination): boolean
   /**
    * One try: the upload of `body`, named with `uploadKey`. Resolves with the answer, or rejects when none came. With
-   * `onProgress`, the same request reports its bytes as they go.
+   * `onProgress`, the same request reports its bytes as they go. `stop` ends it.
    */
-  send(body: ScanBody, filename: string, uploadKey: string, onProgress: UploadProgress | undefined, target: ScanDestination): Promise<Response>
+  send(body: ScanBody, filename: string, uploadKey: string, onProgress: UploadProgress | undefined, target: ScanDestination, stop: AbortSignal): Promise<Response>
   /** Adds a scan's room to its place, or finds it there. Asking twice adds one room. */
   addRoom(room: NewRoom, target: ScanDestination): Promise<RoomAnswer>
   online(): boolean
@@ -428,6 +443,8 @@ export interface ScanOutboxEnv {
    */
   server?(): string | null
   now(): number
+  /** The run of the app there is now (AppLaunch.run). */
+  run?(): string
   /** A number in [0, 1): for the jitter of a wait, and for the row ids unless `newId` gives them. */
   random(): number
   /** A row's id, made from the capture's time. Defaults to a random id. */
@@ -435,6 +452,8 @@ export interface ScanOutboxEnv {
   notify(notice: QueueNotice): void
   /** A scan the server took in the background (not one whose export was waiting for it): its file name and tags. */
   synced(record: ScanOutboxRecord): void
+  /** A scan that left this phone unsent, because the server said that the person deleted its walk. */
+  withdrawn?(record: ScanOutboxRecord): void
   /** The largest GLB this outbox sends. Defaults to UPLOAD_MAX_GLB_BYTES. */
   maxGlbBytes?: number
 }
@@ -444,6 +463,12 @@ export interface ScanOutbox {
   capture(scan: CapturedScan): Promise<CaptureResult>
   /** Cancels this walk's pending autosaves and resolves once their records and bodies have been deleted. */
   discardAutosaves(scanKey: string): Promise<void>
+  /**
+   * Deletes each scan of these server sessions that the server doesn't hold yet, because the person deleted the walks'
+   * photos and the scans made from them. The one being sent is stopped, and one still being saved isn't kept. A session is
+   * one account's, so one with a scan another account saved on this phone is left alone. Resolves with the rows that went.
+   */
+  discardSessions(sessionIds: readonly string[]): Promise<ScanOutboxRecord[]>
   /** Sends what is due. Overlapping calls share one pass. */
   flush(trigger: FlushTrigger): Promise<void>
   /** At the page's start: reads the rows, makes an interrupted send due again, and sends what is due. */
@@ -456,6 +481,9 @@ export interface ScanOutbox {
   remove(localId: string): Promise<'removed' | 'busy' | 'missing'>
   subscribe(listener: () => void): () => void
 }
+
+/** The session part of an upload key (uploadKeyOf). */
+const sessionOfKey = (uploadKey: string): string => uploadKey.slice(0, uploadKey.lastIndexOf(':'))
 
 const byCreatedOldestFirst = (a: ScanOutboxRecord, b: ScanOutboxRecord): number => a.createdAt - b.createdAt
 const byCreatedNewestFirst = (a: ScanOutboxRecord, b: ScanOutboxRecord): number => b.createdAt - a.createdAt
@@ -481,12 +509,17 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
   const inFlight = new Set<string>()
   // Discard ends the walk. An export still building its GLB can reach capture even after the deletion finishes.
   const discardedWalks = new Set<string>()
-  const discarded = (scan: Pick<CapturedScan, 'scanKey' | 'autoSaved'>): boolean =>
-    scan.autoSaved && scan.scanKey !== null && discardedWalks.has(scan.scanKey)
+  /** The same for the sessions of `discardSessions`, whose exports go whether they were autosaves or not. */
+  const discardedSessions = new Set<string>()
+  const discarded = (scan: Pick<CapturedScan, 'scanKey' | 'autoSaved'> & (Pick<CapturedScan, 'sessionId'> | Pick<ScanOutboxRecord, 'uploadKey'>)): boolean =>
+    (scan.autoSaved && scan.scanKey !== null && discardedWalks.has(scan.scanKey))
+    || discardedSessions.has('uploadKey' in scan ? sessionOfKey(scan.uploadKey) : scan.sessionId ?? NO_SESSION)
   const cancelled: CaptureResult = { outcome: 'failed', reason: 'the walk was discarded', localId: null }
   let writes: Promise<unknown> = Promise.resolve()
   /** One send at a time: a scan's upload never overlaps another's. */
   let lane: Promise<unknown> = Promise.resolve()
+  /** The upload being sent, by its key, to stop it with. */
+  const sending = new Map<string, AbortController>()
   let running: Promise<void> | null = null
   let rerun: { force: boolean } | null = null
 
@@ -595,10 +628,14 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
   }
 
   const attempt = async (target: ScanDestination, body: ScanBody, filename: string, uploadKey: string, onProgress?: UploadProgress): Promise<SendVerdict> => {
+    const stop = new AbortController()
+    sending.set(uploadKey, stop)
     try {
-      return await verdictOf(await env.send(body, filename, uploadKey, onProgress, target))
+      return await verdictOf(await env.send(body, filename, uploadKey, onProgress, target, stop.signal))
     } catch {
       return env.online() ? { kind: 'tried-again', reason: 'could not reach the server', status: 0 } : { kind: 'waiting' }
+    } finally {
+      sending.delete(uploadKey)
     }
   }
 
@@ -635,6 +672,15 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
   const settle = (localId: string, verdict: SendVerdict, background: boolean, room = false): ScanOutboxRecord | null => {
     if (verdict.kind === 'synced') return apply(localId, { type: 'synced', filename: verdict.filename, ...syncReceipt(verdict.syncPointStatus), at: env.now() }, background)
     if (verdict.kind === 'waiting') return apply(localId, { type: 'waiting', at: env.now() }, background)
+    // The deletion did not find it here (discardSessions): the phone could not read its scans then, say. It was said to go too.
+    if (verdict.kind === 'withdrawn') {
+      const row = rows.get(localId)
+      rows.delete(localId)
+      void write(() => env.store.remove(localId))
+      announce()
+      if (row) env.withdrawn?.(row)
+      return null
+    }
     if (verdict.kind === 'tried-again') {
       if (verdict.status === 403) return apply(localId, { type: 'held', destination: true, at: env.now() }, background)
       if (SIGN_IN_STATUSES.includes(verdict.status)) return apply(localId, { type: 'held', at: env.now() }, background)
@@ -665,9 +711,11 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       }
       if (discarded(row)) return null
       apply(localId, { type: 'sending', at: env.now() }, background)
-      const body = await env.store.body(localId).catch(() => null)
+      const kept = await env.store.body(localId).catch(() => null)
       if (discarded(row)) return null
-      if (body === null) return settle(localId, { kind: 'tried-again', reason: 'its copy on this phone could not be read', status: 0 }, background)
+      if (kept === null) return settle(localId, { kind: 'tried-again', reason: 'its copy on this phone could not be read', status: 0 }, background)
+      // Whether or not an earlier run's photos could be deleted, they are not sent.
+      const body = row.run === env.run?.() ? kept : { ...kept, crops: [] }
       // A pass on the timer asked before this, so that a scan which waits doesn't change its state every 15 s.
       if (force && !(await serverAnswers())) return settle(localId, { kind: 'waiting' }, background)
       if (discarded(row)) return null
@@ -759,6 +807,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     const online = env.online()
     const localId = env.newId ? env.newId(at) : newLocalId(at, env.random())
     const uploadKey = uploadKeyOf(scan.sessionId, localId)
+    const run = env.run?.()
     // Copy only the identity fields, before even waiting for IndexedDB.
     const destination = scan.destination ? {
       server: scan.destination.server,
@@ -776,6 +825,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       filename: scan.filename,
       createdAt: at,
       updatedAt: at,
+      ...(run !== undefined ? { run } : {}),
       sizeBytes: scan.body.glb.byteLength,
       objectIds: [...scan.objectIds],
       scanKey: scan.scanKey,
@@ -811,10 +861,10 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       return { outcome: 'queued', localId }
     }
     const after = await inLane(() => sendOne(localId, false, true, scan.onProgress))
-    if (discarded(scan)) return cancelled
-    if (after?.state === 'synced' && after.serverFilename !== null) return { outcome: 'uploaded', filename: after.serverFilename, ...syncReceipt(after.syncPointStatus) }
-    if (after?.state === 'failed') return { outcome: 'failed', reason: after.reason ?? 'the server refused it', localId }
-    if (after?.reason === SIGN_IN_WAIT || after?.reason === DESTINATION_WAIT) return { outcome: 'queued', localId, heldForSignIn: true }
+    if (discarded(scan) || !after) return cancelled
+    if (after.state === 'synced' && after.serverFilename !== null) return { outcome: 'uploaded', filename: after.serverFilename, ...syncReceipt(after.syncPointStatus) }
+    if (after.state === 'failed') return { outcome: 'failed', reason: after.reason ?? 'the server refused it', localId }
+    if (after.reason === SIGN_IN_WAIT || after.reason === DESTINATION_WAIT) return { outcome: 'queued', localId, heldForSignIn: true }
     return { outcome: 'queued', localId }
   }
 
@@ -894,6 +944,34 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     announce()
   }
 
+  const discardSessions = async (sessionIds: readonly string[]): Promise<ScanOutboxRecord[]> => {
+    await load()
+    // While an account check runs no row matches the account signed in now.
+    await env.pendingDestination?.()?.catch(() => null)
+    const sessions = new Set(sessionIds)
+    const isOne = (row: ScanOutboxRecord): boolean => row.state !== 'synced' && sessions.has(sessionOfKey(row.uploadKey))
+    // Nor once the app has a new token, until the server is asked again.
+    const unsure = [...rows.values()].find((row) => isOne(row) && row.destination && !env.destinationCurrent(row.destination))
+    if (unsure?.destination) await env.verifyDestination(unsure.destination).catch(() => false)
+    for (const row of rows.values()) {
+      if (isOne(row) && row.destination && !env.destinationCurrent(row.destination)) sessions.delete(sessionOfKey(row.uploadKey))
+    }
+    for (const id of sessions) discardedSessions.add(id)
+    for (const [uploadKey, stop] of sending) if (sessions.has(sessionOfKey(uploadKey))) stop.abort()
+    const gone: ScanOutboxRecord[] = []
+    // Read behind any add already under way, as discardAutosaves does.
+    await write(async () => {
+      for (const row of await env.store.list()) {
+        if (!isOne(row)) continue
+        await env.store.remove(row.localId)
+        rows.delete(row.localId)
+        gone.push(row)
+      }
+    })
+    if (gone.length > 0) announce()
+    return gone
+  }
+
   const remove = async (localId: string): Promise<'removed' | 'busy' | 'missing'> => {
     await load()
     if (inFlight.has(localId)) return 'busy'
@@ -913,5 +991,5 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     }
   }
 
-  return { capture, discardAutosaves, flush, start, list, retry, remove, subscribe }
+  return { capture, discardAutosaves, discardSessions, flush, start, list, retry, remove, subscribe }
 }

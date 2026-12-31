@@ -94,7 +94,8 @@ export const DELETE_PHOTOS_COPY = {
 export function deletePhotosBody(walks: number, name: string): string {
   const which = walks === 1 ? 'the walk' : `the ${walks} walks`
   return `This deletes the photos for 3D from ${which} this phone remembers sending to ${name}. The scans made from them ` +
-    'are deleted too. Walks this phone doesn\'t remember and walks from other phones aren\'t touched.'
+    'are deleted too. That includes photos and scans still waiting on this phone. Walks this phone doesn\'t remember and ' +
+    'walks from other phones aren\'t touched.'
 }
 
 export const SERVER_PAGE_COPY = {

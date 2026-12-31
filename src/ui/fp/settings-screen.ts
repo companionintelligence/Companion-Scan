@@ -105,6 +105,8 @@ export interface SettingsScreenOptions {
   waiting(): Promise<number>
   /** The list of those scans. */
   openWaiting(): void
+  /** Deletes the ones of these walks: Delete photos this phone sent takes the scans made from them. Resolves how many. */
+  dropScans?(sessionIds: readonly string[]): Promise<number>
   /** Help and tips: today's overlay. */
   help(): void
   /** The server or the sign-in changed: Home and the account controls read again. */
@@ -382,7 +384,7 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
           if (!yes) return
         }
         // With none remembered, the toast says what isn't on this phone's list, as the panel's button does.
-        const said = await settingsPhotos().deleteSent()
+        const said = await settingsPhotos().deleteSent(options.dropScans)
         if (said) showToast(doc, { message: said })
         // The Server row says why nothing was, with the button that helps.
         read()

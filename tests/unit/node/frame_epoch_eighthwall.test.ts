@@ -26,11 +26,12 @@
  *
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/frame_epoch_eighthwall.test.ts
  */
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { EighthWallProvider } from '../../../src/ar/eighthwall.ts'
 import { PointCloud } from '../../../src/scene/pointcloud.ts'
-import { FRAME_JUMP_REFRACTORY_MS, MAX_CAPTURE_POSE_AGE_MS, type FrameDiscontinuity } from '../../../src/ar/frame-epoch.ts'
+import { FRAME_JUMP_REFRACTORY_MS, MAX_CAPTURE_POSE_AGE_MS, TRACKING_LOST_MESSAGE, type FrameDiscontinuity } from '../../../src/ar/frame-epoch.ts'
+import { FIRST_POSE_TIMEOUT_MS, type PreflightVerdict } from '../../../src/ar/preflight.ts'
 
 // ─── Browser globals the provider reads ────────────────────────────────────
 
@@ -63,6 +64,7 @@ interface Module {
   onUpdate?: (args: unknown) => void
   onProcessCpu?: (args: unknown) => void
   onResume?: () => void
+  onCameraStatusChange?: (args: unknown) => void
 }
 
 let modules: Module[] = []
@@ -429,6 +431,144 @@ test('stop() takes the page listener away, and a later session starts an epoch o
   module?.onUpdate?.({ processCpuResult: { reality: reality({ tMs: 90_000, x: 8, status: 'NORMAL' }) }, frameStartResult: { frameTime: 90 } })
   assert.equal(s.provider.getFrameEpoch(), 1)
   assert.equal(s.events[s.events.length - 1].cause, 'resumed')
+})
+
+// ─── A camera that ended while the page was away (issue #963) ─────────────
+
+type Track = { readyState: 'live' | 'ended' }
+
+/**
+ * A walk with its camera open and tracking, the engine's calls after that, and what the page is told. Timers and the page
+ * clock move only with `wait`.
+ */
+async function walking(t: TestContext) {
+  let clock = 1_000
+  t.mock.method(performance, 'now', () => clock)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const s = await session(t)
+  const verdicts: PreflightVerdict[] = []
+  const told = { lost: 0, verdicts }
+  s.provider.onPreflightVerdict((verdict) => verdicts.push(verdict))
+  s.provider.onCameraLost(() => { told.lost++ })
+  const status = modules.find((m) => m.name === 'ci-scan-diagnostics')?.onCameraStatusChange
+  assert.ok(status, 'the module that hears of the camera')
+  /** The camera opens: its stream, then the size of its picture. */
+  const cameraOpens = (track: Track, picture = true): void => {
+    status({ status: 'requesting' })
+    status({ status: 'hasStream', stream: { getVideoTracks: () => [track] } })
+    if (picture) s.module.onStart?.({ videoWidth: 1080, videoHeight: 1920 })
+  }
+  const wait = (ms: number): void => {
+    clock += ms
+    t.mock.timers.tick(ms)
+  }
+  const show = (state: 'hidden' | 'visible'): void => {
+    doc.visibilityState = state
+    for (const { listener } of documentListeners.filter((l) => l.type === 'visibilitychange')) listener()
+  }
+  const track: Track = { readyState: 'live' }
+  cameraOpens(track)
+  settle(s)
+  wait(FIRST_POSE_TIMEOUT_MS)
+  verdicts.length = 0
+  const engine: string[] = []
+  const xr8 = (globalThis as { XR8?: unknown }).XR8 as Record<'run' | 'stop' | 'addCameraPipelineModules', () => void>
+  for (const call of ['run', 'stop', 'addCameraPipelineModules'] as const) t.mock.method(xr8, call, () => { engine.push(call) })
+  return { ...s, track, engine, told, status, cameraOpens, wait, show }
+}
+
+test('a camera that ended while the phone was locked is opened again, and the walk goes on in a new epoch', async (t) => {
+  const s = await walking(t)
+  s.show('hidden')
+  s.track.readyState = 'ended'
+  s.wait(60_000)
+  assert.deepEqual(s.engine, [], 'no camera is opened behind the lock screen')
+  const photo = s.provider.captureFrame()
+  s.show('visible')
+  assert.deepEqual(s.engine, ['stop', 'run'], 'the engine starts again, with the modules it has')
+  await assert.rejects(photo, { message: TRACKING_LOST_MESSAGE }, 'a photo that waited is refused')
+  assert.equal(s.provider.isTracking(), false, 'the old pose is not taken for a new one')
+
+  s.cameraOpens({ readyState: 'live' })
+  s.play({ tMs: 90_000, x: 3, status: 'NORMAL' })
+  s.play({ tMs: 90_033, x: 3.02, status: 'NORMAL' })
+  assert.equal(s.provider.isTracking(), true)
+  assert.deepEqual(s.events.map((e) => [e.epoch, e.cause]), [[1, 'resumed']])
+  const taken = s.provider.captureFrame()
+  s.play({ tMs: 90_066, x: 3.04, status: 'NORMAL' })
+  assert.equal((await taken).epoch, 1, 'photos are taken again')
+  s.wait(FIRST_POSE_TIMEOUT_MS)
+  assert.equal(s.told.lost, 0)
+  assert.equal(documentListeners.filter((l) => l.type === 'visibilitychange').length, 1, 'the page is listened to once')
+})
+
+test('a camera whose end is known only after the page is back is opened again too, and one that runs on is left alone', async (t) => {
+  const s = await walking(t)
+  s.show('hidden')
+  s.show('visible')
+  s.wait(10_000)
+  assert.deepEqual(s.engine, [], 'the camera ran on')
+  s.show('hidden')
+  s.show('visible')
+  s.track.readyState = 'ended'
+  s.wait(2_000)
+  assert.deepEqual(s.engine, ['stop', 'run'])
+})
+
+test('nothing is opened again once the walk has stopped, or while the page is hidden again', async (t) => {
+  const s = await walking(t)
+  s.show('hidden')
+  s.show('visible')
+  s.show('hidden')
+  s.track.readyState = 'ended'
+  s.wait(2_000)
+  assert.deepEqual(s.engine, [], 'the page is hidden again')
+  s.track.readyState = 'live'
+  s.show('visible')
+  s.provider.stop()
+  s.track.readyState = 'ended'
+  s.wait(2_000)
+  assert.deepEqual(s.engine, ['stop'])
+})
+
+for (const [how, fail] of [
+  ['cannot be opened', (s) => s.status({ status: 'failed', reason: 'DENY_CAMERA' })],
+  ['gives no picture', (s) => { s.cameraOpens({ readyState: 'live' }, false); s.wait(FIRST_POSE_TIMEOUT_MS) }],
+] satisfies Array<[string, (s: Awaited<ReturnType<typeof walking>>) => void]>) {
+  test(`a camera that ended during a walk and then ${how} ends the walk, not its start`, async (t) => {
+    t.mock.method(console, 'error', () => {})
+    const s = await walking(t)
+    s.show('hidden')
+    s.track.readyState = 'ended'
+    s.show('visible')
+    fail(s)
+    assert.equal(s.told.lost, 1, 'the page ends the walk')
+    assert.deepEqual(s.told.verdicts, [], 'and does not say that it never started')
+    assert.deepEqual(s.engine, ['stop', 'run', 'stop'])
+  })
+}
+
+test('a camera that ended before the first pose and then fails is a start that failed', async (t) => {
+  t.mock.method(console, 'error', () => {})
+  const s = await session(t)
+  const verdicts: PreflightVerdict[] = []
+  let lost = 0
+  s.provider.onPreflightVerdict((verdict) => verdicts.push(verdict))
+  s.provider.onCameraLost(() => { lost++ })
+  const status = modules.find((m) => m.name === 'ci-scan-diagnostics')!.onCameraStatusChange!
+  const track: Track = { readyState: 'live' }
+  status({ status: 'hasStream', stream: { getVideoTracks: () => [track] } })
+  const [{ listener }] = documentListeners.filter((l) => l.type === 'visibilitychange')
+  doc.visibilityState = 'hidden'
+  listener()
+  track.readyState = 'ended'
+  doc.visibilityState = 'visible'
+  listener()
+  status({ status: 'failed' })
+  s.provider.stop()
+  assert.equal(lost, 0)
+  assert.equal(verdicts.length, 1)
+  assert.equal(verdicts[0].problem, 'didnt-start')
 })
 
 // ─── Fallback when a hook omits the frame time ────────────────────────────

@@ -152,6 +152,64 @@ test('delete-all leaves an upload being taken, which is then stored', async () =
   }
 })
 
+test('deleting a walk with its scans waits for one that is still being taken, which is then not stored', async () => {
+  const server = await startServer()
+  try {
+    const opened = await server.post('/sessions', {})
+    assertEquals(opened.status, 201, opened.text)
+    const { sessionId } = opened.json<{ sessionId: string }>()
+    const asked: Array<{ status: number; text: string }> = []
+    const glb = new Uint8Array(randomBytes(2_000_000))
+    // Named by its key as the web app and companion-unity name one, then by its metadata alone, which comes last.
+    for (const key of [{ 'Idempotency-Key': `${sessionId}:scan-1-one` }, {}] as Array<Record<string, string>>) {
+      const reply = await rawUpload(server, { 'Content-Type': MULTIPART, 'Transfer-Encoding': 'chunked', ...key }, [
+        filePartHead('file', 'late.glb'),
+        glb.subarray(0, 1_000_000),
+        glb.subarray(1_000_000),
+        textPart('metadata', JSON.stringify({ scanName: 'Late', sessionId })) + CLOSE,
+      ], async (index) => {
+        if (index !== 2) return
+        for (let n = 0; n < 200 && (await leftInTmp(server)).length === 0; n++) await new Promise((resolve) => setTimeout(resolve, 25))
+        asked.push(await server.request('DELETE', `/sessions/${sessionId}?withScans=1`))
+      })
+      assertEquals(asked.at(-1)?.status, 202, `the scan is still on its way: ${asked.at(-1)?.text}`)
+      assertEquals([reply.status, (await fs.readdir(server.scansDir)).filter((name) => name.endsWith('.glb'))], [410, []], reply.text)
+      assertEquals(await leftInTmp(server), [])
+      assertEquals((await server.request('DELETE', `/sessions/${sessionId}?withScans=1`)).status, 404, 'and asked again, all of it is gone')
+    }
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a walk deleted with its scans as one is being stored leaves none of it, whichever of the two is first', async () => {
+  const server = await startServer()
+  try {
+    const glb = new Uint8Array(randomBytes(12_000_000))
+    for (const wait of [0, 5, 15, 40, 80, 160]) {
+      const { sessionId } = (await server.post('/sessions', {})).json<{ sessionId: string }>()
+      let asked: Promise<{ status: number; text: string }> | null = null
+      const reply = await rawUpload(server, { 'Content-Type': MULTIPART, 'Transfer-Encoding': 'chunked', 'Idempotency-Key': `${sessionId}:scan-${wait}` }, [
+        filePartHead('file', 'late.glb'),
+        glb,
+        textPart('metadata', JSON.stringify({ sessionId })) + CLOSE,
+      ], async (index) => {
+        if (index !== 2) return
+        asked = new Promise((resolve) => setTimeout(resolve, wait)).then(() => server.request('DELETE', `/sessions/${sessionId}?withScans=1`))
+      })
+      const deleted = await asked!
+      // Stored before the deletion was asked for, or refused. Either way nothing of it is left once both have answered.
+      assert([200, 410].includes(reply.status), `${wait} ms: ${reply.status} ${reply.text}`)
+      // 404 too: the upload saw the mark first and had removed the scan and the walk before the deletion looked for them.
+      assert([200, 202, 404].includes(deleted.status), `${wait} ms: ${deleted.status} ${deleted.text}`)
+      for (let n = 0; n < 200 && (await server.request('DELETE', `/sessions/${sessionId}?withScans=1`)).status !== 404; n++) await new Promise((resolve) => setTimeout(resolve, 25))
+      assertEquals((await fs.readdir(server.scansDir)).filter((name) => /\.(glb|json|part)$/.test(name)), [], `${wait} ms\n${server.log()}`)
+    }
+  } finally {
+    await server.stop()
+  }
+})
+
 test('the route answers as it did: 413 past the cap, 400 with no file, 500 for a body it cannot read', async () => {
   const server = await startServer({ UPLOAD_MAX_SCAN_BYTES: '200000' })
   try {

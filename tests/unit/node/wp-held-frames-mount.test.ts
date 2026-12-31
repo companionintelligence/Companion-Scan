@@ -352,6 +352,36 @@ test('"Delete frames this phone sent" asks with the number of frames still waiti
   assert.equal((await store.keys()).length, 2, 'a no deletes nothing')
 })
 
+test('Delete photos this phone sent, from Settings on Home, deletes the photos still waiting here first', async () => {
+  await fresh()
+  // A second copy of the module: no scanner has mounted in it, as on Home.
+  const home = '../../../src/ui/keyframe-consent-ui.ts?home'
+  const { settingsPhotos } = await import(home) as typeof import('../../../src/ui/keyframe-consent-ui.ts')
+  const ledger = new KeyframeSessionLedger()
+  ledger.remove(ledger.ids())
+  await keep(0)
+  await keep(1)
+  await settingsPhotos().deleteSent()
+  assert.equal((await store.keys()).length, 2, 'with no walk to name, Settings asked nothing and deletes nothing')
+
+  ledger.add('sess-11111111-1111-4111-8111-111111111111')
+  let waiting: number | undefined
+  const { fetch } = globalThis
+  put('fetch', async () => {
+    waiting = (await store.keys()).length
+    return Response.json({ ok: true, scans: [] })
+  })
+  try {
+    assert.equal(
+      await settingsPhotos().deleteSent(),
+      'Deleted the frames and saved scans from 1 scan session on your server. 2 camera frames still waiting on this phone were deleted, unsent.',
+    )
+  } finally {
+    put('fetch', fetch)
+  }
+  assert.equal(waiting, 0, 'before the server is asked, so that none is sent once it has deleted the rest')
+})
+
 test('frames that are given up are said, on the start screen too', async (t) => {
   const page = dom(t)
   const said = () => [page.text('status-text'), page.text('upload-video-progress')]

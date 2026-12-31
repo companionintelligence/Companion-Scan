@@ -694,6 +694,23 @@ test('clearing everything that cannot finish is a 500 with counts and no path, a
   })
 })
 
+test('Quick captures that cannot be erased stop clearing before anything else goes, with no path in the answer', async () => {
+  await withTree(async (tree) => {
+    await makeScanWithEverything(tree.scans, MINE)
+    await makeSession(tree.sessions, S1)
+    const calls: string[] = []
+    const busy = () => { throw new Error('database is locked: /srv/scans/.field-observations/observations.sqlite') }
+    const reply = await deleteAllScans(allDeps(tree, calls, { forgetObservations: busy }))
+    assertEquals(reply.status, 500, JSON.stringify(reply.body))
+    assertFalse(JSON.stringify(reply.body).includes('/srv'))
+    assert(await exists(`${tree.scans}/${MINE}`))
+    assert(await exists(`${tree.sessions}/${S1}`))
+    assertEquals(calls, ['running'])
+    const again = await deleteAllScans(allDeps(tree, [], { forgetObservations: () => 3 }))
+    assertEquals([again.status, again.body['observations']], [200, 3], JSON.stringify(again.body))
+  })
+})
+
 test('a session that cannot be removed stops clearing before any scan file goes', async () => {
   await withTree(async (tree) => {
     await makeScanWithEverything(tree.scans, MINE)

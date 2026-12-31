@@ -773,6 +773,8 @@ export interface SessionWithScansDeps {
    * of the scan's world), or null when it may. Asked of every scan this deletion would delete, before anything is deleted.
    */
   refusal(filename: string): Promise<ScanRefusal | null>
+  /** Whether a scan that may be this session's is still being received (server/withdrawn_sessions.ts). Asked last. */
+  arriving?(): boolean
 }
 
 /** A scan `DELETE /sessions/:id?withScans=1` keeps: the status and the words `DELETE /scans/:filename` would refuse it with. */
@@ -787,7 +789,7 @@ export interface ScanRefusal {
  * each deleted as its own route deletes it. A phone that withdraws its consent asks for this, so that a scan it uploaded and
  * never learnt the name of (the reply was lost) goes too. The deletions run together, so a job working on the scan and on
  * the frames is waited for once. The answer is the worst of them: 500 when one could not be done, 202 while one waits for a
- * job or a scan made from the frames is still being stored (asked again, it is deleted then), 200 when something was
+ * job or a scan made from the frames is still being received or stored (asked again, it is gone then), 200 when something was
  * deleted, and 404 when nothing was there. An invalid id is a 400, and the session of an upload a 409, as without it.
  *
  * A scan the caller may not delete (`refusal`) is kept while the rest goes on. The frames are deleted, as `DELETE /sessions/:id`
@@ -863,7 +865,7 @@ export async function deleteSessionWithScans(id: string, deps: SessionWithScansD
       ? { status: 500, body: { ...session.body, scans, ...keptBody } }
       : { status: 500, body: { error: 'Could not delete every scan made from this session. Try again.', sessionId: id, scans, ...keptBody } }
   }
-  if (statuses.includes(202) || found.arriving) {
+  if (statuses.includes(202) || found.arriving || deps.arriving?.()) {
     return {
       status: 202,
       body: {

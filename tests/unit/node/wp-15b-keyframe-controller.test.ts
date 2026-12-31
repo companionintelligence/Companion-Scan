@@ -27,6 +27,7 @@ import {
   KeyframeConsentController,
   type StreamerPort,
 } from '../../../src/capture/keyframe-consent-controller.ts'
+import { createScanOutbox, type ScanOutboxRecord } from '../../../src/capture/scan-outbox.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const S1 = 'sess-11111111-1111-4111-8111-111111111111'
@@ -43,6 +44,7 @@ function memoryStorage(): ConsentStorage {
 
 interface Harness {
   controller: KeyframeConsentController
+  deps: ControllerDeps
   consent: KeyframeConsent
   ledger: KeyframeSessionLedger
   streamer: StreamerPort & { starts: number; abandons: FinalizePayload[]; active: boolean; isTransitioning: boolean }
@@ -122,6 +124,7 @@ function harness(opts: { readOnly?: boolean; canStreamNow?: boolean; abandonDela
   }
   return {
     controller: new KeyframeConsentController(deps),
+    deps,
     consent,
     ledger,
     streamer,
@@ -455,6 +458,79 @@ test('agreeing to the second question deletes the scans too, and says so; saying
   both.ledger.add(S2)
   assert.equal(await both.controller.deleteSent(), 'Deleted the frames and saved scans from 2 scan sessions on your server.')
   assert.deepEqual(both.events, ['delete+scans'])
+})
+
+/** A phone's real outbox, offline at first, holding one scan of `sessionId`. */
+async function outboxHolding(sessionId: string) {
+  const rows = new Map<string, ScanOutboxRecord>()
+  const sent: string[] = []
+  let online = false
+  const outbox = createScanOutbox({
+    store: {
+      list: async () => [...rows.values()].map((row) => structuredClone(row)),
+      add: async (row) => { rows.set(row.localId, structuredClone(row)) },
+      body: async () => ({ glb: new Uint8Array(4), metadata: '{}', roomPlan: null, crops: [] }),
+      put: async (row) => { rows.set(row.localId, structuredClone(row)) },
+      dropCrops: async () => false,
+      dropBody: async () => {},
+      remove: async (localId) => { rows.delete(localId) },
+    },
+    verifyDestination: async () => true,
+    destinationCurrent: () => true,
+    send: async (_body, filename) => {
+      sent.push(filename)
+      return Response.json({ filename, size: 4, job: 'job-1' })
+    },
+    addRoom: async (room) => ({ kind: 'room', areaId: room.area.areaId }),
+    online: () => online,
+    serverAnswers: async () => online,
+    now: () => 1,
+    random: () => 0.5,
+    notify: () => {},
+    synced: () => {},
+  })
+  await outbox.capture({
+    filename: 'kitchen.glb', destination: { server: 'https://home.example', subject: null }, sessionId, scanKey: 'entry-1', autoSaved: false, objectIds: [],
+    body: { glb: new Uint8Array(4), metadata: '{}', roomPlan: null, crops: [] },
+  })
+  return { outbox, sent, connect: () => { online = true; return outbox.flush('online') } }
+}
+
+test('deleting the scans too takes the scans of those walks this phone has not sent, before the server is asked', async () => {
+  for (const settings of [true, false]) {
+    const h = harness({ seed: 'withdrawn' })
+    h.setConfirmScans(true)
+    h.ledger.add(S1)
+    const phone = await outboxHolding(S1)
+    h.deps.dropScans = async (sessionIds) => {
+      h.events.push(`drop scans of ${sessionIds.join()}`)
+      return (await phone.outbox.discardSessions(sessionIds)).length
+    }
+    const said = await (settings ? h.controller.deleteConfirmed() : h.controller.deleteSent())
+    await phone.connect()
+    assert.deepEqual(phone.sent, [], 'the scan that waited is not sent once the phone is online')
+    assert.deepEqual(h.events, [`drop scans of ${S1}`, 'delete+scans'])
+    assert.equal(said, 'Deleted the frames and saved scans from 2 scan sessions on your server. 1 scan still waiting on this phone was deleted, unsent.')
+  }
+})
+
+test('keeping the scans keeps the ones still waiting on this phone too', async () => {
+  const h = harness({ seed: 'withdrawn' })
+  h.ledger.add(S1)
+  const phone = await outboxHolding(S1)
+  h.deps.dropScans = async (sessionIds) => (await phone.outbox.discardSessions(sessionIds)).length
+  assert.equal(await h.controller.deleteSent(), 'Deleted the frames from 2 scan sessions on your server.')
+  await phone.connect()
+  assert.deepEqual(phone.sent, ['kitchen.glb'])
+})
+
+test('the frames and scans on the server are deleted even when the waiting ones cannot be', async () => {
+  const h = harness({ seed: 'withdrawn' })
+  h.setConfirmScans(true)
+  h.ledger.add(S1)
+  h.deps.dropScans = async () => { throw new Error('the database is gone') }
+  assert.equal(await h.controller.deleteSent(), 'Deleted the frames and saved scans from 2 scan sessions on your server.')
+  assert.deepEqual(h.events, ['delete+scans'])
 })
 
 test('declining the confirm deletes nothing and says nothing', async () => {

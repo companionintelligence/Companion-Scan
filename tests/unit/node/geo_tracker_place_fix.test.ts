@@ -9,6 +9,7 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
 import { GeoTracker, PLACE_FIX_MAX_AGE_MS, type GeoFix } from '../../../src/geo/geo-tracker.ts'
 
 const NOW = Date.parse('2026-12-25T10:00:00.000Z')
@@ -153,6 +154,25 @@ test('the kept fix places a new place only while location is still allowed, the 
   assert(main.includes("const read = (): void => { locationGranted = status.state === 'granted' }"))
   assert(main.includes("status.addEventListener('change', read)"))
   assert(main.includes('(locationGranted ? geoTracker.placeFix(readWalkEndedHere()) : geoTracker.snapshot())'))
+})
+
+test('in the Android app New place uses the kept fix while Android allows location, though the web view says it was never asked', async () => {
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  const from = main.indexOf('  let locationGranted = false\n')
+  const watcher = stripTypeScriptTypes(main.slice(from, main.indexOf("  // Counted from this tab's last walk", from)))
+  const doc = Object.assign(new EventTarget(), { hidden: false })
+  let android = true
+  const granted = new Function('document', 'navigator', 'isAndroidShell', 'locationAllowed', `${watcher}\nreturn () => locationGranted`)(
+    doc, { permissions: { query: async () => Object.assign(new EventTarget(), { state: 'prompt' }) } }, () => true, async () => android,
+  ) as () => boolean
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
+  await settle()
+  assert.equal(granted(), true)
+  // Taken away in Android's settings, which hides the page.
+  android = false
+  doc.dispatchEvent(new Event('visibilitychange'))
+  await settle()
+  assert.equal(granted(), false)
 })
 
 test('a fix of this page wins over the kept one', async (t) => {

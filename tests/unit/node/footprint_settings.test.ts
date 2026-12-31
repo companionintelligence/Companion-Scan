@@ -51,7 +51,7 @@ test('Delete photos\' confirm counts the walks this phone remembers: the walk, t
   assert.equal(
     deletePhotosBody(12, 'beta-red'),
     'This deletes the photos for 3D from the 12 walks this phone remembers sending to beta-red. The scans made from them '
-      + 'are deleted too. Walks this phone doesn\'t remember and walks from other phones aren\'t touched.',
+      + 'are deleted too. That includes photos and scans still waiting on this phone. Walks this phone doesn\'t remember and walks from other phones aren\'t touched.',
   )
   assert.match(deletePhotosBody(1, 'beta-red'), /^This deletes the photos for 3D from the walk this phone remembers sending to beta-red\./)
 })

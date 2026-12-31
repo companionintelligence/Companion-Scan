@@ -645,8 +645,8 @@ let forgetting: Promise<number> | undefined
 
 /**
  * Deletes what was kept before the app was last opened, here and in the offline queue, and says how many frames that
- * was. As the app is opened, the object photos of the scan uploads waiting in the queue are taken out of them as well (the
- * scans are kept). Called as a page of the app starts, before anything that can fail or return: a page that never gets as far as
+ * was. As the app is opened, the object photos of the scans waiting in the queue and in the scan outbox are taken out of
+ * them as well (the scans are kept). Called as a page of the app starts, before anything that can fail or return: a page that never gets as far as
  * sending, such as a scanner with no AR or one that stops on an error, must not keep them either. Once a page. Never
  * throws.
  */
@@ -666,6 +666,8 @@ export function forgetFramesFromBeforeLaunch(): Promise<number> {
       // counted. Only as the app is opened: a build that stores them clean leaves nothing to find, reading every waiting scan
       // is not free, and the queue takes them out of what it sends in any case.
       opened ? forgetQueuedPictures().catch(failed) : 0,
+      // The same for the scans in the outbox, which only the scanner opens. Loaded only then, for the pages that keep no scan.
+      opened ? import('./scan-outbox-page.ts').then((outbox) => outbox.forgetOutboxPictures(run())).catch(failed) : 0,
     ])
     return kept + queued
   })().catch(failed)

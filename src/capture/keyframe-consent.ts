@@ -143,12 +143,19 @@ export function waitingDeletedText(count: number): string {
     : `${count} camera frames still waiting on this phone were deleted, unsent.`
 }
 
+/** The same for the scans made from the frames that were waiting on this phone. */
+export function waitingScansDeletedText(count: number): string {
+  if (count === 0) return ''
+  return count === 1 ? '1 scan still waiting on this phone was deleted, unsent.'
+    : `${count} scans still waiting on this phone were deleted, unsent.`
+}
+
 /**
  * The second question, asked once the person has agreed to delete the frames: whether the scans made from them go too.
  * Withdrawing a photo upload means the saved scan and its object crops go as well, which only the person can choose.
  */
 export const CONFIRM_DELETE_SCANS_TEXT =
-  'Also delete the saved scans made from these frames, with their object photos? This cannot be undone. Choose Cancel to keep the scans.'
+  'Also delete the scans made from these frames, with their object photos? Those still waiting on this phone go too. This cannot be undone. Choose Cancel to keep the scans.'
 
 /** "Server: scan.example.ts.net": where the frames go, in the dialog, so the person can check it. */
 export function serverLine(host: string): string {
@@ -546,6 +553,22 @@ export interface DeleteSentFramesResult {
   forgotten: number
 }
 
+/** Deletes the scans of these sessions that wait on this phone to be sent (scan-outbox.ts discardSessions). Resolves how many. */
+export type DropScans = (sessionIds: readonly string[]) => Promise<number>
+
+/**
+ * Drops the waiting scans of the sessions `deleteSentFrames` is about to ask for with their scans. When it can't, the rest is
+ * still deleted: the server refuses a scan of a walk it deleted with its scans (server/withdrawn_sessions.ts).
+ */
+export async function dropWaitingScans(ledger: KeyframeSessionLedger, drop: DropScans | undefined): Promise<number> {
+  try {
+    return await drop?.(ledger.ids()) ?? 0
+  } catch (error) {
+    console.warn('[keyframes] could not delete the scans waiting on this phone:', error)
+    return 0
+  }
+}
+
 /**
  * Asks the server in use to delete each session this phone sent to it. A session that is gone is done, and only the delete
  * route's own 404 says so: a server from before the route answers every DELETE with a plain 404 and has removed nothing,
@@ -639,7 +662,7 @@ export function deleteResultText(result: DeleteSentFramesResult, hadAny: boolean
     return `This phone does not remember sending frames to this server. Frames sent by another phone, or before this phone kept a list, go when their scan is deleted.${result.elsewhere > 0 ? ` ${ledgerNote({ elsewhere: result.elsewhere, forgotten: 0 })}` : ''}`
   }
   // Not "deleted": the server has only taken these on (202), and says 404 once they are gone.
-  const waiting = result.pending > 0 ? ` ${pendingText(result.pending)}` : ''
+  const waiting = result.pending > 0 ? ` ${pendingText(result.pending, withScans)}` : ''
   const others = result.scansOfOthers ?? 0
   const kept = (result.scansKept ? ' The saved scans are still on your server, which cannot delete them with their frames.' : '') +
     (result.scansRefused ? ` ${refusedText(result.scansRefused)}` : '') +
@@ -651,7 +674,7 @@ export function deleteResultText(result: DeleteSentFramesResult, hadAny: boolean
   }
   const removed = result.deleted + result.alreadyGone
   if (result.failed > 0) return `Deleted ${removed}. ${result.failed} could not be deleted. Try again.${kept}${waiting}${tail}`
-  if (removed === 0 && result.pending > 0) return `${pendingText(result.pending)}${tail}`
+  if (removed === 0 && result.pending > 0) return `${pendingText(result.pending, withScans)}${tail}`
   const what = withScans && !result.scansKept && !result.scansRefused && !others ? 'the frames and saved scans' : 'the frames'
   return (removed === 1 ? `Deleted ${what} from 1 scan session on your server.` : `Deleted ${what} from ${removed} scan sessions on your server.`) + kept + waiting + tail
 }
@@ -663,9 +686,13 @@ function refusedText(scans: number): string {
     : `${scans} saved scans made from them are still on your server: deleting them needs an editor of their Place.`
 }
 
-/** What is said of sessions the server answered 202 for: hidden now, and deleted when the job reading them has ended. */
-function pendingText(pending: number): string {
+/**
+ * What is said of sessions the server answered 202 for: hidden now, and deleted when the job reading them has ended. With their
+ * scans it can also be a scan of them that a job works on, or one that is still arriving.
+ */
+function pendingText(pending: number, withScans: boolean): string {
   const sessions = pending === 1 ? '1 scan session' : `${pending} scan sessions`
+  if (withScans) return `What is left of ${sessions} is hidden on your server and will be deleted as soon as the server has finished with it. Press again to check.`
   return `The frames from ${sessions} are hidden on your server and will be deleted when the job reading them ends. Press again to check.`
 }
 

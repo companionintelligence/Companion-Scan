@@ -269,7 +269,7 @@ test.describe('Settings', () => {
     await openSettings(page)
     await settings(page).getByRole('button', { name: 'Delete photos this phone sent' }).click()
     const confirm = page.getByRole('alertdialog', { name: 'Delete the photos this phone sent?' })
-    await expect(confirm).toContainText('This deletes the photos for 3D from the 2 walks this phone remembers sending to localhost. The scans made from them are deleted too. Walks this phone doesn\'t remember and walks from other phones aren\'t touched.')
+    await expect(confirm).toContainText('This deletes the photos for 3D from the 2 walks this phone remembers sending to localhost. The scans made from them are deleted too. That includes photos and scans still waiting on this phone. Walks this phone doesn\'t remember and walks from other phones aren\'t touched.')
     await expect(confirm.getByRole('button', { name: 'Keep them' })).toBeFocused()
     await confirm.getByRole('button', { name: 'Delete photos and scans' }).click()
     await expect.poll(() => state.deleted).toEqual(['sess-one?withScans=1', 'sess-two?withScans=1'])

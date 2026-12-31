@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { Hono } from 'hono'
 import sharp from 'sharp'
@@ -63,6 +64,55 @@ test('a lost acknowledgement survives restart, routes check the current session 
   assert.equal((await server.post(path, { ...example, updatedAt: 130 }, mine)).status, 409)
   assert.equal((await server.get(item, mine)).status, 404)
   assert.equal((await server.get(item, other)).status, 200)
+})
+
+test('delete-all erases every account\'s captures, those of one off the allowlist too, and a late retry restores none', async t => {
+  const appDir = await mkdtemp(join(tmpdir(), 'scan-field-clear-'))
+  const second = 'other@example.com'
+  const allowing = (...emails: string[]) => ({ ...SIGN_IN_ON, PORTAL_OIDC_ALLOWED_EMAILS: emails.join(',') })
+  const mine = { bearer: await companionSession(), headers }
+  const other = { bearer: await companionSession(second), headers: { 'X-Scan-Owner': encodeURIComponent('sub-' + second) } }
+  let server = await startServer(allowing(TEST_EMAIL, second), undefined, { appDir })
+  t.after(async () => {
+    await server.stop()
+    await rm(appDir, { force: true, recursive: true })
+  })
+  const clear = () => server.request('DELETE', '/scans?confirm=delete-all', { bearer: mine.bearer })
+  // None was ever sent: no database is made for it.
+  const none = await clear()
+  assert.deepEqual([none.status, none.json<{ observations: number }>().observations], [200, 0], none.text)
+  const file = join(server.scansDir, '.field-observations', 'observations.sqlite')
+  await assert.rejects(readFile(file), { code: 'ENOENT' })
+  assert.equal((await server.post(path, example, mine)).status, 200)
+  assert.equal((await server.post(path, { ...example, note: 'Spoken by the second account', audio: 'data:audio/aac;base64,AQID' }, other)).status, 200)
+  await server.stop()
+  server = await startServer(allowing(TEST_EMAIL), undefined, { appDir })
+  assert.equal((await server.request('DELETE', item + '?updatedAt=120', other)).status, 401, 'an account taken off the allowlist deletes nothing itself')
+  assert.ok((await readFile(file)).includes('Spoken by the second account'))
+  const cleared = await clear()
+  assert.deepEqual([cleared.status, cleared.json<{ observations: number }>().observations], [200, 2], cleared.text)
+  assert.equal((await server.get(item, mine)).status, 404)
+  assert.equal((await server.post(path, example, mine)).status, 409)
+  const left = await readFile(file)
+  for (const said of ['Spoken by the second account', 'AQID', example.title]) assert.equal(left.includes(said), false, said)
+})
+
+test('captures are erased one at a time: what went before one that cannot be erased stays erased, and asking again erases the rest', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'field-forget-'))
+  const store = new ObservationStore(dir)
+  t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }) })
+  const saved = ['one', 'two', 'three'].map(name => ({ sub: 'sub-' + name, email: name + '@example.com' }))
+  for (const by of saved) assert.ok(store.save(by, example, 1))
+  const left = () => saved.map(by => store.list(by).length)
+  // One write for all of them needs room on the disk for a copy of them all, and undoes everything when it fails.
+  const other = new DatabaseSync(join(dir, '.field-observations', 'observations.sqlite'))
+  other.exec("CREATE TRIGGER full BEFORE UPDATE OF entry ON inbox WHEN OLD.subject = 'sub-two' BEGIN SELECT RAISE(ABORT, 'full'); END")
+  assert.throws(() => store.forgetAll(), /full/)
+  assert.deepEqual(left(), [0, 1, 1])
+  other.exec('DROP TRIGGER full')
+  other.close()
+  assert.equal(store.forgetAll(), 2)
+  assert.deepEqual(left(), [0, 0, 0])
 })
 
 test('a link reads only the preview and expires, rotates, revokes or closes on edits, deletion or lost eligibility', async t => {

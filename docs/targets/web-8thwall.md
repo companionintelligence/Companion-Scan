@@ -20,6 +20,11 @@ iPad Safari, which have no WebXR AR.
   ARCore, headset browsers), the page starts [WebXR](web-webxr.md) first and 8th Wall takes over if
   that session cannot start, or gives a phone no camera picture. `?ar=8thwall` goes straight to
   8th Wall.
+- **After the phone was locked.** Android ends the page's camera when the phone locks. Once the page is back, the scanner
+  starts the engine again, once, and the walk goes on in a new map. If the camera then fails, or gives no picture within 5
+  seconds, the scanner says that AR stopped, and **Save and end** keeps the walk
+  (`tests/unit/node/frame_epoch_eighthwall.test.ts`; not run on a phone:
+  [Checklist E, row 18](../testing/DEVICE_TESTING.md#checklist-e--native-arcore-scan-android-app)).
 - The engine is Niantic Spatial's XR Engine: free to use, proprietary, and not open source. It
   carries its own licence agreement, reproduced in the header of `public/xr.js` and separate from
   this repository's licence ([NOTICE.md](../../NOTICE.md)).

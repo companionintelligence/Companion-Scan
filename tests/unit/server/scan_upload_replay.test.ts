@@ -41,8 +41,9 @@ async function run(
   key: string | null,
   store: () => Promise<ScanUploadReply>,
   stillStored: (reply: ScanUploadReply) => Promise<boolean> = always,
+  withoutCrops: string | null = null,
 ): Promise<{ reply: ScanUploadReply; replayed: boolean }> {
-  const upload = await replays.claim(key, stillStored)
+  const upload = await replays.claim(key, stillStored, withoutCrops)
   try {
     if (upload.replay) return { reply: upload.replay, replayed: true }
     const reply = await store()
@@ -162,6 +163,30 @@ test('a repeat that waited on an upload that then failed stores it itself', asyn
   await assertRejects(() => first)
   assertEquals((await second).replayed, false)
   assertEquals(uploads.runs, 1)
+})
+
+test('a repeat without the photos is the upload that came with them, being stored or stored; one with other photos is not', async () => {
+  const replays = new ScanUploadReplays()
+  const uploads = counter()
+  const photos = (byte: number) => new Map([['obj-1', new Uint8Array([byte])]])
+  const keyWith = (crops: Map<string, Uint8Array>) => uploadReplayKey('sess-1:abc', GLB, '{"scanName":"a"}', null, null, crops)
+  const bare = keyWith(new Map())
+  const [first, during] = await Promise.all([
+    run(replays, keyWith(photos(1)), uploads.store, always, bare),
+    run(replays, bare, uploads.store),
+  ])
+  assertEquals([first.replayed, during.replayed, during.reply.filename, uploads.runs], [false, true, '1_scan.glb', 1])
+  assertEquals((await run(replays, bare, uploads.store)).reply.filename, '1_scan.glb')
+  assertEquals((await run(replays, keyWith(photos(2)), uploads.store, always, bare)).reply.filename, '2_scan.glb', 'other photos: a new upload')
+  assertEquals((await run(replays, bare, uploads.store)).reply.filename, '1_scan.glb', 'still the first\'s')
+  await replays.forget('1_scan.glb')
+  assertEquals((await run(replays, bare, uploads.store)).replayed, false, 'a deleted scan is forgotten under both')
+})
+
+test('an upload with photos that failed is forgotten under both its keys', async () => {
+  const replays = new ScanUploadReplays()
+  await assertRejects(() => run(replays, 'with', () => Promise.reject(new Error('disk full')), always, 'without'))
+  assertEquals(replays.size, 0)
 })
 
 test('an upload whose scan was deleted since is stored again', async () => {

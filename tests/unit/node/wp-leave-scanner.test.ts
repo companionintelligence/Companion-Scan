@@ -129,12 +129,17 @@ test('the scanner arms the teardown once, stops the AR provider last, and reload
   assert.match(leave, /if \(storedPlaceSelection\(\) === null\) rememberPlaceSelection\(null\)\n\s*window\.location\.replace\('\/'\)/)
 })
 
-test('when ARKit stops the session under a scan, the scanner says why, and its answer ends the scan as Stop does, asked once', () => {
+test('when AR stops under a scan, the scanner says why, and its answer ends the scan as Stop does, asked once', () => {
   const main = read('src/main.ts')
-  const from = main.indexOf('provider.onSessionFailed((failure) => {')
-  assert.notEqual(from, -1, 'the scanner listens for the native session failing')
-  assert.match(main.slice(0, from), /if \(provider instanceof NativeARProvider\) \{\s*$/, 'on the native provider, the one that has it')
-  const handler = code(main.slice(from, main.indexOf('\n    })\n', from)))
+  const from = main.indexOf('const onSessionFailed = (failure')
+  assert.notEqual(from, -1, 'the scanner has one answer to it')
+  const handler = code(main.slice(from, main.indexOf('\n  }\n', from)))
+  // ARKit's session (NativeARProvider.onSessionFailed), and a camera 8th Wall could not open again after the phone was locked
+  // (EighthWallProvider.onCameraLost; frame_epoch_eighthwall.test.ts), on the engine that runs once AR has started.
+  const start = main.indexOf('    await provider.start(canvas)\n')
+  const onNative = main.indexOf('  if (provider instanceof NativeARProvider) provider.onSessionFailed(onSessionFailed)\n')
+  const onEighthWall = main.indexOf("  activeXR8(provider)?.onCameraLost(() => onSessionFailed({ message: 'the camera did not start again.', beforeFirstPose: false }))\n")
+  assert.ok(from < onNative && onNative < start && start < onEighthWall, 'the scanner listens for both')
   // Before the first pose the verdict has said why (applyPreflightVerdict). After it, AR has stopped whatever else is going on.
   assert.match(handler, /\{\n\s*if \(failure\.beforeFirstPose\) return\n\s*arStopped = true\n\s*locationWatch\.end\(\)\n\s*autoCapture\.paused = true\n/)
   assert.match(handler, /title: 'AR stopped',\s*lines: \[`The phone stopped tracking the room: \$\{failure\.message\}`/, 'the person is told why')

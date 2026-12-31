@@ -3,7 +3,7 @@
  *
  * POST /infer              multipart { image: File, mode?, label?, profile? } → RawDetection[]
  * POST /infer/describe-local  multipart { image: File, label? } → RawDetection[] — describe, never by an Ollama cloud or remote model
- * POST /upload-scan        multipart { file: File(.glb), metadata?: JSON } → { filename, job }; a repeat with the same Idempotency-Key and bytes gets the first reply
+ * POST /upload-scan        multipart { file: File(.glb), metadata?: JSON } → { filename, job }; a repeat with the same Idempotency-Key and bytes, with the same crops or none, gets the first reply | 410 (its walk was deleted with its scans)
  * GET  /scans              → [{ filename, size, uploadedAt, optimized, job, owner }]; owner is { sub, email } or null
  *                            (server/scan_owner.ts). ?mine=1: the signed-in caller's own only
  * GET  /scans/:filename    → model/gltf-binary (source or derived artifact)
@@ -16,7 +16,7 @@
  * POST /scans/:filename/optimize     → (re-)enqueue optimization job
  * POST /scans/:filename/tag-edits    JSON { objectId, label?, category?, notes?, description?, facts?, fields?, visible? } → { ok, patch, revision, slug, kept? } | 409: a tag edited on the phone, stored as an object patch of its Place (server/world/scan_tag_edit.ts)
  * DELETE /scans/:filename            → delete stored .glb + sidecars + derived artifacts + the scan's camera-frame sessions (202 while a job on it stops, 404 once gone); with sign-in on, its owner only
- * DELETE /scans?confirm=delete-all   → clear scan storage and every camera-frame session (test reset); with sign-in on, the server's owner only
+ * DELETE /scans?confirm=delete-all   → clear scan storage, every camera-frame session and every account's Quick captures (test reset); with sign-in on, the server's owner only
  * GET  /capabilities       → CapabilityReport (external tools, GPU/Vulkan, pipeline readiness) + `basemap` (the map tile source, MAP_TILE_SOURCE)
  * GET  /jobs               → Job[]   (processing queue state)
  * GET  /jobs/:id           → Job
@@ -24,7 +24,7 @@
  * POST /sessions/:id/keyframes         multipart { image, meta } → { ok, index }
  * POST /sessions/:id/finalize          JSON { glbFilename?, … } → session record
  * GET  /sessions/:id                   → session record, with keyframeIndices: the frames it holds
- * DELETE /sessions/:id                → remove one session's camera frames (202 while a job reading them stops, 404 once gone, 409 for the session an upload or a registered capture's scan is made from); ?withScans=1 takes the scans made from them too, a registered capture's included, each for an editor of its world, with sign-in on only by the owning account. A retained scan is listed in a 422.
+ * DELETE /sessions/:id                → remove one session's camera frames (202 while a job reading them stops, 404 once gone, 409 for the session an upload or a registered capture's scan is made from); ?withScans=1 takes the scans made from them too, a registered capture's included, each for an editor of its world, with sign-in on only by the owning account, and refuses scans and photos of it that arrive later (server/withdrawn_sessions.ts). A retained scan is listed in a 422.
  * GET  /sessions/:id/station-coverage  → station-dome coverage + whether it can reconstruct
  * POST /sessions/:id/station-capture   JSON { name?, projectId?, areaId?, knownDistances? } → 202 { sessionId, scanId, jobId, frameCount, stationCount, framesPerStation } | 422 (cannot reconstruct)
  * GET  /sessions/:id/known-distances   → { sessionId, measurements }
@@ -176,6 +176,7 @@ import { QuestEnrichment, questDigest } from './quest_enrichment.ts'
 import { frameDetections, questFrameSnapshot, sessionFrameTags, savedFrameTags, type QuestFrameTags } from './quest_frame_tags.ts'
 import { SENSOR_DEPTH_FILE_RE } from './keyframe_sensor_depth.ts'
 import {
+  deleteSessionDirectories,
   deleteSessionWithScans,
   deleteStreamedSession,
   holdSessionDeletion,
@@ -426,6 +427,7 @@ import { namesObjectPatch, planObjectRevert } from '../src/world/object-revert.t
 import { planScanTagEdit } from './world/scan_tag_edit.ts'
 import { ScanReplacements, mergeReplacementSidecar, scanReplacedByUpload } from './world/scan_replace.ts'
 import { hasReplacementProof, recordReplacementProof, ScanUploadReplays, type UploadClaim, UPLOAD_KEY_HEADER, UPLOAD_REPLAYED_HEADER, uploadReplayKeyInSlices } from './scan_upload_replay.ts'
+import { WithdrawnSessions } from './withdrawn_sessions.ts'
 import { ROOM_PLAN_SUFFIX, uploadedRoomPlan } from './room_plan.ts'
 import { ROOM_PLAN_PART } from '../src/world/room-plan.ts'
 import { CROPS_DIR_SUFFIX, glbWithCropsAt, isCropFileName } from './scan_crops.ts'
@@ -1676,8 +1678,9 @@ function destinationMatches(c: Context, owner: ScanOwner | null): boolean {
 
 // The field inbox is account-only even on an otherwise open install. The
 // recipient endpoint can read only one explicitly prepared share projection.
+const observations = new ObservationStore(SCANS_DIR)
 registerObservations(app, {
-  store: new ObservationStore(SCANS_DIR),
+  store: observations,
   owner: async c => ownerOf(await headerSessionFor(c, scanAuthCfg)),
   matches: destinationMatches,
   allowed: email => signInEnabled(scanAuthCfg) && isAllowedEmail(scanAuthCfg, email),
@@ -1686,6 +1689,15 @@ registerObservations(app, {
 /** The uploads stored with an Idempotency-Key lately, so that a retry of one is not stored twice. */
 const scanUploads = new ScanUploadReplays()
 await scanUploads.resume(SCANS_DIR)
+
+/** The walks deleted with their scans, so that a scan still on its way here is not stored (server/withdrawn_sessions.ts). */
+const withdrawnSessions = new WithdrawnSessions()
+await withdrawnSessions.resume(SCANS_DIR)
+/**
+ * 410, so that a client stops sending it: public/sw.js lets go of a scan it gets one for, and so does the app's outbox when
+ * `withdrawn` says that it is this server's answer (src/capture/scan-outbox.ts, verdictOf).
+ */
+const SCAN_WITHDRAWN = { error: 'This scan was not saved, because its walk was deleted together with its scans.', withdrawn: true }
 
 /** The copies that uploads sent again for their capture session replaced lately (TAM-1, server/world/scan_replace.ts). */
 const scanReplacements = new ScanReplacements({ scansDir: SCANS_DIR })
@@ -1700,7 +1712,7 @@ async function reoptimizeScan(filename: string): Promise<WorldJob> {
   return job
 }
 
-app.post('/upload-scan', async (c) => {
+app.post('/upload-scan', (c) => withdrawnSessions.whileArriving(c.req.header(UPLOAD_KEY_HEADER), async (arriving) => {
   console.log('[server] /upload-scan route triggered')
   // Read before the upload, which can outlast a Portal token of an hour (LOGIN-08).
   const owner = await requestOwner(c)
@@ -1723,15 +1735,19 @@ app.post('/upload-scan', async (c) => {
   // The walk a scan names (`sessionId`) becomes the scan's. Deleting the scan takes its frames. A Place the scan is filed
   // in opens its photos to the Place's links. So only the walk's owner names it, as only they add frames to it.
   // A phone keeps a scan it got a 403 for and sends it again once its own account is back (src/page-upload-queue.ts).
-  // Parsed only where the check runs, and no longer than the upload's metadata sanitiser reads (one parse holds the one
-  // thread): longer metadata is stored without its own fields, so it names no walk.
+  // Parsed no longer than the upload's metadata sanitiser reads (one parse holds the one thread): longer metadata is stored
+  // without its own fields, so it names no walk.
   const metaField = form.get('metadata')
-  const namedWalk = SESSION_GUARD_ON && typeof metaField === 'string' && metaField.length <= MAX_CHECKED_METADATA_CHARS
+  const namedWalk = typeof metaField === 'string' && metaField.length <= MAX_CHECKED_METADATA_CHARS
     ? parseJsonObject(metaField)?.['sessionId']
     : undefined
   if (typeof namedWalk === 'string' && await madeByAnotherAccount(c, () => sessionRecordOf(namedWalk), owner)) {
     return c.json({ error: 'Only the owner of this walk can add a scan to it.' }, 403)
   }
+  // Its walk was deleted together with its scans while this one waited on the phone, or since it began to arrive.
+  arriving.names(namedWalk)
+  const account = SESSION_GUARD_ON ? owner?.sub ?? null : null
+  if (arriving.withdrawn(account)) return c.json(SCAN_WITHDRAWN, 410)
 
   // Sanitise filename: strip path components, allow only safe chars, remove double dots.
   const rawName = (file.name || '')
@@ -1752,15 +1768,17 @@ app.post('/upload-scan', async (c) => {
     // A repeat of an upload this server stored, whose reply was lost on the way back, gets that upload's reply, and
     // nothing is stored or queued again (server/scan_upload_replay.ts).
     const { crops, refused: cropsRefused } = await form.crops()
-    const replayKey = await uploadReplayKeyInSlices(
+    const replayKeyWith = (photos: typeof crops) => uploadReplayKeyInSlices(
       c.req.header(UPLOAD_KEY_HEADER),
       new Uint8Array(buffer),
       typeof metaRaw === 'string' ? metaRaw : null,
       typeof roomRaw === 'string' ? roomRaw : null,
       owner?.sub ?? null,
-      crops,
+      photos,
       roomRaw !== null && typeof roomRaw !== 'string',
     )
+    const replayKey = await replayKeyWith(crops)
+    const keyWithoutCrops = crops.size > 0 ? await replayKeyWith(new Map()) : null
     upload = await scanUploads.claim(
       replayKey,
       // A replacement that was taken back since (a delete put the earlier copy back) is not stored any more.
@@ -1790,6 +1808,7 @@ app.post('/upload-scan', async (c) => {
             !(earlier.replacementId && scanReplacements.wasUndone(earlier.replacementId))
         })
       },
+      keyWithoutCrops,
     )
     if (upload.replay) {
       console.log(`[scan] ${upload.replay.filename} was sent again with the same key and bytes: answered as before, nothing stored`)
@@ -1883,6 +1902,12 @@ app.post('/upload-scan', async (c) => {
     })
     await SCANS.made(filename)
     await markScansFolderHeld()
+    // Deleted while it was being stored: that deletion may have listed the scans before this one was there to list.
+    if (arriving.withdrawn(account)) {
+      const { status } = await deleteScanAndReplaced(filename)
+      console.log(`[scan] ${filename} was stored as its walk was deleted with its scans, so it is deleted too (${status})`)
+      return c.json(SCAN_WITHDRAWN, 410)
+    }
     console.log(`[scan] Saved ${filename} (${(buffer.byteLength / 1024).toFixed(0)} KB${crops.size > 0 ? `, ${crops.size} crop(s)` : ''})`)
     if (sanitised) console.log(`[scan] Saved metadata for ${filename}`)
     if (projectTransformRejected) console.warn(`[scan] Set aside the projectTransform of ${filename}: ${projectTransformRejected}`)
@@ -1929,7 +1954,7 @@ app.post('/upload-scan', async (c) => {
     // An upload that stopped before its reply is forgotten, so its retry stores it.
     upload?.release()
   }
-})
+}))
 
 /** True for pipeline-derived artifacts that shouldn't appear in the scan list: the optimizer's `.opt.glb` and
  * `.lodN.glb`, LingBot-Map's `.lingbot.glb` point cloud, which is a layer of its scan, not a scan (F-30), and the
@@ -2777,7 +2802,7 @@ app.delete('/scans', async (c) => {
   if (confirm !== 'delete-all') {
     return c.json({ error: 'Add ?confirm=delete-all to clear scan storage' }, 400)
   }
-  // Every account's scans and frames, from every world: with sign-in on, the server's owner alone, the account that holds
+  // Every account's scans, frames and Quick captures, from every world: with sign-in on, the server's owner alone, the account that holds
   // the owner's role on every world (isOwnerEmail, world_access.ts accountRole). With sign-in off as it was.
   if (SESSION_GUARD_ON && !isOwnerEmail(scanAuthCfg, (await requestOwner(c))?.email)) {
     return c.json({ error: 'Only the owner of this server can delete every scan.' }, 403)
@@ -2804,6 +2829,7 @@ app.delete('/scans', async (c) => {
     splatSuffixes: SPLAT_ARTIFACT_MIME.map(({ suffix }) => suffix),
     // As for one scan: a job the worlds still call processing that the pump is not running is not waited for.
     runningJobs: async () => (await scanWorlds.runningJobs()).filter((job) => worldJobPump.isRunning(job.jobId)),
+    forgetObservations: () => observations.forgetAll(),
     removeAllSummaries: () => removeAllSummaries(SUMMARIES_DIR),
     dropAllWorldExports: () => scanWorlds.dropAllExports(),
     removeAllFromWorlds: removeAllScansFromWorlds,
@@ -2899,7 +2925,12 @@ app.post('/sessions', async (c) => {
     return c.json({ error: 'Invalid session id' }, 400)
   }
   const sessionId = body.sessionId ?? newServerSessionId()
+  // Who made it, when the request is signed in (LOGIN-08). Kept as the record moves on: finalize and a station capture
+  // write the record back with it.
+  const owner = await requestOwner(c)
   if (sessionIsBeingDeleted(sessionId)) return c.json({ error: 'Session not found' }, 404)
+  // Deleted with its scans while its photos waited on the phone, which lets go of them at this answer (src/capture/held-frames.ts).
+  if (withdrawnSessions.has(SESSION_GUARD_ON ? owner?.sub ?? null : null, sessionId)) return c.json({ error: 'Session not found' }, 404)
 
   // Optional take membership. A take is N simultaneous captures of one subject,
   // and it is the *derived* set of sessions sharing a takeId rather than a
@@ -2911,9 +2942,6 @@ app.post('/sessions', async (c) => {
   const clientId = takeId && isClientId(body.clientId) ? body.clientId : null
 
   await fs.mkdir(`${SESSIONS_DIR}/${sessionId}`, { recursive: true })
-  // Who made it, when the request is signed in (LOGIN-08). Kept as the record moves on: finalize and a station capture
-  // write the record back with it.
-  const owner = await requestOwner(c)
   const record = {
     sessionId,
     startedAt: new Date().toISOString(),
@@ -3036,6 +3064,7 @@ app.post('/sessions/:id/keyframes', async (c) => {
 // upload whose reply was lost was stored under a name the phone never learnt, and a headset's capture is registered as
 // a scan when it is finalized (deleteSessionWithScans). Before deleting anything, check both the account that made each
 // scan and the caller's editor role in its world. List retained scans in a 422 so clients never report a complete deletion.
+// A scan of the walk that arrives after that is refused (410), and while one is arriving the answer is 202 (withdrawn_sessions.ts).
 app.delete('/sessions/:id', async (c) => {
   const id = c.req.param('id')
   const deleteSession = () => deleteStreamedSession(SESSIONS_DIR, id, {
@@ -3051,10 +3080,13 @@ app.delete('/sessions/:id', async (c) => {
     if (c.req.query('withScans') !== '1') return deleteSession()
     let sessions: Promise<SessionIndex> | undefined
     const index = () => sessions ??= loadSessionIndex(SESSIONS_DIR, { forOwnership: true })
-    return deleteSessionWithScans(id, {
+    // Before the scans are listed, so that one still on its way is listed or refused, never missed.
+    const withdrawal = withdrawnSessions.mark(caller?.sub ?? null, id)
+    const reply = await deleteSessionWithScans(id, {
       scansDir: SCANS_DIR,
       sessionsDir: SESSIONS_DIR,
       deleteSession,
+      arriving: () => withdrawnSessions.isArriving(id),
       refusal: async (filename) => {
         const denied = await scanWorldsDenial(c, [filename])
         if (denied) {
@@ -3073,6 +3105,10 @@ app.delete('/sessions/:id', async (c) => {
         return scan
       },
     })
+    // A 409 deleted nothing: the session of an upload goes with its scan.
+    if (reply.status === 409) withdrawal.undo()
+    else await withdrawal.keep()
+    return reply
   })
   if (!reply) return c.json({ error: 'Only the owner of this walk can delete it.' }, 403)
   // When no frames were found, a 404, and the 200 ?withScans=1 gives for the scans alone (one that counts no bytes of
@@ -3961,6 +3997,15 @@ app.use('/ingest-photos', ingestSlotGuard(ingestSlots))
 const ingestsInFlight = new Set<string>()
 const ingestInFlight = (name: string): boolean => [...ingestsInFlight].some((stem) => name === stem || name.startsWith(`${stem}.`))
 
+/**
+ * Removes the session an upload opened when no scan came to name it: no list shows its pictures, so nobody could delete
+ * them. Called once the ingest script has ended, so that nothing is written there any more.
+ */
+async function dropUnlistedSession(route: string, sessionId: string): Promise<void> {
+  const { failed } = await deleteSessionDirectories(SESSIONS_DIR, [sessionId])
+  for (const { reason } of failed) console.error(`[${route}] could not remove ${sessionId}, which no scan names: ${reason}`)
+}
+
 // ── Video ingest — "walk the house shooting normal video" ────────────────────
 //
 // POST /ingest-video   multipart { video: File, name?, fps? }
@@ -3983,6 +4028,8 @@ app.post('/ingest-video', async (c) => {
   const tmpName = `ingest-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`
   const tmpStem = `${tmpDir}/${tmpName}`
   let form: StreamedForm | null = null
+  /** The session made for this upload, until a scan names it. */
+  let unlisted: string | null = null
   ingestsInFlight.add(tmpName)
   try {
     // Oversized uploads are refused by declared length first, then by the bytes that arrive.
@@ -4090,6 +4137,7 @@ app.post('/ingest-video', async (c) => {
     if (!isServerSessionId(mintedSessionId)) {
       return c.json({ error: 'could not mint a session id for this upload' }, 500)
     }
+    unlisted = mintedSessionId
 
     // Run the ingest script; the LAST stdout line is JSON { sessionId, frameCount, sessionDir }.
     const output = await runWithDeadline('node', {
@@ -4153,8 +4201,11 @@ app.post('/ingest-video', async (c) => {
       console.warn(`[ingest-video] thumbnail extraction failed (exit ${output.code}); keeping the clip anyway:`, stderr.slice(-300))
       frameCount = 0
       // Mint a session directly. The clip still needs somewhere durable to live,
-      // and the id is what everything downstream keys off.
+      // and the id is what everything downstream keys off. The first goes, with
+      // the frames the script did write: no scan will name it.
+      await dropUnlistedSession('ingest-video', mintedSessionId)
       sessionId = newServerSessionId()
+      unlisted = sessionId
       await fs.mkdir(`${SESSIONS_DIR}/${sessionId}`, { recursive: true })
       await fs.writeFile(`${SESSIONS_DIR}/${sessionId}/session.json`, JSON.stringify({ sessionId, startedAt: new Date().toISOString(), keyframeCount: 0 }, null, 2))
     }
@@ -4211,6 +4262,7 @@ app.post('/ingest-video', async (c) => {
       // does, because a take may still be gaining members at this point.
       const { value: personScan } = await updateWorld(targetSlug, (world) =>
         registerSessionScan(world, sessionId, scanName ?? undefined, frameCount, 'person-capture', projectId, areaId))
+      unlisted = null
 
       broadcast({ type: EVENT.VIDEO_INGESTED, sessionId, scanId: personScan.scanId, jobId: '', frameCount }, scopeOfSlug(targetSlug, projectId))
       return c.json({
@@ -4233,6 +4285,7 @@ app.post('/ingest-video', async (c) => {
       })
       return { scan, job }
     })
+    unlisted = null
     await completeJobSoon(world.shareSlug, job.jobId)
 
     broadcast({ type: EVENT.VIDEO_INGESTED, sessionId, scanId: scan.scanId, jobId: job.jobId, frameCount }, scopeOfWorld(world))
@@ -4242,6 +4295,7 @@ app.post('/ingest-video', async (c) => {
     // have already been copied into the session directory above — that copy is
     // the durable artifact, and this only removes the upload's scratch files.
     for (const file of form?.files ?? []) await removeIfExists(file.path)
+    if (unlisted) await dropUnlistedSession('ingest-video', unlisted)
     ingestsInFlight.delete(tmpName)
   }
 })
@@ -4276,6 +4330,8 @@ app.post('/ingest-photos', async (c) => {
   // is read. The ingest script reads it, and the `finally` below removes it however the request ends.
   const tmpName = `ingest-photos-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`
   const tmpDir = `${SCANS_DIR}/${INGEST_TMP_DIR}/${tmpName}`
+  /** The session made for this upload, until a scan names it. */
+  let unlisted: string | null = null
   ingestsInFlight.add(tmpName)
   try {
     await fs.mkdir(tmpDir, { recursive: true })
@@ -4455,6 +4511,7 @@ app.post('/ingest-photos', async (c) => {
     if (!isServerSessionId(mintedSessionId)) {
       return c.json({ error: 'could not mint a session id for this upload' }, 500)
     }
+    unlisted = mintedSessionId
 
     // Run the ingest script; the LAST stdout line is JSON
     // { sessionId, frameCount, sessionDir, droppedBlurry, … }.
@@ -4524,7 +4581,8 @@ app.post('/ingest-photos', async (c) => {
       const assessment = assessStationCoverage(await readStationCoverage(ingestedDir))
       if (!assessment.ok) {
         console.warn(`[ingest-photos] refused ${sessionId} after ingest: ${assessment.verdict} — ${assessment.reason}`)
-        return c.json({ error: assessment.reason, sessionId, ...assessment }, 422)
+        // With no session id: the photos go with the refusal, and the phone sends every spot again.
+        return c.json({ error: assessment.reason, ...assessment }, 422)
       }
 
       let record: Record<string, unknown> = { sessionId }
@@ -4543,6 +4601,7 @@ app.post('/ingest-photos', async (c) => {
         measurements: parsedMeasurements.measurements,
         droppedBlurry: parsed.droppedBlurry ?? 0,
       })
+      unlisted = null
       broadcast({
         type: EVENT.PHOTOS_INGESTED,
         sessionId,
@@ -4576,6 +4635,7 @@ app.post('/ingest-photos', async (c) => {
       })
       return { scan, job }
     })
+    unlisted = null
     await completeJobSoon(world.shareSlug, job.jobId)
 
     broadcast({ type: EVENT.PHOTOS_INGESTED, sessionId, scanId: scan.scanId, jobId: job.jobId, frameCount }, scopeOfWorld(world))
@@ -4591,6 +4651,7 @@ app.post('/ingest-photos', async (c) => {
     try {
       await fs.rm(tmpDir, { recursive: true })
     } catch { /* already gone */ }
+    if (unlisted) await dropUnlistedSession('ingest-photos', unlisted)
     ingestsInFlight.delete(tmpName)
   }
 })

@@ -12,7 +12,7 @@
  */
 import { diagnostics, installDiagnostics, reportFailure } from './shared/diagnostics.ts'
 import { createEighthWallProvider, EighthWallProvider, preloadSlamChunk } from './ar/eighthwall'
-import { createNativeARProvider, NativeARProvider } from './ar/native'
+import { createNativeARProvider, NativeARProvider, type NativeSessionFailure } from './ar/native'
 import { rememberRoomModel, roomModelOffered, roomModelWanted } from './ar/room-model.ts'
 import { LIDAR_TRACKING_STATUS, lidarLayerOffered, lidarLayerWanted, lidarStopLine, rememberLidarLayer } from './ar/lidar-layer.ts'
 import { LidarCloud } from './scene/lidar-cloud.ts'
@@ -541,6 +541,7 @@ async function main() {
         if (sync) showToast(document, syncNews(sync))
         void clearWalks()
       },
+      withdrawn: (row) => { void clearWalks({ deleted: row }) },
     }).then((outbox) => {
       if (!outbox) return
       mountScanOutbox(outbox, openOutboxPage)
@@ -1094,7 +1095,7 @@ async function main() {
   // Whether location is allowed now, as locationAllowed reads it, kept current because New place asks without waiting. A fix
   // the last walk kept is not used once the person has taken location away. Unknown counts as no.
   let locationGranted = false
-  if (isAndroidShell() && !navigator.permissions?.query) {
+  if (isAndroidShell()) {
     let check = 0
     const refresh = (): void => {
       const current = ++check
@@ -1105,16 +1106,17 @@ async function main() {
     }
     document.addEventListener('visibilitychange', refresh)
     refresh()
+  } else {
+    void Promise.resolve()
+      .then(() => navigator.permissions?.query({ name: 'geolocation' }))
+      .then((status) => {
+        if (!status) return
+        const read = (): void => { locationGranted = status.state === 'granted' }
+        read()
+        status.addEventListener('change', read)
+      })
+      .catch(() => { locationGranted = false })
   }
-  void Promise.resolve()
-    .then(() => navigator.permissions?.query({ name: 'geolocation' }))
-    .then((status) => {
-      if (!status) return
-      const read = (): void => { locationGranted = status.state === 'granted' }
-      read()
-      status.addEventListener('change', read)
-    })
-    .catch(() => { locationGranted = false })
   // Counted from this tab's last walk: the kept fix is this tab's, while SCAN_ENDED_AT_KEY is written by every tab.
   newPlaceFix = () => (locationGranted ? geoTracker.placeFix(readWalkEndedHere()) : geoTracker.snapshot())
   /** Marks the walk ended. A fix this tab kept from before its last walk ended is an earlier walk's. It goes first. */
@@ -2941,7 +2943,18 @@ async function main() {
     }),
     canStreamNow: () => !appHasNoServer() && !document.getElementById('start-screen') && !cameraTimedOut() &&
       !headsetPreview(provider) && activeXR8(provider)?.hasCameraStream !== false,
+    dropScans: (sessionIds) => {
+      // The walk goes on, and what it saves from here on is not one of them.
+      store.forgetServerSessions(sessionIds)
+      return dropUnsentScans(sessionIds)
+    },
   })
+  if (!readOnlyScanner) {
+    deletedWalks?.addEventListener('message', ({ data }: MessageEvent<readonly string[]>) => {
+      store.forgetServerSessions(data)
+      void dropScansHere(data).catch((error: unknown) => console.warn('[main] could not delete the scans waiting on this phone:', error))
+    })
+  }
   kfStreamer.coverageTarget = () => arOverlay.patch
   kfStreamer.onAcceptedView = (view) => {
     if (!keyframeCountClosed) {
@@ -4114,33 +4127,33 @@ async function main() {
   // signal (a WebXR runtime with no backing AR service rejects requestSession()
   // instead, which the catch below classifies).
   provider.onPreflightVerdict?.((verdict) => applyPreflightVerdict(verdict, overlay))
-  // ARKit can stop the session under a running scan (NativeARProvider.onSessionFailed): no more poses are coming, and the provider
-  // has stopped. The person is told why, and the scan ends as Stop ends it, saved first. Before the first pose there is no scan to
-  // end, and the verdict above has said why.
-  if (provider instanceof NativeARProvider) {
-    provider.onSessionFailed((failure) => {
-      if (failure.beforeFirstPose) return
-      arStopped = true
-      locationWatch.end()
-      autoCapture.paused = true
-      // The Person button's title, and the line a tap on it writes, now say that AR stopped (src/capture/clip-camera.ts).
-      if (!clipRecorder) setPersonCaptureUI(false, '')
-      // A scan already ending goes on ending, on the Finish sheet. If it stays open ("Keep the scan open"), it says then
-      // that AR stopped (reopenWalk).
-      if (endingScan) return
-      overlay.setStatus(AR_STOPPED_TEXT, 'sticky')
-      // The Finish sheet is up: its Save room ends the scan. Keep scanning goes back to this status line.
-      if (finishSheet?.open) return
-      void askSheet({
-        title: 'AR stopped',
-        lines: [`The phone stopped tracking the room: ${failure.message}`, 'The scan so far is saved when it ends. Start a new scan to go on.'],
-        confirm: 'Save and end',
-        cancel: 'Not now',
-      }).then((end) => {
-        if (end) void stopScan()
-      })
+  // ARKit can stop the session under a running scan (NativeARProvider.onSessionFailed), and 8th Wall's camera can stay off after
+  // the phone was locked (EighthWallProvider.onCameraLost, below): no more poses are coming, and the provider has stopped. The
+  // person is told why, and the scan ends as Stop ends it, saved first. Before the first pose there is no scan to end, and the
+  // verdict above has said why.
+  const onSessionFailed = (failure: Pick<NativeSessionFailure, 'message' | 'beforeFirstPose'>): void => {
+    if (failure.beforeFirstPose) return
+    arStopped = true
+    locationWatch.end()
+    autoCapture.paused = true
+    // The Person button's title, and the line a tap on it writes, now say that AR stopped (src/capture/clip-camera.ts).
+    if (!clipRecorder) setPersonCaptureUI(false, '')
+    // A scan already ending goes on ending, on the Finish sheet. If it stays open ("Keep the scan open"), it says then
+    // that AR stopped (reopenWalk).
+    if (endingScan) return
+    overlay.setStatus(AR_STOPPED_TEXT, 'sticky')
+    // The Finish sheet is up: its Save room ends the scan. Keep scanning goes back to this status line.
+    if (finishSheet?.open) return
+    void askSheet({
+      title: 'AR stopped',
+      lines: [`The phone stopped tracking the room: ${failure.message}`, 'The scan so far is saved when it ends. Start a new scan to go on.'],
+      confirm: 'Save and end',
+      cancel: 'Not now',
+    }).then((end) => {
+      if (end) void stopScan()
     })
   }
+  if (provider instanceof NativeARProvider) provider.onSessionFailed(onSessionFailed)
   // Also before start(): the log must hear every discontinuity from the first frame on.
   scanFrameEpochs.attach(provider)
   reanchor.attach(provider)
@@ -4188,6 +4201,7 @@ async function main() {
     showCantStart(verdict.problem ?? 'didnt-start')
     return
   }
+  activeXR8(provider)?.onCameraLost(() => onSessionFailed({ message: 'the camera did not start again.', beforeFirstPose: false }))
   // A native session that could not start has handed the scan to the web runtime, which leaves the camera to a person clip.
   if (!clipRecorder) setPersonCaptureUI(false, '')
   // This page's SLAM frame begins here. Everything the store saves from now on carries this run's id, and
@@ -5630,6 +5644,25 @@ let scanOutbox: Awaited<ReturnType<typeof openScanOutbox>> = null
  */
 let clearWalks: (options?: ForgetOptions) => Promise<void> = async () => {}
 
+/**
+ * Deletes the scans of these walks that this phone still holds unsent, with its records of the walks: Delete photos this
+ * phone sent, in Settings and during a walk, takes the scans made from them. Resolves how many went.
+ */
+async function dropUnsentScans(sessionIds: readonly string[]): Promise<number> {
+  // The scans wait in the tab that keeps them (src/shared/scanner-lock.ts), and a walk may be going on there.
+  deletedWalks?.postMessage(sessionIds)
+  return dropScansHere(sessionIds)
+}
+
+/** Between this browser's tabs: the walks one of them was asked to delete with their scans. */
+const deletedWalks = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('companion-scan-deleted-walks')
+
+async function dropScansHere(sessionIds: readonly string[]): Promise<number> {
+  const dropped = await scanOutbox?.discardSessions(sessionIds) ?? []
+  if (dropped.length > 0) await clearWalks({ deleted: dropped })
+  return dropped.length
+}
+
 /** The room a kept scan saves into, for Scans on this phone: read from its scan entry once the Place store is open. */
 let outboxScanName: (row: ScanOutboxRecord) => Promise<string | null> = async () => null
 
@@ -5755,10 +5788,14 @@ function rememberPlaceSelection(projectId: string | null): void {
   }
 }
 
-/** Whether location is already allowed, so starting it shows no prompt. Unknown counts as no. */
+/**
+ * Whether location is already allowed, so starting it shows no prompt. Unknown counts as no. In the Android app only
+ * Android's own answer counts: its web view goes on saying 'prompt' after a yes, which the app gives it for that one
+ * question (ScanWebChromeClient).
+ */
 async function locationAllowed(): Promise<boolean> {
   try {
-    if (!navigator.permissions?.query && isAndroidShell()) return androidLocationGranted(scanARPlugin())
+    if (isAndroidShell()) return androidLocationGranted(scanARPlugin())
     const state = await navigator.permissions?.query({ name: 'geolocation' })
     return state?.state === 'granted'
   } catch {
@@ -5926,6 +5963,7 @@ function openHomeSettings(): void {
     captureSetup: helperProjectId !== null || isGuestLink(document) ? undefined : () => homeWays.sharedRoom('setup'),
     waiting: async () => (scanOutbox ? (await scanOutbox.list()).filter((row) => row.state !== 'synced' && visibleOutboxRow(row)).length : 0),
     openWaiting: () => openOutboxPage(SETTINGS_COPY.title),
+    dropScans: dropUnsentScans,
     help: () => { void runOnboarding().then(() => refreshAccountState()) },
     // A new server or a sign-in changes what Home and the account controls say.
     changed: () => {
