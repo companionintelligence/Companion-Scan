@@ -32,6 +32,7 @@ test('isBinaryGltf2 takes the glTF 2.0 header and nothing else', () => {
   assert(!isBinaryGltf2(encode('404 Not Found')), 'a 404 page')
   assert(!isBinaryGltf2(new Uint8Array(0)), 'no bytes')
   assert(!isBinaryGltf2(emptyGlb().slice(0, 8)), 'a header cut short')
+  assert(!isBinaryGltf2(emptyGlb().slice(0, 16)), 'a file cut off after its header')
   assert(!isBinaryGltf2(glbVersion1()), 'a glTF 1.0 binary')
   assert(!isBinaryGltf2(encode(JSON.stringify({ asset: { version: '2.0' } }))), 'a .gltf JSON file')
   const offset = new Uint8Array(4 + emptyGlb().length)
@@ -46,13 +47,14 @@ test('the upload route refuses a file that is not a binary glTF 2.0 and keeps no
       [encode('404 Not Found'), 'not-found.glb'],
       [new Uint8Array(0), 'empty.glb'],
       [glbVersion1(), 'version-one.glb'],
+      [emptyGlb().slice(0, 16), 'cut-off.glb'],
     ] as const) {
       const reply = await upload(server, bytes, name)
       assertEquals(reply.status, 400, `${name}: ${reply.text}`)
       assertStringIncludes(reply.text, 'not a glTF 2.0 binary')
     }
     const scans = (await server.get('/scans')).text
-    for (const name of ['not-found', 'empty', 'version-one']) assert(!scans.includes(name), `${name} is not listed: ${scans}`)
+    for (const name of ['not-found', 'empty', 'version-one', 'cut-off']) assert(!scans.includes(name), `${name} is not listed: ${scans}`)
     assertEquals((await server.get('/jobs')).json<unknown[]>().length, 0, 'no optimize job was queued')
 
     const kept = await upload(server, emptyGlb(), 'real.glb')
