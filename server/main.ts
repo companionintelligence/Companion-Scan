@@ -943,7 +943,7 @@ if (engine.mode === 'ollama' && HUB_LINK.env('OLLAMA_MODEL') === undefined) {
   console.log(formatSetupBanner())
 }
 // A load that failed (the model server was not there yet) is tried again when a frame comes, this long after it failed.
-// Not the ONNX engine's: it waits for no server, and each attempt reads its models into memory again.
+// Not the engines that read a model from this disk: they wait for no server, and each attempt reads it into memory again.
 const ENGINE_RETRY_MS = 10_000
 let engineLoading: Promise<void> | null = null
 let engineFailedAt = -Infinity
@@ -951,7 +951,7 @@ let engineFailedAt = -Infinity
 /** Loads the engine, one attempt at a time. Resolves when the attempt ends, or at once when there is none to make. */
 function loadEngine(): Promise<void> {
   if (engineLoading) return engineLoading
-  const waits = engine.mode === 'onnx' ? Infinity : ENGINE_RETRY_MS
+  const waits = engine.mode === 'onnx' || engine.mode === 'libreyolo26' ? Infinity : ENGINE_RETRY_MS
   if (modelLoaded || Date.now() - engineFailedAt < waits) return Promise.resolve()
   engineLoading = engine.load().then(() => {
     console.log('[server] Model sessions ready')

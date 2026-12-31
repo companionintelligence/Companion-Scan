@@ -147,9 +147,9 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
   const wildlife = engine === 'megadetector-sam2'
   const name = maskEngineName(engine)
   const setup = wildlife ? 'Run npm run setup:megadetector' + (payload.bioclip ? ' and npm run setup:scan-tags' : '') + ' on the Scan server.'
-    : onnx ? 'Install ONNX Runtime in the scan-tags environment and stage a licensed ' + name +
+    : onnx && engine !== 'libreyolo26-seg' ? 'Install ONNX Runtime in the scan-tags environment and stage a licensed ' + name +
       ' export with scripts/yolo_masks.py on the Scan server.' + (payload.bioclip ? ' Install BioCLIP with setup:scan-tags.' : '')
-    : coco || cross ? 'Run npm run setup:mask-engine -- ' + engine + (payload.bioclip ? ' and npm run setup:scan-tags' : '') + ' on the Scan server.'
+    : coco || cross || onnx ? 'Run npm run setup:mask-engine -- ' + engine + (payload.bioclip ? ' and npm run setup:scan-tags' : '') + ' on the Scan server.'
     : payload.bioclip ? 'Run npm run setup:scan-tags on the Scan server.' : SETUP
   const python = await locateTool(runnerToolLookup(coco || onnx ? 'scan-tags-python' : 'grounded-sam2-python'))
   if (!python.found || !python.path) return { status: 'skipped', remediation: setup }

@@ -6,13 +6,17 @@ import { MASK_ENGINES } from '../../../src/shared/mask-engines.ts'
 // Exercise the real installer CLI in isolation. Replace child processes before
 // importing it so a regression cannot start uv, fetch weights or touch a venv.
 function setup(...args: string[]) {
+  return script('setup-grounded-sam2.mjs', ...args)
+}
+
+function script(name: string, ...args: string[]) {
   return spawnSync(process.execPath, ['--input-type=module', '-e', `
     import child from 'node:child_process'
     import { syncBuiltinESMExports } from 'node:module'
     child.execFileSync = (_, args) => console.log(args.join(' '))
     syncBuiltinESMExports()
-    process.argv.splice(1, 0, 'setup-grounded-sam2.mjs')
-    await import('./scripts/setup-grounded-sam2.mjs')
+    process.argv.splice(1, 0, '${name}')
+    await import('./scripts/${name}')
   `, '--', ...args], { encoding: 'utf8', cwd: new URL('../../../', import.meta.url) })
 }
 
@@ -60,11 +64,32 @@ test('indoor cross-check stages the two models in separate environments', () => 
 
 test('YOLO setup installs a runtime without fetching a graph or touching the other model families', () => {
   for (const { id, kind } of MASK_ENGINES) {
-    if (kind !== 'onnx') continue
+    if (kind !== 'onnx' || id === 'libreyolo26-seg') continue
     const { status, stdout, stderr } = setup('--mask-engine', id)
     assert.equal(status, 0, stderr)
     assert.match(stdout, /scan-tags.*requirements-yolo-onnx\.txt/)
     assert.match(stdout, new RegExp('yolo_masks.py ' + id))
     assert.doesNotMatch(stdout, /--install|https?:|grounded_sam2_worker|ultralytics/)
+  }
+})
+
+test('LibreYOLO26 masks get the ONNX runtime, then the pinned export', () => {
+  const { status, stdout, stderr } = setup('--mask-engine', 'libreyolo26-seg')
+  assert.equal(status, 0, stderr)
+  assert.match(stdout, /scan-tags.*requirements-yolo-onnx\.txt[\s\S]*setup-libreyolo26\.mjs --masks/)
+  assert.doesNotMatch(stdout, /grounded_sam2_worker|<model\.onnx>/)
+})
+
+test('LibreYOLO26 is exported in an environment of its own, medium unless another size is asked for', () => {
+  for (const [args, wanted] of [[[], 'detect m'], [['s'], 'detect s'], [['--masks'], 'segment m'], [['n', '--masks'], 'segment n']] as const) {
+    const { status, stdout, stderr } = script('setup-libreyolo26.mjs', ...args)
+    assert.equal(status, 0, stderr)
+    assert.match(stdout, /--torch-backend cpu.*libreyolo26-export.*requirements-libreyolo26\.txt/)
+    assert.ok(stdout.split(/\r?\n/).includes(`scripts/libreyolo26_export.py ${wanted}`), stdout)
+  }
+  for (const args of [['xl'], ['s', 'm'], ['--mask']]) {
+    const { status, stdout } = script('setup-libreyolo26.mjs', ...args)
+    assert.equal(status, 2)
+    assert.equal(stdout, '')
   }
 })
