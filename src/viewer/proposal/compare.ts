@@ -1,0 +1,162 @@
+import { registerPWA } from '../../pwa.ts'
+import { readBundle, type Pair } from './compare-model.ts'
+import { compareStage, type Mode } from './compare-stage.ts'
+const standalone = import.meta.env.MODE === 'room-offline'
+if (!standalone) registerPWA({ flushQueue: false })
+const el = (id: string) => document.getElementById(id)!
+const files = el('files') as HTMLInputElement
+const area = el('area') as HTMLSelectElement
+const furniture = el('furniture') as HTMLSelectElement
+const divider = el('divider') as HTMLInputElement
+let view: Awaited<ReturnType<typeof compareStage>> | undefined
+let pairs: Pair[] = []
+let generation = 0
+function clear() {
+  generation++
+  view?.dispose()
+  view = undefined
+  pairs = []
+  area.replaceChildren()
+  furniture.replaceChildren()
+  files.value = ''
+  el('review').hidden = el('clear').hidden = el('vr').hidden = true
+  el('start').hidden = false
+  el('details').textContent =
+    el('selection').textContent =
+    el('support').textContent =
+    el('regions').textContent =
+      ''
+}
+function show(mode: Mode) {
+  for (const name of ['one', 'two', 'split', 'combined'])
+    el(name).setAttribute('aria-pressed', String(name === mode))
+  el('mix').hidden = mode !== 'combined'
+  el('swipe').hidden = mode !== 'split'
+  view?.setMode(mode)
+}
+function select(label: string) {
+  furniture.value = label
+  view?.highlight(label)
+  const pair = pairs[area.selectedIndex]
+  const info = [pair.moving, pair.reference].map((visit, i) => {
+    const rows = [...visit.labels.values()].filter((x) => x.label === label)
+    const support = rows.length
+      ? (rows.some((x) => x.editable) ? 'candidate' : 'fixed') +
+        ' · ' +
+        rows.reduce((n, r) => n + r.triangles, 0) +
+        ' triangles'
+      : 'unlabeled'
+    return (i ? 'B' : 'A') + ' · ' + support
+  })
+  el('selection').textContent = label
+    ? info.join('   /   ') + ' — Similar labels do not confirm identity.'
+    : 'Tap a labeled surface or choose a category. Dark areas may be incomplete.'
+}
+function title(pair: Pair, i: number) {
+  const labels = [...pair.moving.labels.values()].map((row) => row.label)
+  const anchor = ['Sink', 'Range', 'Island', 'Table', 'Sofa', 'Refrigerator'].find((n) => labels.includes(n))
+  return anchor ? 'Section ' + (i + 1) + ' · ' + anchor : 'Section ' + (i + 1)
+}
+function section() {
+  divider.value = '50'
+  el('edge').style.left = '50%'
+  const pair = pairs[area.selectedIndex]
+  view?.section(area.selectedIndex)
+  el('title').textContent = 'Visit A and visit B'
+  el('support').textContent = pair.inliers + ' / ' + pair.matches
+  el('regions').textContent = String(pair.regions)
+  el('weak').hidden = pair.held * 2 >= pair.checks
+  el('details').textContent =
+    pair.held +
+    ' of ' +
+    pair.checks +
+    ' held-out matches agreed. Median fit error was ' +
+    (100 * pair.residual).toFixed(2) +
+    '% of model span.'
+  const labels = new Set(
+    [...pair.moving.labels.values(), ...pair.reference.labels.values()].map((r) => r.label),
+  )
+  furniture.replaceChildren(new Option(labels.size ? 'All surfaces' : 'No labeled furniture', ''))
+  for (const label of [...labels].sort()) furniture.add(new Option(label, label))
+  furniture.disabled = !labels.size
+  select('')
+}
+async function open(input: Blob[]) {
+  clear()
+  const run = generation
+  el('open').setAttribute('disabled', '')
+  el('error').textContent = 'Checking file pair…'
+  try {
+    const data = await readBundle(input)
+    if (run !== generation) return
+    el('start').hidden = true
+    el('review').hidden = false
+    const current = await compareStage(el('viewport'), data, select, show)
+    if (run !== generation) {
+      current.dispose()
+      return
+    }
+    view = current
+    pairs = data
+    area.replaceChildren(...data.map((_, i) => new Option(title(data[i], i), String(i))))
+    el('area-label').hidden = area.hidden = data.length === 1
+    section()
+    show('split')
+    el('clear').hidden = standalone
+    if (!standalone && navigator.xr) {
+      void navigator.xr
+        .isSessionSupported('immersive-vr')
+        .then((ok) => {
+          if (ok && view === current) el('vr').hidden = false
+        })
+        .catch(() => {})
+    }
+  } catch {
+    if (run === generation) {
+      clear()
+      el('error').textContent =
+        'Unable to compare. Use the original GLBs with their accepted alignment and matching labels. Check WebGL support.'
+    }
+  } finally {
+    if (!standalone) el('open').removeAttribute('disabled')
+  }
+}
+for (const mode of ['one', 'two', 'split', 'combined'] as const) el(mode).onclick = () => show(mode)
+divider.oninput = () => {
+  const f = divider.valueAsNumber / 100
+  view?.slide(f)
+  el('edge').style.left = divider.value + '%'
+}
+el('ref').onclick = () => view?.reset('reference')
+el('reset').onclick = () => view?.reset('camera')
+el('fit').onclick = () => view?.reset('fit')
+area.onchange = section
+furniture.onchange = () => select(furniture.value)
+el('vr').onclick = () =>
+  void view?.enter().catch(() => {
+    el('selection').textContent = 'Could not start immersive VR.'
+  })
+window.addEventListener('pageshow', (e) => {
+  if (standalone && e.persisted) location.reload()
+})
+el('clear').onclick = () => {
+  clear()
+  el('error').textContent = ''
+}
+if (!standalone) {
+  el('open').onclick = () => files.click()
+  files.onchange = () => {
+    if (files.files?.length) void open([...files.files])
+  }
+} else if (location.protocol === 'file:') {
+  el('open').hidden = true
+  const items = [...document.querySelectorAll('script[data-part]')].map((tag) => {
+    const raw = atob(tag.textContent ?? '')
+    tag.remove()
+    const bytes = new Uint8Array(raw.length)
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
+    return new Blob([bytes])
+  })
+  void open(items)
+}
+window.addEventListener('pagehide', clear)
