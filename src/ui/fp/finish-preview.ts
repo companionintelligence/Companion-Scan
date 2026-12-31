@@ -1,7 +1,7 @@
 /** Local, single-epoch preview. No worker, photo reads or WebGL context on top of the running camera. */
 import type { ScenePlane } from '../../world/types.ts'
 import { h } from './dom.ts'
-import { drawFootprint, fpFootprint, type FootprintOptions, type FootprintRoom } from './footprint.ts'
+import { drawFootprint, fpFootprint, planLabel, type FootprintOptions, type FootprintRoom } from './footprint.ts'
 
 type Point = readonly [number, number, number]
 type Position = { x: number, y: number, z: number }
@@ -159,17 +159,29 @@ export interface FinishMap {
   readonly element: HTMLElement
   /** An eighth of a turn. */
   turn(): void
+  /** The room's name as Finish's Room name field holds it: the plan's spoken name follows it, turned or not. */
+  name(name: string): void
 }
 
 export function finishMap(doc: Document, room: FootprintRoom, options: FootprintOptions): FinishMap {
   const element = fpFootprint(doc, room, options)
+  let named = room
   let degrees = 0
   const by = (more: number): void => {
     degrees = (degrees + more) % 360
-    element.replaceChildren(drawFootprint(doc, room, { ...options, turn: degrees }).svg)
+    element.replaceChildren(drawFootprint(doc, named, { ...options, turn: degrees }).svg)
   }
   dragToTurn(element, (dx) => by(dx * TURN_PER_PX * 180 / Math.PI))
-  return { element, turn: () => by(45) }
+  return {
+    element,
+    turn: () => by(45),
+    name: (name) => {
+      named = { ...named, name }
+      // A plan the walk is still drawing (live, paused or ready) speaks its coverage, not a name.
+      const svg = element.querySelector('svg')
+      if (svg && !options.alt && !['live', 'paused', 'ready'].includes(svg.getAttribute('data-state') ?? '')) svg.setAttribute('aria-label', planLabel(name))
+    },
+  }
 }
 
 /** The map alone, when there is no 3D to show: with its Turn button, for whoever can't drag. */

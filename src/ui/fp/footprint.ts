@@ -504,6 +504,12 @@ function sizeOf(o: Pick<Resolved, 'w' | 'h' | 'tile' | 'pad' | 'scale' | 'scaleA
   return { W, H, t: tt }
 }
 
+/** A finished plan's spoken name. A walk's room has no name until Finish's Room name field gives it one. */
+export function planLabel(name: string): string {
+  const named = name.trim()
+  return named ? `Plan of ${named}.` : 'Plan of this room.'
+}
+
 /** One room drawn as an `<svg>`, with what it shows. */
 export function drawFootprint(doc: Document, input: FootprintRoom, options: FootprintOptions = {}): { svg: SVGSVGElement, info: FootprintInfo } {
   const o = resolve(options)
@@ -567,7 +573,7 @@ export function drawFootprint(doc: Document, input: FootprintRoom, options: Foot
     if (o.state === 'live' || o.state === 'paused' || o.state === 'ready') {
       label = footprintSpeech({ ready: o.verdictReady, share, gap: options.directionTrusted === false ? null : gap })
     } else {
-      label = `Plan of ${room.name}.`
+      label = planLabel(room.name)
     }
   }
   info.label = label

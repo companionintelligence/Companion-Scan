@@ -94,8 +94,8 @@ export interface FinishDeps {
     status(): 'ready' | 'unchecked' | 'missing' | 'lost'
     place?(draftName: string): void
   }
-  /** Draws the walk's footprint into the hero. */
-  drawHero(into: HTMLElement): void
+  /** Draws the walk's footprint into the hero. What it returns hears the Room name field, so the plan is named as typed. */
+  drawHero(into: HTMLElement): { name(name: string): void } | void
   /** Where the camera's footprint panel is: the hero grows out of it. Null or absent, it fades in. */
   from?: () => DOMRect | null
   /** Photos still being read, now. */
@@ -189,8 +189,9 @@ export function finishTitle(facts: Pick<FinishFacts, 'pathOnly' | 'partialRoom' 
 
 export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishDeps, stack: BackStack = backStack()): FinishSheet {
   const hero = h(doc, 'div', 'fp-finish-hero')
+  let heroMap: { name(name: string): void } | null = null
   if (facts.pathOnly || facts.partialRoom) hero.hidden = true
-  else deps.drawHero(hero)
+  else heroMap = deps.drawHero(hero) ?? null
   const object = facts.kind === 'object'
   const verdict = finishTitle(facts)
   const warnings = facts.pathOnly
@@ -229,8 +230,12 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
     label: object ? FINISH_COPY.objectName : FINISH_COPY.roomName,
     value: start.name,
     chips: !object,
-    onEdit: () => { hint.hidden = true },
+    onEdit: (name) => {
+      hint.hidden = true
+      heroMap?.name(name)
+    },
   })
+  heroMap?.name(start.name)
   field.element.classList.add('fp-finish-name')
   const chips = field.chips
 

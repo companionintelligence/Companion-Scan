@@ -3227,7 +3227,7 @@ async function main() {
       drawHero: (into) => {
         const map = finishMap(document, walkFootprintRoom(), { preset: 'hero', directionTrusted: probeRuntimeLabel(provider, use8thWall) !== '8thwall' })
         showFinishMap(document, into, map)
-        if (walkKind === 'object' || readOnlyScanner || assessment.pathOnly) return
+        if (walkKind === 'object' || readOnlyScanner || assessment.pathOnly) return map
         const epoch = scanFrameEpochs.currentEpoch
         // Snapshot once before export. A preview must never prevent a save on a low-memory handset.
         try {
@@ -3238,6 +3238,7 @@ async function main() {
         } catch {
           showFinishMap(document, into, map)
         }
+        return map
       },
       from: () => cameraHud?.panel.getBoundingClientRect() ?? null,
       unread: () => (readOnlyScanner ? 0 : unread + Number(captureInFlight)),

@@ -31,6 +31,8 @@ import {
   walkTime,
 } from '../../../src/ui/fp/finish-copy.ts'
 import { openFinishSheet, type FinishDeps, type FinishFacts } from '../../../src/ui/fp/finish-sheet.ts'
+import { finishMap, showFinishMap } from '../../../src/ui/fp/finish-preview.ts'
+import { canonicalRoom } from '../../../src/ui/fp/footprint-rooms.ts'
 import { roomChips, roomNamed, startingName, suggestRoomName } from '../../../src/ui/fp/room-name.ts'
 import { openScansOnPhone, outboxRowState, rowGoesLater, rowRefused, rowTooLarge, waitingRows } from '../../../src/ui/fp/scans-on-phone.ts'
 import { readFileSync } from 'node:fs'
@@ -251,6 +253,43 @@ test('a chip fills the field, Other empties it, and typing hides the hint', () =
   assert.equal(hiddenOf(sheet.querySelector('.fp-finish-hint')!), true)
   sheet.querySelectorAll('.fp-chip')[2]!.click()
   assert.equal(input.value, '')
+})
+
+test("the hero's plan is named as the Room name field reads, typed, chosen or emptied, and keeps it when turned", () => {
+  const { fakeDoc, doc, stack } = page()
+  let map: ReturnType<typeof finishMap> | null = null
+  openFinishSheet(doc, facts(), deps({
+    // As src/main.ts draws it: the walk's room has no name of its own.
+    drawHero: (into) => {
+      map = finishMap(doc, { ...canonicalRoom('living'), name: '' }, { preset: 'hero' })
+      showFinishMap(doc, into, map)
+      return map
+    },
+  }).d, stack)
+  const sheet = sheetOf(fakeDoc)
+  const plan = () => sheet.querySelector('.fp-finish-hero svg')!.getAttribute('aria-label')
+  const input = sheet.querySelector('.fp-finish-name input') as unknown as FakeElement & { value: string }
+  assert.equal(input.value, 'Living room', 'the suggested name')
+  assert.equal(plan(), 'Plan of Living room.')
+  input.value = 'Den'
+  input.dispatchEvent(new FakeEvent('input'))
+  assert.equal(plan(), 'Plan of Den.')
+  sheet.querySelectorAll('.fp-chip')[0]!.click()
+  assert.equal(plan(), `Plan of ${input.value}.`)
+  map!.turn()
+  assert.equal(plan(), `Plan of ${input.value}.`, 'a turn draws the plan again under the same name')
+  sheet.querySelectorAll('.fp-chip')[2]!.click()
+  assert.equal(input.value, '')
+  assert.equal(plan(), 'Plan of this room.')
+})
+
+test('a hero that returns nothing still takes a typed name', () => {
+  const { fakeDoc, doc, stack } = page()
+  openFinishSheet(doc, facts(), deps().d, stack)
+  const input = sheetOf(fakeDoc).querySelector('.fp-finish-name input') as unknown as FakeElement & { value: string }
+  input.value = 'Den'
+  input.dispatchEvent(new FakeEvent('input'))
+  assert.equal(input.value, 'Den')
 })
 
 test('photos still being read change the pinned area, and nothing scanned yet makes Save room unavailable with why', () => {
