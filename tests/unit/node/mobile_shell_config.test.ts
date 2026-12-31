@@ -80,7 +80,16 @@ test('an old Android WebView gets a page that says to update it, not a blank scr
   const [update, again] = ['update', 'again'].map((kind) => page.match(new RegExp(`<div class="${kind}">([\\s\\S]*?)</div>`))?.[1] ?? '')
   assert.match(update!, /Companion Scan can't run on this phone yet[\s\S]*It needs a newer Android System WebView\. Update it from Google Play, then open the app again\./)
   assert.match(again!, /Companion Scan didn't open[\s\S]*Close it, then open it again\./)
-  assert.match(page, /<div class="foot update">\s*<a href="https:\/\/play\.google\.com\/store\/apps\/details\?id=com\.google\.android\.webview">Open Google Play<\/a>/)
+  assert.match(page, /<div class="foot update">\s*<a class="webview" href="https:\/\/play\.google\.com\/store\/apps\/details\?id=com\.google\.android\.webview">Open Google Play<\/a>/)
+
+  // On Android 7 to 9 the WebView comes from Chrome while Chrome is on, so the app opens the page at #chrome and the
+  // page, still with no script, swaps the words and the link to Chrome's (#966).
+  assert.match(page, /<div class="page" id="chrome">/)
+  assert.match(page, /\.chrome \{ display: none; \}\s*#chrome:target \.chrome \{ display: block; \}\s*#chrome:target \.webview \{ display: none; \}/)
+  assert.match(update!, /<p class="webview">It needs a newer Android System WebView\.[^<]*<\/p>\s*<p class="chrome">It needs a newer Chrome\. On this phone, apps show their screens with Chrome\. Update it from Google Play, then open the app again\.<\/p>/)
+  assert.match(page, /<a class="chrome" href="https:\/\/play\.google\.com\/store\/apps\/details\?id=com\.android\.chrome">Open Google Play<\/a>/)
+  const activity = read('mobile/android/app/src/main/java/com/companionintelligence/scan/MainActivity.java')
+  assert.match(activity, /if \(bridge != null && !bridge\.isMinimumWebViewInstalled\(\) && bridge\.getErrorUrl\(\) != null\) \{\s*String fragment = WebViewProvider\.updatePageFragment\(WebViewProvider\.current\(this\)\);\s*if \(fragment != null\) bridge\.getWebView\(\)\.loadUrl\(bridge\.getErrorUrl\(\) \+ "#" \+ fragment\);/, 'only a too-old WebView, and only from Chrome, gets #chrome')
 
   // Asking for the camera implies a required autofocus, which would hide the app from fixed-focus phones.
   assert.match(read('mobile/android/app/src/main/AndroidManifest.xml'), /<uses-feature android:name="android\.hardware\.camera\.autofocus" android:required="false" \/>/)

@@ -19,5 +19,11 @@ public class MainActivity extends BridgeActivity {
         // The WebView's permission questions one at a time (ScanWebChromeClient): Capacitor's own client crashes the app
         // when a page asks for location and the camera together. No bridge means the phone has no WebView to ask.
         if (bridge != null) bridge.getWebView().setWebChromeClient(new ScanWebChromeClient(bridge));
+        // A WebView too old for the app gets Capacitor's update page. When Chrome provides it (Android 7 to 9), the page
+        // opens at #chrome so it names Chrome and links to it, since updating Android System WebView doesn't help (#966).
+        if (bridge != null && !bridge.isMinimumWebViewInstalled() && bridge.getErrorUrl() != null) {
+            String fragment = WebViewProvider.updatePageFragment(WebViewProvider.current(this));
+            if (fragment != null) bridge.getWebView().loadUrl(bridge.getErrorUrl() + "#" + fragment);
+        }
     }
 }
