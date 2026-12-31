@@ -131,6 +131,7 @@ COPY scripts/reconstruct-room.mjs ./scripts/reconstruct-room.mjs
 COPY scripts/room-field.py ./scripts/room-field.py
 COPY scripts/wildtrack3d.py ./scripts/wildtrack3d.py
 COPY scripts/room-export.py ./scripts/room-export.py
+COPY scripts/scan-blender.py scripts/scan-blender.mjs ./scripts/
 COPY scripts/simulator-nerf/field.py ./scripts/simulator-nerf/field.py
 COPY scripts/lib/simulator-surface.mjs ./scripts/lib/simulator-surface.mjs
 COPY scripts/lib/simulator-gltf.mjs ./scripts/lib/simulator-gltf.mjs

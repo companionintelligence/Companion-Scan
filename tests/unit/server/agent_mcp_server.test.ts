@@ -982,6 +982,7 @@ const ID_INPUTS: Record<string, { from: string; values: (answer: Structured) => 
 }
 /** Inputs the agent writes itself; a tool that needs one is given a value of the kind it takes. */
 const FREE_INPUTS: Record<string, unknown> = {
+  swing: undefined, // Nested door ID is read from get_spatial_map and exercised in agent_mcp_spatial.test.ts.
   tour: undefined, // Optional settings, tested separately with a scoped spatial credential.
   deviceFamily: 'Quest',
   practice: { kind: 'chair', goal: 2 },

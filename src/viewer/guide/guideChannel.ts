@@ -1,11 +1,13 @@
 import { readDesign, type DesignAPI, type DesignRequest } from './design.ts'
 // Adapted from Companion Avatar 3b4575e2. See docs/memory-guides.md.
-import type { Comparison } from './spatialVisits.ts'
+import type { Comparison, Visit } from './spatialVisits.ts'
 import type { Guide, Turn } from './guideDialogue.ts'
 
 import { readRoom, type RoomAPI, type RoomRequest } from './roomStorage.ts'
 export type Point = [number, number]
 export interface Plan {
+  /** Absent for independent drawings. Only the owner can confirm alignment to this visit. */
+  frameId?: string
   outlines: Point[][]
   walls: [number, number, number, number][]
   openings: [number, number, number, number][]
@@ -16,7 +18,10 @@ export interface DialogueState {
   turns: Turn[]
   plans?: Plans
 }
-export type Action = { action: 'read' } | { action: 'append'; version: number; turn: Turn }
+export type Action =
+  | { action: 'read' }
+  | { action: 'append'; version: number; turn: Turn }
+  | { action: 'plans'; version: number; plans: Plans }
 export interface Dialogue {
   guide: Guide
   design?: DesignAPI
@@ -45,20 +50,26 @@ function numeric(value: unknown, size: number) {
   list(value, size, size)
   check(value.every((x) => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) <= 500))
 }
-export function parsePlans(raw: unknown): Plans {
-  list(raw, 2, 2)
-  for (const plan of raw) {
-    shape(plan, 'openings outlines walls')
-    list(plan.outlines, 1, 12)
-    for (const path of plan.outlines) {
-      list(path, 3, 128)
-      path.forEach((p) => numeric(p, 2))
-    }
-    list(plan.walls, 0, 256)
-    list(plan.openings, 0, 128)
-    for (const segment of [...plan.walls, ...plan.openings]) numeric(segment, 4)
+export function parsePlan(plan: unknown, visit?: Visit): Plan {
+  const aligned = !!plan && typeof plan === 'object' && Object.hasOwn(plan, 'frameId')
+  shape(plan, aligned ? 'frameId openings outlines walls' : 'openings outlines walls')
+  if (aligned) {
+    check(visit?.aligned && visit.frameId === plan.frameId &&
+      typeof plan.frameId === 'string' && /^[0-9a-f]{32}$/.test(plan.frameId))
   }
-  return raw as Plans
+  list(plan.outlines, 1, 12)
+  for (const path of plan.outlines) {
+    list(path, 3, 128)
+    path.forEach((p) => numeric(p, 2))
+  }
+  list(plan.walls, 0, 256)
+  list(plan.openings, 0, 128)
+  for (const segment of [...plan.walls, ...plan.openings]) numeric(segment, 4)
+  return plan as unknown as Plan
+}
+export function parsePlans(raw: unknown, pair?: Comparison): Plans {
+  list(raw, 2, 2)
+  return [parsePlan(raw[0], pair?.before), parsePlan(raw[1], pair?.after)]
 }
 const safeText = (value: unknown, limit: number) =>
   typeof value === 'string' &&
@@ -94,7 +105,7 @@ export function readDialogue(state: unknown, pair: Comparison): DialogueState {
         (t.objectId === null || pair.changes.some((c) => c.objectId === t.objectId)),
     )
   }
-  if (hasPlans) parsePlans(state.plans)
+  if (hasPlans) parsePlans(state.plans, pair)
   return {
     version: state.version,
     turns: state.turns as Turn[],
@@ -152,7 +163,10 @@ export function createDialogue(
   return {
     api: {
       guide,
-      request: (action: Action) => request(action, (s) => readDialogue(s, pair)),
+      request: (action: Action) => {
+        if (action.action === 'plans') parsePlans(action.plans, pair)
+        return request(action, (s) => readDialogue(s, pair))
+      },
       ...(withDesign && {
         design: (action: DesignRequest) => {
           check(withRoom || action.action !== 'design-save' || action.design?.registration === undefined)

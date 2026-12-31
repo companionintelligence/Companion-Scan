@@ -1,3 +1,4 @@
+import { planAttachment } from './plan-attach.ts'
 import { designPanel } from './designPanel.ts'
 import { Group } from 'three'
 import { button, el } from './dom.ts'
@@ -25,6 +26,7 @@ export function openReview() {
   document.documentElement.removeAttribute('data-left')
   document.title = 'Memory · Companion Scan Editor'
   const message = el('section', 'sg-prompt')
+  let attached = false
   let canEnd = () => true
   const done = button('End review', () => {
     if (canEnd()) channel?.close()
@@ -38,11 +40,13 @@ export function openReview() {
     dispose = undefined
     done.remove()
     message.replaceChildren(
-      el('h1', '', 'This review has ended.'),
+      el('h1', '', attached ? 'Floor plans saved' : 'This review has ended.'),
       el(
         'p',
         '',
-        'Return to Memory and choose the visits again. Check the last saved message before resending.',
+        attached
+          ? 'Return to Memory and reopen these visits to use your plans with fresh access.'
+          : 'Return to Memory and choose the visits again. Check the last saved message before resending.',
       ),
     )
     app.replaceChildren(toolbar, message)
@@ -110,6 +114,14 @@ export function openReview() {
     let design: ReturnType<typeof designPanel> | undefined
     let setup: ReturnType<typeof roomTools> | undefined
     let available = false
+    const attachment = selection.dialogue && planAttachment(selection, selection.dialogue, {
+      plans: () => plans,
+      blocked: () => !!design?.active() || !!setup?.locked() || inAR(),
+      saved() {
+        attached = true
+        exit() // A changed plan needs a fresh design grant from Memory.
+      },
+    })
     const selectedPlan = () => plans?.[record === 'a' ? 0 : 1]
     let previous = ''
     const header = el('div', 'sg-title')
@@ -294,6 +306,7 @@ export function openReview() {
       const locked = !!setup?.locked()
       const editing = !!design?.active()
       whatIf.hidden = !plans || !design
+      if (attachment) attachment.launch.disabled = locked || editing || inAR()
       whatIf.disabled = locked
       whatIf.setAttribute('aria-pressed', String(editing))
       if (setup) setup.box.hidden = editing
@@ -414,6 +427,10 @@ export function openReview() {
       designAnswer: (guide, q) => (design?.active() ? design.answer(guide, q) : undefined),
       focus: () => ({ record, objectId: point }),
       saved(next, last, ready) {
+        if (attachment) {
+          attachment.launch.hidden = !ready
+          attachment.launch.textContent = next ? 'Replace floor plans' : 'Add floor plans'
+        }
         if (!ready) return
         const stamp = JSON.stringify(next ?? null)
         const changed = stamp !== planStamp
@@ -446,10 +463,12 @@ export function openReview() {
         ),
       )
     }
+    if (attachment) panel.querySelector('.sg-head')?.after(attachment.launch)
     if (selection.dialogue?.design) {
       design = designPanel({
         webgl: !!stage3d,
         api: selection.dialogue.design,
+        visit: () => record === 'a' ? pair.before : pair.after,
         ...(selection.dialogue.room && {
           placement: {
             source: source!,
@@ -493,6 +512,7 @@ export function openReview() {
     frame = requestAnimationFrame(tick)
     return () => {
       cancelAnimationFrame(frame)
+      attachment?.dispose()
       design?.close()
       setup?.dispose()
       guide.dispose()

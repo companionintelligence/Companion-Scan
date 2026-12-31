@@ -270,6 +270,7 @@ import { mountVisitMemory } from './visit-memory.ts'
 import './companion-edits.css'
 import './editor-chrome.css'
 import { beginShellSignIn } from '../shared/shell-sign-in.ts'
+import { showBlenderDownload } from './blender-download.ts'
 import { noQueueHeaders, readCreatedPlace } from '../project/frame-sync.ts'
 import { isProxyRefusal } from '../shared/offline-queue.ts'
 import { heldNoteId, NOT_SENT_YET, NotesNotSent, type NoteNotSent } from './notes-not-sent.ts'
@@ -4950,6 +4951,7 @@ function showLasDownloads(scan: ScanManifest | null, lingbotPoints: number): voi
       a.download = (scan.name || scan.scanId) + '.' + ext
     }
   }
+  showBlenderDownload(built && !accessToken && !scansRefused && canEdit() ? world?.shareSlug ?? null : null, scan?.scanId ?? null)
   const tagged = document.getElementById('scan-tagged-glb') as HTMLAnchorElement | null
   if (tagged) {
     tagged.hidden = !scan || !world || scansRefused || !built

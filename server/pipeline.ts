@@ -127,6 +127,12 @@ export interface PipelineOptions {
 const DEFAULT_LOD_VOXELS_M = [0.3, 0.12]
 const DEFAULT_LOD_MIN_POINTS = 5000
 
+// glTF custom attributes may be categorical. The generic quantizer infers
+// continuous data when every value is in [0,1], turning a uint16 _SCAN_TAG
+// of 1 into normalized 65535. That can affect just a preview if it happens
+// to contain only the first object. Keep all custom attributes exact.
+const QUANTIZE_STANDARD = { pattern: /^(?!_)/, quantizePosition: 14, quantizeColor: 8 }
+
 /**
  * The most bytes a GLB's accessors may decode to for each byte of the file, the ones Draco fills and the ones a
  * compressed splat leaves empty aside.
@@ -310,7 +316,7 @@ export async function optimizeScan(
         const lodDoc = cloneDocument(doc)
         const remaining = downsamplePointPrimitives(lodDoc, voxelM)
         await lodDoc.transform(prune({ keepExtras: true }))
-        await withSplatsSetAside(lodDoc, () => lodDoc.transform(quantize({ quantizePosition: 14, quantizeColor: 8 })))
+        await withSplatsSetAside(lodDoc, () => lodDoc.transform(quantize(QUANTIZE_STANDARD)))
         const bytes = await writeScanGlb(io, lodDoc)
         lods.push({ bytes, points: remaining, voxelM, draco: false, quantized: true })
         stages.push({ name: `lod@${voxelM}m`, ok: true, ms: Date.now() - t0, note: `${remaining} pts` })
@@ -330,7 +336,7 @@ export async function optimizeScan(
   //    and its position quantization would scale every gaussian through the
   //    node it moves onto (server/layers/khr_gaussian_splatting.ts).
   await stage(stages, 'quantize', async () => {
-    await withSplatsSetAside(doc, () => doc.transform(quantize({ quantizePosition: 14, quantizeColor: 8, quantizeNormal: 8 })))
+    await withSplatsSetAside(doc, () => doc.transform(quantize({ ...QUANTIZE_STANDARD, quantizeNormal: 8 })))
   })
   let optimizedBytes = await writeScanGlb(io, doc)
   let usedDraco = false
@@ -518,10 +524,15 @@ function downsamplePointPrimitives(doc: Document, voxelM: number): number {
       if (!posAcc) continue
 
       const pos = posAcc.getArray() as Float32Array
-      const count = posAcc.getCount()
+      const indices = prim.getIndices()
+      const count = indices?.getCount() ?? posAcc.getCount()
       const keep: number[] = []
       const occupied = new Set<string>()
-      for (let i = 0; i < count; i++) {
+      // Indexed clouds must select representatives in draw order. The
+      // compacted preview then stores each surviving point exactly once.
+      for (let j = 0; j < count; j++) {
+        const i = indices?.getScalar(j) ?? j
+        if (indices && (!Number.isSafeInteger(i) || i < 0 || i >= posAcc.getCount())) throw Error('Invalid point index')
         const key =
           `${Math.round(pos[i * 3] / voxelM)},` +
           `${Math.round(pos[i * 3 + 1] / voxelM)},` +
@@ -531,6 +542,7 @@ function downsamplePointPrimitives(doc: Document, voxelM: number): number {
         keep.push(i)
       }
 
+      if (indices) prim.setIndices(null)
       prim.setAttribute('POSITION', subsetAccessor(doc, buffer, posAcc, keep))
       for (const semantic of prim.listSemantics()) {
         if (semantic === 'POSITION') continue
@@ -560,6 +572,7 @@ function subsetAccessor(
   }
   return doc
     .createAccessor(acc.getName())
+    .setExtras(acc.getExtras())
     .setType(acc.getType())
     .setNormalized(acc.getNormalized())
     .setArray(dst)

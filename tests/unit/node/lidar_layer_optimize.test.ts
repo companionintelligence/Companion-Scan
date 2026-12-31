@@ -6,9 +6,8 @@
  * confidence bytes are the bytes that were written, in the full file and in each LOD, and its epochs are still the nodes they
  * were. The file under test is the one the real exporter writes (./support/lidar-fixture.ts), not a hand-built one.
  *
- * The 16-bit rule is the reason for the last test. `quantize()` rewrites a 16-bit custom attribute as a normalized 16-bit one,
- * so an epoch of 0 or 1 comes out as 0 or 65535 (the last test shows it happen); 8-bit attributes, normalized or not, are left
- * alone. The layer's per-point data is therefore 8-bit, and its epoch is the node it is in.
+ * The optimizer excludes custom attributes from quantization. In particular, a uint16 epoch of 1 must remain
+ * the integer 1 even in a cloud where every value is 0 or 1.
  *
  * This file is not in `tsconfig.tests.json`: it imports the server's modules, which that project's stricter rules do not
  * accept (the same reason `pipeline_detection_graph.test.ts` is not in it).
@@ -131,7 +130,7 @@ test('each LOD thins the layer and leaves every point\'s confidence and colour w
   }
 })
 
-test('a 16-bit custom attribute does not survive optimizeScan: 0 and 1 come out as 0 and 65535, which is why the layer has none', async () => {
+test('optimizeScan preserves categorical 16-bit and 8-bit custom attributes, including binary IDs', async () => {
   const doc = new Document()
   const buffer = doc.createBuffer()
   const count = 40
@@ -157,12 +156,10 @@ test('a 16-bit custom attribute does not survive optimizeScan: 0 and 1 come out 
   const back = (await (await getGltfReadIO()).readBinary(result.optimized.bytes)).getRoot().listMeshes()[0]!.listPrimitives()[0]!
   const epoch = back.getAttribute('_EPOCH')!
   const flag = back.getAttribute('_FLAG')!
-  // The 16-bit attribute is rewritten as a normalized one, which is read as 0 for 0 and 65535 (1.0) for 1.
-  assert.deepEqual([epoch.getComponentType(), epoch.getNormalized()], [Accessor.ComponentType.UNSIGNED_SHORT, true])
-  assert.deepEqual([epoch.getArray()![0], epoch.getArray()![count - 1]], [0, 65535])
-  // The 8-bit one is left as it was.
+  assert.deepEqual([epoch.getComponentType(), epoch.getNormalized()], [Accessor.ComponentType.UNSIGNED_SHORT, false])
+  assert.deepEqual(epoch.getArray(), epochs)
   assert.deepEqual([flag.getComponentType(), flag.getNormalized()], [Accessor.ComponentType.UNSIGNED_BYTE, false])
-  assert.deepEqual([flag.getArray()![0], flag.getArray()![1]], [0, 1])
+  assert.deepEqual(flag.getArray(), flags)
 })
 
 test('the optimize pass\'s Draco stage leaves the layer\'s points as the quantizer made them', async () => {

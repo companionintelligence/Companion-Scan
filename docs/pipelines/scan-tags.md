@@ -3,6 +3,8 @@
 See [Choosing a mask model](mask-engines.md) for per-model installation, GPU selection,
 browser previews and speed comparisons.
 
+See [Editable Blender exchange](blender-exchange.md) for a verified copy that preserves tagged GLB evidence.
+
 ## Run it
 
 Run `npm run setup:scan-tags` as the server user with Node and uv installed.
@@ -201,7 +203,11 @@ placement. Check the scan's calibration before comparing distances.
   when importing into physics tools. Generic loaders may ignore extras.
 * On eligible point-cloud primitives, `_SCAN_TAG` is a scalar unsigned
   16-bit index into the **enclosing scan's** `pointTags.objectIds`.
-  Zero means unassigned. Only an unambiguous cell supported from two or more
+  Zero means unassigned. The [optimizer regression](../../tests/unit/server/pipeline_scan_tags.test.ts)
+  checks the integer IDs, dictionary and evidence in the full export and
+  downsampled previews. Rebuild older optimized files from the original GLB
+  if their tag accessor has been normalized.
+  Only an unambiguous cell supported from two or more
   frames receives an ID. The [implementation](../../server/scan_tags.ts)
   skips shared meshes, Gaussian splats, existing attributes and primitives
   above two million points. Mesh vertices and Gaussians have no inferred
@@ -283,3 +289,7 @@ authoring, MEP inference or survey accuracy certification.
   means unknown space. A point cloud with tag boxes cannot certify clearance.
 
 These three projects are research references here. None is a runtime dependency.
+
+### Point labels in viewer previews
+
+The optimizer quantizes standard geometric and color attributes only. Categorical custom attributes keep their source type and accessor metadata. A point-cloud preview uses the same draw-order representatives for position and each point attribute. A smaller preview still discards points. Keep the original for membership comparisons. Regenerate old previews from the original if a previous optimizer changed their integer tags. [Regression tests](../../tests/unit/server/pipeline_scan_tags.test.ts).

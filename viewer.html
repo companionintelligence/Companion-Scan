@@ -764,6 +764,11 @@
                   <div class="ed-wrap" id="scan-files">
                     <button class="ed-btn is-line is-small" id="scan-download-glb" type="button">The scan (GLB)</button>
                     <a class="ed-btn is-line is-small" id="scan-tagged-glb" download hidden>Download tagged GLB</a>
+                    <button id="scan-blender-download" type="button" class="ed-btn is-line is-small" data-edit hidden>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></svg>
+                      Editable Blender scene
+                    </button>
+                    <span id="scan-blender-status" role="status" class="ed-note"></span>
                     <a id="scan-layers-download" class="ed-btn is-line is-small" href="#" download hidden>Download layered GLB</a>
                     <a id="lingbot-map-download-las" class="ed-btn is-line is-small" download hidden>Download LAS</a>
                     <a id="live-cloud-download-las" class="ed-btn is-line is-small" download hidden>Download live-scan LAS</a>
@@ -953,7 +958,7 @@
                     <div class="ed-pair" data-edit>
                       <button class="ed-btn is-line" id="btn-floor-plan" aria-describedby="job-target-plan">Generate floor plan</button>
                     </div>
-                    <button class="ed-btn is-line" id="btn-floor-plan-review" data-edit type="button" hidden>Check corners and openings</button>
+                    <button class="ed-btn is-line" id="btn-floor-plan-review" data-edit type="button" hidden>Edit floor plan · 2D / 3D</button>
                     <button class="ed-btn is-line" id="btn-floor-plan-map" type="button">Show on Plan</button>
                     </div>
                   </details>

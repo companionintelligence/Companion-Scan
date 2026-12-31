@@ -290,3 +290,40 @@ assert abs(d.OverallWidth-1)<1e-8 and d.FillsVoids[0].RelatingOpeningElement.Voi
 `], {cwd:dir})
     } finally { await rm(dir,{recursive:true,force:true}) }
   })
+
+test('one shift moves both corners, keeps a hosted door attached and replays as one revision',async()=>{
+  const {readPlanRevision}=await import('../../../src/shared/pascal-plan.ts')
+  const source=room()
+  const before=structuredClone(source)
+  const edits:PlanEdit[]=[
+    {kind:'wall',wall:0,shift:-.25,length:4},
+    {kind:'opening',index:0,wall:0,offset:1.1,width:.86},
+    {kind:'insert',feature:'window',wall:1,offset:.45,width:1.2}
+  ]
+  const next=reviewPlan(source,edits)
+  assert.equal(next.areaM2,13)
+  assert.equal(next.walls[1].lengthM,3.25)
+  assert.equal(next.openings![0].y1,-.25)
+  assert.equal(next.openings![0].x2,1.96)
+  assert.equal(next.openings![1].x1,4)
+  assert.ok('estimate' in next.openings![1])
+  const revision='c'.repeat(64)
+  const loaded=readPlanRevision({format:'companion-plan-revision-v1',name:'First',revision,edits},revision,source)
+  assert.deepEqual(loaded.plan,next)
+  assert.deepEqual(reviewPlan(next,[{kind:'remove',index:1}]),reviewPlan(source,edits.slice(0,2)))
+  assert.deepEqual(source,before)
+})
+
+test('the editor refuses unsafe wall and opening operations without changing the source',()=>{
+  const plan=room()
+  for(const edit of [
+    {kind:'insert',feature:'door',wall:0,offset:.75,width:.6},
+    {kind:'insert',feature:'door',wall:0,offset:3.5,width:.9},
+    {kind:'remove',index:-1},
+    {kind:'opening',index:0,wall:1,offset:2,width:1.5},
+    {kind:'wall',wall:0,shift:3,length:4},
+    {kind:'wall',wall:0,shift:0,length:1.5},
+    {kind:'wall',wall:1,shift:NaN,length:3},
+  ] as PlanEdit[])assert.throws(()=>reviewPlan(plan,[edit]))
+  assert.deepEqual(plan,room())
+})

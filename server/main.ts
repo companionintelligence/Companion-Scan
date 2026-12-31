@@ -11805,23 +11805,59 @@ async function placeAreasOf(projectId: string): Promise<readonly PlaceArea[] | u
 
 // The GeoJSON and both GLBs use the same resolved, edited object centres.
 app.get('/worlds/:slug/scans/:scanId/tagged.glb', taggedDownload)
+// No anonymous, member-link or agent-credential execution. A request cannot supply a file, binary, script or operation.
+app.get('/worlds/:slug/scans/:scanId/blender-status', taggedDownload)
+app.post('/worlds/:slug/scans/:scanId/blender.zip', taggedDownload)
 app.get('/worlds/:slug/scans/:scanId/objects.geojson', taggedDownload)
 async function taggedDownload(c: Context) {
+  const status = c.req.path.endsWith('/blender-status')
+  const blender = status || c.req.method === 'POST'
+  const binary = process.env.SCAN_BLENDER_BIN
+  const account = blender && binary ? await accountOf(c) : null
+  const unavailable = () => status
+    ? c.json({ enabled: false }, 200, { 'Cache-Control': 'private, no-store' })
+    : c.json({ error: 'Blender export unavailable' }, 403)
+  if (blender && (!account || !binary || resolve(binary) !== binary)) return unavailable()
   const world = await findWorld(c.req.param('slug')!)
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
-  const { denied } = await worldAccess(c, world, 'viewer')
+  const { denied } = await worldAccess(c, world, blender ? 'editor' : 'viewer')
   if (denied) return denied
   const scan = world.scans.find(s => s.scanId === c.req.param('scanId'))
   if (!scan || !safeScanName(scan.filename) || !scan.filename.endsWith('.glb') || scanIsBeingDeleted(scan.filename) ||
       !belongsToWorldProject(world.projectId ?? null, scanProjectId(await readScanSidecar(scan.filename) ?? {}))) {
     return c.json({ error: 'Scan unavailable' }, 404)
   }
+  const ownsScan = async () => {
+    const current = await accountOf(c)
+    if (!current || current.id !== account?.id) return false
+    const record = await scanOwnershipRecord(scan.filename)
+    return isOwnedBy(ownerFromRecord(record), current.owner) || (record?.owner === undefined && current.role === 'owner')
+  }
+  if (blender && !(await ownsScan())) return unavailable()
+  if (status) {
+    const enabled = await fs.access(binary!, fs.constants.X_OK).then(() => fs.stat(binary!)).then(stat => stat.isFile(), () => false)
+    return c.json({ enabled }, 200, { 'Cache-Control': 'private, no-store' })
+  }
+  if (blender) {
+    const text = await readTextCapped(c.req.raw, 128)
+    if (text === null) return c.json({ error: 'Unexpected Blender options' }, 413)
+    if (!sentAsJson(c.req.raw, text)) return c.json(NOT_JSON_BODY, 415)
+    const body = parseJsonObject(text)
+    if (!body || Object.keys(body).length) return c.json({ error: 'No Blender options accepted' }, 400)
+  }
+  const revision = blender ? await exportSourceRevision(world, false) : null
+  if (blender && !revision) return c.json({error:'Scan changed'},409)
   const geojson = c.req.path.endsWith('/objects.geojson')
-  const includeGeoPose = geojson || c.req.query('includeGeoPose') === '1'
+  const includeGeoPose = !blender && (geojson || c.req.query('includeGeoPose') === '1')
   // The Place's rooms, so the GLB's node is named as the Place export names it (exportScanName).
   const areas = world.projectId ? await placeAreasOf(world.projectId) : null
   return buildTagDownload(c, async () => {
-    const bytes = await scanGlbBytesForExport(scan.filename)
+    // Older optimized artifacts can contain normalized categorical IDs.
+    // Always start a Blender exchange from the original, full-precision upload.
+    const bytes = blender
+      ? await (await import('./blender/worker.ts')).limitedFile(SCANS_DIR + '/' + scan.filename).catch(() => null)
+      : await scanGlbBytesForExport(scan.filename)
+    if (!bytes && blender) return c.json({error:'Requires a readable GLB up to 128 MiB'},422)
     if (!bytes) return c.json({ error: 'This scan has no GLB yet.' }, 404)
     const tags = await exportTagsForScan(scan)
     const inputs = new Map([[scan.scanId, await readScanGlb(bytes)]])
@@ -11849,6 +11885,20 @@ async function taggedDownload(c: Context) {
     const result = await composeWorldExport(world,inputs,options)
     if (scanIsBeingDeleted(scan.filename) || !(await fs.stat(SCANS_DIR + '/' + scan.filename).catch(() => null))) {
       return c.json({ error: 'Scan unavailable' }, 404)
+    }
+    if (blender) {
+      const { blenderArchive } = await import('./blender/worker.ts')
+      const archive = await blenderArchive(result.bytes, binary!, c.req.raw.signal)
+      if (!archive) return c.json({error:'Blender is busy'}, 503, {'Retry-After':'15'})
+      const latest = await findWorld(c.req.param('slug')!)
+      if (!latest || scanIsBeingDeleted(scan.filename) || !(await ownsScan()) ||
+          (await worldAccess(c, latest, 'editor')).denied || revision !== await exportSourceRevision(latest, false)) {
+        return c.json({error:'Scan changed'},409)
+      }
+      return new Response(new Uint8Array(archive), {headers:{
+        'Content-Type':'application/zip', 'Cache-Control':'private, no-store',
+        'Content-Disposition': attachmentDisposition('scan-blender.zip'),
+      }})
     }
     return new Response(new Uint8Array(result.bytes), { headers: {
       'Content-Type': 'model/gltf-binary', 'Cache-Control': 'private, no-store',

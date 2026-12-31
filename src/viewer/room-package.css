@@ -90,3 +90,5 @@
     width: 34%;
   }
 }
+.wr-package .wr-door select {font:inherit;color:inherit;background:#103240;border:1px solid #7dabb4;padding:8px;border-radius:6px;max-width:100%}
+.wr-package .wr-door[hidden]{display:none}
