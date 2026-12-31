@@ -6,7 +6,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { TileState } from '../../../src/capture/footprint-tiles.ts'
-import { outlineOfTiles, squareOfPoints, squareOfWalls, squareTurn, tidyWalls, turned, type PlanWall } from '../../../src/viewer/room-outline.ts'
+import {
+  openingInWall, outlineOfTiles, squareOfPoints, squareOfWalls, squareTurn, standsAsWall, tidyWalls, turned, wallsByFloor, type PlanWall,
+} from '../../../src/viewer/room-outline.ts'
 
 /** `#` seen, `+` seen a little, `.` no floor. */
 function grid(...lines: string[]) {
@@ -114,4 +116,40 @@ test('an open space with no walls is not turned', () => {
   const round: number[] = []
   for (let i = 0; i < 2000; i++) round.push(3 * Math.sqrt(i / 2000) * Math.cos(i * 2.39996), 0, 3 * Math.sqrt(i / 2000) * Math.sin(i * 2.39996))
   assert.equal(squareOfPoints(round), null)
+})
+
+test('furniture, a cupboard on a wall and the floor above are not walls, and a wall behind a sofa is', () => {
+  const stands = (from: number, to: number) => standsAsWall([from - 1.2, to - 1.2], -1.2, 1.3)
+  assert.equal(stands(0, 2.5), true, 'floor to ceiling')
+  assert.equal(stands(0.9, 2.4), true, 'seen above a sofa only')
+  assert.equal(stands(0.1, 4.8), true, 'beside a stairwell')
+  assert.equal(stands(0.1, 0.9), false, 'the side of a sofa')
+  assert.equal(stands(2.0, 2.5), false, 'over a door')
+  assert.equal(stands(4.7, 5.1), false, 'the floor above')
+})
+
+test('with no heights, or a room height that can not be right, every wall stands', () => {
+  assert.equal(standsAsWall(null, 0, 2.5), true)
+  assert.equal(standsAsWall([0, 0.5], null, 2.5), true)
+  assert.equal(standsAsWall([0, 0.5], 0, 0.7), true)
+})
+
+test('a short slanted piece is not drawn', () => {
+  assert.deepEqual(tidyWalls([[0, 0, 1, 1]]), [])
+})
+
+test('a wall is drawn as far as the floor it stands by, and one seen through a window is not', () => {
+  const floor = [[[0, 0], [8, 0], [8, 6], [0, 6]]] as const
+  assert.deepEqual(wallsByFloor([[4, 0, 4, 6], [12, 0, 12, 6]], floor), [[4, 0, 4, 6]])
+  const [cut] = wallsByFloor([[4, 0, 4, 12]], floor)
+  assert.equal(cut![1], 0)
+  assert.ok(cut![3] >= 6 && cut![3] <= 6.5, `${cut![3]}`)
+  assert.deepEqual(wallsByFloor([[4, 0, 4, 12]], []), [[4, 0, 4, 12]])
+})
+
+test('a door is drawn on the wall it is in, and one in no wall is not', () => {
+  const walls: PlanWall[] = [[0, 0, 8, 0], [8, 0, 8, 6]]
+  assert.deepEqual(openingInWall([2, 0.3, 4, 0.3], walls), [2, 0, 4, 0])
+  assert.equal(openingInWall([2, 3, 4, 3], walls), null, 'in the middle of the room')
+  assert.equal(openingInWall([2, -1, 2, 1], walls), null, 'across the wall')
 })

@@ -194,6 +194,9 @@ export interface PlanFileData {
   /** Floor height in the plan's frame (the worker's `floorZ`: y for a Y-up plan). */
   floorY: number | null
   walls: Array<[PlanPoint, PlanPoint]>
+  /** The bottom and top of each of `walls`, in the same order and on the same axis as `floorY`, where the plan has them. */
+  wallHeights?: Array<readonly [number, number] | null>
+  ceilingY?: number | null
   rooms: PlanPoint[][]
   openings: Array<{ a: PlanPoint; b: PlanPoint; kind: 'door' | 'window' }>
   /** The rooms whose outline is a loop of walls that closes. A floor plane alone is the patch the phone tracked. */
@@ -220,9 +223,13 @@ export function readFloorPlanFile(json: unknown): PlanFileData | null {
   const plan = json as Record<string, unknown>
   if (!Array.isArray(plan['walls']) && !Array.isArray(plan['rooms'])) return null
   const walls: Array<[PlanPoint, PlanPoint]> = []
+  const wallHeights: Array<readonly [number, number] | null> = []
   for (const wall of Array.isArray(plan['walls']) ? plan['walls'] : []) {
     const segment = readSegment(wall)
-    if (segment) walls.push(segment)
+    if (!segment) continue
+    walls.push(segment)
+    const { bottomZ, topZ } = wall as Record<string, unknown>
+    wallHeights.push(finite(bottomZ) && finite(topZ) && topZ > bottomZ ? [bottomZ, topZ] : null)
   }
   const rooms: PlanPoint[][] = []
   const closed: PlanPoint[][] = []
@@ -253,6 +260,8 @@ export function readFloorPlanFile(json: unknown): PlanFileData | null {
     units: text('units'),
     floorY: finite(plan['floorZ']) ? plan['floorZ'] : null,
     walls,
+    wallHeights,
+    ceilingY: finite(plan['ceilingZ']) ? plan['ceilingZ'] : null,
     rooms,
     openings,
     closed,

@@ -5,7 +5,7 @@
  */
 import { FOOTPRINT_TILE_M, type TileState } from '../capture/footprint-tiles.ts'
 import type { FootprintRoom, FootprintThing, PlacedRoom } from '../ui/fp/footprint.ts'
-import { outlineOfTiles, tidyWalls, turned, type PlanWall } from './room-outline.ts'
+import { openingInWall, outlineOfTiles, tidyWalls, turned, wallsByFloor, type PlanWall } from './room-outline.ts'
 import { LOW_CONFIDENCE } from './scan-health.ts'
 import type { ObjectFacts, ObjectFactSources, ScanPlacementSource } from '../world/types.ts'
 import {
@@ -171,15 +171,21 @@ export function mapOf(tiles: RoomTiles): Pick<FootprintRoom, 'outline' | 'measur
   const spot = ([x, z]: PlanSpot): PlanSpot => { const at = onTiles(tiles, x, z); return [at.x, at.y] }
   const line = ([x1, z1, x2, z2]: PlanWall): PlanWall => [...spot([x1, z1]), ...spot([x2, z2])]
   const found = tiles.shape
-  const walls = tidyWalls((found?.walls ?? []).map(line))
+  const standing = tidyWalls((found?.walls ?? []).map(line))
   const trim: PlanSpot | undefined = tiles.across !== undefined && tiles.deep !== undefined ? [tiles.across, tiles.deep] : undefined
   const floor = found?.floor?.map((loop) => loop.map(spot))
+  const outline = floor?.length ? floor : outlineOfTiles(tiles, { walls: standing, ...(trim ? { trim } : {}) })
+  const walls = wallsByFloor(standing, outline)
+  const openings = (found?.openings ?? []).flatMap((opening) => {
+    const at = openingInWall(line(opening.line), walls)
+    return at ? [{ kind: opening.kind, line: at }] : []
+  })
   return {
-    outline: floor?.length ? floor : outlineOfTiles(tiles, { walls, ...(trim ? { trim } : {}) }),
+    outline,
     ...(floor?.length ? { measured: true } : {}),
     ...(trim ? { trim } : {}),
     ...(walls.length ? { walls } : {}),
-    ...(found?.openings.length ? { openings: found.openings.map(({ kind, line: at }) => ({ kind, line: line(at) })) } : {}),
+    ...(openings.length ? { openings } : {}),
     ...(found?.furniture.length ? { furniture: found.furniture.map((loop) => loop.map(spot)) } : {}),
   }
 }
