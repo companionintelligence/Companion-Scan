@@ -36,8 +36,11 @@ const HOME = place('p-home', 'Home')
 const SHOP = place('p-shop', 'Corner shop')
 const STUDIO = place('p-studio', 'Studio')
 
-/** Home in the Android app over a server whose places are `listed`, read again on every request. */
-function homeOver(listed: { places: Project[] }, more: Partial<HomeScreenOptions> = {}) {
+/**
+ * Home in the Android app over a server whose places are `listed`, read again on every request. With `held`, the list
+ * answers once it resolves, with the places as they were when it was asked.
+ */
+function homeOver(listed: { places: Project[], held?: Promise<void> }, more: Partial<HomeScreenOptions> = {}) {
   const asked: string[] = []
   const world = (projectId: string) => ({ worldId: `project-${projectId}`, projectId, scans: [] })
   const scan = standInScan(false)
@@ -46,7 +49,11 @@ function homeOver(listed: { places: Project[] }, more: Partial<HomeScreenOptions
     scan: (path, init) => {
       const [route] = path.split('?') as [string]
       asked.push(route)
-      if (route === '/projects') return Promise.resolve(Response.json(listed.places, { headers: { 'access-control-allow-origin': init.headers.get('origin') ?? '*' } }))
+      if (route === '/projects' && init.method === 'GET') {
+        const then = [...listed.places]
+        const answer = () => Response.json(then, { headers: { 'access-control-allow-origin': init.headers.get('origin') ?? '*' } })
+        return listed.held ? listed.held.then(answer) : Promise.resolve(answer())
+      }
       const id = /^\/projects\/([^/]+)\/world$/.exec(route)?.[1]
       if (id) return Promise.resolve(Response.json(world(id), { headers: { 'access-control-allow-origin': init.headers.get('origin') ?? '*' } }))
       return scan(path, init)
@@ -139,8 +146,74 @@ test('when the place Home shows is the one deleted, opening Your places leaves i
   await settle()
   // Home lets go of the place, as it does on any read that no longer lists it, then opens the one a restart would.
   assert.equal(home.selected?.projectId, SHOP.projectId, 'Home moves to a place the server lists')
-  const listedHome = home.doc.querySelectorAll('dialog')
-    .filter((dialog) => dialog.hasAttribute('open') && !dialog.classList.contains('is-closing'))
-    .flatMap((dialog) => dialog.querySelectorAll('.fp-place-name').map((name) => name.textContent.trim()))
-  assert.equal(listedHome.includes('Home'), false, 'no open sheet still offers the deleted place')
+  assert.deepEqual(home.cards(), ['Corner shop'], 'Your places stays open and lists only what the server has')
+})
+
+test('a place made in Your places while its list read is still out stays the one Home shows', async () => {
+  const listed: { places: Project[], held?: Promise<void> } = { places: [HOME, SHOP] }
+  const GARAGE = { ...place('p-garage', 'Garage'), floors: [] } as unknown as Project
+  const home = homeOver(listed, {
+    sendNewPlace: async () => {
+      listed.places = [GARAGE, ...listed.places]
+      return Response.json(GARAGE)
+    },
+  })
+  await home.screen.refresh()
+
+  let answer!: () => void
+  listed.held = new Promise<void>((resolve) => { answer = resolve })
+  home.screen.openSwitcher()
+  await settle()
+  const switcher = home.doc.querySelectorAll('dialog').find((dialog) => dialog.hasAttribute('open') && dialog.querySelector('.fp-place-list'))
+  assert.ok(switcher, 'Your places is open')
+  switcher.querySelector('#places-new')!.click()
+  await settle()
+  const form = home.doc.querySelectorAll('dialog').find((dialog) => dialog.hasAttribute('open') && dialog.querySelector('#new-place-save'))
+  assert.ok(form, 'New place is open')
+  form.querySelector('input')!.value = 'Garage'
+  form.querySelector('#new-place-save')!.click()
+  await settle()
+  assert.equal(home.selected?.projectId, GARAGE.projectId)
+
+  // The list asked for as Your places opened answers now, without Garage.
+  delete listed.held
+  answer()
+  await settle()
+  assert.equal(home.selected?.projectId, GARAGE.projectId, 'Home keeps the place just made')
+})
+
+test('a rename saved while the list read Your places sent is still out keeps its name', async () => {
+  const before = { ...HOME, floors: [], updatedAt: '2026-12-01T00:00:00Z' } as unknown as Project
+  const listed: { places: Project[], held?: Promise<void> } = { places: [before, SHOP] }
+  const home = homeOver(listed, {
+    putPlace: async (update) => {
+      const { expectedUpdatedAt: _expected, ...saved } = { ...update, updatedAt: '2026-12-31T00:00:00Z' }
+      listed.places = listed.places.map((one) => (one.projectId === saved.projectId ? saved as Project : one))
+      return Response.json(saved)
+    },
+  })
+  await home.screen.refresh()
+
+  let answer!: () => void
+  listed.held = new Promise<void>((resolve) => { answer = resolve })
+  home.screen.openSwitcher()
+  await settle()
+  closeSwitcher(home.doc)
+  await settle()
+  home.screen.openPlaceSettings()
+  await settle()
+  home.doc.querySelectorAll('button').find((button) => button.textContent.includes('Name'))!.click()
+  await settle()
+  const sheet = home.doc.querySelectorAll('dialog').find((dialog) => dialog.hasAttribute('open') && dialog.querySelector('#place-name-save'))
+  assert.ok(sheet, 'the name sheet is open')
+  sheet.querySelector('input')!.value = 'Flat'
+  sheet.querySelector('#place-name-save')!.click()
+  await settle()
+  assert.equal(home.selected?.name, 'Flat')
+
+  // The list asked for as Your places opened answers now, with the old name.
+  delete listed.held
+  answer()
+  await settle()
+  assert.equal(home.selected?.name, 'Flat', 'Home keeps the name just saved')
 })
