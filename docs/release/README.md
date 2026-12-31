@@ -70,7 +70,7 @@ A dispatch without `-f dry_run=false` is a dry run, as in Companion Memory's rel
 
 The run neither builds nor attaches the Quest app unless you add `-f quest=true`. Add it to a dry run to check the build. Add it to a release only once the 18+ hold is lifted: anyone can download what a GitHub Release holds.
 
-The run makes the tag on the commit it builds, so the tag must not exist yet. Each signing job waits for its environment's reviewer, as when its workflow runs on its own. The Android upload needs `PLAY_SERVICE_ACCOUNT_JSON` in the `android-signing` environment. Without it a release stops there. While the release runs, merge nothing into main that changes `.github/workflows`: the workflow token can't make a tag on a commit whose workflow files differ from main's.
+The run makes the tag on the commit it builds, so the tag must not exist yet. The signing environments have no required reviewer, so the run signs and uploads without anyone approving it. The Android upload needs `PLAY_SERVICE_ACCOUNT_JSON` in the `android-signing` environment. Without it a release stops there. While the release runs, merge nothing into main that changes `.github/workflows`: the workflow token can't make a tag on a commit whose workflow files differ from main's.
 
 The last job prints a table from [release-check.mjs](../../scripts/release/release-check.mjs) and the image reference for the CI-Marketplace pin PR. Run the check again whenever you like. The Play rows need a service-account key:
 

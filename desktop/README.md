@@ -336,8 +336,8 @@ scheme.
 
 ### Signing
 
-**Desktop Build** with `sign` on signs from the GitHub environment `desktop-signing`, in isolated signing jobs. Create that environment first, with a required reviewer and `main`
-as its only deployment branch: GitHub creates a missing one on first use, with no protection.
+**Desktop Build** with `sign` on signs from the GitHub environment `desktop-signing`, in isolated signing jobs. Create that environment first, with `main`
+as its only deployment branch and no required reviewer: GitHub creates a missing one on first use, with no protection.
 Missing required credentials fail the requested signing job.
 
 - **macOS**: `APPLE_CERTIFICATE` (base64 of a "Developer ID Application" `.p12`) and
