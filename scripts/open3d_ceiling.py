@@ -88,7 +88,7 @@ def clear_sightlines(folder, frames, centres):
     return clear
 
 
-def seam_faces(points, normals, views, origins, support, mesh, folder, frames):
+def seam_faces(points, normals, views, origins, support, mesh, folder, frames, *, detail_pass=False):
     faces = candidates(points)
     if not len(faces):
         return faces
@@ -108,20 +108,29 @@ def seam_faces(points, normals, views, origins, support, mesh, folder, frames):
     dot = np.einsum('ijk,ik->ij', normals[faces], normal)
     tilt = np.abs(dot)
     # Reject slivers, mismatched tangent planes and long or unsupported spans.
-    valid = (length <= .09) & (area > .18 * length ** 2)
-    valid &= (tilt.min(axis=1) > .75) & (tilt.mean(axis=1) > .91)
+    # A second pass may close curved edges, but also checks all three
+    # measured corners against every input image before accepting them.
+    if detail_pass:
+        valid = (length <= .09) & (area > .13 * length ** 2)
+        valid &= (tilt.min(axis=1) > .60) & (tilt.mean(axis=1) > .80)
+    else:
+        valid = (length <= .09) & (area > .18 * length ** 2)
+        valid &= (tilt.min(axis=1) > .75) & (tilt.mean(axis=1) > .91)
     valid &= (dot.min(axis=1) > 0) | (dot.max(axis=1) < 0)
     valid &= np.linalg.norm(xyz - centre[:, None], axis=2).max(axis=1) < .055
     valid &= support.query(centre)[0] < .055
     if not valid.any():
         return faces[:0]
     d = mesh.compute_distance(o3d.core.Tensor(centre[valid].astype('f4')), nthreads=2).numpy()
-    ids = np.flatnonzero(valid)[d > .006]
+    ids = np.flatnonzero(valid)[d > (.004 if detail_pass else .006)]
     if not len(ids):
         return faces[:0]
     ids = ids[clear_sightlines(folder, frames, centre[ids])]
     midpoints = (xyz[ids] + np.roll(xyz[ids], 1, axis=1)) / 2
     ids = ids[clear_sightlines(folder, frames, midpoints.reshape(-1, 3)).reshape(-1, 3).all(axis=1)]
+    if detail_pass and len(ids):
+        clear = clear_sightlines(folder, frames, xyz[ids].reshape(-1, 3))
+        ids = ids[clear.reshape(-1, 3).all(axis=1)]
     # Camera-facing winding. Prefer the widest supported seam over a sliver
     # on the same directed edge. Each edge can be shared at most twice.
     out, seen = [], set()
@@ -138,14 +147,15 @@ def seam_faces(points, normals, views, origins, support, mesh, folder, frames):
     return np.asarray(out, dtype=int).reshape(-1, 3)
 
 
-def repair_ceiling(folder, frames, support, v, faces):
+def repair_ceiling(folder, frames, support, v, faces, *, detail_pass=False):
     """Append seams only. The caller enforces the combined face budget."""
     data = samples(folder, frames, support)
     if data is None:
         return v, faces
     pos, normals, views = data
     origins = np.array([np.asarray(frame[-1])[:3, 3] for frame in frames])
-    added = seam_faces(pos, normals, views, origins, support, detail.scene(v, faces), folder, frames)
+    added = seam_faces(pos, normals, views, origins, support, detail.scene(v, faces), folder, frames,
+                       detail_pass=detail_pass)
     if not len(added):
         return v, faces
     used, remap = np.unique(added.ravel(), return_inverse=True)

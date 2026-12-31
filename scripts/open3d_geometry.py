@@ -166,6 +166,47 @@ def fuse(folder):
     integrate(folder, frames, support, COARSE_M)
 
 
+def calibrated_depth(folder, i, frame):
+    w, h, fx, fy, cx, cy, transform = frame
+    pose = np.asarray(transform, dtype=float)
+    if (not 1 <= w*h <= 1048576 or not min(w,h) > 0
+            or not .25*w < fx < 10*w or not .25*h < fy < 10*h
+            or not 0 <= cx <= w or not 0 <= cy <= h
+            or pose.shape != (4,4) or not np.isfinite(pose).all()
+            or np.max(np.abs(pose[:3,3])) > 50
+            or not np.allclose(pose[3], [0,0,0,1])
+            or not np.allclose(pose[:3,:3].T @ pose[:3,:3], np.eye(3), atol=1e-4)):
+        raise ValueError("Invalid calibrated view")
+    depth = np.fromfile(folder/f'{i}.u16', dtype='<u2').reshape(h, w)
+    if depth.size != w*h or depth.max() > 6000 or np.linalg.det(pose[:3,:3]) < .999:
+        raise ValueError("Invalid volume input")
+    return pose, depth
+
+
+def followup_depth(folder, *, floor=False):
+    path = folder / ('floor' if floor else 'followup')
+    if not path.is_dir():
+        return []
+    frames = json.loads((path / 'frames.json').read_text())
+    if not 2 <= len(frames) <= (4 if floor else 12):
+        raise ValueError("Invalid supplemental frame count")
+    for i, frame in enumerate(frames):
+        pose, _ = calibrated_depth(path, i, frame)
+        if floor and pose[1, 2] < .70:
+            raise ValueError('Expected downward depth')
+        if not floor and pose[1, 2] > -.85:
+            raise ValueError("Expected upward depth")
+    return frames
+
+
+def optional_depth(folder, *, floor=False):
+    """A rejected return must never suppress the original calibrated walk."""
+    try:
+        return followup_depth(folder, floor=floor)
+    except (OSError, TypeError, ValueError, OverflowError, KeyError):
+        return []
+
+
 def integrate(folder, frames, support, voxel_m):
     volume = o3d.pipelines.integration.ScalableTSDFVolume(
         voxel_length=voxel_m, sdf_trunc=TRUNC_M,
@@ -173,22 +214,11 @@ def integrate(folder, frames, support, voxel_m):
         depth_sampling_stride=4)
     blocks = set()
     for i, frame in enumerate(frames):
-        w, h, fx, fy, cx, cy, transform = frame
-        pose = np.asarray(transform, dtype=float)
-        if (not 1 <= w*h <= 1048576 or not min(w,h) > 0
-                or not .25*w < fx < 10*w or not .25*h < fy < 10*h
-                or not 0 <= cx <= w or not 0 <= cy <= h
-                or pose.shape != (4,4) or not np.isfinite(pose).all()
-                or np.max(np.abs(pose[:3,3])) > 50
-                or not np.allclose(pose[3], [0,0,0,1])
-                or not np.allclose(pose[:3,:3].T @ pose[:3,:3], np.eye(3), atol=1e-4)):
-            raise ValueError("Invalid calibrated view")
+        w, h, fx, fy, cx, cy, _ = frame
+        pose, depth = calibrated_depth(folder, i, frame)
         # Open3D places pixel centres on integers and looks along +Z with Y down.
         k = o3d.camera.PinholeCameraIntrinsic(w, h, fx, fy, cx-.5, cy-.5)
         extrinsic = np.diag([1., -1., -1., 1.]) @ np.linalg.inv(pose)
-        depth = np.fromfile(folder/f'{i}.u16', dtype='<u2').reshape(h, w)
-        if depth.max() > 6000 or np.linalg.det(pose[:3,:3]) < .999:
-            raise ValueError("Invalid volume input")
         reserve_blocks(blocks, depth, pose, fx, fy, cx, cy, voxel_m)
         rgbd = o3d.geometry.RGBDImage.create_from_color_and_depth(
             o3d.geometry.Image(np.zeros((h, w, 3), dtype=np.uint8)),
@@ -209,12 +239,19 @@ def integrate(folder, frames, support, voxel_m):
     points, triangles, colors = recover_detail(
         folder, frames, support, v[used], inverse.reshape(-1, 3), voxel_m, ids[used], MAX_FACES)
     from open3d_completion import complete_detail
+    accepted, guide, metadata = [], {}, dict(voxelM=voxel_m, truncationM=TRUNC_M)
     points, triangles, colors = complete_detail(
-        folder, frames, support, points, triangles, colors, len(faces), MAX_FACES)
+        folder, frames, support, points, triangles, colors, len(faces), MAX_FACES,
+        followup=optional_depth(folder), accepted=accepted, floor=optional_depth(folder, floor=True),
+        guide=guide, metadata=metadata)
     points.astype('<f4').tofile(folder/'vertices.f32')
     colors.astype('<u4').tofile(folder/'colors.u32')
     triangles.astype('<u4').tofile(folder/'faces.u32')
-    (folder/'fusion.json').write_text(json.dumps(dict(voxelM=voxel_m, truncationM=TRUNC_M)))
+    if guide:
+        (folder / 'floor-guide.json').write_text(json.dumps(guide, allow_nan=False))
+    if accepted:
+        metadata["followupFrames"] = accepted[0]
+    (folder/'fusion.json').write_text(json.dumps(metadata))
 
 
 if __name__ == '__main__':

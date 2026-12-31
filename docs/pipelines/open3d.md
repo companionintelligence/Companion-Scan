@@ -68,7 +68,8 @@ clay and wireframe views. Open **Point cloud** for the measured samples alone.
 See the [browser exercise](../../tests/mock-explore-room-model.spec.ts).
 
 The [frame filter](../../server/layers/open3d_surface.ts) takes up to 48
-evenly spaced millimetre depth maps from one run and epoch. The
+evenly spaced millimetre depth maps from one run and epoch for the base volume.
+See [targeted returns](#check-a-targeted-return-without-changing-the-base-walk) for the additional detail pass. The
 [decoder](../../server/layers/lidar_layer.ts) checks the recorded depth digest
 when present and validates sensor dimensions. Unknown depth registration,
 mixed frames, truncated clouds and unsupported rasters stop fusion. The
@@ -80,7 +81,8 @@ geometry budget, it retries once at 4 cm within the same deadline. Check
 
 Both resolutions allow at most 2,500 blocks and 750,000 vertices, and
 require 20 to 500,000 supported triangles. Each vertex must be within
-5.5 cm of a measured sample. Colours come from those samples. The 14 cm
+5.5 cm of a measured sample. Vertices supported only by return depth
+without nearby RGB use neutral gray. The 14 cm
 truncation band controls interpolation around a depth reading. It does not
 fill arbitrary holes or set measurement accuracy. If the centre of the floor
 or ceiling is missing, turn back toward the middle of the room at several
@@ -302,7 +304,7 @@ to two nonadjacent upper tilts. The other captures must still see at least
 ceiling return poses stay fixed. In the ceiling case, the selector also
 tries wider photo support for the original return with the most depth
 edges. It accepts this projection only if it gains valid pixels and
-keeps every previous valid depth exactly. The 48-view limit applies to fusion. It
+keeps every previous valid depth exactly. The 48-view limit applies to the base volume. It
 excludes candidate exposures. See the [selection tests](../../tests/unit/node/rebalance_floor_views.test.ts)
 and [capture pair checks](../../tests/unit/node/rebalance_masking.test.ts).
 
@@ -335,7 +337,7 @@ tilts at their original poses. Its photo and registered depth use the
 same updated focal lengths. Both distinct and multi-view cell counts
 must increase. The floor checks and 99% overhead retention still apply.
 See [camera and rollback tests](../../tests/unit/node/wide_ceiling.test.ts).
-All selection uses first-pass observations. Only 48 pairs enter fusion,
+All selection uses first-pass observations. Only 48 pairs enter the base volume,
 including any accepted replacements.
 
 Starting with the selected views above, compare a baseline and candidate
@@ -389,3 +391,50 @@ views test whether removing an occluder exposes an unfilled gap. Use
 `--require-view-coverage` on each group and inspect the two horizontal
 passes separately. These are repeatable regression views. Use fresh,
 unseen camera paths before generalizing the measured improvements.
+
+### Check a targeted return without changing the base walk
+
+The [depth plan tests](../../tests/unit/server/open3d_depth_plan.test.ts)
+cover which views qualify. When a walk has more depth frames than the
+48 base views, the worker can also check up to 12 steep upward and 4
+downward views from the same tracking run. Each group needs at least
+two eligible frames. A [bad optional calibration](../../tests/unit/python/test_open3d_geometry.py)
+leaves the primary reconstruction available. A 48-frame capture alone
+does not get additional measurements in production.
+
+This repair is for a clipped overhead surface with measured detail and
+room in the mesh budget. Its [silhouette pass](../../tests/unit/python/test_open3d_silhouette.py)
+tries smaller cells near supported edges. The [floor pass](../../tests/unit/python/test_open3d_floor.py)
+uses two measured borders to suggest a target. [Oblique returns](../../tests/unit/python/test_open3d_rescan.py)
+can fill a seam near that target when the original views and the new
+depth agree. An ordinary floor-only walk may never activate this path.
+[Acceptance tests](../../tests/unit/python/test_open3d_completion.py) cover
+per-view sampling, support, face limits and retaining an earlier ceiling
+repair. These checks cannot guarantee depth accuracy from an unseen angle.
+
+In the simulator, keep the original room meshes in `ROOMS`, the 48-frame
+fixture sets in `RGBD` and the registration clouds in `CLOUDS`. Set
+`SCAN_TSDF_PYTHON` to the Open3D interpreter. Choose new output paths for
+each run. The supplemental replay requires a POSIX host. Both the
+[upward](../../tests/unit/node/supplemental_overhead.test.ts) and
+[downward](../../tests/unit/node/supplemental_floor.test.ts) camera plans
+use first-pass measurements before rendering additional depth. The
+simulator can revisit a spot that a person might not be able to reach.
+
+```sh
+node tests/support/supplemental-overhead.mjs "$ROOMS" "$RGBD" returns
+python3 tests/support/replay-fused-depth.py "$RGBD" guide-run --supplemental returns
+node tests/support/supplemental-floor.mjs "$ROOMS" "$RGBD" returns guide-run
+python3 tests/support/replay-fused-depth.py "$RGBD" with-returns --supplemental returns
+"$SCAN_TSDF_PYTHON" tests/support/score-fused-depth.py with-returns "$CLOUDS" score.json "$RGBD" --also-second --supplemental returns
+```
+
+For a fair comparison, separately run the same solver without
+`--supplemental` and report the number of extra exposures. The
+[replay checks](../../tests/unit/python/test_replay_fused_depth.py)
+bind the optional frames and guide to the first pass. Review
+`fusedDepth.followupFrames` and `fusedDepth.floorFrames` for accepted
+exposures. `fusedDepth.uncolored` counts neutral gray vertices that lack
+a nearby RGB sample. The [scorer](../../tests/unit/python/test_score_fused_depth.py)
+checks these against registered return depth at the same 5.5 cm support
+limit. Never include held-out or second-pass frames in the inputs.

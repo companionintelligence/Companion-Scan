@@ -1,19 +1,20 @@
 """Compare the point layer and the TSDF in the same GLB to a third virtual pass.
 
-Usage: score-fused-depth.py ROOMS HOLDOUT_CLOUDS OUTPUT_JSON [RGBD_FIXTURES [--also-second]]
+Usage: score-fused-depth.py ROOMS HOLDOUT_CLOUDS OUTPUT_JSON [RGBD_FIXTURES [--also-second] [--supplemental PATH]]
 The optional render-geometry-pairs.mjs root adds a first-hit visibility check.
 """
+import argparse
 import hashlib
 import json
 from pathlib import Path
-import sys
+import runpy
 import numpy as np
 import open3d as o3d
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 
-def layers(path):
+def layers(path, *, with_colors=False):
     # Only for the local test harness' uncompressed glTF Transform output.
     data = path.read_bytes()
     size = int.from_bytes(data[12:16], 'little')
@@ -32,8 +33,9 @@ def layers(path):
         i = doc['nodes'][scene['nodes'][0]]['mesh']
         return doc['meshes'][i]['primitives'][0]
     surface = primitive('Fused depth')
-    return (read(primitive('Room points')['attributes']['POSITION']),
+    result = (read(primitive('Room points')['attributes']['POSITION']),
             read(surface['attributes']['POSITION']), read(surface['indices']).astype(np.uint32))
+    return (*result, read(surface['attributes']['COLOR_0'])) if with_colors else result
 
 
 def first_hit(scene, session):
@@ -84,14 +86,62 @@ def first_hit(scene, session):
                 within5cm=within, over10cm=over)
 
 
-def score(model, holdout, session=None, also_second=False):
-    points, vertices, faces = layers(model)
+def accepted_floor(folder, room, output):
+    """Use the replay harness' verified bytes, never held-out or rejected views."""
+    replay = runpy.run_path(str(Path(__file__).with_name('replay-fused-depth.py')))
+    session, count = replay['first_pass'](room)
+    fused = replay['verify'](output, count)['fusedDepth']
+    overhead = replay['supplemental_files'](folder, session)
+    replay['supplemental_summary'](fused, len(overhead) - 1)
+    floor = folder / 'floor'
+    files = replay['supplemental_files'](floor, session, floor=True) if floor.exists() or floor.is_symlink() else {}
+    summary = replay['supplemental_summary'](fused, len(files) - 1 if files else 0, floor=True)
+    if not summary['accepted']:
+        if 'uncolored' in fused:
+            raise ValueError('No accepted floor frames for uncolored vertices')
+        return None
+    return files, fused['uncolored']
+
+
+def check_support(vertices, distances, colors=None, floor=None):
+    """Only declared neutral vertices can use registered supplemental floor depth."""
+    if floor is None:
+        if distances.max() > .05501:
+            raise ValueError('A vertex is unsupported')
+        return
+    files, count = floor
+    # Match the worker's strict color cutoff before applying the scorer's
+    # existing small float32 tolerance to geometric support.
+    missing = distances > .055
+    if (type(count) is not int or count != int(missing.sum()) or colors is None
+            or colors.shape != vertices.shape or not (colors[missing] == .5).all()):
+        raise ValueError('Unexpected uncolored floor vertices')
+    remaining = vertices[missing]
+    for i, (w, h, fx, fy, cx, cy, transform) in enumerate(json.loads(files['frames.json'])):
+        pose = np.asarray(transform)
+        if pose[1, 2] < .70:
+            raise ValueError('Expected downward supplemental depth')
+        if not len(remaining):
+            continue
+        depth = np.frombuffer(files[f'{i}.u16'], '<u2').reshape(h, w)
+        y, x = np.nonzero((depth > 100) & (depth <= 6000))
+        z = depth[y, x] * .001
+        camera = np.column_stack(((x+.5-cx)*z/fx, (cy-y-.5)*z/fy, -z))
+        measured = camera @ pose[:3, :3].T + pose[:3, 3]
+        nearest = cKDTree(measured).query(remaining)[0]
+        remaining = remaining[nearest > .05501]
+    if len(remaining):
+        raise ValueError('A supplemental floor vertex is unsupported')
+
+
+def score(model, holdout, session=None, also_second=False, supplemental=None):
+    floor = accepted_floor(supplemental, session.parent, model.parent) if supplemental is not None else None
+    points, vertices, faces, *colors = layers(model, with_colors=floor is not None)
     # The viewer includes a capped sample of the cloud. Check the mesh against
     # the full input that the TSDF worker received, then score the visible layers.
     full = np.fromfile(holdout.with_name('first.f32'), dtype='<f4').reshape(-1,3)
     support = cKDTree(full).query(vertices)[0]
-    if support.max() > .05501:
-        raise ValueError('A vertex is unsupported')
+    check_support(vertices, support, colors[0] if colors else None, floor)
     scene = o3d.t.geometry.RaycastingScene(nthreads=2)
     scene.add_triangles(o3d.core.Tensor(vertices), o3d.core.Tensor(faces))
     samples = np.fromfile(holdout, dtype='<f4').reshape(-1, 3)
@@ -109,13 +159,33 @@ def score(model, holdout, session=None, also_second=False):
     return result
 
 
-if __name__ == '__main__':
-    if len(sys.argv) not in (4, 5) and not (len(sys.argv) == 6 and sys.argv[5] == '--also-second'):
-        sys.exit(__doc__)
-    rooms, holdouts, output = map(Path, sys.argv[1:4])
-    fixtures = Path(sys.argv[4]) if len(sys.argv) >= 5 else None
-    results = {path.name: score(path/'room.glb', holdouts/path.name/'holdout.f32',
-                                fixtures/path.name/'holdout' if fixtures else None, len(sys.argv) == 6)
-               for path in sorted(rooms.iterdir()) if path.is_dir()}
-    output.write_text(json.dumps(results, indent=2))
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('rooms', type=Path)
+    parser.add_argument('holdouts', type=Path)
+    parser.add_argument('output', type=Path)
+    parser.add_argument('fixtures', type=Path, nargs='?')
+    parser.add_argument('--also-second', action='store_true')
+    parser.add_argument('--supplemental', type=Path, help='Directory of validated supplemental simulator inputs')
+    args = parser.parse_args()
+    if not args.fixtures and (args.also_second or args.supplemental):
+        parser.error('--also-second and --supplemental require RGBD_FIXTURES')
+    rooms = [path for path in sorted(args.rooms.iterdir()) if path.is_dir()]
+    extras = {}
+    if args.supplemental is not None:
+        if not args.supplemental.is_dir() or args.supplemental.is_symlink():
+            parser.error('Invalid supplemental root')
+        names = {room.name for room in rooms}
+        for path in args.supplemental.iterdir():
+            if path.is_symlink() or not path.is_dir() or path.name not in names:
+                parser.error('Expected supplemental directories matching the input rooms')
+            extras[path.name] = path
+    results = {path.name: score(path/'room.glb', args.holdouts/path.name/'holdout.f32',
+                                args.fixtures/path.name/'holdout' if args.fixtures else None,
+                                args.also_second, extras.get(path.name)) for path in rooms}
+    args.output.write_text(json.dumps(results, indent=2))
     print(len(results), "rooms")
+
+
+if __name__ == '__main__':
+    main()

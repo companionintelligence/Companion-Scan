@@ -38,12 +38,35 @@ class CeilingSeamTests(unittest.TestCase):
         self.faces = np.array([[0, 1, 2]])
         self.support = ceiling.detail.cKDTree(self.points)
 
-    def seams(self):
+    def seams(self, *, detail_pass=False):
         mesh = ceiling.detail.scene(self.base, self.faces)
         candidates = np.array([[0, 1, 2], [0, 2, 1], [0, 1, 3]])
         with patch.object(ceiling, 'candidates', return_value=candidates):
             return ceiling.seam_faces(self.points, self.normals, self.views, self.origins,
-                                      self.support, mesh, self.folder, self.frames)
+                                      self.support, mesh, self.folder, self.frames, detail_pass=detail_pass)
+
+    def test_detail_pass_requires_visibility_at_every_corner_of_a_curved_seam(self):
+        self.normals[0] = [np.sqrt(.51), .7, 0.]
+        self.assertFalse(self.seams().size)
+        self.assertEqual(len(self.seams(detail_pass=True)), 1)
+        self.frames[0][2] = self.frames[0][3] = 150.
+        depth = np.full((16, 16), 1000, dtype='<u2')
+        depth[8, 14] = 1150
+        depth.tofile(self.folder / '0.u16')
+        self.assertFalse(self.seams(detail_pass=True).size)
+
+    def test_detail_pass_cannot_relax_support_range_or_camera_separation(self):
+        self.origins[1, 0] = .1
+        self.assertFalse(self.seams(detail_pass=True).size)
+        self.origins[1, 0] = .125
+        self.support = ceiling.detail.cKDTree(self.base)
+        self.assertFalse(self.seams(detail_pass=True).size)
+        self.support = ceiling.detail.cKDTree(self.points)
+        self.normals[0] *= -1.
+        self.assertFalse(self.seams(detail_pass=True).size)
+        self.normals[0] *= -1.
+        self.points[1, 0] = .10
+        self.assertFalse(self.seams(detail_pass=True).size)
 
     def test_separated_sources_and_winding_protect_the_same_edge(self):
         result = self.seams()

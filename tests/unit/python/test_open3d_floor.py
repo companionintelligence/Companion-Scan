@@ -70,6 +70,41 @@ class FloorRepairTests(unittest.TestCase):
         self.assertIsNone(self.cells(samples))
         self.assertIsNone(self.cells(samples[:10]))
 
+    def seam(self, separation=1.64):
+        # Downward views with 25 mm sensor pixels. The bottom and top
+        # rows of independent frames face one another across a 65 mm gap.
+        for sign, frame in zip((-1, 1), self.frames):
+            frame[-1][:3, 3] = [0, 1.5, sign * separation / 2]
+        return floor._floor_seams(self.folder, self.frames, cKDTree(self.ground), 0.)
+
+    def test_floor_seam_uses_measured_borders_only(self):
+        points, faces = self.seam()
+        cells = points[faces]
+        self.assertGreater(len(cells), 0)
+        z = np.abs(cells[:, :, 2])
+        self.assertTrue((np.isclose(z, .0325) | np.isclose(z, .0575)).all())
+        self.assertTrue(np.isclose(z, .0575).any())
+        np.testing.assert_allclose(cells[:, :, 1], 0.)
+        self.assertTrue((np.ptp(cells[:, :, 2], axis=1) > .06).any())
+        self.assertTrue((np.cross(cells[:, 1]-cells[:, 0], cells[:, 2]-cells[:, 0])[:, 1] > 0).all())
+
+    def test_overlapping_or_discontinuous_borders_cannot_authorize_seam(self):
+        self.assertIsNone(self.seam(1.50))
+        self.depth(1, 0)
+        self.assertIsNone(self.seam())
+        depth = np.full((64, 64), 1500, '<u2')
+        depth[1] = 1200
+        depth.tofile(self.folder / '1.u16')
+        self.assertIsNone(self.seam())
+
+    def test_floor_seam_rejects_hole_inside_supported_perimeter(self):
+        # Each corner and the centre have support, but the edge between
+        # the first two corners crosses an unobserved region.
+        tri = np.array([[-.10, 0, -.08], [.10, 0, -.08], [0, 0, .08]])
+        sparse = cKDTree(np.vstack((tri, tri.mean(axis=0))))
+        self.assertFalse(floor._supported_cells(sparse, tri[None])[0])
+        self.assertTrue(floor._supported_cells(cKDTree(self.ground), tri[None])[0])
+
     def test_sensor_border_tolerance_leaves_interior_and_depth_alone(self):
         points = np.array([[-.7875, 0., 0.], [.7875, 0., 0.], [.0125, 0., .0125]])
         before = points.copy()
