@@ -27,7 +27,8 @@ export function barStyle(doc: Document): BarStyle | null {
   const root = doc.documentElement
   if (root.getAttribute('data-theme') !== 'light' || !reachesBar(root)) return 'DARK'
   const top = doc.elementFromPoint(root.clientWidth / 2, 1)
-  if (top?.closest('.fp-menu-layer')) return null
+  if (top?.closest('.fp-menu-layer') || top?.closest('.line-up-match-sheet')) return null
+  if (top?.closest('.fp-stage')) return 'DARK'
   return top?.closest('.fp-page') ? 'LIGHT' : 'DARK'
 }
 
@@ -53,5 +54,10 @@ export function followSystemBars(doc: Document = document): void {
     const layer = doc.getElementById(id)
     if (layer) changes.observe(layer, { attributeFilter: ['class'] })
   }
+  doc.defaultView?.addEventListener('resize', show)
+  doc.defaultView?.addEventListener('pageshow', () => {
+    shown = null
+    show()
+  })
   show()
 }
