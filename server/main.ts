@@ -3026,7 +3026,8 @@ app.post('/sessions', async (c) => {
   await SESSIONS.made(sessionId)
   console.log(`[session] opened ${sessionId}${takeId ? ` (take ${takeId})` : ''}`)
   broadcast({ type: EVENT.SESSION_STARTED, sessionId })
-  return c.json(record, 201)
+  // A runtime capability for this signed-in sender. Keep it out of the durable session record.
+  return c.json(owner && captureProtocol.frameReceipt === 1 ? { ...record, frameReceipt: 1 } : record, 201)
 })
 
 app.post('/sessions/:id/keyframes', async (c) => {

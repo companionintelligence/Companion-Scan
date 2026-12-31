@@ -977,6 +977,8 @@ function refreshCompanion() {
   visitMemory?.refresh()
 }
 let selectedTransformTarget: THREE.Object3D | null = null
+// The comparison source is never an edit selection.
+let sightingSource: { node: THREE.Object3D; valid: () => boolean } | undefined
 /** What somebody picked, for the right panel. A thing picked on a photo closes back to the photo. */
 let picked: Picked | null = null
 /** The move that has the right panel until Done or Cancel. */
@@ -1856,6 +1858,7 @@ function estimateChipWidth(text: string): number {
 }
 
 function updateLabels(width: number, height: number): void {
+  if (sightingSource && !sightingSource.valid()) sightingSource = undefined
   const projected = new THREE.Vector3()
   const worldPosition = new THREE.Vector3()
   if (DESK_ON) {
@@ -1996,13 +1999,15 @@ function drawRoomMarks(spots: RoomSpot[], plates: ScreenBox[], width: number, he
       }
     }
   }
-  const order = (label: Label3D): number => (picked !== null && markedThing(label) === picked ? -2 : label === pointed ? -1 : label.room!.rank)
+  const order = (label: Label3D): number => (picked !== null && markedThing(label) === picked ? -3
+    : sightingSource && markedThing(label) === sightingSource.node ? -2 : label === pointed ? -1 : label.room!.rank)
   const things: RoomMarkThing[] = spots
     .sort((a, b) => order(a.label) - order(b.label))
     .map(({ label, x, y }) => {
       const { key, named } = label.room!
       byKey.set(key, label)
       if (DESK_ON) label.el.classList.toggle('is-picked', markedThing(label) === picked)
+      if (DESK_ON) label.el.classList.toggle('is-evidence-source', !!sightingSource && markedThing(label) === sightingSource.node)
       return { key, x, y, nameWidth: order(label) < 0 || (named && !namesOff) ? estimateChipWidth(label.el.textContent ?? '') : null }
     })
   const { dots, bubbles } = placeRoomMarks(things, { width, height, top: LABEL_MIN_TOP, nameHeight: DESK_ON ? DESK_CHIP_HEIGHT : ROOM_CHIP_HEIGHT, avoid: plates })
@@ -6420,6 +6425,7 @@ function renderSplatList(): void {
  * is put back is the root of the scan the editor picked itself as the place opened, which stays nobody's pick.
  */
 function selectEditableObject(obj: THREE.Object3D, open = true, byOpening = false): void {
+  sightingSource = undefined
   const scan = scanForObject(obj)
   selectedScanId = scan?.manifest.scanId ?? null
   openingScanId = byOpening ? selectedScanId : null
@@ -11199,7 +11205,7 @@ let shapeAsked: THREE.Object3D | null = null
  * in. The whole place shows its rooms' names alone, unless it has no rooms to name.
  */
 function thingMarked(target: THREE.Object3D): boolean {
-  if (target === selectedTransformTarget || !objectFilter.isEmpty || globalLayerVisible.detections) return true
+  if (target === selectedTransformTarget || target === sightingSource?.node || !objectFilter.isEmpty || globalLayerVisible.detections) return true
   if (homePicked === null) return homeLabels.length === 0
   const scanId = scanForObject(target)?.manifest.scanId
   return scanId !== undefined && deskRoomScans.has(scanId) && !otherWalksCopy(scanId, target)
@@ -13940,13 +13946,27 @@ if (solvedSplatId) {
     }
   }
   const busy = () => !!doing || undoWaits() || editSaves.refusedCount > 0
-  function highlightSighting(scanId: string, targetId: string) {
+  function sightingNode(scanId: string, targetId: string) {
     const scan = loadedScans.get(scanId)
-    if (busy() || !scan?.loaded || !scanRendered(scan)) return false
+    if (busy() || !scan?.loaded || !scanRendered(scan)) return
     const node = findObjectByTargetId(scan.root, targetId)
-    if (!node || node === scan.root || stableObjectId(node) !== targetId || hiddenByPatch(node)) return false
+    if (node && node !== scan.root && stableObjectId(node) === targetId && !hiddenByPatch(node)) return node
+  }
+  function highlightSighting(scanId: string, targetId: string, from?: { scanId: string; targetId: string }) {
+    const node = sightingNode(scanId, targetId)
+    const origin = from && sightingNode(from.scanId, from.targetId)
+    if (!node || (from && (!origin || node === origin))) return false
+    if (origin && ![node, origin].every(endpoint =>
+        labels.some(label => markedThing(label) === endpoint && isLabelVisible(label)))) return false
     selectEditableObject(node, false)
     const box = new THREE.Box3().setFromObject(node)
+    if (origin && from) {
+      const revision = editBases.revision, generation = worldGen
+      sightingSource = { node: origin, valid: () => selectedTransformTarget === node && revision === editBases.revision &&
+        generation === worldGen && !!placeWriteScope?.current() && canEdit() &&
+        scanRendered(loadedScans.get(from.scanId)) && scanRendered(loadedScans.get(scanId)) }
+      box.expandByObject(origin)
+    }
     if (!box.isEmpty()) {
       box.expandByScalar(0.25)
       lookAt({ min: box.min.toArray(), max: box.max.toArray() })
@@ -14190,10 +14210,12 @@ if (solvedSplatId) {
       const scene = target()
       if (!scene || busy()) return false
       const revision = editBases.revision
-      const hit = await resolveSighting({ ...scene, token: accessToken }, citation.reference, signal)
+      if (view === 'pair' && !citation.fromReference) return false
+      const hit = await resolveSighting({ ...scene, token: accessToken }, citation.reference, signal,
+        view === 'pair' ? citation.fromReference : undefined)
       if (!hit || signal.aborted || revision !== editBases.revision || scene.key !== target()?.key || busy()) return false
       visitMemory?.release()
-      if (!highlightSighting(hit.scanId, hit.targetId)) return false
+      if (!highlightSighting(hit.scanId, hit.targetId, hit.from)) return false
       if (view === 'photos') {
         switchSidebarTab('photos')
         photoInventory.inspectSighting(hit.scanId, { id: hit.targetId, label: citation.kind })

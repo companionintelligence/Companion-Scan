@@ -537,7 +537,7 @@ test('saved spatial memory cites measured neighbours in the chosen scan without 
     assert.equal(result.status, 200, result.text)
     assert(!ids.some(id => result.text.includes(id)))
     return result.json<{answer: string, mode: string, actions: { id: string }[], citations?: {
-      reference: string, kind: string, measured: boolean, capturedAt: string, distanceM?: number, from?: string,
+      reference: string, kind: string, measured: boolean, capturedAt: string, distanceM?: number, from?: string, fromReference?: string,
     }[]}>()
   }
   const location = await ask('Where did I leave my drill?')
@@ -563,6 +563,16 @@ test('saved spatial memory cites measured neighbours in the chosen scan without 
     return JSON.parse(reply.text)
   }
   assert.deepEqual(await inspect(query, 200), { reference: query.reference, scanId: ids[0], targetId: ids[0] + ':lamp_002:lod' })
+  assert.equal(citations[1]!.fromReference, citations[0]!.reference)
+  const pair = { ...query, fromReference: citations[1]!.fromReference }
+  const resolved = await inspect(pair, 200)
+  assert.deepEqual(resolved.from, await inspect({ ...query, reference: citations[0]!.reference }, 200))
+  assert.equal(resolved.targetId, ids[0] + ':lamp_002:lod')
+  await inspect({ ...pair, fromReference: query.reference })
+  await inspect({ ...pair, fromReference: 'f'.repeat(32) })
+  await inspect({ ...pair, scanIds: [ids[0]] })
+  await inspect({ ...pair, fromReference: 'private-id' }, 400)
+  assert.equal((await server.post(path, pair, { bearer: viewer })).status, 403)
   await inspect({ ...query, targetId: 'other' }, 400)
   await inspect({ ...query, scanIds: [ids[1]] })
   await inspect({ ...query, reference: 'f'.repeat(32) })

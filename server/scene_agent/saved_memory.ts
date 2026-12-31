@@ -1,6 +1,7 @@
 /** Answer explicit last-sighting / nearby questions from the selected scans only.
  * A model can never supply an anchor, a coordinate, or an additional scan. */
 import { briefKind, requestedKind } from '../../src/shared/scene-tasks.ts'
+import { combinedErrorM, displacementClaim, type DisplacementClaim } from '../../src/shared/displacement.ts'
 import { lowestConfidence } from '../agent_mcp/answer_contract.ts'
 import { nearbySightings } from '../agent_mcp/nearby_memory.ts'
 import { kindOf } from '../agent_mcp/place_facts.ts'
@@ -25,7 +26,7 @@ function request(question: string, focus?: string) {
 }
 
 const date = (time: number) => new Date(time).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
-type Citation = SavedCitation & { distanceM?: number, from?: string }
+type Citation = SavedCitation & { distanceM?: number, from?: string, fromReference?: string, displacement?: DisplacementClaim }
 
 export function savedMemoryAnswer(memory: SavedSightings, question: string, focus?: string) {
   const query = request(question, focus)
@@ -58,14 +59,22 @@ export function savedMemoryAnswer(memory: SavedSightings, question: string, focu
     if (first === last) return response(lead + '\nOne dated sighting cannot establish a change.', true, cards)
     const summary = 'I found ' + sightings.length + ' sightings of “' + kind + '” from ' + date(first.time) + ' to ' + date(last.time) + '.'
     const a = first.point
-    if (!a || !anchor || a.scope !== anchor.scope || a.scan === anchor.scan || (a.session && a.session === anchor.session))
+    if (!a || !anchor || first.time === sightings.at(-2)?.time || a.objectId !== anchor.objectId ||
+        a.scope !== anchor.scope || a.scan === anchor.scan || (a.session && a.session === anchor.session))
       return response(summary + '\nI can’t compare the positions. Check that both visits use the same room and measured reference.', true, cards)
     const distanceM = Math.hypot(...a.xyz.map((x, i) => x - anchor.xyz[i]!))
+    const displacement = displacementClaim(distanceM, combinedErrorM(a.accuracyM,anchor.accuracyM), 'shared')
+    const conclusion = displacement.status === 'moved'
+      ? 'This change reaches 15 cm and exceeds the combined measurement error. I can’t tell when it moved.'
+      : displacement.status === 'within_error'
+        ? 'The difference is within the measurement threshold. I can’t confirm a move.'
+        : 'I can’t verify movement because the measurement accuracy is unknown. Check both calibrations.'
     const confidence = lowestConfidence([a.confidence, anchor.confidence])
     const apart = distanceM < 0.01 ? 'under 0.01' : String(Number(distanceM.toFixed(2)))
     return response(summary + '\nThe earliest and latest measured points are ' + apart + ' m apart (' + confidence +
-      ' confidence). Check alignment and matching before concluding that it moved.', true, [
-        { ...last.citation, from: 'first sighting', distanceM, confidence }, ...cards.slice(1),
+      ' confidence). ' + conclusion, true, [
+        { ...last.citation, from: 'first sighting', fromReference:first.citation.reference,
+          distanceM, displacement, confidence }, ...cards.slice(1),
       ])
   }
   if (!anchor) return response(lead + '\nI can’t verify distances in that scan. Check its alignment and measured depth.' + tail, true, [last.citation])
@@ -79,7 +88,8 @@ export function savedMemoryAnswer(memory: SavedSightings, question: string, focu
     const match = rows.find(row => row.point === point)
     if (!match) return []
     return [{ label: label + ' · ' + (metres < 0.01 ? 'under 0.01' : metres) + ' m',
-      citation: { ...match.citation, distanceM: distance.value, from: kind, confidence: distance.confidence } }]
+      citation: { ...match.citation, distanceM: distance.value, from: kind, fromReference: last.citation.reference,
+        confidence: distance.confidence } }]
   })
   const context = examples.length
     ? 'Nearest measured points in that scan within ' + radiusM + ' m, ignoring walls\n' + examples.map(e => e.label).join('\n')

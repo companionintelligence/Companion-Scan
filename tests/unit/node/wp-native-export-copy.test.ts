@@ -9,6 +9,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { exportToGLB } from '../../../src/export/gltf.ts'
+import { packOfflineScan } from '../../../src/export/offline-glb.ts'
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
+import { Scene, Mesh, BoxGeometry, MeshBasicMaterial } from 'three'
 import type { DetectionStore } from '../../../src/scene/store.ts'
 import type { PointCloud } from '../../../src/scene/pointcloud.ts'
 
@@ -30,6 +33,22 @@ class NodeFileReader {
 let clicks = 0
 const globals = globalThis as unknown as { FileReader: unknown; fetch: unknown; document: unknown; Capacitor?: unknown }
 globals.FileReader = NodeFileReader
+
+test('offline GLB matches the normal exporter byte for byte even when local FileReader is unavailable', async () => {
+  const scene = new Scene()
+  for (const name of ['Empty', 'Kitchen · 橱柜', 'Shelf']) {
+    if (name !== 'Empty') {
+      const part = new Mesh(new BoxGeometry(), new MeshBasicMaterial())
+      part.userData = { label: name, dimensionsEstimated: true }
+      scene.add(part)
+    }
+    const before = await new GLTFExporter().parseAsync(scene, { binary: true })
+    try {
+      globals.FileReader = class { constructor() { throw new Error('Offline') } }
+      assert.deepEqual(await packOfflineScan(scene), before)
+    } finally { globals.FileReader = NodeFileReader }
+  }
+})
 globals.fetch = async () => new Response('refused', { status: 500 })
 globals.document = {
   createElement: () => ({ click: () => { clicks += 1 }, remove: () => {} }),

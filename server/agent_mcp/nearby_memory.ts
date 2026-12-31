@@ -1,6 +1,7 @@
 /** A short-lived view over the caller's visible, reviewed Thing observations.
  * No cache survives an edit, frame replacement, selection change or grant revocation. */
 import { isFiniteVec3 } from '../../src/ar/scene-geometry.ts'
+import { registrationAccuracyM } from '../../src/shared/displacement.ts'
 import { replayedScanPlacement, sameMatrix } from '../../src/world/scan-hand-placement.ts'
 import { checkPlacementMatrix, liveScanPlacementPatches, PLACEMENT_TOLERANCE } from '../../src/world/scan-placement.ts'
 import type { WorldProject } from '../../src/world/types.ts'
@@ -36,6 +37,7 @@ export function comparable(input: ScanInput, world: Pick<WorldProject, 'editPatc
 }
 
 interface MemoryPoint extends SpatialRecord {
+  accuracyM: number | null
   objectId: string
   scan: string
   session: string | null
@@ -73,7 +75,8 @@ export function measuredMemory(worldId: string, inventory: PlaceObjects, inputs:
       if (ids.has(s.observationId)) return [] // ambiguous evidence cannot be a distance endpoint
       ids.add(s.observationId)
       points.push({ id: s.observationId, objectId: object.id, scan: s.scanId, session: sessionId, scope, timeMs,
-        xyz: [s.worldPos.x, s.worldPos.y, s.worldPos.z], confidence: placement.confidence })
+        xyz: [s.worldPos.x, s.worldPos.y, s.worldPos.z], confidence: placement.confidence,
+        accuracyM: registrationAccuracyM(input.scan) })
     }
   }
   return points
