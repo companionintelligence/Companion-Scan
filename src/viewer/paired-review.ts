@@ -21,7 +21,7 @@ interface Options {
   separate: () => void
 }
 
-const device = { 'meta-openxr': 'Quest', arkit: 'ARKit', arcore: 'ARCore', webxr: 'WebXR' }
+const device = { 'meta-openxr': 'Quest', arkit: 'ARKit', roomplan: 'ARKit', arcore: 'ARCore', webxr: 'WebXR' }
 const cm = (n: number) => Math.round(n * 100) + ' cm'
 const deg = (n: number) => n.toFixed(1) + '°'
 const walkName = (w: ScanManifest, i: number, name: Options['name']) => {

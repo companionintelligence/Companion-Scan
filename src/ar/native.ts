@@ -602,8 +602,8 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   }
 
   /**
-   * Takes the room with Apple's RoomPlan on this scan's own session, as the scan ends (R-18 of the 2026-12-02 iOS review, a
-   * prototype; src/ar/room-model.ts). The plugin shows RoomPlan's screen over the app on the running ARKit session
+   * Takes the room with Apple's RoomPlan on this scan's own session, as the scan ends (src/ar/room-model.ts), and puts it in
+   * `sceneGraph`, so the save, the floor plan and the things have it (./room-plan-scene.ts). The plugin shows RoomPlan's screen over the app on the running ARKit session
    * (ScanARPlugin+RoomPlan.swift), so the room is in the frame of the scan's poses as long as ARKit keeps tracking, and the
    * room's `frame` says whether it did. The walk is over from the call on: nothing more of the session is read or captured
    * here, and once the plugin answers this provider stops, whatever the person did on RoomPlan's screen.
@@ -614,6 +614,8 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   async captureRoom(): Promise<RoomCapture> {
     const plugin = this.plugin
     if (!this.canCaptureRoom() || !plugin?.captureRoom) return { outcome: 'unavailable' }
+    // The room is in the frame the scan ended in.
+    const epoch = this.epochs.epoch
     this.sessionEvents = false
     this.roomCaptureOpen = true
     this.endedForRoom = true
@@ -622,6 +624,8 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
       if (answer?.room === undefined || answer.room === null) return { outcome: 'cancelled' }
       const read = readRoomPlanRoom(answer.room)
       if ('rejected' in read) return { outcome: 'unreadable', reason: read.rejected }
+      this.nativeScene ??= new NativeScene('arkit')
+      this.nativeScene.setRoomPlan(read.room, epoch)
       return { outcome: 'kept', room: read.room, dropped: read.dropped }
     } catch (err) {
       return { outcome: 'failed', reason: err instanceof Error ? err.message : String(err) }

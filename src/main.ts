@@ -2766,7 +2766,7 @@ async function main() {
     }
   }
 
-  // ── Room (RoomPlan), a prototype ──────────────────────────────────────────
+  // ── Room (RoomPlan) ───────────────────────────────────────────────────────
   // The choice persists between room walks. Read the walk kind when opening More and saving, since it can change after
   // the native probe. Object walks must never start RoomPlan or overwrite the person's choice for their next room.
   const roomOffered = roomModelOffered(nativeProbe, nativeActive)
@@ -2774,7 +2774,7 @@ async function main() {
   function toggleRoomModel(): void {
     if (!canOutlineRoom()) return
     rememberRoomModel(!roomModelWanted())
-    walkToast(roomModelWanted() ? 'Room outline on. Scan the walls with RoomPlan when you save.' : 'Room outline off.', 'square-dashed')
+    walkToast(roomModelWanted() ? 'Room outline on. You measure the walls when you save.' : 'Room outline off.', 'square-dashed')
   }
 
   // ── Person capture — record a clip of a person for 4D reconstruction ──────
@@ -3096,7 +3096,9 @@ async function main() {
     if (!canOutlineRoom() || !roomModelWanted() || !(provider instanceof NativeARProvider) || !provider.canCaptureRoom()) return
     const until = Date.now() + END_SCAN_CAPTURE_WAIT_MS
     while ((captureInFlight || unread > 0) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 100))
-    overlay.setStatus('Capturing the room with RoomPlan…', 'sticky')
+    // The walk is not sent yet. If the app is closed on Apple's screen, its photos and things are still on this device.
+    await keepSnapshot(store)
+    overlay.setStatus('Measuring the room…', 'sticky')
     const room = await provider.captureRoom()
     if (room.outcome !== 'unavailable') {
       arStopped = true
@@ -3107,11 +3109,16 @@ async function main() {
     }
     if (room.outcome === 'kept') {
       roomForUpload = room.room
+      // Its furniture is in the scan's things before the save reads them. The second call writes what the first, if one was
+      // already writing, did not have.
+      followRoomScene()
+      await sceneObjects?.syncNow()
+      await sceneObjects?.syncNow()
       console.info(`[room] RoomPlan took the room: ${roomPlanSurfaceCount(room.room)} surfaces, frame ${room.room.frame}, ${room.dropped} left out`)
     } else {
       console.warn(`[room] no room goes with this scan: ${room.outcome}${'reason' in room ? ` (${room.reason})` : ''}`)
     }
-    const told = room.outcome === 'kept' || room.outcome === 'cancelled' ? 'Saving the scan…' : 'RoomPlan did not keep the room. Saving the scan…'
+    const told = room.outcome === 'kept' || room.outcome === 'cancelled' ? 'Saving the scan…' : 'The room was not measured. Saving the scan…'
     overlay.setStatus(told, 'sticky')
   }
 

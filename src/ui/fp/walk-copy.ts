@@ -37,7 +37,7 @@ export const WALK_COPY = {
   recordPerson: 'Record a person here',
   personUnavailable: 'Not during a walk on this phone. Finish first, then use Ways to scan > Person.',
   roomOutline: 'Room outline',
-  roomOutlineLine: 'When you save, RoomPlan asks you to scan the walls with LiDAR.',
+  roomOutlineLine: 'When you save, walk along the walls to measure them.',
   checkLinesUp: 'Check it lines up',
   // Only in a build with the live stream on (VITE_ENABLE_WEBRTC_LIVE); the editor's side is Watch a scan live.
   shareLive: 'Share live',

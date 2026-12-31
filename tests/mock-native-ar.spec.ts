@@ -107,6 +107,7 @@ async function installFakeScanAR(page: Page, options: FakeScanAROptions): Promis
           osVersion: '18.0', capturedAt: '2026-12-03T10:00:00Z',
           walls: [{ id: 'A1B2C3D4-0000-4000-8000-000000000001', dimensions: [4, 2.5, 0], transform: identity, confidence: 'high' }],
           windows: [], doors: [], openings: [], floors: [],
+          objects: [{ id: 'A1B2C3D4-0000-4000-8000-000000000002', category: 'refrigerator', dimensions: [0.7, 1.8, 0.7], transform: identity, confidence: 'high' }],
         } }
       },
       async start() {
@@ -590,14 +591,18 @@ test.describe('native AR runtime', () => {
   for (const kind of ['room', 'object', 'whole-home'] as const) {
     test(`Room outline on a LiDAR phone when saving the ${kind} walk`, async ({ page }) => {
       await installFakeScanAR(page, { failStart: null, roomPlan: true })
-      const uploads: Array<{ captures: number; attached: boolean; preference: string | null }> = []
+      const uploads: Array<{ captures: number; attached: boolean; walls: boolean; fridge: boolean }> = []
       await page.route('**/health', (route) => route.fulfill({ json: { status: 'ok', model: 'mock' } }))
       await mockHome(page)
       await page.route('**/upload-scan', async (route) => {
+        const body = route.request().postDataBuffer()?.toString('latin1') ?? ''
+        const metadata = /name="metadata"\r\n(?:[^\r]+\r\n)*\r\n(.*?)\r\n--/s.exec(body)?.[1] ?? '{}'
+        const sent = JSON.parse(metadata) as { sceneGraph?: { planes: Array<{ semanticLabel: string }> }, detections?: Array<{ label: string, obb?: { basis: string } }> }
         uploads.push({
           captures: (await scanAR(page)).roomCaptures,
-          attached: !!route.request().postDataBuffer()?.includes('name="roomPlan"'),
-          preference: await page.evaluate((key) => localStorage.getItem(key), ROOM_MODEL_KEY),
+          attached: body.includes('name="roomPlan"'),
+          walls: !!sent.sceneGraph?.planes.some((plane) => plane.semanticLabel === 'wall'),
+          fridge: !!sent.detections?.some((thing) => thing.label === 'refrigerator' && thing.obb?.basis === 'scene-volume'),
         })
         await route.fulfill({ json: { filename: 'room-scan-test.glb' } })
       })
@@ -607,8 +612,6 @@ test.describe('native AR runtime', () => {
       } else {
         await page.addInitScript((key) => localStorage.setItem(key, 'off'), AUTO_CAPTURE_KEY)
         await page.goto(url)
-        // An earlier room walk opted in. An object walk must leave that preference alone.
-        await page.evaluate((key) => localStorage.setItem(key, 'on'), ROOM_MODEL_KEY)
         await page.locator(`[data-way="${kind}"]:visible`).click()
         await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
       }
@@ -624,22 +627,41 @@ test.describe('native AR runtime', () => {
       const room = page.locator('#room-model-btn')
       if (kind === 'room') {
         await expect(room).toContainText(WALK_COPY.roomOutlineLine)
-        await expect(room).toHaveAttribute('aria-pressed', 'false')
-        await expect(room.locator('.fp-row-value')).toHaveText('Off')
-        await room.click()
-      } else {
-        await expect.soft(room).toHaveCount(kind === 'object' ? 0 : 1)
-        if (kind === 'whole-home') {
-          await expect(room).toHaveAttribute('aria-pressed', 'true')
-          await expect(room.locator('.fp-row-value')).toHaveText('On')
-        }
-        await page.locator('dialog.fp-more-sheet .fp-sheet-close').click()
       }
+      await expect.soft(room).toHaveCount(kind === 'object' ? 0 : 1)
+      if (kind !== 'object') {
+        // Nobody has to find it: it is on.
+        await expect(room).toHaveAttribute('aria-pressed', 'true')
+        await expect(room.locator('.fp-row-value')).toHaveText('On')
+      }
+      await page.locator('dialog.fp-more-sheet .fp-sheet-close').click()
       await saveWalk(page, kind === 'object' ? { name: 'Vase' } : {})
       await expect.poll(() => uploads.length, { timeout: 15_000 }).toBe(1)
-      expect(uploads).toEqual([{ captures: kind === 'object' ? 0 : 1, attached: kind !== 'object', preference: 'on' }])
+      const measured = kind !== 'object'
+      expect(uploads).toEqual([{ captures: measured ? 1 : 0, attached: measured, walls: measured, fridge: measured }])
     })
   }
+
+  test('Room outline turned off stays off, and the scan saves without RoomPlan', async ({ page }) => {
+    await installFakeScanAR(page, { failStart: null, roomPlan: true })
+    const uploads: boolean[] = []
+    await page.route('**/health', (route) => route.fulfill({ json: { status: 'ok', model: 'mock' } }))
+    await mockHome(page)
+    await page.route('**/upload-scan', async (route) => {
+      uploads.push(!!route.request().postDataBuffer()?.includes('name="roomPlan"'))
+      await route.fulfill({ json: { filename: 'room-scan-test.glb' } })
+    })
+    await startArScan(page, { url: '/?ar=native&mock=xr8' })
+    await expect(page.locator('#project-calibration-offer')).toBeVisible()
+    await skipMarks(page)
+    await openScanMore(page)
+    await page.locator('#room-model-btn').click()
+    expect(await page.evaluate((key) => localStorage.getItem(key), ROOM_MODEL_KEY)).toBe('off')
+    await saveWalk(page)
+    await expect.poll(() => uploads.length, { timeout: 15_000 }).toBe(1)
+    expect(uploads).toEqual([false])
+    expect((await scanAR(page)).roomCaptures).toBe(0)
+  })
 
   test('Finish saves the walk, with no photo taken, then stops the session and starts fresh', async ({ page }) => {
     await installFakeScanAR(page, { failStart: null })

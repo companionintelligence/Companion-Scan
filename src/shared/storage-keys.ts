@@ -369,10 +369,10 @@ export const UPLOADED_TAGS_KEY = 'companion-scan-uploaded-tags'
 
 /**
  * localStorage key: whether the scanner takes the room with Apple's RoomPlan as a scan ends, `'on'` or `'off'`, on an
- * iPhone with LiDAR (src/ar/room-model.ts). A prototype, R-18 of the 2026-12-02 iOS review: absent means off. Written
- * when the person toggles Room in More. The name is the one wave 23's plan gives its room-model setting
+ * iPhone or iPad with LiDAR (src/ar/room-model.ts). Absent means on. Written
+ * when the person toggles Room outline in More. The name is the one wave 23's plan gives its room-model setting
  * (docs/factory/23-roomplan-capture/0003-room-scene.md), which writes the same two values. Frozen from here on: renaming it
- * turns Room off again for everyone who turned it on.
+ * turns it on again for everyone who turned it off.
  */
 export const ROOM_MODEL_KEY = 'companion-scan-room-model'
 

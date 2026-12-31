@@ -1,6 +1,5 @@
 /**
- * Reading a RoomPlan room (RoomPlanRoom, ./types.ts): the room the iOS app takes with Apple's RoomPlan right after a walk,
- * when the person turned Room on (R-18 of the 2026-12-02 iOS review, a prototype, off by default).
+ * Reading a RoomPlan room (RoomPlanRoom, ./types.ts): the room the iOS app takes with Apple's RoomPlan right after a walk.
  *
  * The page reads the plugin's answer with it before the room goes up with the scan (src/ar/native.ts), and the server
  * reads the upload's `roomPlan` part with it again before it keeps the room (server/room_plan.ts). Pure and browser-safe
@@ -11,7 +10,7 @@
  * another version, or one with more surfaces than the bound, is refused whole. A surface that is not well formed is left out
  * and counted, and the rest of the room is kept.
  */
-import type { RoomPlanRoom, RoomPlanSurface } from './types.ts'
+import type { RoomPlanObject, RoomPlanRoom, RoomPlanSurface } from './types.ts'
 
 /** The version of the room this file reads. A reader refuses one it does not know. */
 export const ROOM_PLAN_VERSION = 1
@@ -94,6 +93,23 @@ function surfaceOf(value: unknown, kind: (typeof ROOM_PLAN_KINDS)[number]): Room
   return surface
 }
 
+function objectOf(value: unknown): RoomPlanObject | null {
+  if (!isRecord(value)) return null
+  const { id, category, confidence } = value
+  const dimensions = numbers(value['dimensions'], 3)
+  const transform = numbers(value['transform'], 16)
+  if (typeof id !== 'string' || !ID.test(id) || typeof category !== 'string' || !/^[A-Za-z]{1,40}$/.test(category)) return null
+  if (!dimensions || dimensions.some((d) => d < 0) || !transform) return null
+  if (typeof confidence !== 'string' || !CONFIDENCES.has(confidence)) return null
+  return {
+    id: id.toLowerCase(),
+    category,
+    dimensions: [dimensions[0]!, dimensions[1]!, dimensions[2]!],
+    transform: [...transform],
+    confidence: confidence as RoomPlanObject['confidence'],
+  }
+}
+
 /** The version of RoomPlan's own data, a whole number, or null. */
 function roomPlanVersionOf(value: unknown): number | null {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 1_000_000 ? value : null
@@ -130,6 +146,11 @@ export function readRoomPlanRoom(value: unknown): RoomPlanRead {
     }
     lists[kind] = kept
   }
+  const sentObjects = value['objects'] ?? []
+  if (!Array.isArray(sentObjects)) return { rejected: 'not-a-list' }
+  if (sentObjects.length > ROOM_PLAN_MAX_SURFACES) return { rejected: 'too-many-surfaces' }
+  const objects = sentObjects.map(objectOf).filter((object): object is RoomPlanObject => object !== null)
+  dropped += sentObjects.length - objects.length
   return {
     room: {
       version: ROOM_PLAN_VERSION,
@@ -139,12 +160,13 @@ export function readRoomPlanRoom(value: unknown): RoomPlanRead {
       capturedAt: capturedAtOf(value['capturedAt']),
       frame: value['frame'] === 'scan' ? 'scan' : 'unverified',
       ...lists,
+      ...(objects.length > 0 ? { objects } : {}),
     },
     dropped,
   }
 }
 
-/** How many surfaces a room holds, of every kind. */
+/** How many surfaces a room holds, of every kind. Furniture is not a surface. */
 export function roomPlanSurfaceCount(room: RoomPlanRoom): number {
   return ROOM_PLAN_KINDS.reduce((sum, kind) => sum + room[kind].length, 0)
 }

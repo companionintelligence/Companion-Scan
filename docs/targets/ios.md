@@ -118,15 +118,16 @@ is [mobile/README.md](../../mobile/README.md).
   otherwise, so its call is always answered, and the geo-view page offers it again once that is
   closed (`tests/unit/node/wp-leave-scanner.test.ts`; Checklist D row 18). Compiled; not run on a
   device.
-- **Room outline (RoomPlan), a prototype** (R-18 of the 2026-12-02 iOS review; `ScanARPlugin+RoomPlan.swift`), off by
-  default. On an iPhone with LiDAR, where the plugin reports `capabilities().roomPlan` (`RoomCaptureSession.isSupported`),
+- **Room outline (RoomPlan)** (`ScanARPlugin+RoomPlan.swift`), on by default. On an iPhone or iPad with LiDAR, where the plugin reports `capabilities().roomPlan` (`RoomCaptureSession.isSupported`),
   the scanner's More sheet has a **Room outline** row for a room or whole-home walk (`src/ui/fp/walk-sheets.ts`); on the
-  web, on Android and on an iPhone without LiDAR there is none. Turning it on says "Room outline on. Scan the walls with
-  RoomPlan when you save." With it on, **Save room** on the finish sheet first opens Apple's RoomPlan screen on the
+  web, on Android and on a device without LiDAR there is none. Turning it off there is remembered. With it on, **Save room** on the finish sheet first opens Apple's RoomPlan screen on the
   scan's own ARKit session (`captureRoomForScan` in `src/main.ts`). The person walks the
-  walls, taps Done and then Keep room, and the room goes up with the scan as the upload's `roomPlan` part: its walls,
+  walls, taps Done and then Save room, or **Skip** at any point, which saves the scan without it, and the room goes up with the scan as the upload's `roomPlan` part: its walls,
   doors, windows, openings and floors, each with RoomPlan's dimensions, transform and confidence, and RoomPlan's data
-  version, without furniture. When RoomPlan takes the session the scan's events stop and a named Place's map is saved
+  version, and its furniture as boxes with RoomPlan's category. The page also puts the room in the scan's own room scene
+  (`src/ar/room-plan-scene.ts`), so the floor plan has its walls, doors, open doorways and windows, the furniture becomes
+  things with measured sizes, and Companion Memory and the assistant's tools get both as they get any scan's
+  (`tests/unit/node/room_plan_scene.test.ts`). A room that is not in the scan's frame is only stored. When RoomPlan takes the session the scan's events stop and a named Place's map is saved
   first, and the page ends the session after the room, however the person left RoomPlan's screen. The room says
   `frame: "scan"` only when an anchor placed before RoomPlan ran is still where it was and tracking never started again,
   so its transforms are in the frame of the scan's poses; otherwise it says `"unverified"`. The server keeps the room
@@ -218,9 +219,9 @@ Capabilities, and run on the phone. `cap sync ios` takes the Swift Package Manag
   (row 16), a saved map ARKit refuses (row 17), the geo view with a sheet open (row 18), and leaving
   the app while a map is being saved (row 19). Use an iPhone with LiDAR for the depth rows and one
   without for the rest.
-- Room, the RoomPlan prototype (Checklist D row 23): on a LiDAR iPhone, a room taken at Stop and stored beside the
+- Room outline, RoomPlan (Checklist D row 23): on a LiDAR iPhone, a room taken at Stop and stored beside the
   scan, its walls against a tape measure, how long RoomPlan takes to build the room, and whether the room is in the
-  scan's frame; on an iPhone without LiDAR, no Room button.
+  scan's frame; on a device without LiDAR, no Room outline row.
 - [DEVICE_TEST_KIT.md](../testing/DEVICE_TEST_KIT.md#iphone-native-shell-needs-a-mac-and-xcode):
   read `Capacitor.Plugins.ScanAR.capabilities()`; `supported` should be true. A native start logs
   `[native-ar] trackingStatus:` lines; the warning `[native-ar] the native session did not start;
@@ -250,9 +251,10 @@ From [mobile/README.md](../../mobile/README.md#not-done):
   layer is unaligned: nothing registers a phone's splat to the scan it is sent to.
 - A saved world map is not linked to the Place's frame: a map's origin is where its first session
   started (ADR 0010).
-- Room, the RoomPlan prototype, has not run on a device: whether RoomPlan keeps the scan's frame, how long it takes to
-  build a room and how its walls compare with a tape measure are Checklist D row 23's. Nothing reads the stored room
-  yet, and its default (off) and whether it replaces plane detection for rooms are the owners' to decide.
+- Room outline (RoomPlan) has not run on a device: whether RoomPlan keeps the scan's frame, how long it takes to build a
+  room and how its walls compare with a tape measure are Checklist D row 23's. It takes one room for each saved walk, so a
+  whole-home walk measures the room the person ends in and keeps ARKit's planes for the others. The scan is sent after
+  RoomPlan's screen: if the app is closed there, the photos and things are still on the device, and the 3D points are not.
 - The keyframe upload sends LiDAR depth only in a build made with `VITE_ENABLE_KEYFRAME_DEPTH=true` (off by
   default; [mobile/README.md](../../mobile/README.md#depth-in-keyframes-opt-in-off-by-default)). Not run on a device. The
   server's `depth-reconstruct` job fuses a registered grid into the scan's LiDAR layer (`server/layers/lidar_layer.ts`,
