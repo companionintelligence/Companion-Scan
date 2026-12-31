@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { GeoTracker, PLACE_FIX_MAX_AGE_MS, type GeoFix } from '../../../src/geo/geo-tracker.ts'
+import { LOCATION_COPY } from '../../../src/ui/fp/settings-copy.ts'
 
 const NOW = Date.parse('2026-12-25T10:00:00.000Z')
 
@@ -173,6 +174,19 @@ test('in the Android app New place uses the kept fix while Android allows locati
   doc.dispatchEvent(new Event('visibilitychange'))
   await settle()
   assert.equal(granted(), false)
+})
+
+test('the phone check for location turns on what a walk and New place need, and expects no question from the walk (#967)', () => {
+  const rows = readFileSync(new URL('../../../docs/testing/DEVICE_TESTING.md', import.meta.url), 'utf8').split('\n')
+  const row = rows.find((line) => line.includes('`geoLat`') && line.includes('`geoPose`'))
+  assert.ok(row, 'the row for location after a walk')
+  // A walk starts positions only where location is allowed already (locationAllowed), so the row allows it first.
+  const allowed = row.indexOf("in Android's settings")
+  assert.ok(allowed > 0 && allowed < row.indexOf('**Scan a room**'))
+  // Off at first, and without it New place has no position (newPlacePose).
+  const suggest = row.indexOf(`**Settings > Location > ${LOCATION_COPY.suggest}**`)
+  assert.ok(suggest > 0 && suggest < row.indexOf('**New place**'))
+  assert.ok(row.includes(`Within ${LIMIT_MINUTES} minutes`))
 })
 
 test('a fix of this page wins over the kept one', async (t) => {

@@ -39,6 +39,11 @@ test('every point goes into the cloud under the epoch its scanner tick read', ()
   assert.doesNotMatch(main, /pointCloud\.add\(frame\.points\)/, 'a bare add files every point under epoch 0')
 })
 
+test('a photo\'s things are placed among the points of the frame it was taken in (#960)', () => {
+  const place = main.slice(main.indexOf('await resolveDetections(sightings'), main.indexOf('foundAt: capturedAt'))
+  assert.match(place, /\n\s+pointCloud,\n\s+frameEpoch,\n/)
+})
+
 test('a new scan starts a new log, beside the monitor and the cloud it belongs with', () => {
   const body = main.slice(main.indexOf('function resetScanner('), main.indexOf('// The On-device toggle and its model row'))
   assert.match(body, /pointCloud\.clear\(\)/)

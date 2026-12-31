@@ -590,16 +590,15 @@ async function main() {
   let selectedProject: Project | null = null
   let selectedAreaId: string | null = null
   let firstWalkRequested = false
+  /**
+   * The first walk goes into the place that was picked, or the one Home opened, as every walk does (#964). A scan link names
+   * its room too. With no place, the first save makes Home (decision 2).
+   */
   const chooseFirstDestination = (): void => {
-    if (selectedProject && searchParams.get('project') === selectedProject.projectId) {
-      const area = selectedProject.areas?.find(a => a.areaId === searchParams.get('room') && a.kind !== 'site')
-      selectedAreaId = area?.areaId ?? null
-      walkRoomName = area?.name ?? null
-      return
-    }
-    sessionStorage.setItem(PLACE_SELECTION_SESSION_KEY, JSON.stringify({ projectId: null }))
-    selectedProject = null
-    selectedAreaId = null
+    if (!selectedProject || searchParams.get('project') !== selectedProject.projectId) return
+    const area = selectedProject.areas?.find(a => a.areaId === searchParams.get('room') && a.kind !== 'site')
+    selectedAreaId = area?.areaId ?? null
+    walkRoomName = area?.name ?? null
   }
   /** The phone's fix for a new place; none until section 1 builds the location tracker. */
   let newPlaceFix: () => GeoFix | null = () => null
@@ -2139,6 +2138,7 @@ async function main() {
           imageSize: { width: frameWidth, height: frameHeight },
           viewportSize: captureViewport,
           pointCloud,
+          frameEpoch,
           sessionId: store.sessionId,
           // The time of day the photo was taken: `timestamp` is the camera's clock, which tells this photo's sightings
           // from another's and orders nothing else (WorldDetection.foundAt).
@@ -4947,6 +4947,7 @@ async function main() {
     // hold or a rescan warning, even if every direction has been covered.
     const guidedVerdict = verdict === 'ready' && (photos?.next || sweep) ? 'needs-review' : verdict
     const line = coach.update({
+      object: walkKind === 'object',
       headset,
       trackingOnly,
       cameraTimedOut: timeoutAtLastFrame,
@@ -5321,8 +5322,8 @@ async function resolveInitialProject(projectStore: ProjectStore): Promise<Projec
 }
 
 /**
- * Whether Home may open a place nobody chose. Not on a helper's link. Nor when "no place" is what is kept, by the first
- * run's Start, on a phone back from a helper's link or after the last place was deleted.
+ * Whether Home may open a place nobody chose. Not on a helper's link. Nor when "no place" is what is kept, on a phone back
+ * from a helper's link or after the last place was deleted.
  */
 function mayOpenPlace(): boolean {
   if (helperProjectId !== null) return false

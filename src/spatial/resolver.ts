@@ -163,6 +163,8 @@ export interface ResolveOptions {
   viewportSize?: ViewSize
   /** Accumulated point cloud from room scanning, used for raycasting fallback */
   pointCloud?: PointCloud
+  /** The frame epoch the photo was taken in (CaptureResult.frameEpoch). The provider's current one when absent. */
+  frameEpoch?: number
   sessionId?: string
   /**
    * When the photo was taken, in milliseconds on the wall clock (CaptureResult.capturedAt): every detection resolved from
@@ -207,7 +209,9 @@ function isFiniteVec3(p: { x: number; y: number; z: number } | null | undefined)
 }
 
 /**
- * Tier 3: the cloud point most nearly on the capture ray, inside a fixed 0.25 m cylinder and the 0.5-5.0 m depth window.
+ * Tier 3: the cloud point most nearly on the capture ray, inside a fixed 0.25 m cylinder and the 0.5-5.0 m depth window,
+ * says how far away the thing is. The thing itself is put on the ray: that is where it was seen, and the point can be on
+ * something up to 0.25 m beside it (#960). Only points of the photo's own frame epoch count: coordinates do not carry over.
  *
  * Not `liftSegment` (src/shared/panoptic_lift.ts), which places a panoptic segment from the same kind of cloud, and the
  * two are not one policy with two copies (FN-041). This one always answers when any point is near the ray, and the most
@@ -222,21 +226,24 @@ function isFiniteVec3(p: { x: number; y: number; z: number } | null | undefined)
 function raycastPointCloud(
   ray: THREE.Raycaster,
   pointCloud: PointCloud,
+  epoch: number,
   maxDistanceToRay = 0.25, // 25 cm tolerance
   minDepth = MIN_DEPTH_M,
   maxDepth = MAX_DEPTH_M
 ): { position: { x: number; y: number; z: number } } | null {
   const pts = pointCloud.toFloat32Array()
+  const epochs = pointCloud.toEpochArray?.()
   const count = pointCloud.count
   if (count === 0) return null
 
-  let bestPoint: { x: number; y: number; z: number } | null = null
+  let bestDepth: number | null = null
   let bestDistToRay = Infinity
 
   const rayOrigin = ray.ray.origin
   const rayDir = ray.ray.direction
 
   for (let i = 0; i < count; i++) {
+    if (epochs && epochs[i] !== epoch) continue
     const px = pts[i * 3]
     const py = pts[i * 3 + 1]
     const pz = pts[i * 3 + 2]
@@ -261,12 +268,14 @@ function raycastPointCloud(
     if (distToRay < maxDistanceToRay) {
       if (distToRay < bestDistToRay) {
         bestDistToRay = distToRay
-        bestPoint = { x: px, y: py, z: pz }
+        bestDepth = depth
       }
     }
   }
 
-  return bestPoint ? { position: bestPoint } : null
+  if (bestDepth === null) return null
+  const { x, y, z } = ray.ray.at(bestDepth, new THREE.Vector3())
+  return { position: { x, y, z } }
 }
 
 function pointOnCaptureRay(
@@ -591,6 +600,7 @@ export async function resolveDetections(
   if (!liveValid) {
     console.log('[resolver] phone moved since capture — live hit-tests skipped, using the capture-time camera')
   }
+  const frameEpoch = opts.frameEpoch ?? epochOf(opts.provider)
   // Tier 0's inputs, read once for the whole capture: the scene as it stands now, and the capture camera.
   const sceneGraph = opts.provider.sceneGraph
   const scene = sceneSnapshotOf(sceneGraph, opts.provider)
@@ -713,7 +723,7 @@ export async function resolveDetections(
       const ray = new THREE.Raycaster()
       ray.setFromCamera(ndc, cam)
 
-      const cloudHit = raycastPointCloud(ray, opts.pointCloud)
+      const cloudHit = raycastPointCloud(ray, opts.pointCloud, frameEpoch)
       if (cloudHit && isFiniteVec3(cloudHit.position)) {
         hitPos = cloudHit.position
         // Fallback to camera orientation

@@ -496,3 +496,39 @@ test('a first walk from a linked room keeps its verified Place and area', async 
   expect(metadataOf(upload!)).toMatchObject({ projectId: 'flat-1', areaId: 'k-1' })
   expect(server.created).toHaveLength(0)
 })
+
+for (const { how, picked, early } of [
+  { how: 'the place that was picked', picked: true, early: false },
+  { how: 'the place that was picked, with Start tapped before the places are read', picked: true, early: true },
+  { how: "the server's only place", picked: false, early: false },
+]) {
+  test(`a first walk goes into ${how}, and makes no Home (#964)`, async ({ page }) => {
+    test.setTimeout(60_000)
+    const server = await places(page, [placeOf('flat-1', 'Test flat'), ...(picked ? [placeOf('work-1', 'Workshop')] : [])])
+    if (picked) await remember(page, 'flat-1')
+    let answer = (): void => {}
+    if (early) {
+      const tapped = new Promise<void>((resolve) => { answer = resolve })
+      await page.route(/\/projects(\?[^/]*)?$/, async (route) => {
+        await tapped
+        return route.fallback()
+      })
+    }
+    let upload: Buffer | null = null
+    await page.route('**/upload-scan', route => {
+      upload = route.request().postDataBuffer()
+      return route.fulfill({ json: { filename: 'first-room.glb' } })
+    })
+    await page.goto('/?mock=xr8&firstrun=1')
+    await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
+    await page.getByRole('button', { name: 'Start without them' }).click()
+    answer()
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 20_000 })
+    const sheet = await openFinish(page)
+    await expect(sheet.locator('.fp-finish-place .fp-row-title')).toHaveText('Test flat')
+    await saveFrom(sheet)
+    await expect.poll(() => upload !== null, { timeout: 20_000 }).toBe(true)
+    expect(metadataOf(upload!)).toMatchObject({ projectId: 'flat-1' })
+    expect(server.created).toHaveLength(0)
+  })
+}

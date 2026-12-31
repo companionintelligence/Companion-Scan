@@ -78,13 +78,27 @@ public class ExampleUnitTest {
         assertSame(InstallStep.REQUEST_INSTALL, ScanARRules.installStep(ArCoreApk.Availability.SUPPORTED_APK_TOO_OLD));
         assertSame(InstallStep.UNSUPPORTED, ScanARRules.installStep(ArCoreApk.Availability.UNSUPPORTED_DEVICE_NOT_CAPABLE));
         assertSame(InstallStep.CHECKING, ScanARRules.installStep(ArCoreApk.Availability.UNKNOWN_CHECKING));
-        assertSame(InstallStep.CHECKING, ScanARRules.installStep(ArCoreApk.Availability.UNKNOWN_TIMED_OUT));
-        assertSame(InstallStep.CHECKING, ScanARRules.installStep(ArCoreApk.Availability.UNKNOWN_ERROR));
         for (ArCoreApk.Availability availability : ArCoreApk.Availability.values()) {
             // Every state has a step: a state a later ARCore adds is still being worked out, never a session.
             InstallStep step = ScanARRules.installStep(availability);
             assertTrue(availability + " opens a session only when installed",
                 step != InstallStep.READY || availability == ArCoreApk.Availability.SUPPORTED_INSTALLED);
+        }
+    }
+
+    @Test
+    public void arcoreThatGaveUpCheckingIsNotStillChecking_andSaysWhatHelps() {
+        for (ArCoreApk.Availability availability : ArCoreApk.Availability.values()) {
+            // The page asks again, and a person is told to try again, only while ARCore is at work.
+            boolean checking = availability == ArCoreApk.Availability.UNKNOWN_CHECKING;
+            assertEquals(availability.name(), checking, ScanARRules.installStep(availability) == InstallStep.CHECKING);
+            if (availability != ArCoreApk.Availability.SUPPORTED_INSTALLED) {
+                assertEquals(availability.name(), checking, ScanARRules.reasonFor(availability).contains("still checking"));
+            }
+        }
+        for (ArCoreApk.Availability gaveUp : Arrays.asList(ArCoreApk.Availability.UNKNOWN_ERROR, ArCoreApk.Availability.UNKNOWN_TIMED_OUT)) {
+            assertSame(InstallStep.CHECK_FAILED, ScanARRules.installStep(gaveUp));
+            assertEquals("ARCore couldn't check this device. Install or update Google Play Services for AR.", ScanARRules.reasonFor(gaveUp));
         }
     }
 

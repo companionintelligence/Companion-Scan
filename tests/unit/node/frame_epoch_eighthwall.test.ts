@@ -531,6 +531,23 @@ test('nothing is opened again once the walk has stopped, or while the page is hi
   assert.deepEqual(s.engine, ['stop'])
 })
 
+test('a camera question that nobody answers after the phone was locked is waited for, and the walk goes on once it is answered', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  const s = await walking(t)
+  s.show('hidden')
+  s.track.readyState = 'ended'
+  s.show('visible')
+  s.status({ status: 'requesting' })
+  s.wait(60_000)
+  assert.equal(s.told.lost, 0, 'the walk is not ended while the question may be open')
+  assert.deepEqual(s.told.verdicts.map((v) => v.headline), ['Waiting for camera permission'])
+  s.cameraOpens({ readyState: 'live' })
+  s.play({ tMs: 90_000, x: 3, status: 'NORMAL' })
+  s.play({ tMs: 90_033, x: 3.02, status: 'NORMAL' })
+  assert.equal(s.provider.isTracking(), true)
+  assert.equal(s.told.lost, 0)
+})
+
 for (const [how, fail] of [
   ['cannot be opened', (s) => s.status({ status: 'failed', reason: 'DENY_CAMERA' })],
   ['gives no picture', (s) => { s.cameraOpens({ readyState: 'live' }, false); s.wait(FIRST_POSE_TIMEOUT_MS) }],

@@ -388,7 +388,7 @@ disk. Re-tuning the depth policy must not mean re-running Mask2Former.
 ### Why not `resolver.ts`'s `raycastPointCloud`
 
 That function (the live resolver's tier-3 fallback) takes every cloud point
-inside a **fixed 0.25 m cylinder** around the ray and returns the most nearly
+inside a **fixed 0.25 m cylinder** around the ray and takes the depth of the most nearly
 collinear one. Both halves were measured against this repo's own data on
 `sess-a7e2f642` (5330-point cloud, 50 thing segments, 8 keyframes):
 

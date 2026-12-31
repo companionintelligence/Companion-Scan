@@ -1,4 +1,4 @@
-import { RescanGuide, type GuideSample, type GuideTarget } from '../../capture/rescan-guide.ts'
+import { RescanGuide, type GuideSample, type GuideTarget, type GuideView } from '../../capture/rescan-guide.ts'
 import type { RescanPatch } from '../../capture/rescan-patches.ts'
 import type { GuideTile } from '../../capture/footprint-tiles.ts'
 import { h } from './dom.ts'
@@ -52,7 +52,16 @@ export function mountRescanGuide(
   function update(sample = guide && read()) {
     if (!guide) return
     const view = sample && guide.update(sample)
-    if (!view) return close()
+    if (view) {
+      show(view)
+      return view.progress
+    }
+    // An unfinished rescan says why it ended, until it is dismissed or another guide starts (#969).
+    const why = sample && !next && guide.startedOver(sample)
+    close()
+    if (why) show({ title: 'Rescan stopped', detail: why, keys: [], done: false, canSkip: false, nextTip: false })
+  }
+  function show(view: GuideView) {
     mark?.(view.patch, view.tile)
     if (view.target) targets.set(card, view.target)
     else targets.delete(card)
@@ -77,7 +86,6 @@ export function mountRescanGuide(
     const hideStep = !next && !skip && !matches.length
     if (step.hidden !== hideStep) step.hidden = hideStep
     if (card.hidden) card.hidden = false
-    return view.progress
   }
   function start(kind?: string) {
     const sample = read()

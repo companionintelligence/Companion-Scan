@@ -662,6 +662,30 @@ test('Ask pins a cabinet, checks for new evidence and stops locally without endi
   expect(requests).toEqual([])
 })
 
+test('a rescan that a tracking reset ends says so, and starts again from Things (#969)', { tag: '@rescan-replay' }, async ({ page }, info) => {
+  await startArScan(page)
+  await page.evaluate(() => (window as unknown as { __playwright_hooks: { placeThings(rows: object[]): Promise<boolean> } })
+    .__playwright_hooks.placeThings([{ label: 'cabinet', x: 0, y: 1.3, z: -8, captureIndex: 1 }]))
+  const guide = page.getByRole('region', { name: 'Companion guide' })
+  const rescan = async () => {
+    await page.locator('#things-btn').tap()
+    await page.getByRole('button', { name: 'More for Cabinet' }).tap()
+    await page.getByText('Rescan this one', { exact: true }).filter({ visible: true }).last().tap()
+    await expect(guide).toContainText('Waiting for a new sighting')
+  }
+  await rescan()
+  await page.evaluate(() => (window as unknown as { XR8: { jumpAt(tick: number): void } }).XR8.jumpAt(0))
+  await expect(guide).toContainText('Rescan stopped')
+  await expect(guide).toContainText('Tracking started over. Open Things to rescan it.')
+  await page.screenshot({ path: info.outputPath('rescan-stopped.png') })
+  await rescan()
+  await expect(guide).not.toContainText('Rescan stopped')
+  await page.evaluate(() => (window as unknown as { XR8: { jumpAt(tick: number | null): void } }).XR8.jumpAt(null))
+  await expect(guide).toContainText('Rescan stopped')
+  await guide.getByRole('button', { name: 'Dismiss guide' }).tap()
+  await expect(guide).toBeHidden()
+})
+
 test('a stalled turn releases the composer, preserves the question and cannot act after timeout', { tag: '@rescan-replay' }, async ({page}) => {
   await mountDraftHost(page)
   await page.clock.install()

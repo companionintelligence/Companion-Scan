@@ -63,6 +63,8 @@ with a question mark on a find the AI isn't sure of. Today's status panel and fi
   13. Progress: Now walk slowly along the walls. for the first 5 s after the first pose, then today's verdict in
       words, one for one: Sparse is Keep going. The floor is filling in., Review is Nearly there. and Ready is Looks
       complete. Finish when you're ready. (circle-check, sage).
+  An object walk names no wall, floor or gap: lines 9 and 13 give way to If clear, move slowly around one object. Keep
+  it centered. until the verdict is Review or Ready.
 - Pace (`Coach` in `src/capture/coach.ts`): a line stays at least 4 s unless the new one blocks. In the walk's first 5 s (the Recording
   timer's) only the start lines (3, 4 and Now walk slowly along the walls.) show. A blocking line has no context
   label, starts with its 20 px icon, is `role="alert"` and greys the map with Paused. Every other line is announced

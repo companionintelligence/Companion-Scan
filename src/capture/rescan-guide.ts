@@ -142,6 +142,13 @@ export class RescanGuide {
   // status and retry. Never use the new centre ray as the retry target.
   markedSpot() { return this.goal?.type === 'patch' ? this.goal.patch : undefined }
 
+  /** Why a pinned rescan ends as tracking starts over in its walk. Its target belongs to the old view, so only the person can pick it again. */
+  startedOver(sample: GuideSample) {
+    if (!this.pinned || !this.walkKey || this.walkKey !== sample.walkKey || this.scope === sample.scope) return
+    const spot = this.markedSpot()
+    return 'Tracking started over. ' + (spot ? 'Point at the ' + spot.label + ' and ask again.' : 'Open Things to rescan it.')
+  }
+
   retry(sample: GuideSample) {
     if (this.scope !== sample.scope || this.walkKey !== sample.walkKey ||
         sample.trackingOnly || sample.cameraTimedOut) return

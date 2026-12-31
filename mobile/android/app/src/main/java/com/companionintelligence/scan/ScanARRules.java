@@ -175,6 +175,8 @@ public final class ScanARRules {
         REQUEST_INSTALL,
         /** ARCore is still finding out what this device can do: the answer is not final, so the caller asks again. */
         CHECKING,
+        /** ARCore could not find out: it failed, or got no answer in time. Waiting does not change that (#961). */
+        CHECK_FAILED,
         /** This device cannot run ARCore. */
         UNSUPPORTED,
     }
@@ -189,8 +191,28 @@ public final class ScanARRules {
                 return InstallStep.REQUEST_INSTALL;
             case UNSUPPORTED_DEVICE_NOT_CAPABLE:
                 return InstallStep.UNSUPPORTED;
+            case UNKNOWN_ERROR:
+            case UNKNOWN_TIMED_OUT:
+                return InstallStep.CHECK_FAILED;
             default:
                 return InstallStep.CHECKING;
+        }
+    }
+
+    /** Why ARCore is not ready, in words: what capabilities() reports and start() rejects with. */
+    public static String reasonFor(ArCoreApk.Availability availability) {
+        switch (availability) {
+            case UNSUPPORTED_DEVICE_NOT_CAPABLE:
+                return "This device does not support ARCore.";
+            case SUPPORTED_NOT_INSTALLED:
+                return "ARCore is not installed. Install or update Google Play Services for AR.";
+            case SUPPORTED_APK_TOO_OLD:
+                return "ARCore needs an update. Update Google Play Services for AR.";
+            case UNKNOWN_ERROR:
+            case UNKNOWN_TIMED_OUT:
+                return "ARCore couldn't check this device. Install or update Google Play Services for AR.";
+            default:
+                return "ARCore is still checking this device. Try again in a moment.";
         }
     }
 

@@ -28,7 +28,9 @@ ARCore session as the AR runtime. It is the scanner and the editor. The full she
   moment the native runtime is chosen, and a tap says why. It comes back if the scan falls back to
   8th Wall (`tests/unit/node/person_clip_camera.test.ts`; Checklist E row 16).
 - ARCore can still be checking when the app starts, so the page asks again: at most five times, a
-  second apart (`NATIVE_RECHECKS`, `NATIVE_RECHECK_MS`).
+  second apart (`NATIVE_RECHECKS`, `NATIVE_RECHECK_MS`). An ARCore that can't find out (an error, or no
+  answer in time) is no longer checking: `reason` says so and the page asks no more. The scanner then starts on 8th Wall,
+  and its status line does not name ARCore.
 - ARCore is optional (the `com.google.ar.core` meta-data is `optional`), so the app installs on
   phones without it. `supported` is true only when Google Play Services for AR is installed.
   `reason` says what is missing. Since wave 14 the plugin's `start()` can ask Google Play to

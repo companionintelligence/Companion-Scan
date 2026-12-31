@@ -332,16 +332,17 @@ public class ScanARPlugin extends Plugin {
         JSObject result = new JSObject();
         result.put("platform", "android");
         ArCoreApk.Availability availability = ArCoreApk.getInstance().checkAvailability(getContext());
-        boolean installed = availability == ArCoreApk.Availability.SUPPORTED_INSTALLED;
+        ScanARRules.InstallStep step = ScanARRules.installStep(availability);
+        boolean installed = step == ScanARRules.InstallStep.READY;
         result.put("engine", availability.isSupported() ? "arcore" : "none");
         result.put("supported", installed);
         result.put("depth", installed && sessionSupportsDepth());
         if (!installed) {
-            result.put("reason", reasonFor(availability));
+            result.put("reason", ScanARRules.reasonFor(availability));
         }
-        result.put("checking", stillChecking(availability));
+        result.put("checking", step == ScanARRules.InstallStep.CHECKING);
         // start() would ask Google Play to install or update ARCore first. `supported` stays false until it is installed.
-        result.put("installable", ScanARRules.installStep(availability) == ScanARRules.InstallStep.REQUEST_INSTALL);
+        result.put("installable", step == ScanARRules.InstallStep.REQUEST_INSTALL);
         // A running session sends its planes as `planes` events (ScanARRenderer); the iOS plugin sends none and says nothing.
         result.put("planes", true);
         call.resolve(result);
@@ -355,32 +356,6 @@ public class ScanARPlugin extends Plugin {
             return depth;
         } catch (Exception e) {
             return false;
-        }
-    }
-
-    private static String reasonFor(ArCoreApk.Availability availability) {
-        switch (availability) {
-            case UNSUPPORTED_DEVICE_NOT_CAPABLE:
-                return "This device does not support ARCore.";
-            case SUPPORTED_NOT_INSTALLED:
-                return "ARCore is not installed. Install or update Google Play Services for AR.";
-            case SUPPORTED_APK_TOO_OLD:
-                return "ARCore needs an update. Update Google Play Services for AR.";
-            default:
-                return "ARCore is still checking this device. Try again in a moment.";
-        }
-    }
-
-    /** The answers reasonFor() words as "still checking": every state it does not name. */
-    private static boolean stillChecking(ArCoreApk.Availability availability) {
-        switch (availability) {
-            case UNSUPPORTED_DEVICE_NOT_CAPABLE:
-            case SUPPORTED_NOT_INSTALLED:
-            case SUPPORTED_APK_TOO_OLD:
-            case SUPPORTED_INSTALLED:
-                return false;
-            default:
-                return true;
         }
     }
 
@@ -452,9 +427,10 @@ public class ScanARPlugin extends Plugin {
                 askToInstall(call, true);
                 return;
             case CHECKING:
+            case CHECK_FAILED:
             case UNSUPPORTED:
             default:
-                call.reject(reasonFor(availability));
+                call.reject(ScanARRules.reasonFor(availability));
         }
     }
 

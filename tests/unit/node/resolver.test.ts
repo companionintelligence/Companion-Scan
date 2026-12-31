@@ -24,6 +24,7 @@ import * as THREE from 'three'
 import { imagePointToViewportPoint, mergeDetections, resolveDetections } from '../../../src/spatial/resolver.ts'
 import type { ARProvider, Pose, HitResult } from '../../../src/ar/provider.ts'
 import type { RawDetection } from '../../../src/inference/prompt.ts'
+import { PointCloud } from '../../../src/scene/pointcloud.ts'
 
 const NAN_HIT: HitResult = {
   position: { x: NaN, y: 0, z: 0 },
@@ -214,4 +215,33 @@ test('resolveDetections: a non-finite captureCamera bbox-ray falls through to a 
   assert.equal(results.length, 1, 'the cameraPose fallback must still run after the bbox-ray candidate is rejected')
   const { x, y, z } = results[0].worldPos
   assert.ok(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z), 'worldPos must be finite')
+})
+
+test('a name placed from the point cloud stays on the thing it was seen on, not on the point beside it (#960)', async () => {
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.01, 100)
+  camera.updateMatrixWorld()
+  // Nothing was tracked on the chair itself. The nearest point is on the wall, 20 cm beside the line of sight.
+  const cloud = new PointCloud()
+  cloud.add([{ x: 0.2, y: 0, z: -1 }])
+  const [det] = await resolveDetections([detection], 1000, { provider: providerReturning(null), cameraPose: FINITE_POSE, captureCamera: camera, pointCloud: cloud })
+  assert.equal(det!.placement, 'point-cloud')
+  const drawn = new THREE.Vector3(det!.worldPos.x, det!.worldPos.y, det!.worldPos.z).project(camera)
+  const [x, y] = [(drawn.x + 1) / 2, (1 - drawn.y) / 2]
+  assert.ok(Math.hypot(x - 0.5, y - 0.5) < 1e-6, `the name is drawn where the chair was seen, not at ${x.toFixed(2)}, ${y.toFixed(2)}`)
+  assert.ok(Math.abs(det!.worldPos.z + 1) < 1e-6, 'and as far away as the point is')
+})
+
+test('a name is never placed on points from before tracking started over (#960)', async () => {
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.01, 100)
+  camera.updateMatrixWorld()
+  const cloud = new PointCloud()
+  cloud.add([{ x: 0, y: 0, z: -1 }], 0) // on the line of sight, by the coordinates of the frame before
+  cloud.add([{ x: 0.1, y: 0, z: -3 }], 1)
+  const at = async (frameEpoch: number) => {
+    const provider = { ...providerReturning(null), getFrameEpoch: () => 1 }
+    const [det] = await resolveDetections([detection], 1000, { provider, cameraPose: FINITE_POSE, captureCamera: camera, pointCloud: cloud, frameEpoch })
+    return -det!.worldPos.z
+  }
+  assert.ok(Math.abs(await at(1) - 3) < 1e-6, 'only a point of the frame the photo was taken in places its things')
+  assert.ok(Math.abs(await at(0) - 1) < 1e-6, 'a photo from before the restart, read after it, is placed in its own frame')
 })
