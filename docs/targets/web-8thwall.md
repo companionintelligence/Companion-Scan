@@ -88,7 +88,7 @@ The engine is committed at `public/xr.js`: there is nothing to download.
 3. On the box, run `npm run qr -- "/?project=default"` and scan the code with the phone. Or type
    `https://<host>:5173/?project=default` into Safari.
 4. Tap **Scan a room** on Home. It starts the walk in the place Home shows: to scan into another
-   one, tap the place's name and pick it in **Your places** first. The camera and motion prompts
+   one, tap the app icon and pick it in **Places** first. The camera and motion prompts
    must come from that tap. No location prompt comes: a walk reads location only when it is
    already allowed (`locationAllowed` in `src/main.ts`).
 

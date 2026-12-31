@@ -398,3 +398,22 @@ test('server/main.ts puts /map-tiles behind the session guard before it register
   const registered = main.indexOf('registerTileProxyRoutes(app, {')
   assert(mounted > 0 && registered > mounted, 'Hono runs middleware in the order it is added: the guard must come first')
 })
+
+test('a vector map\'s tiles are fetched, kept and served as they are, and anything else the provider sends is refused', async () => {
+  const upstream = tileProxyFromEnv(() => undefined)!
+  assertEquals(upstream.kind, 'vector')
+  const tile = new Uint8Array([0x1a, 0x03, 0x0a, 0x01, 0x61])
+  const { app, calls } = proxyApp({ upstream, answer: () => new Response(tile, { status: 200, headers: { 'cache-control': 'public, max-age=86400' } }) })
+  for (const _ of [1, 2]) {
+    const reply = await app.request('/map-tiles/14/2620/6332')
+    assertEquals(reply.status, 200)
+    assertEquals(reply.headers.get('content-type'), 'application/vnd.mapbox-vector-tile')
+    assertEquals(new Uint8Array(await reply.arrayBuffer()), tile)
+  }
+  assertEquals(calls.map(({ url }) => url), ['https://hub.ci.computer/api/maps/tiles/14/2620/6332'], 'the second came from the cache')
+
+  const page = proxyApp({ upstream, answer: () => new Response('<!doctype html>', { status: 200, headers: { 'content-type': 'text/html' } }) })
+  assertEquals((await page.app.request('/map-tiles/14/2620/6332')).status, 502)
+  const picture = proxyApp({ upstream, answer: tileAnswer })
+  assertEquals((await picture.app.request('/map-tiles/14/2620/6332')).status, 502)
+})

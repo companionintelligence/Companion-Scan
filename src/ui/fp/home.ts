@@ -1,27 +1,28 @@
 /**
- * Home (A06, A07; docs/factory/29-footprint-redesign/0004): one place at a time. The top bar with Settings, the
- * No server yet banner, the place's name (it opens the place switcher, ./places.ts) and what it holds, its plan with a
- * marker for each thing, the rooms not lined up yet, the search and Rooms | Things | Places (A23, 0013), one of those
- * lists, and one bar pinned at the foot: Scan a room, More ways to scan, See in 3D, Ask AI and Edit. So scanning,
- * looking, asking and changing are each one press from anywhere on the page.
+ * Home (A06, A07; docs/factory/29-footprint-redesign/0004): one place at a time. The top bar, whose icon opens Places
+ * (./places.ts), with Settings, the No server yet banner, the place's name, which opens Places too, and what it holds,
+ * then its tabs: Details (./place-details.ts), everything the place says of itself, Rooms, its plan with a marker for each
+ * thing and its rooms, and Things (A23, 0013), the search and the things by room. One bar is pinned at the foot: Scan a
+ * room, More ways to scan, See in 3D, Ask AI and Edit. So scanning, looking, asking and changing are each one press from
+ * anywhere on the page. With places to open and none chosen, the page is Places itself.
  *
  * It is drawn in `#start-screen`, which keeps its id: the walk removes it when AR starts, as it removed the start
  * screen. `#start-ar-btn` is the bar's Scan a room and keeps its id and its boot state (`disabled aria-busy` in
  * index.html until the boot wires it). Home is a root page: no layer on the back stack but More ways to scan's while it
  * is open.
  *
- * A tap on a marker names the thing in a card under the plan, whose row opens it. The editor opened on a wide screen is
- * the 3D view as well, so there See in 3D reads View and edit and Edit is left out (app.css).
+ * A tap on a marker names the thing in a card under the plan, whose row opens it. A phone and a tablet have the same
+ * buttons in the bar. On a computer the editor is the 3D view as well, so there See in 3D reads View and edit and Edit is
+ * left out (app.css).
  *
  * The plan of the lined-up rooms and the rooms' 48 px footprints are drawn by the footprint (0006) from the floors
  * src/project/home-plan.ts reads out of the walks' models (0009). They come after the rest of Home, so `drawFloors` puts
  * them in without drawing the rows again under a finger. Two fingers zoom the plan (./plan-zoom.ts) and a tap on a room
- * opens its page, as its row does: the rows are the way in for a keyboard or a screen reader. More, beside the place's
- * name, opens a menu with Place settings and Delete place (0005) once the place is on the server.
+ * opens its page, as its row does: the rows are the way in for a keyboard or a screen reader.
  *
  * The search answers as you type from the things Home holds (the server's, or the phone's copy offline, A23d). While
- * something is typed the page shows the place's head, the field and the answers: `is-searching` on the container sets
- * the rest aside in CSS, so what each part's own `hidden` says is kept for when the search is cleared.
+ * something is typed Things shows the field and the answers: `is-searching` on the container sets the rest aside in CSS, so
+ * what each part's own `hidden` says is kept for when the search is cleared.
  *
  * The ways to scan are built once, so a button another module wires keeps its listener: Photo-real on this iPhone is
  * `#start-splat-card`, which src/ar/splat-solve.ts shows and wires on an iPhone that can. Each other way calls
@@ -51,7 +52,8 @@ import { namingDevice } from './device-word.ts'
 import { h, iconEl } from './dom.ts'
 import { lucideBody, type LucideName } from '../icons.ts'
 import { backStack, type LayerHandle } from './back-stack.ts'
-import { newPlaceButton, placeLists, type PlacesView } from './places.ts'
+import { newPlaceButton, placesPane, type PlacesHandlers, type PlacesPane, type PlacesView } from './places.ts'
+import { placeDetails, type PlaceDetails, type PlaceDetailsHandlers, type PlaceDetailsView } from './place-details.ts'
 import { thingIcon } from './thing-icon.ts'
 import {
   cantRebuildLine,
@@ -64,6 +66,7 @@ import {
   HOME_NOTICE_COPY,
   nothingCalled,
   placeMeta,
+  PLACES_COPY,
   roomMeta,
   scannedWhen,
   seenIn,
@@ -74,7 +77,6 @@ import {
   type Way,
   type WayId,
 } from './home-copy.ts'
-import { openMenu, type MenuHandle } from './menu.ts'
 import { PlanZoom } from './plan-zoom.ts'
 import { fpDetailsCard, fpErrorCard, type ErrorTone } from './notices.ts'
 import { fpPill } from './pill.ts'
@@ -82,7 +84,6 @@ import { notAnsweringDetails, SERVER_PROBLEM_COPY, serverProblemText } from './p
 import { fpList, fpRow } from './row.ts'
 import { TRIPOD_COPY, tripodRow } from './tripod-copy.ts'
 import { fpSegments } from './segmented.ts'
-import { PLACE_SETTINGS_COPY } from './settings-copy.ts'
 import { thingThumbs } from './thing-rows.ts'
 import { fpBarButton, fpTopBar, setTopBarOffline, setTopBarScrolled } from './topbar.ts'
 import { SHARE_COPY } from './share-copy.ts'
@@ -104,30 +105,26 @@ export interface HomeHandlers {
   signIn(redirected?: boolean): void
   tryServer(): Promise<void>
   sendNow(): Promise<void>
-  /** The place's name: the place switcher. */
+  /** The app's icon and the place's name: Places. */
   switchPlace(): void
   lookAround(): void
   /** Edit: the place in the editor. */
   edit?(): void
   /** Ask AI: the assistant, over Home. */
   askAi?(): void
-  /** More > Use your own AI (A30). */
-  ownAi?(): void
-  /** A place in the Places list. */
-  openPlace?(projectId: string): void
+  /** What a place in Places does, and New place, while Home is that list. Undefined until the stores are open. */
+  places?(): PlacesHandlers | undefined
   newPlace?(): void
-  /** The Places list shows or goes: what each place holds is read for it. */
+  /** The places show on Home or go: what each holds is read for them. */
   placesShown?(shown: boolean): void
+  /** What the Details tab does. Undefined until the stores are open. */
+  details?(): PlaceDetailsHandlers | undefined
   openRoom(room: HomeRoom): void
   lineUp(room: HomeRoom): void
   /** A way to scan. Scan a room is `#start-ar-btn`'s own handler. */
   way(id: WayId): void
   /** Share Home (A29). */
   share(): void
-  /** More > Place settings. */
-  placeSettings(): void
-  /** More > Delete place. */
-  deletePlace(): void
   /** A thing on Things or in the search's answers (A23): its sheet in its room's 3D view, or its room's page. */
   openThing(thing: HomeThing): void
   /** Things > Check these. */
@@ -160,7 +157,7 @@ export interface HomeState {
   rebuilds: 'yes' | 'no' | 'unknown'
   /** The server's short name (beta-red). */
   serverName: string
-  /** More is offered: the place is on the server. Not for the Home a first save will create. */
+  /** The place is on the server. Not so the Home a first save will create. */
   placeActions?: boolean
   /** Share is offered: the place can be changed, or has something to download. */
   canShare?: boolean
@@ -168,12 +165,12 @@ export interface HomeState {
   canAsk?: boolean
   /** The place can be changed. */
   canEdit?: boolean
-  /** Every place, for the Places list. Absent with none to list. */
+  /** Every place, for Home while none is chosen. Absent with none to list. */
   places?: PlacesView
+  /** What the Details tab says; null or absent for the Home a first save will create, which has no such tab. */
+  details?: PlaceDetailsView | null
   /** On a headset's browser, the address of the place's headset editor (Edit this place in VR); null or absent elsewhere. */
   vrEditor?: string | null
-  /** Delete place is in More: the place isn't shared with this account by someone else. */
-  canDelete?: boolean
   /** The place's things; null or absent while neither the server nor the phone's copy has them. */
   things?: HomeThingsState | null
   /** The rooms' floors, for the plan and the 48 px footprints; null or absent with none to draw. */
@@ -204,11 +201,11 @@ export interface Home {
   update(state: HomeState): void
   /** The rooms' floors as they are read: the plan and the footprints alone, with the rows left as they are. */
   drawFloors(floors: HomeFloors | null): void
-  /** The Places list as the places' rooms and plans are read. */
+  /** Places on Home, as the places' rooms and plans are read. */
   drawPlaces(places: PlacesView): void
   /** Opens More ways to scan, for a page that sends the person to them. */
   openWays(): void
-  /** Shows one of the lists and brings it into view. */
+  /** Shows one of the tabs. */
   showList(list: HomeList): void
   /** Types this in the search. */
   search(words: string): void
@@ -216,9 +213,9 @@ export interface Home {
   notice(notice: HomeNotice): void
 }
 
-/** The lists under the plan. */
-export type HomeList = 'rooms' | 'things' | 'places'
-const LISTS: readonly HomeList[] = ['rooms', 'things', 'places']
+/** A place's tabs. */
+export type HomeList = 'details' | 'rooms' | 'things'
+const LISTS: readonly HomeList[] = ['details', 'rooms', 'things']
 
 /** A finger this near a marker is on it. */
 const MARKER_TAP_PX = 22
@@ -373,7 +370,9 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   let lastState: HomeState | null = null
   container.setAttribute('aria-labelledby', 'home-place-name')
 
-  const topbar = fpTopBar(doc, { kind: 'home', actions: [{ icon: 'settings', label: HOME_COPY.settings, onClick: () => handlers.settings() }] })
+  // With no place chosen, Home is Places, and its bar says so.
+  const placesTitle = h(doc, 'h1', 'fp-bar-title', { id: 'home-places-title', hidden: '' }, [PLACES_COPY.title])
+  const topbar = fpTopBar(doc, { kind: 'home', brand: { label: PLACES_COPY.allPlaces, onClick: () => handlers.switchPlace() }, title: placesTitle, actions: [{ icon: 'settings', label: HOME_COPY.settings, iconOnly: true, onClick: () => handlers.settings() }] })
   topbar.id = 'home-topbar'
 
   // ── The place ──
@@ -383,25 +382,6 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   const placeName = h(doc, 'span', 'fp-place-name', { id: 'home-place-name' })
   switchButton.append(placeName, iconEl(doc, 'chevron-down'))
   switchButton.addEventListener('click', () => handlers.switchPlace())
-  let canDelete = false
-  let canAsk = false
-  let menu: MenuHandle | null = null
-  const more = fpBarButton(doc, {
-    icon: 'ellipsis',
-    label: PLACE_SETTINGS_COPY.more,
-    menu: true,
-    onClick: () => {
-      if (menu?.open) return
-      menu = openMenu(doc, more, [
-        { label: PLACE_SETTINGS_COPY.title, icon: 'settings', run: () => handlers.placeSettings() },
-        ...(canAsk && handlers.ownAi ? [{ label: HOME_COPY.ownAi, icon: 'message-circle-question' as const, run: () => handlers.ownAi?.() }] : []),
-        ...(canDelete ? [{ label: PLACE_SETTINGS_COPY.deletePlace, icon: 'trash-2' as const, danger: true, separated: true, run: () => handlers.deletePlace() }] : []),
-      ])
-    },
-  })
-  more.id = 'home-more'
-  more.setAttribute('aria-expanded', 'false')
-  more.hidden = true
   const share = fpBarButton(doc, { icon: 'share-2', label: SHARE_COPY.share, onClick: () => handlers.share() })
   share.id = 'home-share'
   share.setAttribute('aria-haspopup', 'dialog')
@@ -410,7 +390,6 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     h(doc, 'h1', 'fp-place-title', {}, [switchButton]),
     h(doc, 'span', 'fp-spacer'),
     share,
-    more,
   ])
   const meta = h(doc, 'p', 'fp-page-meta', { id: 'home-place-meta' })
 
@@ -579,19 +558,25 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   })
   const clearSearch = h(doc, 'button', 'fp-search-clear', { type: 'button', id: 'home-search-clear', hidden: '' }, [THINGS_COPY.clear])
   const search = h(doc, 'div', 'fp-search', { role: 'search', id: 'home-search', hidden: '' }, [iconEl(doc, 'search'), searchInput, clearSearch])
-  // Rooms until the person picks a list, or Things where one room holds them all: its row alone would say nothing.
+  // Rooms until the person picks another: the plan is what a scan makes.
   let chosen: HomeList | null = null
   let showing: HomeList = 'rooms'
   const segments = fpSegments(doc, {
-    label: `${THINGS_COPY.rooms}, ${THINGS_COPY.things} or ${THINGS_COPY.places}`,
-    options: [{ label: THINGS_COPY.rooms, icon: 'room-outline' }, { label: THINGS_COPY.things, icon: 'box' }, { label: THINGS_COPY.places, icon: 'map-pin' }],
-    selected: 0,
+    label: `${THINGS_COPY.details}, ${THINGS_COPY.rooms} or ${THINGS_COPY.things}`,
+    options: [{ label: THINGS_COPY.details, icon: 'info' }, { label: THINGS_COPY.rooms, icon: 'room-outline' }, { label: THINGS_COPY.things, icon: 'box' }],
+    selected: 1,
     onChange: (index) => {
       chosen = LISTS[index] ?? 'rooms'
       if (lastState) drawLists(lastState)
+      drawAnswers()
     },
   })
   const placesList = h(doc, 'div', 'fp-home-places', { id: 'home-places', hidden: '' })
+  let placesShownPane: PlacesPane | null = null
+  /** The place last drawn. */
+  let drawnPlace: string | null = null
+  const detailsTab = h(doc, 'div', 'fp-home-tab', { id: 'home-tab-details', hidden: '' })
+  let details: PlaceDetails | null = null
   const switcher = segments.element
   switcher.id = 'home-switch'
   switcher.classList.add('fp-home-switch')
@@ -691,23 +676,18 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   // For someone with nothing scanned yet: a home with rooms has its own to look around in.
   const simulate = simulationLink(doc, 'start-simulation')
 
+  const roomsTab = h(doc, 'div', 'fp-home-tab', { id: 'home-tab-rooms' }, [plan, pickedCard, vr, paused, roomsList, moreWays, simulate])
+  const thingsTab = h(doc, 'div', 'fp-home-tab', { id: 'home-tab-things', hidden: '' }, [search, answers, thingsList])
   const body = h(doc, 'div', 'fp-page-body', { id: 'home-body' }, [
     banner,
     notices,
     placeHead,
     meta,
-    plan,
-    pickedCard,
-    vr,
-    paused,
-    search,
-    answers,
     switcher,
-    roomsList,
-    thingsList,
+    detailsTab,
+    roomsTab,
+    thingsTab,
     placesList,
-    moreWays,
-    simulate,
     extras,
   ])
   body.addEventListener('scroll', () => setTopBarScrolled(topbar, body.scrollTop > 0), { passive: true })
@@ -756,7 +736,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   const drawAnswers = (): void => {
     const state = lastState
     const typed = searchInput.value
-    const searching = searchWords(typed).length > 0
+    const searching = showing === 'things' && searchWords(typed).length > 0
     container.classList.toggle('is-searching', searching)
     clearSearch.hidden = typed.length === 0
     answers.hidden = !searching
@@ -781,14 +761,16 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   }
 
   const drawPlacesList = (view: PlacesView | undefined): void => {
-    if (placesList.hidden || !view) {
-      placesList.replaceChildren()
-      return
+    if (placesList.hidden || !view) return
+    const places = placesShownPane ? undefined : handlers.places?.()
+    if (places) {
+      placesShownPane = placesPane(doc, places)
+      placesList.replaceChildren(
+        ...(handlers.newPlace ? [newPlaceButton(doc, 'home-new-place', () => handlers.newPlace?.())] : []),
+        placesShownPane.element,
+      )
     }
-    placesList.replaceChildren(
-      ...placeLists(doc, view, (id) => handlers.openPlace?.(id), () => {}),
-      ...(handlers.newPlace ? [newPlaceButton(doc, 'home-new-place', () => handlers.newPlace?.())] : []),
-    )
+    placesShownPane?.update(view)
   }
 
   /** A room's things as they are read through: by name. */
@@ -796,30 +778,49 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     [...things].sort((a, b) => thingTitle(a.label).localeCompare(thingTitle(b.label)))
 
   let placesWere = false
-  /** Rooms, Things or Places under the switch (A07, A23). */
+  /** The tab that shows: Details, Rooms or Things (A07, A23). With no place chosen, the places to choose from. */
   const drawLists = (state: HomeState): void => {
     const rooms = state.model?.rooms ?? []
     const hasRooms = rooms.length > 0
-    showing = chosen ?? (rooms.length === 1 && (state.things?.things.length ?? 0) > 0 ? 'things' : 'rooms')
-    // With no place chosen the page is the places to choose from. One with nothing in it yet has the others to go to.
-    const cards = state.places?.cards.length ?? 0
-    const placesAlone = state.model === null ? state.places?.current === null && cards > 0 : !hasRooms && cards > 1
+    const about = state.details ?? null
+    showing = chosen ?? 'rooms'
+    if ((showing === 'details' && !about) || (showing === 'things' && !hasRooms && !about)) showing = 'rooms'
     segments.select(LISTS.indexOf(showing))
-    search.hidden = !hasRooms
-    switcher.hidden = !hasRooms
-    placesList.hidden = !placesAlone && (!hasRooms || showing !== 'places')
+    // The Home a first save will create has nothing to say of itself yet.
+    const [aboutTab] = Array.from(switcher.children) as HTMLElement[]
+    if (aboutTab) aboutTab.hidden = !about
+    switcher.hidden = !hasRooms && !about
+    placesList.hidden = !(state.model === null && state.places?.current === null && state.places.cards.length > 0)
     drawPlacesList(state.places)
     if (placesWere === placesList.hidden) {
       placesWere = !placesList.hidden
+      if (!placesWere) {
+        // The map goes with the list.
+        placesShownPane?.dispose()
+        placesShownPane = null
+        placesList.replaceChildren()
+      }
       handlers.placesShown?.(placesWere)
     }
+    detailsTab.hidden = showing !== 'details'
+    roomsTab.hidden = showing !== 'rooms'
+    thingsTab.hidden = showing !== 'things'
+    if (about && !detailsTab.hidden) {
+      const does = details ? undefined : handlers.details?.()
+      if (does) {
+        details = placeDetails(doc, does)
+        detailsTab.replaceChildren(details.element)
+      }
+      details?.update(about)
+    }
+    search.hidden = !hasRooms
     if (!hasRooms && searchInput.value) searchInput.value = ''
-    roomsList.hidden = rooms.length === 0 || showing !== 'rooms'
-    thingsList.hidden = !hasRooms || showing !== 'things'
+    roomsList.hidden = !hasRooms
+    thingsList.hidden = false
     thingsList.replaceChildren()
     const known = state.things ?? null
-    if (thingsList.hidden || !known) return
-    if (known.things.length === 0) {
+    if (thingsTab.hidden || (hasRooms && !known)) return
+    if (!known || known.things.length === 0) {
       thingsList.append(h(doc, 'p', 'fp-t-secondary fp-home-things-empty', { id: 'home-things-empty' }, [THINGS_COPY.empty]))
       return
     }
@@ -978,9 +979,12 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     setTopBarOffline(doc, topbar, state.problem ? state.problem.kind === 'offline' : state.offline)
 
     placeName.textContent = state.placeName
-    more.hidden = !state.placeActions
+    // With none chosen the places are on the page: there is no name to show, and nothing to unfold.
+    const choosing = state.places?.current === null && state.model === null && state.places.cards.length > 0
+    placesTitle.hidden = !choosing
+    placeHead.hidden = choosing
+    container.setAttribute('aria-labelledby', choosing ? 'home-places-title' : 'home-place-name')
     share.hidden = !(state.placeActions && state.canShare)
-    canDelete = state.canDelete ?? false
     const model = state.model
     const rooms = model?.rooms.length ?? 0
     meta.textContent = model ? placeMeta(rooms, model.things) : ''
@@ -990,11 +994,16 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     container.classList.toggle('has-rooms', rooms > 0)
     simulate.hidden = !model || rooms > 0
 
+    // Another place opens on its rooms.
+    const place = state.places?.current ?? model?.projectId ?? null
+    if (place !== null) {
+      if (chosen === 'details' && drawnPlace !== null && drawnPlace !== place) chosen = null
+      drawnPlace = place
+    }
     lastState = state
     drawPlan(state)
     look.hidden = rooms === 0 || state.offline || state.noServer
-    canAsk = !look.hidden && !!state.canAsk && !!state.placeActions
-    ask.hidden = !canAsk
+    ask.hidden = look.hidden || !state.canAsk || !state.placeActions
     edit.hidden = look.hidden || !state.canEdit
     goes.hidden = look.hidden
     vr.hidden = look.hidden || !state.vrEditor
@@ -1026,7 +1035,8 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   const showList = (list: HomeList): void => {
     chosen = list
     if (lastState) drawLists(lastState)
-    switcher.scrollIntoView?.({ block: 'start' })
+    drawAnswers()
+    body.scrollTop = 0
   }
 
   // Newest first, under the server's card. Home's redraws leave them alone: only a card's own buttons close it.
@@ -1046,7 +1056,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     element: container, extras, update, drawFloors, drawPlaces, openWays, showList, notice,
     search: (words) => {
       searchInput.value = words
-      drawAnswers()
+      showList('things')
     },
   }
 }

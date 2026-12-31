@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
  * Generates every app icon and launch image from Companion Scan's own icon, the
- * framed cube, so the PWA, the iOS and Android shells, the desktop app, the
+ * room diorama, so the PWA, the iOS and Android shells, the desktop app, the
  * Quest app and the Android XR probe ship one design:
  *
  *   npm run gen-icons
  *
- * The phone apps wear the mark alone. Each other build adds a badge
+ * The phone apps wear the room alone. Each other build adds a badge
  * (scripts/icon-source/badges.mjs), so builds on one home screen can be told
  * apart. README.md, "Builds", names each of them.
  *
@@ -22,7 +22,7 @@
  *   app-icon-512.png           Companion-Scan-Meta webxr-ar-ai/public/app-icon-512.png
  *   app-icon-maskable-512.png  Companion-Scan-Meta webxr-ar-ai/public/app-icon-maskable-512.png
  *
- * The source is scripts/icon-source/scan-mark.svg. The background is the night-space
+ * The source is scripts/icon-source/scan-room.svg. The background is the night-space
  * colour the app already uses (--background, theme_color, the Capacitor
  * backgroundColor). Chromium draws each image through Playwright, which is
  * already a dev dependency, so nothing new is installed.
@@ -35,7 +35,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { deflateSync, inflateSync, crc32 } from 'node:zlib'
 import { chromium } from '@playwright/test'
-import { BADGES, SOURCE_MARK, badgedSvg } from './icon-source/badges.mjs'
+import { BADGES, badgedSvg } from './icon-source/badges.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const BG = '#041620'
@@ -46,28 +46,25 @@ const BG_RGB = [0x04, 0x16, 0x20]
 // corners, `transparent` drops the background (Android adaptive foregrounds).
 // `badge` names a design in badges.mjs, drawn in place of the plain mark; its
 // `mark` then pulls the whole design in as far as it pulls in the plain one.
-//
-// The mark is a square, so its corners are what a mask cuts: at 0.6 they stay inside a round launcher's circle, and at
-// 0.42 inside Android's 66dp and the web's maskable safe circles.
-const PLAIN = 0.6
+const PLAIN = 0.82
 const WEB = [
   // The browser tab's icon: the plain mark.
-  { out: 'public/icon-192.png', width: 192, height: 192, mark: 0.6 },
-  { out: 'public/icon-512.png', width: 512, height: 512, mark: 0.6 },
+  { out: 'public/icon-192.png', width: 192, height: 192, mark: 0.82 },
+  { out: 'public/icon-512.png', width: 512, height: 512, mark: 0.82 },
   // The installed web app is "Scan Web": the manifest's icons and the iOS home screen's.
-  { out: 'public/icon-web-192.png', width: 192, height: 192, mark: 0.6, badge: 'web' },
-  { out: 'public/icon-web-512.png', width: 512, height: 512, mark: 0.6, badge: 'web' },
+  { out: 'public/icon-web-192.png', width: 192, height: 192, mark: 0.82, badge: 'web' },
+  { out: 'public/icon-web-512.png', width: 512, height: 512, mark: 0.82, badge: 'web' },
   // Maskable icons are cropped to a circle or squircle, so the mark sits inside the central 80%.
-  { out: 'public/icon-maskable-512.png', width: 512, height: 512, mark: 0.42, badge: 'web' },
-  { out: 'public/apple-touch-icon.png', width: 180, height: 180, mark: 0.6, rgb: true, badge: 'web' },
+  { out: 'public/icon-maskable-512.png', width: 512, height: 512, mark: 0.55, badge: 'web' },
+  { out: 'public/apple-touch-icon.png', width: 180, height: 180, mark: 0.82, rgb: true, badge: 'web' },
 ]
 
 // The desktop app, "Companion Scan Editor". desktop/package.json's `icons` script makes the platform sizes from it.
-const DESKTOP = [{ out: 'desktop/app-icon.png', width: 1024, height: 1024, mark: 0.6, badge: 'editor' }]
+const DESKTOP = [{ out: 'desktop/app-icon.png', width: 1024, height: 1024, mark: 0.82, badge: 'editor' }]
 
 const IOS_ICON = 'mobile/ios/App/App/Assets.xcassets'
 const IOS = [
-  { out: `${IOS_ICON}/AppIcon.appiconset/AppIcon-512@2x.png`, width: 1024, height: 1024, mark: 0.6, rgb: true },
+  { out: `${IOS_ICON}/AppIcon.appiconset/AppIcon-512@2x.png`, width: 1024, height: 1024, mark: 0.82, rgb: true },
   // The launch image is scaled to fill the screen and cropped at the sides, so the mark stays small and central.
   ...['splash-2732x2732.png', 'splash-2732x2732-1.png', 'splash-2732x2732-2.png'].map((file) => ({
     out: `${IOS_ICON}/Splash.imageset/${file}`,
@@ -86,14 +83,14 @@ const foregrounds = (res, badge) => Object.entries(FOREGROUND).map(([density, si
   out: `${res}/mipmap-${density}/ic_launcher_foreground.png`,
   width: size,
   height: size,
-  mark: 0.42,
+  mark: 0.55,
   transparent: true,
   badge,
 }))
 const launcher = (res, badge) => [
   ...Object.entries(LEGACY).flatMap(([density, size]) => [
-    { out: `${res}/mipmap-${density}/ic_launcher.png`, width: size, height: size, mark: 0.6, badge },
-    { out: `${res}/mipmap-${density}/ic_launcher_round.png`, width: size, height: size, mark: 0.6, round: true, badge },
+    { out: `${res}/mipmap-${density}/ic_launcher.png`, width: size, height: size, mark: 0.82, badge },
+    { out: `${res}/mipmap-${density}/ic_launcher_round.png`, width: size, height: size, mark: 0.82, round: true, badge },
   ]),
   ...foregrounds(res, badge),
 ]
@@ -119,7 +116,7 @@ const README_ICONS = ['scan', ...Object.keys(BADGES)].map((name) => ({
   out: `docs/images/builds/${name}.png`,
   width: 128,
   height: 128,
-  mark: 0.6,
+  mark: 0.82,
   rounded: true,
   badge: name === 'scan' ? undefined : name,
 }))
@@ -128,12 +125,12 @@ const README_ICONS = ['scan', ...Object.keys(BADGES)].map((name) => ({
 // the file it replaces there.
 const others = (dir) => [
   // companion-unity: "Scan Unity", the Unity build for every device, and "Scan Sessions", its macOS build.
-  { out: resolve(dir, 'scan.png'), width: 1024, height: 1024, mark: 0.6, badge: 'unity' },
-  { out: resolve(dir, 'scan-sessions.png'), width: 1024, height: 1024, mark: 0.6, badge: 'sessions' },
+  { out: resolve(dir, 'scan.png'), width: 1024, height: 1024, mark: 0.82, badge: 'unity' },
+  { out: resolve(dir, 'scan-sessions.png'), width: 1024, height: 1024, mark: 0.82, badge: 'sessions' },
   // Companion-Scan-Meta: "Scan Mapper", the Quest app. Its maskable icon is inset like public/icon-maskable-512.png.
-  { out: resolve(dir, 'app-icon-192.png'), width: 192, height: 192, mark: 0.6, badge: 'mapper' },
-  { out: resolve(dir, 'app-icon-512.png'), width: 512, height: 512, mark: 0.6, badge: 'mapper' },
-  { out: resolve(dir, 'app-icon-maskable-512.png'), width: 512, height: 512, mark: 0.42, badge: 'mapper' },
+  { out: resolve(dir, 'app-icon-192.png'), width: 192, height: 192, mark: 0.82, badge: 'mapper' },
+  { out: resolve(dir, 'app-icon-512.png'), width: 512, height: 512, mark: 0.82, badge: 'mapper' },
+  { out: resolve(dir, 'app-icon-maskable-512.png'), width: 512, height: 512, mark: 0.55, badge: 'mapper' },
 ]
 
 // Launch images, portrait and landscape, one per density bucket Capacitor writes.
@@ -153,14 +150,9 @@ const SPLASH = [
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
-// The plain mark fills its box with its own ink, strokes included, not with the padded viewBox the file ships with. A
-// badge places the mark itself.
-const INK = Math.max(SOURCE_MARK.width, SOURCE_MARK.height)
-const MARK_BOX = [SOURCE_MARK.centre - INK / 2, SOURCE_MARK.centre - INK / 2, INK, INK].join(' ')
-
 /** The mark's own markup, without its <svg> wrapper, so it can be placed at any size. */
 function markInner() {
-  const svg = readFileSync(join(ROOT, 'scripts/icon-source/scan-mark.svg'), 'utf8')
+  const svg = readFileSync(join(ROOT, 'scripts/icon-source/scan-room.svg'), 'utf8')
   return svg.slice(svg.indexOf('>', svg.indexOf('<svg')) + 1, svg.lastIndexOf('</svg>'))
 }
 
@@ -175,7 +167,7 @@ async function renderPng(page, target, inner) {
   const corners = round ? 'border-radius: 50%;' : rounded ? 'border-radius: 22.5%;' : ''
   const art = badge
     ? badgedSvg(inner, badge, side, BG, mark / PLAIN)
-    : `<svg id="mark" xmlns="http://www.w3.org/2000/svg" viewBox="${MARK_BOX}"
+    : `<svg id="mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 247.182 247.182"
       width="${markPx}" height="${markPx}">${inner}</svg>`
   // Headless Chromium cannot capture very small viewports, so draw on at least 512px and clip to the image.
   await page.setViewportSize({ width: Math.max(width, 512), height: Math.max(height, 512) })
@@ -184,6 +176,15 @@ async function renderPng(page, target, inner) {
     #stage { width: ${width}px; height: ${height}px; display: flex; align-items: center; justify-content: center;
       background: ${stageBackground}; overflow: hidden; ${corners} }
   </style></head><body><div id="stage">${art}</div></body></html>`)
+  // Centre the plain mark on its own ink, not on the padded viewBox the SVG ships with. A badge places it itself.
+  if (!badge) await page.evaluate(() => {
+    const svg = document.getElementById('mark')
+    const box = svg.getBBox()
+    const side = Math.max(box.width, box.height)
+    const x = box.x + box.width / 2 - side / 2
+    const y = box.y + box.height / 2 - side / 2
+    svg.setAttribute('viewBox', `${x} ${y} ${side} ${side}`)
+  })
   return page.screenshot({
     type: 'png',
     omitBackground: Boolean(transparent) || clipped,

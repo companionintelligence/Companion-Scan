@@ -278,7 +278,7 @@ import { EditBases } from './edit-bases.ts'
 import { dropPicture, fetchPicture, freePicture, pictureUrl, showPicture } from '../shared/server-picture.ts'
 import { signedHref, signedWsUrl } from '../shared/url-token.ts'
 import { mountShellMenu, signInToServer } from './shell-menu'
-import { arrangeEditorLayout, keptSidebarTab, nameSidebarTab, SHEET_LAYOUT_QUERY } from './editor-layout'
+import { arrangeEditorLayout, keptSidebarTab, nameSidebarTab, SHEET_LAYOUT_QUERY, SIMPLE_VIEW_QUERY } from './editor-layout'
 import { createHomePanel, panelTabs, TAB_WORDS, type HomePanel, type HomePanelHost, type PanelNote, type PanelTab } from './home-panel.ts'
 import { createPlaceOpening, type OpeningRoom } from './place-opening.ts'
 import { NO_FLOOR, PANEL_COPY, panelRooms, placeFloors, roomNamesByFloor, type PanelFloor, type PanelRoom, type PanelThing } from './home-panel-model.ts'
@@ -452,11 +452,11 @@ let requestedScanId = query.get('scan')
 let requestedRoomId = query.get('room')
 // Which page this is: the phone's 3D view of a room or of the home, its line-up page, or the editor.
 /** Home in 3D (A24, 0013): the same view over every lined-up room of the place. */
-const HOME_VIEW_ON = homeViewWanted(location.search, window.matchMedia(SHEET_LAYOUT_QUERY).matches)
-const ROOM_VIEW_ON = roomViewWanted(location.search, window.matchMedia(SHEET_LAYOUT_QUERY).matches) || HOME_VIEW_ON
+const HOME_VIEW_ON = homeViewWanted(location.search, window.matchMedia(SIMPLE_VIEW_QUERY).matches)
+const ROOM_VIEW_ON = roomViewWanted(location.search, window.matchMedia(SIMPLE_VIEW_QUERY).matches) || HOME_VIEW_ON
 const roomIntent = roomViewIntent(location.search)
 /** Line up by hand (A26, 0013): on a phone, `edit=1` on a scan of a place opens the line-up page over the editor. */
-const LINE_UP_ON = lineUpWanted(location.search, window.matchMedia(SHEET_LAYOUT_QUERY).matches)
+const LINE_UP_ON = lineUpWanted(location.search, window.matchMedia(SIMPLE_VIEW_QUERY).matches)
 /**
  * The editor itself, with no phone page over it: the rooms are named in the view and one can be gone to (wave 30's 0002).
  */
@@ -13132,7 +13132,7 @@ function placePage(): PickedView {
   for (const id of ['place-name', 'place-address', 'place-bigger', 'place-marks']) document.getElementById(id)!.hidden = !place
   kind.closest<HTMLElement>('.ed-line')!.hidden = !place
   // The rows that change the place are `data-edit`. A link that can't change it reads what they say, as the phone's page has
-  // them (src/ui/fp/place-settings.ts), and the location's numbers can't be typed over.
+  // them (src/ui/fp/place-details.ts), and the location's numbers can't be typed over.
   for (const field of document.querySelectorAll<HTMLInputElement>('#georeference-section input')) field.readOnly = !canEdit()
   const known = !canEdit() && place ? [{ kind: 'facts' as const, rows: [
     { label: PLACE_SETTINGS_COPY.name, value: place.name },

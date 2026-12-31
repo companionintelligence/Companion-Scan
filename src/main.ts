@@ -921,7 +921,8 @@ async function main() {
         body: JSON.stringify(update),
       }).catch(() => null),
       remove: (method, path) => fetch(apiUrl(path), { method, headers: noQueueHeaders() }).catch(() => null),
-      // Back from the editor comes to the entry this marks. Home opens Place settings again there.
+      settings: () => { openHomeSettings() },
+      // Back from the editor comes to the entry this marks. Home opens Details again there.
       openEditor: (projectId) => {
         markPlaceSettingsBack(projectId)
         openEditorOn(projectId)
@@ -6064,7 +6065,7 @@ function mountHomePage(): void {
       else switcherOwed = true
     },
     // Look around in 3D opens Home in 3D with two rooms or more (A24, 0013) and that room's 3D view with one (0012).
-    // Line up opens lining up by hand on the room's newest scan (A26). A computer gets the editor for both. A room
+    // Line up opens lining up by hand on the room's newest scan (A26), on a phone or a tablet. A computer gets the editor for both. A room
     // opens its Room page (A18, 0011).
     lookAround: () => {
       const rooms = homeScreen?.rooms() ?? []
@@ -6074,16 +6075,13 @@ function mountHomePage(): void {
     openRoom: (room) => homeScreen?.openRoom(room),
     lineUp: (room) => openEditorOn(homePlaceId(), room.latestScanId, true),
     way: runWay,
-    // More (A07, 0005).
     share: () => homeScreen?.share(),
     edit: () => homeScreen?.edit(),
     askAi: () => homeScreen?.askAi(),
-    ownAi: () => homeScreen?.ownAi(),
-    openPlace: (projectId) => homeScreen?.openPlace(projectId),
+    places: () => homeScreen?.places,
+    details: () => homeScreen?.details,
     newPlace: () => homeScreen?.newPlace(),
     placesShown: (shown) => homeScreen?.placesShown(shown),
-    placeSettings: () => homeScreen?.openPlaceSettings(),
-    deletePlace: () => { void homeScreen?.deletePlace() },
     // Things in Home (A23, 0013).
     openThing: (thing) => homeScreen?.openThing(thing),
     checkThese: () => homeScreen?.openCheckThese(),

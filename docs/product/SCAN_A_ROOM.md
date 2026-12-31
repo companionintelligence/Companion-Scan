@@ -16,7 +16,7 @@ The pictures show test scenes and example data from the [display checks](../test
 
 ## Phone
 
-**Already paired?** Open **Settings → Account** to scan a new sign-in QR, enter a code, or switch accounts. You can cancel a switch before approving it. For the current Place itself, use **More → Place settings** on Home. [Account screen](../images/screens/current/account.png) · [Account checks](../../tests/mock-pair-entry.spec.ts) · [Place menu](../../tests/mock-footprint-settings.spec.ts)
+**Already paired?** Open **Settings → Account** to scan a new sign-in QR, enter a code, or switch accounts. You can cancel a switch before approving it. For the current Place itself, use the **Details** tab on Home. [Account screen](../images/screens/current/account.png) · [Account checks](../../tests/mock-pair-entry.spec.ts) · [Place menu](../../tests/mock-footprint-settings.spec.ts)
 
 <table>
   <tr>

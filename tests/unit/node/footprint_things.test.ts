@@ -39,7 +39,7 @@ test('the words are the design\'s (A23, A23b to A23d)', () => {
   assert.deepEqual({ ...THINGS_COPY }, {
     rooms: 'Rooms',
     things: 'Things',
-    places: 'Places',
+    details: 'Details',
     clear: 'Clear',
     empty: 'No things yet. Things appear as you scan rooms.',
     offline: 'Searching what\'s on this phone.',
@@ -201,7 +201,7 @@ function drawHome(handlers: Partial<HomeHandlers> = {}) {
   const home = mountHome(asDocument(doc), container as unknown as HTMLElement, start as unknown as HTMLButtonElement, {
     settings: ignore, connect: ignore, setUpServer: ignore, signIn: ignore, tryServer: () => Promise.resolve(), sendNow: () => Promise.resolve(), switchPlace: ignore, lookAround: ignore, openRoom: ignore, lineUp: ignore, way: ignore,
     share: () => {},
-    placeSettings: ignore, deletePlace: ignore, openThing: ignore, checkThese: ignore, thingPhoto: () => Promise.resolve(null),
+    openThing: ignore, checkThese: ignore, thingPhoto: () => Promise.resolve(null),
     ...handlers,
   })
   const byId = (id: string) => doc.getElementById(id)!
@@ -209,12 +209,15 @@ function drawHome(handlers: Partial<HomeHandlers> = {}) {
   /** A row or a header as it reads: its parts with a space between them. */
   const reads = (element: FakeElement) =>
     element.querySelectorAll('.fp-row-title, .fp-row-meta, .fp-things-room, .fp-things-count').map((part) => text(part)).join(' ')
+  const tab = (name: string) => byId('home-switch').querySelectorAll('[role="radio"]').find((radio) => text(radio) === name)!
+  /** Types in the search, which is on Things. */
   const type = (words: string) => {
+    tab('Things').click()
     const input = byId('home-search-input')
     input.value = words
     input.dispatchEvent(new FakeEvent('input'))
   }
-  return { doc, container, home, byId, text, reads, type }
+  return { doc, container, home, byId, text, reads, type, tab }
 }
 
 const state = (overrides: Partial<HomeState> = {}): HomeState => ({
@@ -238,22 +241,25 @@ const THINGS: HomeThing[] = [
   thing('toy', 'area-living', { id: 'd', confidence: 0.5 }),
 ]
 
-test('Home: the search and Rooms | Things stay hidden until there is a room', () => {
-  const { home, byId } = drawHome()
+test('Home: the search is on Things, and Rooms | Things stay hidden until there is a room', () => {
+  const { home, byId, tab } = drawHome()
   home.update(state({ model: { projectId: null, rooms: [], things: null, tray: [] } }))
   assert.ok(isHidden(byId('home-search')))
   assert.ok(isHidden(byId('home-switch')))
   home.update(state())
-  assert.ok(!isHidden(byId('home-search')))
   assert.ok(!isHidden(byId('home-switch')))
-  assert.equal(byId('home-search-input').placeholder, 'Find a thing in Home')
   assert.ok(!isHidden(byId('home-rooms')), 'Rooms is chosen first')
   assert.ok(isHidden(byId('home-things')))
+  assert.ok(isHidden(byId('home-search')), 'and has no search')
+  tab('Things').click()
+  assert.ok(!isHidden(byId('home-search')))
+  assert.ok(isHidden(byId('home-rooms')))
+  assert.equal(byId('home-search-input').placeholder, 'Find a thing in Home')
 })
 
-test('Home: typing answers with the count, the room and the day; the rest of the page steps aside; Clear brings it back', () => {
+test('Home: typing answers with the count, the room and the day; the list steps aside; Clear brings it back', () => {
   const opened: string[] = []
-  const { home, byId, text, reads, type, container } = drawHome({ openThing: (item) => opened.push(item.id) })
+  const { home, byId, text, reads, type, tab, container } = drawHome({ openThing: (item) => opened.push(item.id) })
   home.update(state({ things: { things: THINGS, fromPhone: false } }))
   type('lamp')
   assert.ok(container.classList.contains('is-searching'))
@@ -265,6 +271,12 @@ test('Home: typing answers with the count, the room and the day; the rest of the
   assert.deepEqual(rows.map((item) => reads(item)), ['Lamp Living room. Seen today.', 'Lamp Bedroom. Seen 9 Dec.'])
   rows[1]!.click()
   assert.deepEqual(opened, ['b'])
+
+  // Another tab is as it was, and the search is still there on the way back.
+  tab('Rooms').click()
+  assert.ok(!container.classList.contains('is-searching'))
+  tab('Things').click()
+  assert.ok(container.classList.contains('is-searching'))
 
   type('drill')
   assert.equal(text(byId('home-search-say')), 'Nothing called drill in Home. Try another word, or look in another place.')
@@ -287,10 +299,9 @@ test('Home: offline, the answers come from the phone\'s copy and say so', () => 
 
 test('Home: Things lists Check these, then each room under its header with its count; two scans add Seen in 2 scans', () => {
   let checked = 0
-  const { home, byId, text, reads, doc } = drawHome({ checkThese: () => { checked += 1 } })
+  const { home, byId, text, reads, doc, tab } = drawHome({ checkThese: () => { checked += 1 } })
   home.update(state({ things: { things: THINGS, fromPhone: false } }))
-  const things = byId('home-switch').querySelectorAll('[role="radio"]')[1]!
-  things.click()
+  tab('Things').click()
   assert.ok(isHidden(byId('home-rooms')))
   assert.ok(!isHidden(byId('home-things')))
   assert.equal(text(byId('home-things-check')), 'Check these (1)')
@@ -303,8 +314,8 @@ test('Home: Things lists Check these, then each room under its header with its c
 })
 
 test('Home: a place with no things yet says so on Things', () => {
-  const { home, byId, text } = drawHome()
+  const { home, byId, text, tab } = drawHome()
   home.update(state({ things: { things: [], fromPhone: false } }))
-  byId('home-switch').querySelectorAll('[role="radio"]')[1]!.click()
+  tab('Things').click()
   assert.equal(text(byId('home-things-empty')), 'No things yet. Things appear as you scan rooms.')
 })

@@ -99,13 +99,14 @@ function count(n: number, one: string, many: string): string {
 
 /**
  * A place's line under its name: 4 rooms. 44 things. With no rooms, Home says No rooms yet. A place whose things
- * aren't known (a shared place read from the list) gives its rooms alone: 2 rooms.
+ * aren't known (a shared place read from the list), or that has none yet, gives its rooms alone: 2 rooms
  */
 export function placeMeta(rooms: number, things: number | null): string {
   if (rooms === 0 && !things) return HOME_COPY.noRooms
   const parts = [count(rooms, 'room', 'rooms')]
-  if (things !== null) parts.push(count(things, 'thing', 'things'))
-  return parts.join(' ')
+  if (things) parts.push(count(things, 'thing', 'things'))
+  // One fact alone is a label, as No rooms yet is, so it ends with no full stop.
+  return parts.length > 1 ? parts.join(' ') : parts[0]!.slice(0, -1)
 }
 
 /** A day as Home says it: today, or the day and month (9 Dec), with the year when it isn't this one. */
@@ -124,10 +125,10 @@ export function scannedWhen(scannedAt: number, now: number = Date.now()): string
 
 /**
  * A room row's line: 18 things. Scanned today. A room not lined up says so in place of when. Things not known (offline,
- * or a scan not sent yet) leave the count out; with nothing to say the line is empty.
+ * or a scan not sent yet) leave the count out, as no things yet does; with nothing to say the line is empty.
  */
 export function roomMeta(things: number | null, when: string | null, linedUp: boolean): string {
-  const parts = things === null ? [] : [count(things, 'thing', 'things')]
+  const parts = things ? [count(things, 'thing', 'things')] : []
   if (!linedUp) parts.push('Not lined up.')
   else if (when) parts.push(when)
   return parts.join(' ')
@@ -147,7 +148,7 @@ export const HOME_NOTICE_COPY = {
 export const THINGS_COPY = {
   rooms: 'Rooms',
   things: 'Things',
-  places: 'Places',
+  details: 'Details',
   clear: 'Clear',
   empty: 'No things yet. Things appear as you scan rooms.',
   offline: 'Searching what\'s on this phone.',
@@ -201,12 +202,24 @@ export function seenInScans(scans: number, last: number | null, now: number = Da
 
 /** The place switcher (A08). */
 export const PLACES_COPY = {
-  title: 'Your places',
+  title: 'Places',
   open: 'Open',
   notInPlace: 'Not in a place',
   moveToPlace: 'Move to a place',
   newPlace: 'New place',
   shared: 'Shared with you',
+  // The two ways to see them, and what the map says. Ours: the design lists them alone.
+  list: 'List',
+  map: 'Map',
+  noneOnMap: 'No place has a map position yet.',
+  notOnMap: 'Not on the map',
+  more: 'More',
+  rename: 'Rename',
+  details: 'Details',
+  remove: 'Delete',
+  /** What the app's icon does: over a place, then on Places itself. */
+  allPlaces: 'places',
+  backToPlace: 'back to your place',
 } as const
 
 /**

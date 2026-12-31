@@ -8,7 +8,7 @@
  *
  * The Place picker and the start screen's editor card went with the start
  * screen (docs/factory/29-footprint-redesign/0004). Their two checks hold for
- * what replaced them: Back leaves Your places (the place switcher) without
+ * what replaced them: Back leaves Places (the place switcher) without
  * starting a scan, and a blank New place save says why.
  */
 import { test, expect } from '@playwright/test'
@@ -28,7 +28,7 @@ test('the first-run copy names the prompt the phone shows', async ({ page }) => 
   await expect(copy).not.toContainText('Tap Allow')
 })
 
-test('Back leaves Your places without starting a scan', async ({ page }) => {
+test('Back leaves Places without starting a scan', async ({ page }) => {
   await page.goto('/?mock=xr8')
   const places = await openYourPlaces(page)
   await page.goBack()

@@ -47,7 +47,7 @@ The iPhone app and the Android ARCore app are named **Companion Scan**, as the a
 build is named **Scan** plus what sets it apart from the other builds on the same device, and the desktop app is
 **Companion Scan Editor**. The device in your hand already says which platform you are on, so the name leaves that
 out and this table adds it. See [store listing copy](docs/release/store-copy.md) for the names used in each store. The iPhone app and the
-Android ARCore app wear the mark alone, and every other app adds a badge to it
+Android ARCore app wear the room alone, and every other app adds a badge to it
 (`scripts/icon-source/badges.mjs`). `npm run gen-icons` draws this repository's icons, and
 `node scripts/generate-icons.mjs others <dir>` the copies kept in companion-unity and
 Companion-Scan-Meta.
@@ -120,7 +120,7 @@ holds each row this repository sets to its file.
 | Desktop app, app name and window title | Companion Scan Editor | `productName` and the window's `title` in `desktop/src-tauri/tauri.conf.json` |
 | Web app, browser tab | Companion Scan: capture a 3D map of a room | `<title>` in `index.html` |
 | Web app, installed from the browser | Scan Web | `name` and `short_name` in `public/manifest.json`; `apple-mobile-web-app-title` in `index.html`, `scanner.html`, `viewer.html` and `webxr.html` |
-| Home, in the browser and the phone apps | Companion Scan | the top bar's brand in `src/ui/fp/topbar.ts`, beside the reticle mark |
+| Home, in the browser and the phone apps | Companion Scan | the name a screen reader gives the top bar's app icon, in `src/ui/fp/topbar.ts` |
 | Editor, browser tab | Companion Scan Editor | `<title>` in `viewer.html`; `src/viewer/viewer.ts` puts the Place's name in front |
 | Product video | Companion Scan | `app.name` in `video/storyboard.json`; the film has no title card, so a caption says it |
 | Unity Scan app, home screen | Scan Unity; Scan Sessions on a Mac | companion-unity's build (`Assets/Build/Editor/BuildProfile.cs`); its `ProjectSettings.asset` says `Companion` between builds |

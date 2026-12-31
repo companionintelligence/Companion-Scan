@@ -41,9 +41,11 @@ import {
 export interface MapPlaneTileSource {
   /** A tile's address as it is to be asked for now: with the URL token the page holds now, when its tiles carry one. */
   url(tile: TileId): string
+  /** Draws a tile that is no picture (a vector basemap), in place of loading `url`. */
+  draw?(tile: TileId): Promise<TexImageSource>
   /** The images' CORS mode (`TileAccess.crossOrigin`, src/geo/tile-access.ts). */
   crossOrigin: 'anonymous' | 'use-credentials'
-  /** The provider's deepest zoom. */
+  /** The deepest zoom there are tiles for. */
   maxZoom: number
   /** Whether a failed tile is asked for once more: the Scan server's own tile route, which may refuse a burst for a moment. */
   retry: boolean
@@ -301,7 +303,7 @@ export class MapPlane {
     if (!source) return
     const key = tileKey(tile)
     const generation = this.generation
-    const load = this.loadImage(source.url(tile), source.crossOrigin)
+    const load: TileImageLoad = source.draw ? { image: source.draw(tile), cancel: () => undefined } : this.loadImage(source.url(tile), source.crossOrigin)
     this.loads.set(key, load)
     load.image.then(
       (image) => {

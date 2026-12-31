@@ -251,7 +251,7 @@ test('signing out hides mirrored room names immediately, after a redirect and on
   await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
   await expect(home).not.toContainText(/Private place|Twilight kitchen/)
   await page.locator('.fp-place-switch').click({ timeout: 5_000 })
-  const places = page.getByRole('dialog', { name: 'Your places' })
+  const places = page.getByRole('dialog', { name: 'Places' })
   await expect(places).toBeVisible()
   await expect(places).not.toContainText(/Private place|Twilight kitchen/)
 })

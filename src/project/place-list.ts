@@ -90,7 +90,7 @@ export async function placeOfThisPhone(
     if (at !== undefined && (latest === null || at > latest.at)) latest = { place, at }
   }
   if (latest) return latest.place
-  // Not one that someone shared: the person opens that one from Your places.
+  // Not one that someone shared: the person opens that one from Places.
   const own = open.filter((place) => !place.access || place.access.owned)
   return own.length === 1 ? own[0]! : null
 }

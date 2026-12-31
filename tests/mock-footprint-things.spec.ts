@@ -84,7 +84,13 @@ async function shot(page: Page, name: string): Promise<void> {
 async function openHome(page: Page): Promise<void> {
   await page.goto('/?mock=xr8&project=home')
   await expect(page.locator('#home-place-meta')).toBeVisible({ timeout: 30_000 })
-  await expect(page.locator('#home-search')).toBeVisible({ timeout: 30_000 })
+  await openThings(page)
+}
+
+/** The search is on Things. */
+async function openThings(page: Page): Promise<void> {
+  await page.locator('#home-switch').getByRole('radio', { name: THINGS_COPY.things }).click({ timeout: 30_000 })
+  await expect(page.locator('#home-search')).toBeVisible()
 }
 
 const answers = (page: Page) => page.locator('#home-search-list .fp-row')
@@ -106,8 +112,9 @@ test.describe('Things in Home', () => {
     await expect(answers(page).locator('.fp-row-title')).toHaveText(['Lamp', 'Lamp'])
     await expect(answers(page).locator('.fp-row-meta')).toHaveText([seenIn('Living room', TODAY, NOW), seenIn('Bedroom', DAYS_AGO_6, NOW)])
     await expect(page.locator('#home-search-offline')).toBeHidden()
-    // Home's other blocks step aside while answers show.
-    for (const id of ['#home-place-meta', '#home-switch', '#home-rooms', '#home-ways-more']) await expect(page.locator(id)).toBeHidden()
+    // The list steps aside while answers show, and the tabs stay.
+    for (const id of ['#home-place-meta', '#home-things', '#home-rooms']) await expect(page.locator(id)).toBeHidden()
+    await expect(page.locator('#home-switch')).toBeVisible()
     await shot(page, 'A23b-search')
 
     // A word that is the start of a description's word finds it too.
@@ -117,7 +124,7 @@ test.describe('Things in Home', () => {
     await page.locator('#home-search-clear').click()
     await expect(input).toHaveValue('')
     await expect(page.locator('#home-search-answers')).toBeHidden()
-    await expect(page.locator('#home-rooms')).toBeVisible()
+    await expect(page.locator('#home-things')).toBeVisible()
   })
 
   test('A23c: nothing called that says so and offers another word', async ({ page }) => {
@@ -138,7 +145,7 @@ test.describe('Things in Home', () => {
     await expect(answers(page)).toHaveCount(2)
     state.offline = true
     await page.reload()
-    await expect(page.locator('#home-search')).toBeVisible({ timeout: 30_000 })
+    await openThings(page)
     await page.locator('#home-search-input').fill('lamp')
     await expect(page.locator('#home-search-offline')).toHaveText(THINGS_COPY.offline)
     await expect(page.locator('#home-search-say')).toHaveText(thingsCalled(2, 'lamp'))
@@ -149,7 +156,6 @@ test.describe('Things in Home', () => {
   test('A23: Things lists every thing by room under Check these, and Check these opens them', async ({ page }) => {
     await scanServer(page)
     await openHome(page)
-    await page.locator('#home-switch').getByRole('radio', { name: THINGS_COPY.things }).click()
     await expect(page.locator('#home-rooms')).toBeHidden()
     const things = page.locator('#home-things')
     await expect(things).toBeVisible()

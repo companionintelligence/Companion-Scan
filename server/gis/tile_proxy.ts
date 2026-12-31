@@ -8,7 +8,7 @@
  *  - The provider's address comes from the setting only. A request names a zoom, a column, a row and whether it is a
  *    retina tile, each checked to be a tile the provider can have (`parseTileRequest`), and nothing else of it reaches
  *    the provider: no host, path, query, cookie, Authorization, Referer or client address. The provider is sent the
- *    filled-in address, this server's own User-Agent (TILE_PROXY_USER_AGENT) and an Accept for the three image kinds the
+ *    filled-in address, this server's own User-Agent (TILE_PROXY_USER_AGENT) and an Accept for the kinds of tile the
  *    pages can read. A redirect is refused, so a provider cannot send this server anywhere else.
  *  - What the provider says about caching is followed (`cacheLifetimeS`): `no-store`, `no-cache` and `private` keep
  *    nothing (this cache is shared by everyone who uses the server), `s-maxage` or `max-age` or `Expires` say for how long,
@@ -36,10 +36,13 @@ import type { Context, Hono } from 'hono'
 import {
   classifyTile,
   imageFormat,
+  isVectorTile,
   sha256Hex,
   TILE_PROXY_PATH,
   tileUrl,
   type BasemapConfig,
+  type ImageFormat,
+  type TileKind,
   type TileSample,
 } from '../../src/geo/tile-source.ts'
 
@@ -51,8 +54,8 @@ export const TILE_CACHE_DEFAULT_TTL_S = 7 * 24 * 60 * 60
 export const TILE_CACHE_MAX_TTL_S = 30 * 24 * 60 * 60
 /** The disk the cache may use: about 3,000 tiles of 20 kB. Adopted, not measured (ADR 0005 rule 5). */
 export const TILE_CACHE_MAX_BYTES = 64 * 1024 * 1024
-/** The largest tile taken from a provider: a tile is tens of kilobytes, as the pages' own check assumes (CHECK_MAX_BYTES). */
-export const TILE_MAX_BYTES = 1 << 20
+/** The largest tile taken from a provider, as the pages' own check has it (CHECK_MAX_BYTES). A picture is tens of kilobytes; a vector tile of a city centre was 570 kB. */
+export const TILE_MAX_BYTES = 4 << 20
 /** How long a provider has to answer. Adopted, not measured (ADR 0005 rule 5). */
 export const TILE_UPSTREAM_TIMEOUT_MS = 10_000
 /** Provider requests allowed at once after a quiet spell, and per second after that: a map fills its view in a burst. Adopted, not measured (ADR 0005 rule 5). */
@@ -76,7 +79,7 @@ export interface TileCacheStore {
 }
 
 export interface TileProxyDeps {
-  /** The provider setting, as `tileProxyFromEnv` reads it: a raster source with its https address. */
+  /** The provider setting, as `tileProxyFromEnv` reads it: a source with its https address. */
   upstream: BasemapConfig
   fetch: (url: string, init: RequestInit) => Promise<Response>
   /** Where tiles are kept. Null keeps none: every request is a fetch. */
@@ -95,15 +98,15 @@ export interface TileRequest {
   retina: boolean
 }
 
-type TileFormat = 'png' | 'jpeg' | 'webp'
+type TileFormat = ImageFormat | 'vector'
 
 export type TileOutcome =
   | { kind: 'tile'; bytes: Uint8Array; format: TileFormat; maxAgeS: number; cache: 'hit' | 'miss' | 'coalesced' }
   | { kind: 'refused'; status: 401 | 403 | 404 | 429 | 451 | 502 | 503 | 504; error: string; retryAfterS?: number }
 
-const CONTENT_TYPES: Readonly<Record<TileFormat, string>> = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' }
-const EXTENSIONS: Readonly<Record<TileFormat, string>> = { png: 'png', jpeg: 'jpg', webp: 'webp' }
-const FORMATS_BY_EXTENSION: Readonly<Record<string, TileFormat>> = { png: 'png', jpg: 'jpeg', webp: 'webp' }
+const CONTENT_TYPES: Readonly<Record<TileFormat, string>> = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp', vector: 'application/vnd.mapbox-vector-tile' }
+const EXTENSIONS: Readonly<Record<TileFormat, string>> = { png: 'png', jpeg: 'jpg', webp: 'webp', vector: 'mvt' }
+const FORMATS_BY_EXTENSION: Readonly<Record<string, TileFormat>> = { png: 'png', jpg: 'jpeg', webp: 'webp', mvt: 'vector' }
 
 /**
  * The tile a request names, or null when it is not one the provider can have: a zoom from 0 to the setting's deepest, a
@@ -175,7 +178,7 @@ function entryName(tile: TileRequest, expiresAtS: number, format: TileFormat): s
   return `${tile.z}-${tile.x}-${tile.y}${tile.retina ? '-2x' : ''}.${expiresAtS}.${EXTENSIONS[format]}`
 }
 
-const ENTRY_NAME = /^(\d{1,2})-(\d{1,8})-(\d{1,8})(-2x)?\.(\d{1,12})\.(png|jpg|webp)$/
+const ENTRY_NAME = /^(\d{1,2})-(\d{1,8})-(\d{1,8})(-2x)?\.(\d{1,12})\.(png|jpg|webp|mvt)$/
 
 interface CacheEntry {
   name: string
@@ -225,6 +228,7 @@ export interface TileProxy {
 }
 
 export function createTileProxy(deps: TileProxyDeps): TileProxy {
+  const kind: TileKind = deps.upstream.kind === 'vector' ? 'vector' : 'raster'
   const now = deps.now ?? (() => Date.now())
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const maxBytes = deps.maxCacheBytes ?? TILE_CACHE_MAX_BYTES
@@ -341,7 +345,7 @@ export function createTileProxy(deps: TileProxyDeps): TileProxy {
     try {
       response = await deps.fetch(tileUrl(deps.upstream.urlTemplate, tile, tile.retina), {
         method: 'GET',
-        headers: { 'User-Agent': TILE_PROXY_USER_AGENT, Accept: 'image/png,image/jpeg,image/webp;q=0.9' },
+        headers: { 'User-Agent': TILE_PROXY_USER_AGENT, Accept: kind === 'vector' ? 'application/vnd.mapbox-vector-tile' : 'image/png,image/jpeg,image/webp;q=0.9' },
         redirect: 'error',
         signal: AbortSignal.timeout(TILE_UPSTREAM_TIMEOUT_MS),
       })
@@ -368,11 +372,11 @@ export function createTileProxy(deps: TileProxyDeps): TileProxy {
 
     const bytes = await readCapped(response, TILE_MAX_BYTES)
     if (bytes === null) return { kind: 'refused', status: 502, error: 'The tile provider sent more than a tile.' }
-    const format = imageFormat(bytes)
-    if (format === null) return { kind: 'refused', status: 502, error: 'The tile provider did not send a PNG, JPEG or WebP image.' }
+    const format = kind === 'raster' ? imageFormat(bytes) : isVectorTile(bytes) ? 'vector' : null
+    if (format === null) return { kind: 'refused', status: 502, error: `The tile provider did not send a ${kind === 'vector' ? 'vector tile' : 'PNG, JPEG or WebP image'}.` }
     const sample: TileSample = { status, contentType: response.headers.get('content-type'), byteLength: bytes.byteLength, sha256: await sha256Hex(bytes), format, flat: null }
     // A provider's notice is served, so the page's own check names it, and never kept.
-    const lifetimeS = classifyTile(sample).ok ? cacheLifetimeS(response.headers, now()) : 0
+    const lifetimeS = classifyTile(sample, kind).ok ? cacheLifetimeS(response.headers, now()) : 0
     await keep(tile, bytes, format, lifetimeS)
     return { kind: 'tile', bytes, format, maxAgeS: lifetimeS, cache: 'miss' }
   }

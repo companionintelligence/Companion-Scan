@@ -209,7 +209,7 @@ test.describe('the phone\'s screens in order', () => {
     await shot(page, '03-home-empty')
   })
 
-  test('Home with rooms, Your places and New place', async ({ page }) => {
+  test('Home with rooms, Places and New place', async ({ page }) => {
     await homeServer(page)
     await openHome(page)
     await expect(page.locator('#home-place-meta')).toHaveText('2 rooms. 10 things.')

@@ -155,6 +155,7 @@ import { PHONE_CODE_LABEL, SCAN_QR_LABEL } from '../../src/ui/pair-entry.ts'
  * On 2026-12-30 the list of ways became four tiles and lost its sentences: 97 words in browsers and 124 in the apps.
  * The same day they went under More ways to scan, a press from the bar at the foot: 81 in browsers and 108 in the apps.
  * Quick capture and the shared-room row went there too: 69 in browsers and 96 in the apps.
+ * Then the bar became the app icon and a gear, without their words: 66 in browsers and 93 in the apps.
  * The first-run copy and its ceiling do not change.
  * The phone apps' first run has its own ceiling, APP_FIRST_RUN_WORDS_MAX.
  */
@@ -416,8 +417,6 @@ export function ftueStatusWordsMax(shell = false): number {
  * the file named, which homeMirrorsMissing() checks. A count in a label is one whitespace-free token whatever it is.
  */
 export const HOME_MIRRORS = {
-  /** The top bar's brand (src/ui/fp/topbar.ts). */
-  brand: { words: 'Companion Scan', file: 'src/ui/fp/topbar.ts', anchor: "fpMark(doc, 24), 'Companion Scan']" },
   /** The top bar's Offline pill, when the server didn't answer. */
   offline: { words: 'Offline', file: 'src/ui/fp/topbar.ts', anchor: "label: 'Offline'" },
   /** The 3D models walks kept on the phone with no Scan server (iOS), shown once there is one. */
@@ -514,9 +513,7 @@ export function homeText(state: HomeState, extras: HomeExtrasCopy = homeExtrasCo
   const shown = WAYS.filter((way) => way.id !== 'iphone' || state.iphone)
   const on = shown.filter((way) => state.live || !way.live)
   return [
-    HOME_MIRRORS.brand.words,
     ...(state.offline ? [HOME_MIRRORS.offline.words] : []),
-    HOME_COPY.settings,
     ...(state.noServer ? [HOME_COPY.noServer, HOME_COPY.connect] : []),
     ...(state.problem ? [serverProblemText(SERVER_CARDS[state.problem].problem, HOME_SERVER_NAME), ...SERVER_CARDS[state.problem].buttons] : []),
     FIRST_PLACE_NAME,

@@ -1,7 +1,7 @@
 /**
  * Home and the place switcher (wave 29, docs/factory/29-footprint-redesign/0004) in Chromium at 411 x 960: A06 for an
  * empty place, A06b1 on a phone that can't scan as you walk, A07 with its plan, rooms, pills and the Not lined up yet tray, and
- * A08: Your places, New place with its one error, and Move for the older scans. Scan a room starts the walk in the
+ * A08: Places, New place with its one error, and Move for the older scans. Scan a room starts the walk in the
  * place Home shows, with no sheet first. Each screen is drawn in the dark and the light theme. The words and the model
  * are unit-tested in tests/unit/node/footprint_home.test.ts.
  *
@@ -202,7 +202,7 @@ test.describe('Home', () => {
   test('A06: an empty place shows its plan of dots, every way to scan and Scan a room', async ({ page }) => {
     await scanServer(page, { places: [place('empty', 'Home', [])], worlds: {} })
     await openHome(page)
-    await expect(page.locator('#home-topbar')).toContainText('Companion Scan')
+    await expect(page.getByRole('button', { name: /^Companion Scan/ })).toBeVisible()
     await expect(page.locator('#home-topbar').getByRole('button', { name: 'Settings' })).toBeVisible()
     await expect(page.locator('.fp-home-banner')).toBeHidden()
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Home')
@@ -287,7 +287,7 @@ test.describe('Home', () => {
     await expect(page.locator('#home-tray-heading')).toHaveText('Not lined up yet')
     const tray = rowsOf(page, '.fp-home-tray')
     await expect(tray.locator('.fp-row-title')).toHaveText(['Bedroom'])
-    await expect(tray.locator('.fp-row-meta')).toHaveText(['9 things.'])
+    await expect(tray.locator('.fp-row-meta')).toHaveText([/^9 things\. Scanned .+\.$/])
     await expect(page.locator('#home-tray-line')).toHaveText('Line them up to add them to your plan.')
     await expect(page.locator('.fp-home-tray').getByRole('button', { name: 'Line up, Bedroom' })).toBeVisible()
     await expect(page.locator('#start-simulation')).toBeHidden()
@@ -376,7 +376,7 @@ test.describe('Home', () => {
     expect((await drawing.locator('.fp-floor').boundingBox())!.width).toBeLessThanOrEqual(28 * 8 + 1)
   })
 
-  test('A08: Your places, with the open place marked and the older scans to move', async ({ page }) => {
+  test('A08: Places, with the open place marked and the older scans to move', async ({ page }) => {
     const server = await scanServer(page, { older: ['old-1', 'old-2', 'old-3'], models: PLACE_MODELS })
     const asked: string[] = []
     page.on('request', (request) => { if (request.url().endsWith('/scans/s-bench.glb')) asked.push(request.method()) })
@@ -384,7 +384,7 @@ test.describe('Home', () => {
     await expect(page.locator('#home-plan').getByRole('img')).toBeVisible({ timeout: 15_000 })
     expect(asked, 'another place\'s rooms are read only for its card').toEqual([])
     await page.getByRole('button', { name: 'Home' }).first().click()
-    const sheet = page.getByRole('dialog', { name: 'Your places' })
+    const sheet = page.getByRole('dialog', { name: 'Places' })
     await expect(sheet).toBeVisible()
     const cards = sheet.locator('.fp-place')
     // Each card has its place's plan at 64 px: Home's three lined-up rooms and the Workshop's one.
@@ -427,15 +427,15 @@ test.describe('Home', () => {
     })
     await openHome(page, { projectId: 'home' })
     await page.getByRole('button', { name: 'Home' }).first().click()
-    const sheet = page.getByRole('dialog', { name: 'Your places' })
-    await expect(sheet.getByRole('list', { name: 'Your places' }).locator('.fp-place-name')).toHaveText(['Home'])
+    const sheet = page.getByRole('dialog', { name: 'Places' })
+    await expect(sheet.getByRole('list', { name: 'Places' }).locator('.fp-place-name')).toHaveText(['Home'])
     await expect(sheet.getByRole('heading', { name: 'Shared with you' })).toBeVisible()
     const shared = sheet.getByRole('list', { name: 'Shared with you' }).locator('.fp-place')
     await expect(shared).toHaveCount(1)
     await expect(shared.locator('.fp-place-name')).toHaveText('Corner shop Can look')
     await expect(shared.locator('.fp-pill')).toHaveText('Can look')
-    await expect(shared.locator('.fp-place-meta')).toHaveText('2 rooms.', { timeout: 15_000 })
-    await expect(shared).toHaveAccessibleName(/^Corner shop Can look 2 rooms\.$/)
+    await expect(shared.locator('.fp-place-meta')).toHaveText('2 rooms', { timeout: 15_000 })
+    await expect(shared).toHaveAccessibleName(/^Corner shop Can look 2 rooms$/)
   })
 
   test('A08 on a phone with no place yet lists the Home a first save makes, open', async ({ page }) => {
@@ -443,7 +443,7 @@ test.describe('Home', () => {
     await openHome(page)
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Home')
     await page.getByRole('button', { name: 'Home' }).first().click()
-    const sheet = page.getByRole('dialog', { name: 'Your places' })
+    const sheet = page.getByRole('dialog', { name: 'Places' })
     const cards = sheet.locator('.fp-place')
     await expect(cards.locator('.fp-place-name')).toHaveText(['Home'])
     await expect(cards.locator('.fp-place-meta')).toHaveText(['No rooms yet'])
@@ -466,11 +466,10 @@ test.describe('Home', () => {
   test('with no place kept and several to open, Home asks for one, or opens the one this phone last scanned in', async ({ page }) => {
     await scanServer(page)
     await page.goto('/?mock=xr8')
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Choose a place', { timeout: 30_000 })
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Places', { timeout: 30_000 })
     await expect(page.locator('#home-place-meta')).toBeHidden()
     await expect(page.locator('#home-plan')).toBeHidden()
-    await page.getByRole('button', { name: 'Choose a place' }).click()
-    const sheet = page.getByRole('dialog', { name: 'Your places' })
+    const sheet = page.locator('#home-places')
     // No Home of a first save among them: there are places to open.
     await expect(sheet.locator('.fp-place .fp-place-name')).toHaveText(['Home', 'Workshop'])
     await expect(sheet.locator('.fp-place[aria-current]')).toHaveCount(0)
@@ -498,7 +497,7 @@ test.describe('Home', () => {
     const server = await scanServer(page)
     await openHome(page, { projectId: 'home' })
     await page.getByRole('button', { name: 'Home' }).first().click()
-    await page.getByRole('dialog', { name: 'Your places' }).getByRole('button', { name: 'New place' }).click()
+    await page.getByRole('dialog', { name: 'Places' }).getByRole('button', { name: 'New place' }).click()
     const form = page.getByRole('dialog', { name: 'New place' })
     await expect(form.getByLabel('Name')).toHaveAttribute('placeholder', 'Workshop')
     await expect(form.locator('.fp-chip')).toHaveText(['Home', 'Workshop', 'Shop', 'Rental', 'Office', 'Other'])
@@ -512,7 +511,7 @@ test.describe('Home', () => {
     await form.locator('.fp-chip').getByText('Shop', { exact: true }).click()
     await form.getByRole('button', { name: 'Save place' }).click()
     await expect(form).toBeHidden()
-    await expect(page.getByRole('dialog', { name: 'Your places' })).toBeHidden()
+    await expect(page.getByRole('dialog', { name: 'Places' })).toBeHidden()
     expect(server.created).toEqual([{ name: 'Corner shop', placeType: 'building', placeKind: 'shop' }])
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Corner shop')
     await expect(page.locator('#home-place-meta')).toHaveText('No rooms yet')
@@ -523,7 +522,7 @@ test.describe('Home', () => {
     await scanServer(page)
     await openHome(page, { projectId: 'home' })
     await page.getByRole('button', { name: 'Home' }).first().click()
-    await page.getByRole('dialog', { name: 'Your places' }).locator('.fp-place', { hasText: 'Workshop' }).click()
+    await page.getByRole('dialog', { name: 'Places' }).locator('.fp-place', { hasText: 'Workshop' }).click()
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Workshop')
     await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
     await page.locator('#start-ar-btn').click()
@@ -563,12 +562,23 @@ for (const theme of ['dark', 'light'] as const) {
       await expect(page.locator('#home-plan').getByRole('img')).toBeVisible({ timeout: 15_000 })
       await shot('a07')
       await page.getByRole('button', { name: 'Home' }).first().click()
-      await expect(page.getByRole('dialog', { name: 'Your places' }).locator('.fp-place-meta').nth(1)).toHaveText('1 room. 40 things.', { timeout: 15_000 })
+      await expect(page.getByRole('dialog', { name: 'Places' }).locator('.fp-place-meta').nth(1)).toHaveText('1 room. 40 things.', { timeout: 15_000 })
       await expect(page.locator('.fp-place-plan svg.fp-footprint-svg')).toHaveCount(2, { timeout: 15_000 })
       await shot('a08')
     })
   })
 }
+
+test.describe('Home on a computer', () => {
+  test.use({ viewport: { width: 1280, height: 900 }, hasTouch: false })
+
+  test('one button of the bar opens the editor, which is the 3D view too', async ({ page }) => {
+    test.setTimeout(90_000)
+    await scanServer(page)
+    await openHome(page, { projectId: 'home' })
+    await expect(page.locator('.fp-home .fp-pinned').getByRole('button')).toHaveText([/Scan a room/, '', 'View and edit', 'Ask AI'], { useInnerText: true })
+  })
+})
 
 /** A home of real things: the names a detector gives, spread over the rooms. */
 const NAMED = ['sofa', 'coffee table', 'floor lamp', 'television', 'potted plant', 'bookshelf', 'armchair', 'picture frame', 'rug', 'side table', 'speaker', 'clock',
@@ -587,7 +597,7 @@ const NAMED_INVENTORY = NAMED.map((label, i) => {
 
 for (const [size, viewport] of [['phone', { width: 390, height: 844 }], ['tablet', { width: 1024, height: 1366 }]] as const) test.describe(`Home at a glance (${size})`, () => {
   test.setTimeout(90_000)
-  test.use({ viewport })
+  test.use({ viewport, hasTouch: true })
   /** Kept with the test's own results, and in SHOTS when that is set. */
   const shot = async (page: Page, name: string) => {
     const dir = process.env['SHOTS']
@@ -623,8 +633,7 @@ for (const [size, viewport] of [['phone', { width: 390, height: 844 }], ['tablet
     await open(page)
     const bar = page.locator('.fp-home .fp-pinned')
     expect((await bar.boundingBox())!.height, 'one row').toBeLessThanOrEqual(76)
-    const wide = page.viewportSize()!.width > 720
-    await expect(bar.getByRole('button')).toHaveText(wide ? [/Scan a room/, '', 'View and edit', 'Ask AI'] : [/Scan a room/, '', 'See in 3D', 'Ask AI', 'Edit'], { useInnerText: true })
+    await expect(bar.getByRole('button')).toHaveText([/Scan a room/, '', 'See in 3D', 'Ask AI', 'Edit'], { useInnerText: true })
     for (const button of await bar.locator('button:visible').all()) {
       const box = (await button.boundingBox())!
       expect(Math.min(box.width, box.height), 'a finger\'s size').toBeGreaterThanOrEqual(44)
@@ -640,28 +649,36 @@ for (const [size, viewport] of [['phone', { width: 390, height: 844 }], ['tablet
     await more.click()
     await page.locator('#home-place-meta').click()
     await expect(page.locator('#home-ways-panel')).toBeHidden()
-    if (!wide) {
-      await page.locator('#home-edit').click()
-      await page.waitForURL(/project=home$/)
-    }
+    await page.locator('#home-look-around').click()
+    await expect(page.locator('body.room-view-body')).toBeVisible({ timeout: 30_000 })
+    await openHome(page, { projectId: 'home' })
+    await page.locator('#home-edit').click()
+    await page.waitForURL(/project=home$/)
+    await expect(page.locator('body.room-view-body')).toHaveCount(0)
   })
 
-  test('Things and Places are lists on Home, and a place pressed opens there', async ({ page }) => {
+  test('Things is a list on Home, and with no place chosen the places are, as a list or a map', async ({ page }) => {
     await open(page)
     await page.locator('#home-switch').getByRole('radio', { name: 'Things' }).click()
     await expect(page.locator('#home-things .fp-things-room')).toHaveText(['Living room', 'Kitchen', 'Hall'])
     await expect(page.locator('#home-things .fp-row-title').first()).toHaveText(/Check these|Armchair/)
     await page.locator('#home-switch').scrollIntoViewIfNeeded()
     await shot(page, 'glance-things')
-    await page.locator('#home-switch').getByRole('radio', { name: 'Places' }).click()
+    await page.evaluate((key) => {
+      localStorage.removeItem(key)
+      sessionStorage.removeItem(key)
+    }, PLACE_SELECTION_SESSION_KEY)
+    await page.goto('/?mock=xr8')
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Places', { timeout: 30_000 })
     const places = page.locator('#home-places [data-place]')
     await expect(places).toHaveCount(2)
-    await expect(places.nth(1)).toContainText('1 room.', { timeout: 15_000 })
+    await expect(places.nth(1)).toContainText('1 room', { timeout: 15_000 })
     await expect(places.nth(1).locator('.fp-place-plan svg.fp-footprint-svg')).toHaveCount(1, { timeout: 15_000 })
+    await expect(page.locator('#home-places').getByRole('radio')).toHaveText(['List', 'Map'])
     await shot(page, 'glance-places')
     await places.nth(1).click()
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Workshop')
-    await expect(page.locator('#home-places [aria-current]')).toContainText('Workshop')
+    await expect(page.locator('#home-places')).toBeHidden()
   })
 
   test('Ask AI answers over Home, and offers the person\'s own AI when the server has none', async ({ page }) => {

@@ -40,7 +40,7 @@ import {
 } from '../../../src/ui/fp/home-copy.ts'
 import type { HomeThing } from '../../../src/project/home-things.ts'
 import type { HomeFloors } from '../../../src/project/home-plan.ts'
-import { openMoveOlder, openNewPlace, openPlaceSwitcher, type PlacesView } from '../../../src/ui/fp/places.ts'
+import { openMoveOlder, openNewPlace, openPlaceSwitcher, placesPane, type PlaceCard, type PlacesHandlers, type PlacesView } from '../../../src/ui/fp/places.ts'
 import { QUEUED_OFFLINE_HEADER } from '../../../src/shared/offline-queue.ts'
 import { PLACE_KINDS, type Project, type ScanManifest, type WorldJob, type WorldProject } from '../../../src/world/types.ts'
 import { asDocument, fake, FakeDocument, FakeEvent, FakeHistory, type FakeElement } from '../../support/fake-dom.ts'
@@ -111,7 +111,7 @@ test('a place\'s line and a room\'s line are short sentences', () => {
   assert.equal(placeMeta(4, 44), '4 rooms. 44 things.')
   assert.equal(placeMeta(1, 40), '1 room. 40 things.')
   assert.equal(placeMeta(1, 1), '1 room. 1 thing.')
-  assert.equal(placeMeta(2, null), '2 rooms.', 'things not known leave the count out')
+  assert.equal(placeMeta(2, null), '2 rooms', 'things not known leave the count out')
 
   const now = new Date(2026, 11, 14, 21, 20).getTime()
   assert.equal(scannedWhen(new Date(2026, 11, 14, 8, 0).getTime(), now), 'Scanned today.')
@@ -126,12 +126,22 @@ test('a place\'s line and a room\'s line are short sentences', () => {
 
 test('the switcher, New place and Move say what A08 says', () => {
   assert.deepEqual({ ...PLACES_COPY }, {
-    title: 'Your places',
+    title: 'Places',
     open: 'Open',
     notInPlace: 'Not in a place',
     moveToPlace: 'Move to a place',
     newPlace: 'New place',
     shared: 'Shared with you',
+    list: 'List',
+    map: 'Map',
+    noneOnMap: PLACES_COPY.noneOnMap,
+    notOnMap: 'Not on the map',
+    more: 'More',
+    rename: 'Rename',
+    details: 'Details',
+    remove: 'Delete',
+    allPlaces: 'places',
+    backToPlace: 'back to your place',
   })
   assert.equal(scansWaiting(1), '1 scan waiting to send')
   assert.equal(scansWaiting(2), '2 scans waiting to send')
@@ -529,7 +539,7 @@ function drawHome(handlers: Partial<HomeHandlers> = {}) {
   const home = mountHome(asDocument(doc), container as unknown as HTMLElement, start as unknown as HTMLButtonElement, {
     settings: ignore, connect: ignore, setUpServer: ignore, signIn: ignore, tryServer: () => Promise.resolve(), sendNow: () => Promise.resolve(), switchPlace: ignore, lookAround: ignore, openRoom: ignore, lineUp: ignore, way: ignore,
     share: () => {},
-    placeSettings: ignore, deletePlace: ignore, openThing: ignore, checkThese: ignore, thingPhoto: () => Promise.resolve(null),
+    openThing: ignore, checkThese: ignore, thingPhoto: () => Promise.resolve(null),
     ...handlers,
   })
   const byId = (id: string) => doc.getElementById(id)!
@@ -580,7 +590,7 @@ test('A06: an empty place shows its dots and the ways to scan, and the banner on
   assert.equal(shown(byId('home-ways-off')), false)
   assert.equal(shown(byId('start-ar-btn')), true)
   assert.equal(byId('home-way-tripod').classList.contains('is-lead'), false)
-  assert.equal(text(byId('home-topbar').querySelector('button.fp-bar-btn')), 'Settings')
+  assert.equal(byId('home-topbar').querySelector('button.fp-bar-btn[aria-label="Settings"]') !== null, true, 'the gear alone, named for a screen reader')
 
   home.update(state())
   assert.equal(shown(banner.closest('.fp-home-banner')), false, 'a server is set: no banner')
@@ -763,7 +773,7 @@ test('A07: a place with rooms lists them with their lines and pills, and the tra
   assert.equal(text(byId('home-place-meta')), '5 rooms. 44 things.')
   assert.equal(shown(byId('home-plan')), false, 'no empty dots once there are rooms and no plan with no floor read')
   assert.ok(shown(byId('home-look-around')))
-  // One of the two shows, by the screen's width (app.css).
+  // One of the two shows: See in 3D on a phone or a tablet, View and edit on a computer (app.css).
   assert.deepEqual(byId('home-look-around').querySelectorAll('.fp-go-label span').map((label) => [label.className, text(label)]), [['is-narrow', 'See in 3D'], ['is-wide', 'View and edit']])
   byId('home-look-around').click()
   assert.equal(looked, 1)
@@ -790,7 +800,7 @@ test('A07: a place with rooms lists them with their lines and pills, and the tra
     ['Living room', '18 things. Scanned today.', []],
     ['Kitchen', '13 things.', ['Building 3D model']],
     ['Hall', '4 things. Scanned 9 Dec.', []],
-    ['No room set', '0 things. Scanned today.', []],
+    ['No room set', 'Scanned today.', []],
     ['Bedroom', '9 things.', ['Waiting to send']],
   ])
   assert.ok(rows[1]!.querySelector('.fp-pill.is-info'))
@@ -878,7 +888,7 @@ test('a room whose scan is being sent shows Sending (info), and Waiting to send 
 test('with no place chosen the page lists the places, and the simulated room is offered to an empty home alone', () => {
   const opened: string[] = []
   const shownPlaces: boolean[] = []
-  const { home, byId, shown, text, container } = drawHome({ openPlace: (id) => opened.push(id), placesShown: (on) => shownPlaces.push(on) })
+  const { home, byId, shown, text, container } = drawHome({ places: () => placesDo((what) => opened.push(what)), placesShown: (on) => shownPlaces.push(on) })
   const card = (projectId: string, name: string) => ({ projectId, name, meta: '1 room. 2 things.', waiting: 0, empty: false })
   const places = { cards: [card('home', 'Home'), card('workshop', 'Workshop')], current: null, older: 0 }
   home.update(state({ placeName: HOME_COPY.choosePlace, model: null, places }))
@@ -887,7 +897,7 @@ test('with no place chosen the page lists the places, and the simulated room is 
   assert.deepEqual(byId('home-places').querySelectorAll('[data-place]').map((row) => row.dataset['place']), ['home', 'workshop'])
   assert.equal(shown(byId('start-simulation')), false)
   byId('home-places').querySelectorAll('[data-place]')[1]!.click()
-  assert.deepEqual(opened, ['workshop'])
+  assert.deepEqual(opened, ['open:workshop'])
 
   // One chosen and still being read is not a place to choose again.
   home.update(state({ model: null, places: { ...places, current: 'home' } }))
@@ -995,7 +1005,7 @@ const VIEW: PlacesView = {
   older: 3,
 }
 
-test('A08: Your places lists each place, marks the open one, and offers the older scans and New place', () => {
+test('A08: Places lists each place, marks the open one, and offers the older scans and New place', () => {
   const doc = pageWithHistory()
   const chosen: string[] = []
   let made = 0
@@ -1009,7 +1019,7 @@ test('A08: Your places lists each place, marks the open one, and offers the olde
   })
   const sheet = fake(switcher.sheet.element)
   const text = (element: FakeElement | null) => element?.textContent.replace(/\s+/g, ' ').trim() ?? ''
-  assert.equal(text(sheet.querySelector('.fp-sheet-title')), 'Your places')
+  assert.equal(text(sheet.querySelector('.fp-sheet-title')), 'Places')
   const cards = sheet.querySelectorAll('.fp-place')
   assert.deepEqual(cards.map((card) => [
     text(card.querySelector('.fp-place-name')),
@@ -1042,7 +1052,7 @@ test('A08: a place shared with this account is listed under Shared with you, wit
   const chosen: string[] = []
   const switcher = openPlaceSwitcher({
     doc: asDocument(doc),
-    view: { ...VIEW, cards: [...VIEW.cards, { projectId: 'corner', name: 'Corner shop', meta: '2 rooms.', waiting: 0, empty: false, role: 'Can look' }] },
+    view: { ...VIEW, cards: [...VIEW.cards, { projectId: 'corner', name: 'Corner shop', meta: '2 rooms', waiting: 0, empty: false, role: 'Can look' }] },
     onOpen: (id) => chosen.push(id),
     onNewPlace: () => {},
     onMove: () => {},
@@ -1050,11 +1060,11 @@ test('A08: a place shared with this account is listed under Shared with you, wit
   const sheet = fake(switcher.sheet.element)
   const text = (element: FakeElement | null) => element?.textContent.replace(/\s+/g, ' ').trim() ?? ''
   const lists = sheet.querySelectorAll('.fp-place-list')
-  assert.deepEqual(lists.map((list) => list.getAttribute('aria-label')), ['Your places', 'Shared with you'])
+  assert.deepEqual(lists.map((list) => list.getAttribute('aria-label')), ['Places', 'Shared with you'])
   assert.deepEqual(lists[0]!.querySelectorAll('.fp-place-name').map(text), ['Home', 'Workshop', 'Shop'])
   const shared = lists[1]!.querySelectorAll('.fp-place')
   assert.deepEqual(shared.map((card) => [text(card.querySelector('.fp-place-name')), text(card.querySelector('.fp-place-name .fp-pill')), text(card.querySelector('.fp-place-meta'))]),
-    [['Corner shop Can look', 'Can look', '2 rooms.']])
+    [['Corner shop Can look', 'Can look', '2 rooms']])
   assert.ok(text(sheet).indexOf('Shared with you') < text(sheet).indexOf('Not in a place'), 'Shared with you sits above Not in a place')
   shared[0]!.click()
   assert.deepEqual(chosen, ['corner'])
@@ -1069,7 +1079,7 @@ test('the roles a shared place can be listed with use the share control\'s words
 })
 
 test('A08 with no place yet lists the Home a first save makes, open, and a tap on it closes the sheet', () => {
-  // A new phone: Home's page says Home / No rooms yet, so Your places does too, and isn't an empty sheet.
+  // A new phone: Home's page says Home / No rooms yet, so Places does too, and isn't an empty sheet.
   const doc = pageWithHistory()
   const chosen: string[] = []
   const switcher = openPlaceSwitcher({
@@ -1302,37 +1312,65 @@ test('a tap on a marker names the thing under the plan, its row opens it, and a 
   assert.ok(shown(card))
 })
 
-test('one room nobody named: its things come first, with the place\'s name for the room and no heading over them', () => {
-  const { home, byId, shown, text } = drawHome()
+test('one room nobody named has the place\'s name, and its things no heading over them', () => {
+  const { home, byId, text } = drawHome()
   home.update(state({ placeName: 'Workshop', model: ONE_ROOM, things: { things: [placed('b', 'vise', NO_ROOM_ID), placed('a', 'drill', NO_ROOM_ID)], fromPhone: false } }))
-  assert.ok(shown(byId('home-things')))
-  assert.equal(shown(byId('home-rooms')), false)
+  assert.deepEqual(byId('home-rooms').querySelectorAll('.fp-row-title').map((title) => text(title)), ['Workshop'])
+  byId('home-switch').querySelectorAll('[role="radio"]')[2]!.click()
   assert.equal(byId('home-things').querySelector('.fp-things-head'), null)
   assert.deepEqual(byId('home-things').querySelectorAll('.fp-row-title').map((title) => text(title)), ['Drill', 'Vise'], 'by name')
-  byId('home-switch').querySelectorAll('[role="radio"]')[0]!.click()
-  assert.deepEqual(byId('home-rooms').querySelectorAll('.fp-row-title').map((title) => text(title)), ['Workshop'])
 })
 
-test('Places lists every place, opens one, and is there by itself while the open place is empty', () => {
-  const went: string[] = []
-  const { home, byId, shown, text } = drawHome({ openPlace: (id) => went.push(id), newPlace: () => went.push('new'), placesShown: (on) => went.push(on ? 'shown' : 'gone') })
-  const card = (projectId: string, name: string) => ({ projectId, name, meta: '1 room.', waiting: 0, empty: false })
-  const places: PlacesView = { cards: [card('home', 'Home'), card('shop', 'Shop')], current: 'home', firstPlace: null, older: 0 } as unknown as PlacesView
-  home.update(state({ model: ONE_ROOM, places }))
-  assert.equal(shown(byId('home-places')), false)
-  byId('home-switch').querySelectorAll('[role="radio"]')[2]!.click()
-  assert.ok(shown(byId('home-places')))
-  assert.equal(shown(byId('home-rooms')), false)
-  const rows = byId('home-places').querySelectorAll('[data-place]')
-  assert.equal(rows.length, 2)
-  rows[1]!.click()
-  assert.equal(text(byId('home-new-place')), 'New place')
-  byId('home-new-place').click()
-  assert.deepEqual(went, ['shown', 'shop', 'new'])
+/** What Places does with a place, as words. */
+function placesDo(did: (what: string) => void, locations: PlacesHandlers['locations'] = async () => []): PlacesHandlers {
+  return {
+    open: (id) => did(`open:${id}`),
+    details: (id) => did(`details:${id}`),
+    rename: (id) => did(`rename:${id}`),
+    remove: (id) => did(`remove:${id}`),
+    move: () => did('move'),
+    locations,
+  }
+}
 
-  const empty = drawHome()
-  empty.home.update(state({ places }))
-  assert.ok(empty.shown(empty.byId('home-places')), 'an empty place still has the others to go to')
-  empty.home.update(state({ places: { ...places, cards: places.cards.slice(0, 1) } }))
-  assert.equal(empty.shown(empty.byId('home-places')), false, 'the only place needs no list')
+const placeCardOf = (projectId: string, name: string, extra: Partial<PlaceCard> = {}): PlaceCard =>
+  ({ projectId, name, meta: '1 room', waiting: 0, empty: false, canEdit: true, canDelete: true, ...extra })
+
+test('Home\'s mark and the place\'s name open Places; a place that is open lists no others', () => {
+  let opened = 0
+  const { home, byId, shown, container } = drawHome({ switchPlace: () => { opened += 1 } })
+  const cards = [placeCardOf('home', 'Home'), placeCardOf('shop', 'Shop')]
+  home.update(state({ places: { cards, current: 'home', older: 0 } }))
+  assert.equal(shown(byId('home-places')), false, 'nor does an empty one')
+  const mark = container.querySelector('.fp-brand')!
+  assert.equal(mark.getAttribute('aria-label'), 'Companion Scan, places')
+  mark.click()
+  container.querySelector('.fp-place-switch')!.click()
+  assert.equal(opened, 2)
+})
+
+test('Places: a press opens a place; More beside it renames it, opens its Details or deletes it, as the account may', () => {
+  const doc = new FakeDocument()
+  const history = new FakeHistory()
+  Object.assign(globalThis, { window: { history, addEventListener: history.addEventListener.bind(history), removeEventListener: () => {} } })
+  const did: string[] = []
+  const pane = placesPane(asDocument(doc), placesDo((what) => did.push(what)))
+  const element = pane.element as unknown as FakeElement
+  doc.body.append(element)
+  pane.update({ cards: [placeCardOf('home', 'Home'), placeCardOf('flat', 'Flat', { role: 'Can look', canEdit: false, canDelete: false })], current: 'home', older: 2 })
+  const words = (at: FakeElement) => at.textContent.replace(/\s+/g, ' ').trim()
+  element.querySelectorAll('[data-place]')[1]!.click()
+  const more = element.querySelectorAll('.fp-place-more')
+  assert.deepEqual(more.map((button) => button.getAttribute('aria-label')), ['More, Home', 'More, Flat'])
+  const menu = () => doc.body.querySelectorAll('[role="menuitem"]')
+  for (const [index, name] of ['Rename', 'Details', 'Delete'].entries()) {
+    more[0]!.click()
+    assert.equal(words(menu()[index]!), name)
+    menu()[index]!.click()
+  }
+  more[1]!.click()
+  assert.deepEqual(menu().map(words), ['Details'], 'a place shared to look at is not this account\'s to change')
+  menu()[0]!.click()
+  doc.getElementById('places-move')!.click()
+  assert.deepEqual(did, ['open:flat', 'rename:home', 'details:home', 'remove:home', 'details:flat', 'move'])
 })

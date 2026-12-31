@@ -5,7 +5,7 @@
  * since got a room of that name.
  *
  * viewer.ts runs its DOM code when imported, so node cannot load it. This takes placePage from the source and runs it
- * with what it calls standing in, as picked_panel_wiring.test.ts does. The phone's settingsView is inside
+ * with what it calls standing in, as picked_panel_wiring.test.ts does. The phone's detailsView is inside
  * createHomeScreen, so it is taken from home-screen.ts the same way.
  *
  * Run: node --no-warnings --test tests/unit/node/place_settings_rooms.test.ts
@@ -80,21 +80,22 @@ test('the scans with no room are not counted as a room', () => {
 })
 
 /**
- * The phone's Place settings, settingsView in home-screen.ts, over one place and its world. `waiting` is the phone's
+ * The phone's Place settings, detailsView in home-screen.ts, over one place and its world. `waiting` is the phone's
  * scans not sent yet and `owed` the rooms they bring, as Home's last read of the places left them.
  */
 function phoneSettings(place: Project, world: WorldProject, phone: { waiting?: WaitingScan[], owed?: NewRoom[] } = {}): { rooms: number } {
-  const from = HOME_SCREEN.indexOf('\n  const settingsView = (')
-  assert.notEqual(from, -1, 'home-screen.ts has settingsView')
+  const from = HOME_SCREEN.indexOf('\n  const detailsView = (')
+  assert.notEqual(from, -1, 'home-screen.ts has detailsView')
   const source = stripTypeScriptTypes(HOME_SCREEN.slice(from + 1, HOME_SCREEN.indexOf('\n  }\n', from) + 4))
   const names = [
     'worlds', 'homeModel', 'waiting', 'filed', 'places', 'typeWord', 'NO_ROOM_ID', 'panelRoomCount', 'placeMarks',
     'suggestedFixes', 'canEditPlace', 'canDeletePlace', 'deleting', 'waitingRoomsNamedTwice', 'owedRooms',
+    'sharedRole', 'newestOf', 'hasGeoPose', 'options', 'offline',
   ]
-  const view = new Function(...names, `${source}\nreturn settingsView`)(
+  const view = new Function(...names, `${source}\nreturn detailsView`)(
     new Map([[place.projectId, world]]), homeModel, phone.waiting ?? [], () => null, [place], () => 'Home', NO_ROOM_ID,
-    (panelModel as Record<string, unknown>)['panelRoomCount'], placeMarks, suggestedFixes, () => true, () => false, false,
-    waitingRoomsNamedTwice, phone.owed ?? [],
+    (panelModel as Record<string, unknown>)['panelRoomCount'], placeMarks, suggestedFixes, () => true, () => false, null,
+    waitingRoomsNamedTwice, phone.owed ?? [], () => null, () => null, () => false, {}, false,
   ) as (place: Project) => { rooms: number }
   return view(place)
 }

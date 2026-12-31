@@ -401,7 +401,7 @@ type Hooks = {
 
 const worldTransform = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__editorTest.worldTransform())
 
-const objectState = (page: Page, id: string, scan = SCAN_ID) => page.evaluate(([scanId, objectId]) => (window as unknown as Hooks).__editorTest.objectState(scanId!, objectId!), [scan, id])
+const objectState = (page: Page, id: string, scan = SCAN_ID) => page.evaluate(([scanId, objectId]) => (window as unknown as Hooks).__editorTest?.objectState(scanId!, objectId!) ?? null, [scan, id])
 /** What Plan draws of each scan. Null while it is off. */
 const plan = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__editorTest.plan())
 /** Where a point of the scan is drawn, in page pixels. */

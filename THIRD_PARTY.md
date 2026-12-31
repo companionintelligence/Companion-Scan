@@ -5,12 +5,13 @@ Every direct dependency declared in this repository's manifests — both
 each group. Transitive dependencies are not listed; resolve them with your
 package manager's own `licenses` command.
 
-**29 direct dependencies** across 5 licence groups.
+**32 direct dependencies** across 6 licence groups.
 
 | Licence | Count |
 | --- | ---: |
 | MIT | 21 |
 | Apache-2.0 | 5 |
+| BSD-3-Clause | 3 |
 | BSD-2-Clause | 1 |
 | not declared in package metadata | 1 |
 | first-party (internal) | 1 |
@@ -46,6 +47,12 @@ package manager's own `licenses` command.
 3. [`draco3dgltf`](https://github.com/google/draco#readme) `1.5.7` — dev
 4. [`playwright`](https://playwright.dev) `1.63.0` — dev
 5. [`typescript`](https://www.typescriptlang.org/) `7.0.2` — dev
+
+## BSD-3-Clause
+
+1. [`@mapbox/vector-tile`](https://github.com/mapbox/vector-tile-js) `2.0.4` — runtime
+2. [`pbf`](https://github.com/mapbox/pbf) `4.0.1` — runtime
+3. [`protomaps-leaflet`](https://github.com/protomaps/protomaps-leaflet) `5.1.0` — runtime
 
 ## BSD-2-Clause
 

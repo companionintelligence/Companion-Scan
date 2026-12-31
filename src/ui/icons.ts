@@ -296,9 +296,11 @@ export type LucideName =
   | 'frame'
   | 'cooking-pot'
   | 'backpack'
+  | 'list'
 
 /** Element bodies in Lucide's 24x24 box. */
 const LUCIDE: Record<LucideName, string> = {
+  list: '<path d="M3 5h.01"/><path d="M3 12h.01"/><path d="M3 19h.01"/><path d="M8 5h13"/><path d="M8 12h13"/><path d="M8 19h13"/>',
   'shield-check': '<path d="M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5Z"/><path d="m8.5 11.5 2.5 2.5 4.5-5"/>',
   'file-text': '<path d="M6 2h8l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2ZM13 2v6h6M8 12h7m-7 4h5"/>',
   'room-outline': '<path d="M10 21H3V3h18v18h-5M3 10h7V3M16 21v-6a6 6 0 0 0-6 6"/>',

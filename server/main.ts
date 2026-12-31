@@ -1380,9 +1380,9 @@ app.get('/health', (c) => c.json({
  * The same answer carries `basemap`: where the two maps get their tiles
  * (src/geo/tile-source.ts), read once from MAP_TILE_SOURCE. It is a setting and not a probe,
  * so it sits outside the cache above, and the JSON form alone has it, not `?format=text`. The
- * pages read it with `?versions=0`, the cheap mode. Unset, which is the default, it says
- * `kind: 'none'` and the maps request no tile from anyone. The address may carry a key, which
- * every browser that loads the map then sees: that is how a browser map works, so use a key
+ * pages read it with `?versions=0`, the cheap mode. Unset, which is the default, it is
+ * the street map this server fetches through Companion Portal. The address of another may carry a key,
+ * which every browser that loads the map then sees: that is how a browser map works, so use a key
  * the provider lets you restrict to this site.
  */
 const BASEMAP = basemapFromEnv((name) => process.env[name])
@@ -1394,7 +1394,7 @@ if (BASEMAP.problem) {
  * and CI_APP_URN, which a Hub sets), to OpenCage with OPENCAGE_API_KEY, or nowhere. /capabilities says which.
  */
 const ADDRESS_LOOKUP = addressLookupFrom((name) => process.env[name])
-// With `"proxy": true` in the setting, the pages ask this server for their tiles (GET /map-tiles/:z/:x/:y, behind the session
+// With `"proxy": true` in the setting, and for the street map there is without one, the pages ask this server for their tiles (GET /map-tiles/:z/:x/:y, behind the session
 // guard once sign-in is on) and it asks the provider, keeping a small cache in TILE_CACHE_DIR: server/gis/tile_proxy.ts.
 // BASEMAP above is then this server's own tile path, and the provider's address, which may hold a key, stays here.
 const TILE_PROXY = tileProxyFromEnv((name) => process.env[name])

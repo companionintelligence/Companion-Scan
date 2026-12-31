@@ -1960,7 +1960,7 @@ html:has(> body.page-scan) .fp-stage {
    camera, rows 56 (72 with a thumbnail), every target 48 px or more. Pressed states use --accent behind an outline
    and the fill at 90% for the primary; nothing uses opacity for a state. */
 .page-scan .fp-icon { display: block; flex: none; }
-.page-scan :is(.fp-btn, .fp-bar-btn, .fp-chip, .fp-switch, .fp-seg-item, .fp-row, .fp-pill):focus-visible {
+.page-scan :is(.fp-btn, .fp-bar-btn, .fp-brand, .fp-place, .fp-place-more, .fp-chip, .fp-switch, .fp-seg-item, .fp-row, .fp-pill):focus-visible {
         outline: 3px solid var(--ring);
         outline-offset: 2px;
       }
@@ -2013,7 +2013,18 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-topbar.is-scrolled { border-bottom-color: var(--border); }
 .page-scan .fp-topbar.is-page { padding-left: 4px; }
 .page-scan .fp-spacer { flex: 1; }
-.page-scan .fp-brand { display: flex; align-items: center; gap: 10px; font: 500 15px/20px var(--font-sans); letter-spacing: 0; }
+.page-scan .fp-brand { display: flex; align-items: center; }
+.page-scan .fp-app-icon { display: block; flex: none; border-radius: 9px; }
+/* The page's title in the bar, beside the app's icon: Places. */
+.page-scan .fp-bar-title { margin: 0; min-width: 0; font: 600 20px/28px var(--font-sans); letter-spacing: -0.01em; color: var(--foreground); }
+.page-scan .fp-bar-title[hidden] { display: none; }
+/* Pressed, the icon is the way up to Places. */
+.page-scan button.fp-brand {
+        min-height: 48px; margin-left: -8px; padding: 0 8px;
+        border: 0; border-radius: var(--radius-lg); background: transparent; color: var(--foreground); cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+.page-scan button.fp-brand:active { background: var(--accent); }
 .page-scan .fp-bar-btn {
         position: relative;
         display: inline-flex; align-items: center; gap: 6px;
@@ -2024,6 +2035,8 @@ html:has(> body.page-scan) .fp-stage {
         -webkit-tap-highlight-color: transparent;
       }
 .page-scan .fp-bar-btn.is-back { padding-left: 8px; gap: 2px; }
+.page-scan .fp-bar-btn.is-icon { width: 48px; padding: 0; justify-content: center; }
+.page-scan .fp-bar-btn.is-icon > .fp-icon { width: 24px; height: 24px; }
 .page-scan .fp-bar-btn:active { background: var(--accent); }
 .page-scan .fp-mark { display: block; flex: none; }
 /* The room spans 162 of the file's 200 units, centred. Drawn larger by that much, it fills the mark's box. */
@@ -2166,6 +2179,9 @@ html:has(> body.page-scan) .fp-stage {
       }
 .page-scan .fp-input:focus-within { border: 2px solid var(--ring); padding: 0 13px; }
 .page-scan .fp-input.is-error { border: 2px solid var(--destructive); padding: 0 13px; }
+.page-scan .fp-input.is-lines { height: auto; padding-block: 13px; }
+.page-scan .fp-input.is-lines:focus-within, .page-scan .fp-input.is-lines.is-error { padding-block: 12px; }
+.page-scan .fp-input.is-lines > .fp-input-el { height: auto; resize: none; }
 .page-scan .fp-input-prefix { flex: none; font: 400 17px/24px var(--font-sans); letter-spacing: 0.2pt; color: var(--muted-foreground); }
 .page-scan .fp-input-el {
         flex: 1; min-width: 0; height: 100%; padding: 0;
@@ -2456,12 +2472,13 @@ html:has(> body.page-scan) .fp-stage {
 
 /* Keep both photo choices close to the explanation on shorter screens without shrinking text or tap targets. */
 @media (max-height: 820px) {
-  .page-scan .fp-first-room .fp-page-body { padding-top: 12px; }
+  .page-scan .fp-first-room .fp-page-body { padding-top: 8px; padding-bottom: 8px; }
   .page-scan .fp-first-room-title, .page-scan .fp-tips, .page-scan .fp-get, .page-scan .fp-ask { margin-top: 10px; }
   .page-scan .fp-tips { gap: 6px; }
-  .page-scan .fp-ask { padding: 12px; }
+  .page-scan .fp-ask { padding: 10px 12px; }
   .page-scan .fp-ask .fp-ask-server, .page-scan .fp-ask .fp-ask-where { margin-top: 6px; }
   .page-scan .fp-starts { padding-top: 12px; }
+  .page-scan .fp-first-room .fp-primer { margin-top: 10px; }
 }
 
 /* ===== REDESIGN (wave 29): Home and the place switcher (src/ui/fp/home.ts, places.ts) ===== */
@@ -2496,6 +2513,7 @@ html:has(> body.page-scan) .fp-stage {
       }
 .page-scan .fp-place-switch > .fp-place-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-scan .fp-place-switch > .fp-icon { flex: none; margin-top: 2px; }
+.page-scan .fp-place-head[hidden] { display: none; }
 .page-scan .fp-page-meta { font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
 .page-scan .fp-h-section { font: var(--scan-type-heading); letter-spacing: 0; margin: 24px 0 8px; }
 /* The plan frame. Empty, it is hairline dots on the card with one sentence on a plate of the card's own colour, so no dot
@@ -2529,7 +2547,8 @@ html:has(> body.page-scan) .fp-stage {
         flex: none; height: 48px; padding: 0 8px; border: 0; background: transparent; cursor: pointer;
         color: var(--primary); font: 600 15px/20px var(--font-sans);
       }
-.page-scan .fp-home-switch { margin-top: 16px; }
+.page-scan .fp-home-switch { margin-top: 12px; }
+.page-scan .fp-home-tab[hidden] { display: none; }
 .page-scan .fp-home-things { margin-top: 8px; }
 .page-scan .fp-home-things-empty { margin: 16px 0 0; }
 .page-scan .fp-things-head {
@@ -2551,8 +2570,8 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-home-found.is-none { font: var(--scan-type-body); color: var(--foreground); }
 .page-scan .fp-home-answers-list { margin-top: 8px; }
 .page-scan .fp-home-answers-list:empty { display: none; }
-/* While a search is typed, Home is its head, the field and the answers; each part keeps its own hidden for afterwards. */
-.page-scan .fp-home.is-searching :is(#home-place-meta, #home-plan, .fp-home-look, #home-switch, #home-plan-thing, #home-rooms, #home-things, #home-places, #home-more-ways, #start-simulation, #home-extras) { display: none !important; }
+/* While a search is typed, Things is the field and the answers; each part keeps its own hidden for afterwards. */
+.page-scan .fp-home.is-searching :is(#home-place-meta, #home-things, #home-extras) { display: none !important; }
 /* A room's 48 px footprint. A scan with none has the empty tile. */
 .page-scan :is(.fp-thumb-room, .fp-thumb-empty) { display: grid; place-items: center; width: 100%; height: 100%; background: var(--card); }
 .page-scan :is(.fp-thumb-room, .fp-place-plan) > .fp-icon { color: var(--muted-foreground); }
@@ -2587,6 +2606,43 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-place .fp-place-name { font: 600 17px/24px var(--font-sans); letter-spacing: 0.2pt; overflow-wrap: anywhere; }
 .page-scan .fp-place .fp-place-name > .fp-pill { margin-left: 4px; vertical-align: 2px; }
 .page-scan .fp-place-meta { font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+.page-scan .fp-list-item.has-more { position: relative; display: flex; align-items: center; }
+.page-scan .fp-list-item.has-more > .fp-place { flex: 1; min-width: 0; width: auto; }
+.page-scan .fp-place-more {
+        flex: none; display: grid; place-items: center; width: 48px; height: 48px; margin-right: -12px;
+        border: 0; border-radius: var(--radius-lg); background: transparent; color: var(--muted-foreground); cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+.page-scan .fp-place-more:active { background: var(--accent); }
+/* Nothing is pinned at the foot, so the list scrolls under the home bar and ends clear of it. */
+.page-scan .fp-places-page { padding-bottom: 0; }
+.page-scan .fp-places-page .fp-page-body { padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
+.page-scan .fp-places-page .fp-page-body > .fp-btn { flex-shrink: 0; margin-top: 12px; }
+.page-scan .fp-places-as { margin: 12px 0 8px; }
+.page-scan .fp-places [hidden] { display: none; }
+/* The map of the places: a frame as the plan's, with the pins named. What was pressed is a card under it. */
+.page-scan .fp-places-map {
+        position: relative; height: clamp(280px, 52vh, 560px); margin-top: 12px; overflow: hidden; isolation: isolate;
+        background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-xl);
+      }
+.page-scan .fp-places-map > .viewer-geomap-map { position: absolute; inset: 0; }
+.page-scan .fp-places-map .leaflet-container { background: var(--card) !important; }
+.page-scan .fp-places-map .leaflet-control-attribution { padding: 1px 8px; border-top-left-radius: 8px; background: color-mix(in srgb, var(--background) 90%, transparent) !important; color: var(--muted-foreground) !important; }
+.page-scan .fp-places-map .leaflet-control-attribution a { color: var(--muted-foreground) !important; }
+.page-scan .fp-places-map > .viewer-geomap-empty { position: absolute; inset: 0; z-index: 401; display: grid; place-items: center; background: var(--card); color: var(--muted-foreground); }
+.page-scan .fp-places-map .geomap-pin-wrapper { border: 0; background: none; }
+.page-scan .geomap-pin.is-named { position: relative; width: 44px; height: 44px; }
+.page-scan .geomap-pin-dot {
+        position: absolute; left: 12px; top: 14px; width: 20px; height: 20px;
+        border: 3px solid var(--background); border-radius: 50%; background: var(--foreground); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+      }
+.page-scan .geomap-pin-active .geomap-pin-dot { left: 9px; top: 11px; width: 26px; height: 26px; background: var(--primary); }
+.page-scan .geomap-pin-name {
+        position: absolute; left: 50%; top: 40px; transform: translateX(-50%); max-width: 160px; padding: 2px 8px;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        border-radius: var(--radius-full); background: var(--background); color: var(--foreground); font: 600 13px/18px var(--font-sans);
+      }
+.page-scan .fp-places-under > .fp-plan-hint { margin-top: 12px; }
 .page-scan .fp-places-sheet .fp-pill { background: var(--scan-track-sheet); }
 .page-scan .fp-places-older { gap: 8px; }
 .page-scan .fp-places-older > .fp-btn.is-text { margin-right: -12px; }
@@ -3227,6 +3283,7 @@ img[id^='project-calibration-compare-img-'][style*='--ar-compare-max-h'] { max-h
 
 /* ===== COMPONENT: geo-basemap ===== */
 .geo-basemap-status { display: none; }
+.cs-basemap-status[hidden] { display: none !important; }
 .cs-basemap-status.geo-basemap-status--pill,
 .cs-basemap-status.geo-basemap-status--card {
   display: block;
@@ -7702,10 +7759,13 @@ html:has(> body.page-explore) {
 @media (max-width: 479px) {
   .page-scan .fp-home-bar:has(.fp-home-goes:not([hidden])) .fp-home-scan > * > .fp-icon:first-child:not(:only-child) { display: none; }
 }
-/* The editor is the 3D view too from here (SHEET_LAYOUT_QUERY, src/viewer/editor-layout.ts): one button for both. */
-@media (min-width: 721px) {
+/* On a computer the editor is the 3D view too (SIMPLE_VIEW_QUERY, src/viewer/editor-layout.ts): one button for both. */
+@media (min-width: 721px) and (not (pointer: coarse)) {
   .page-scan #home-edit, .page-scan .fp-go .is-narrow { display: none; }
   .page-scan .fp-go .is-wide { display: inline; }
+}
+/* With the width for it, each button's icon and words are on one line. */
+@media (min-width: 721px) {
   .page-scan .fp-go { flex-direction: row; gap: 8px; padding: 4px 16px; }
   .page-scan .fp-go-label { font: 600 15px/20px var(--font-sans); }
 }
@@ -7755,8 +7815,7 @@ html:has(> body.page-explore) {
 .page-scan .fp-footprint-svg .fp-pin.is-picked .fp-pin-icon { stroke: var(--primary-foreground); }
 .page-scan .fp-plan-thing { margin-top: 4px; }
 .page-scan .fp-plan-hint { margin: 4px 0 0; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
-.page-scan .fp-home-places { margin-top: 8px; }
-.page-scan .fp-home-places > .fp-btn { margin-top: 12px; }
+.page-scan .fp-home-places { margin-top: 12px; }
 /* A tablet reads the things in two columns. */
 @media (min-width: 721px) {
   .page-scan .fp-home-things > .fp-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px; }
