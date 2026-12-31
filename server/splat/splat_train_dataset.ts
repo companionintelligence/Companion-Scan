@@ -247,8 +247,13 @@ export interface BuildDatasetResult {
   transformsPath: string
   imagesDir: string
   frameCount: number
-  /** Absolute path of the copied seed PLY, when the session had one. */
+  /** Absolute path of the seed PLY, when the session had one. */
   seedPlyPath?: string
+  /**
+   * Set when that seed is the phone's own depth, and not a solver's cloud. It reaches a few metres, so a splat that shows what
+   * is past a window or down a hall is wider than it is: the quality check is not to measure the splat against it.
+   */
+  depthSeed?: { points: number; keyframes: number }
   /** Frames that were dropped because the image was missing or unreadable. */
   droppedFrames: number
   /** What the sharpness filter did. Absent when it is off. Its drops are not in `droppedFrames`. */
@@ -527,6 +532,26 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
     }
   }
 
+  // Trained on the capture's own poses alone, the set has no solver's cloud in its frame, but the phone may have measured the
+  // room in it. Off with SPLAT_TRAIN_DEPTH_SEED=0, to train the same capture both ways.
+  let measured: BuildDatasetResult['depthSeed']
+  if (!seedPlyPath && fromSolver === 0 && refinedFrames === 0 && process.env.SPLAT_TRAIN_DEPTH_SEED !== '0' &&
+    records.some((rec) => 'depth' in rec)) {
+    try {
+      const { depthSeed } = await import('../layers/depth_seed.ts')
+      const seed = await depthSeed(sessionDir, records.filter((rec) => recordEpoch(rec) === epoch))
+      if (seed) {
+        seedPlyPath = `${datasetDir}/sparse_pc.ply`
+        await writeWhole(seedPlyPath, seed.ply)
+        measured = { points: seed.points, keyframes: seed.keyframes }
+      }
+    } catch (error) {
+      // A start is a help and not a need: the trainer has a random one.
+      seedPlyPath = undefined
+      console.warn('[splat-train] could not start from the depth in this session:', error instanceof Error ? error.message : error)
+    }
+  }
+
   const transforms: NerfstudioTransforms = {
     // Our WebXR intrinsics are distortion-free pinhole → 'PERSPECTIVE'.
     camera_model: opts.cameraModel ?? 'PERSPECTIVE',
@@ -548,6 +573,7 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
     imagesDir,
     frameCount: frames.length,
     seedPlyPath,
+    ...(measured ? { depthSeed: measured } : {}),
     droppedFrames: dropped,
     ...(blurFilter ? { blurFilter } : {}),
     posedFrames: { fromCapture, fromSolver },

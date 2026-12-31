@@ -83,7 +83,8 @@ Still by hand afterwards: the CI-Marketplace pin PR and its deploys, Google Play
 | Audience | Build and delivery | Evidence required before promotion |
 | --- | --- | --- |
 | iPhone | [iOS release](../../.github/workflows/ios-release.yml) → signed archive → TestFlight → App Store | Verify version, entitlement, clean launch, location denial, background, recovery and privacy answers. Build upload and review submission are separate. |
-| iPad and Apple Vision | Check [Apple family and runtime support](../targets/ios.md) | This package targets iPhone. Keep native tablet and visionOS listings out of the campaign. |
+| iPad | The iPhone row's archive: one universal app | Upload iPad screenshots (13-inch). Test a walk upright and on its side, and with the app in a window. |
+| Apple Vision | Check [Apple family and runtime support](../targets/ios.md) | Not a target. Keep visionOS out of the campaign. |
 | Android phone | [Android release](../../.github/workflows/android-release.yml) → signed phone AAB → Play internal → production | Test ARCore, 16 KB alignment, release certificate, saved-room upgrade, permission disclosures and Play delivery. Check the production regions and 13+ audience. |
 | PICO 4 Ultra | Same workflow, signed **headset APK** → PICO Global | Check the .webxr package and open a practice room. On hardware enter and leave immersive preview and verify floor plan navigation. Keep camera capture claims out of the listing. |
 | Quest | [Native Quest](../../.github/workflows/quest-release.yml) → private QA | **Store hold for 18+**. Resolve the audience setting first. Check sharing, rating, private review access, device screenshots and binary. Test wrist controls, pinch, controller, floor marks and room receipt on a headset. |

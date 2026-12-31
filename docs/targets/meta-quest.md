@@ -31,8 +31,8 @@ Plan: [wave 13](../factory/13-device-targets/README.md), tickets 0005 and 0006.
 - **Upload** of the walk goes through the existing routes only: `POST /sessions`, `POST /sessions/:id/keyframes` and `POST /sessions/:id/finalize`.
   - Keyframes are JPEGs, with `meta` in the web scanner's shape.
   - The pose is camera-to-world in OpenGL/Blender axes, which is what the splat dataset builder reads.
-  - The app sends at most one keyframe every 1.2 s, and only once the head has moved 0.30 m or turned 20° since
-    the last one (`KeyframeSelector`).
+  - For a walk's first 1200 keyframes the app takes at most one every 450 ms, and only once the head has moved 0.15 m or
+    turned 10° since the last one; after them, one every 1.2 s, 0.30 m or 20° (`KeyframeSelector`, `KeyframeSelectorTest`).
   - HTTPS only; plain http is refused.
 - **Identify** (pinching a detected object during a walk) sends one crop of one camera frame to
   `POST /infer/describe-local`, with the walk's sign-in, after its own consent, which says the server's model may be on

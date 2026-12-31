@@ -27,7 +27,7 @@ their own; each is pointed at a Scan server by its https address.
   runs the whole queue. Since wave 14 that includes `memory-push` without Companion Memory, a
   LingBot-Map interpreter that is not found and a `node` for splat-finish that is not found. A tool
   that is found and fails to start for another reason still fails the job.
-- **Inference.** Choose `ollama` (default), `onnx`, `grounding-dino` or the deterministic `mock` engine with `INFERENCE_MODE`. See the [Grounding DINO tests](../../tests/unit/server/inference_grounding_dino.test.ts) and [inference setup](../../README.md#inference). The optional browser WebGPU path runs on the client.
+- **Inference.** Choose `ollama` (default), `onnx`, `libreyolo26`, `grounding-dino` or the deterministic `mock` engine with `INFERENCE_MODE`. See the [Grounding DINO tests](../../tests/unit/server/inference_grounding_dino.test.ts), [LibreYOLO26 tests](../../tests/unit/server/libreyolo26.test.ts) and [inference setup](../../README.md#inference). The optional browser WebGPU path runs on the client.
 - **Sign-in and origins.** "Sign in with Companion Account" (CI-Portal OIDC, `server/portal_auth.ts`)
   is off unless `PORTAL_OIDC_ENABLED` is on. With it on and `SESSION_SECRET` unset, the key that
   signs sessions is made on the first start and kept in the worlds folder (`server/session_secret.ts`),

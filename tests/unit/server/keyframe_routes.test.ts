@@ -1908,6 +1908,26 @@ test('the frames a walk streamed after its last export go with that scan, throug
   }
 })
 
+test('a walk begun offline opens the session it named, once: asked again the server writes nothing over, and takes no other name', async () => {
+  const server = await startServer()
+  try {
+    const sessionId = 'sess-0f8fad5b-d9cb-469f-a165-70867728950e'
+    const opened = await server.request('POST', '/sessions', { sessionId })
+    assertEquals([opened.status, opened.json<{ sessionId: string }>().sessionId], [201, sessionId])
+    const record = `${server.dirs.sessions}/${sessionId}/session.json`
+    const before = await fs.readFile(record, 'utf8')
+    const again = await server.request('POST', '/sessions', { sessionId })
+    assertEquals([again.status, again.json()], [200, { sessionId }], 'and says nothing of the record')
+    assertEquals(await fs.readFile(record, 'utf8'), before)
+    for (const bad of ['sess-mine', '../../etc', 'sess-video-1', 7, null, `${sessionId}/x`, sessionId.toUpperCase()]) {
+      assertEquals((await server.request('POST', '/sessions', { sessionId: bad })).status, 400, String(bad))
+    }
+    assertEquals(await fs.readdir(server.dirs.sessions), [sessionId])
+  } finally {
+    await server.stop()
+  }
+})
+
 test('a keyframe\'s depth part is stored beside it by the real route, a bad one costs only the depth, and deleting the session removes it', async () => {
   const server = await startServer()
   try {

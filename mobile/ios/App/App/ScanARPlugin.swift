@@ -187,6 +187,9 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     private var arView: ARView?
     /// The camera rect in the web view's coordinate space, in points.
     private var cameraRect: CGRect = .zero
+    /// How the sensor's image turns to stand upright on the screen. Set with cameraRect, so a pose, its projection and a
+    /// photo are always of one shape.
+    private var frameTurn: ScanFrameTurn = .clockwise
     private var hitGridSize = 20
     private var depthRequested = false
     /// True while the running session was started with the LiDAR layer (start's `lidar`): its frames carry ARKit's scene depth, and
@@ -559,10 +562,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
                 self.worldMapState = "missing"
             }
         }
-        let aspect = self.portraitAspect(of: configuration.videoFormat.imageResolution)
-        let safe = webView.safeAreaInsets
-        let rect = ScanCameraDock.fit(in: webView.bounds.size, aspect: aspect,
-                                      top: safe.top, left: safe.left, bottom: safe.bottom, right: safe.right)
+        self.frameTurn = ScanFrameTurn(screen: self.screenOrientation)
+        let rect = self.fittedCameraRect(in: webView, of: configuration)
 
         // automaticallyConfigureSession is off, so the view runs no configuration of its own: the session runs the one
         // built above.
@@ -755,9 +756,34 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         }
     }
 
-    private func startResult() -> [String: Any] {
+    /// The way up the screen is now. A window that is not up yet reads as portrait, the only way up on an iPhone.
+    private var screenOrientation: UIInterfaceOrientation {
+        bridge?.webView?.window?.windowScene?.effectiveGeometry.interfaceOrientation ?? .portrait
+    }
+
+    private func fittedCameraRect(in webView: UIView, of configuration: ARConfiguration) -> CGRect {
+        let safe = webView.safeAreaInsets
+        return ScanCameraDock.fit(in: webView.bounds.size,
+                                  aspect: frameTurn.aspect(of: configuration.videoFormat.imageResolution),
+                                  top: safe.top, left: safe.left, bottom: safe.bottom, right: safe.right)
+    }
+
+    /// Fits the camera to the window again after an iPad turned or its window changed size, and tells the page where it
+    /// went (`viewport`). The session keeps running in the same coordinates. Call on the main queue.
+    func layoutCamera() {
+        guard let view = arView, let webView = bridge?.webView, let configuration = view.session.configuration else { return }
+        frameTurn = ScanFrameTurn(screen: screenOrientation)
+        let rect = fittedCameraRect(in: webView, of: configuration)
+        guard rect != cameraRect, rect.width > 0, rect.height > 0 else { return }
+        cameraRect = rect
+        view.frame = rect.offsetBy(dx: webView.frame.minX, dy: webView.frame.minY)
+        if sendsSessionEvents { notifyListeners("viewport", data: viewport) }
+    }
+
+    /// Where the camera is in the web view, in points, and its shape.
+    private var viewport: [String: Any] {
         let aspect = cameraRect.height > 0 ? cameraRect.width / cameraRect.height : 1
-        var result: [String: Any] = [
+        return [
             "rect": [
                 "x": Double(cameraRect.minX),
                 "y": Double(cameraRect.minY),
@@ -766,6 +792,10 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             ],
             "cameraAspect": Double(aspect),
         ]
+    }
+
+    private func startResult() -> [String: Any] {
+        var result = viewport
         if let worldMapState = worldMapState {
             result["worldMap"] = worldMapState
         }
@@ -826,11 +856,13 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             let generation = self.sessionEnds
             let run = self.sessionNumber
             let image = frame.capturedImage
-            // The JPEG is the portrait frame, so the camera image's width is the sensor's height.
-            let sourceWidth = CVPixelBufferGetHeight(image)
-            let sourceHeight = CVPixelBufferGetWidth(image)
+            // The JPEG is the frame as the screen shows it, so held upright its width is the sensor's height.
+            let turn = self.frameTurn
+            let sensorWidth = CVPixelBufferGetWidth(image), sensorHeight = CVPixelBufferGetHeight(image)
+            let sourceWidth = turn.swapsSides ? sensorHeight : sensorWidth
+            let sourceHeight = turn.swapsSides ? sensorWidth : sensorHeight
             let size = ScanARPlugin.fitted(width: sourceWidth, height: sourceHeight, longEdge: maxLongEdge)
-            let lens = self.portraitIntrinsics(of: frame.camera, width: size.width, height: size.height)
+            let lens = self.displayIntrinsics(of: frame.camera, width: size.width, height: size.height)
             let metadata: [String: Any] = [
                 "timestamp": frame.timestamp,
                 "width": size.width,
@@ -848,8 +880,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             let depth = wantDepth ? frame.sceneDepth?.depthMap : nil
             self.encodeQueue.async {
                 let blur = motion.flatMap { self.motionBlurPixels(of: $0, focalPx: lens.fx) }
-                let depthPayload = depth.flatMap { self.portraitDepth(from: $0) }
-                let jpeg = self.portraitJPEG(from: image, width: size.width, height: size.height, quality: quality)?
+                let depthPayload = depth.flatMap { self.displayDepth(from: $0, turn: turn) }
+                let jpeg = self.displayJPEG(from: image, turn: turn, width: size.width, height: size.height, quality: quality)?
                     .base64EncodedString()
                 DispatchQueue.main.async {
                     self.pendingEncodes -= 1
@@ -1305,6 +1337,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             notifyListeners("reset", data: reset)
             lastPoseAt = 0
         }
+        // Turning an iPad right over changes no size, so nothing lays the window out again.
+        if frameTurn.screen != screenOrientation { layoutCamera() }
         // Measure delivery delay on ARKit's own clock, without comparing camera and web clocks.
         let latest = session.currentFrame?.timestamp ?? now
         var sentPose = false
@@ -1317,6 +1351,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
                 "projection": matrixArray(projection(for: frame.camera)),
                 "tracking": state,
                 "ageMs": max(0, latest - now) * 1000,
+                // The same however the screen turns, so the page can tell a turned screen from tracking that slipped.
+                "sensorRotation": ScanARPlugin.quaternion(of: frame.camera.transform),
             ])
         }
         // Report degraded poses for guidance, without launching a grid of 400 estimated-plane
@@ -1548,20 +1584,13 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
 
     // MARK: - What a captured frame was taken with
 
-    /// The pinhole of the portrait image in the pixels of a `width` x `height` JPEG of it. `camera.intrinsics` describes
-    /// the sensor image (landscape, `imageResolution`). A quarter turn clockwise puts sensor pixel (u, v) at
-    /// (sensor height − v, u), so the focal lengths swap and the principal point turns with them, then both scale.
-    private func portraitIntrinsics(of camera: ARCamera, width: Int, height: Int) -> (fx: Double, fy: Double, cx: Double, cy: Double) {
+    /// The pinhole of the displayed image in the pixels of a `width` x `height` JPEG of it. `camera.intrinsics` describes
+    /// the sensor image (landscape, `imageResolution`), so they turn with it (ScanFrameTurn).
+    private func displayIntrinsics(of camera: ARCamera, width: Int, height: Int) -> ScanFrameTurn.Lens {
         let k = camera.intrinsics
-        let sensor = camera.imageResolution
-        let sx = Double(width) / Double(sensor.height)
-        let sy = Double(height) / Double(sensor.width)
-        return (
-            fx: Double(k[1][1]) * sx,
-            fy: Double(k[0][0]) * sy,
-            cx: (Double(sensor.height) - Double(k[2][1])) * sx,
-            cy: Double(k[2][0]) * sy
-        )
+        return frameTurn.lens(
+            .init(fx: Double(k[0][0]), fy: Double(k[1][1]), cx: Double(k[2][0]), cy: Double(k[2][1])),
+            sensor: camera.imageResolution, width: width, height: height)
     }
 
     /// ARKit's exposure time and offset for the frame, and the camera's ISO and lock state as it is read.
@@ -1632,22 +1661,16 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
 
     // MARK: - Helpers
 
-    /// The camera image's aspect in portrait: the sensor is landscape, so its height over its width.
-    private func portraitAspect(of resolution: CGSize) -> CGFloat {
-        guard resolution.width > 0 else { return 0.75 }
-        return resolution.height / resolution.width
-    }
-
     private func projection(for camera: ARCamera) -> simd_float4x4 {
         let size = cameraRect.size
-        return camera.projectionMatrix(for: .portrait, viewportSize: size, zNear: nearM, zFar: farM)
+        return camera.projectionMatrix(for: frameTurn.screen, viewportSize: size, zNear: nearM, zFar: farM)
     }
 
-    /// The camera-to-world transform in the portrait display's orientation, the one the projection and the JPEG are in:
-    /// the inverse of the portrait view matrix. `camera.transform` is the sensor's, a quarter turn about the view axis
-    /// from it. Same position, so a distance can still read `camera.transform`.
+    /// The camera-to-world transform in the display's orientation, the one the projection and the JPEG are in: the
+    /// inverse of the view matrix for the way up the screen is. `camera.transform` is the sensor's, a quarter turn about
+    /// the view axis from portrait's. Same position, so a distance can still read `camera.transform`.
     private func displayOrientedTransform(of camera: ARCamera) -> simd_float4x4 {
-        return simd_inverse(camera.viewMatrix(for: .portrait))
+        return simd_inverse(camera.viewMatrix(for: frameTurn.screen))
     }
 
     /// Column-major, so the web side can read it straight into a three.js matrix.
@@ -1674,10 +1697,10 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         return out
     }
 
-    /// The camera frame turned to portrait, at `width` x `height`, as a JPEG: resized (Lanczos) when that is smaller
+    /// The camera frame turned the way the screen shows it, at `width` x `height`, as a JPEG: resized (Lanczos) when that is smaller
     /// than the frame, and encoded once.
-    private func portraitJPEG(from buffer: CVPixelBuffer, width: Int, height: Int, quality: CGFloat) -> Data? {
-        var image = CIImage(cvPixelBuffer: buffer).oriented(.right)
+    private func displayJPEG(from buffer: CVPixelBuffer, turn: ScanFrameTurn, width: Int, height: Int, quality: CGFloat) -> Data? {
+        var image = CIImage(cvPixelBuffer: buffer).oriented(turn.image)
         let full = image.extent
         if CGFloat(width) < full.width || CGFloat(height) < full.height {
             let sx = CGFloat(width) / full.width
@@ -1711,8 +1734,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             SIMD3<Float>(m.columns.2.x, m.columns.2.y, m.columns.2.z))
     }
 
-    /// The depth map in metres, rotated to portrait like the JPEG, as Float32 little-endian, row-major.
-    private func portraitDepth(from buffer: CVPixelBuffer) -> [String: Any]? {
+    /// The depth map in metres, turned like the JPEG, as Float32 little-endian, row-major.
+    private func displayDepth(from buffer: CVPixelBuffer, turn: ScanFrameTurn) -> [String: Any]? {
         guard CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_DepthFloat32 else { return nil }
         let width = CVPixelBufferGetWidth(buffer)
         let height = CVPixelBufferGetHeight(buffer)
@@ -1720,20 +1743,19 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
         let stride = CVPixelBufferGetBytesPerRow(buffer)
-        // Rotating 90° clockwise: input (x, y) lands at output column (height - 1 - y), row x.
         var out = Data(count: width * height * MemoryLayout<Float32>.size)
         out.withUnsafeMutableBytes { raw in
             let destination = raw.bindMemory(to: Float32.self)
             for row in 0..<height {
                 let source = (base + row * stride).assumingMemoryBound(to: Float32.self)
                 for column in 0..<width {
-                    destination[column * height + (height - 1 - row)] = source[column]
+                    destination[turn.index(ofColumn: column, row: row, width: width, height: height)] = source[column]
                 }
             }
         }
         return [
-            "width": height,
-            "height": width,
+            "width": turn.swapsSides ? height : width,
+            "height": turn.swapsSides ? width : height,
             "metersBase64": out.base64EncodedString(),
         ]
     }
@@ -1948,6 +1970,86 @@ final class HeadingStream: NSObject, CLLocationManagerDelegate {
             return
         default:
             stop()
+        }
+    }
+}
+
+/// How the sensor's image, which is landscape with the home button side on the right, turns to stand upright on the
+/// screen. An iPhone is always portrait. An iPad can be any way up. mobile/ios/Tests/ScanFrameTurnTests.swift runs the
+/// arithmetic without a camera.
+enum ScanFrameTurn: CaseIterable {
+    /// Portrait: a quarter turn clockwise.
+    case clockwise
+    /// Portrait upside down: a quarter turn the other way.
+    case counterclockwise
+    /// Landscape with the home button side on the right: as the sensor has it.
+    case none
+    /// Landscape the other way up.
+    case half
+
+    struct Lens: Equatable {
+        var fx, fy, cx, cy: Double
+    }
+
+    var swapsSides: Bool { self == .clockwise || self == .counterclockwise }
+
+    /// Width over height of the turned image.
+    func aspect(of sensor: CGSize) -> CGFloat {
+        guard sensor.width > 0, sensor.height > 0 else { return swapsSides ? 0.75 : 4 / 3 }
+        return swapsSides ? sensor.height / sensor.width : sensor.width / sensor.height
+    }
+
+    /// The sensor's pinhole in the pixels of a `width` x `height` image turned this way: the focal lengths swap with the
+    /// sides, the principal point turns with the picture, and all four scale.
+    func lens(_ k: Lens, sensor: CGSize, width: Int, height: Int) -> Lens {
+        let w = Double(sensor.width), h = Double(sensor.height)
+        let turned: Lens
+        switch self {
+        case .clockwise: turned = Lens(fx: k.fy, fy: k.fx, cx: h - k.cy, cy: k.cx)
+        case .counterclockwise: turned = Lens(fx: k.fy, fy: k.fx, cx: k.cy, cy: w - k.cx)
+        case .none: turned = k
+        case .half: turned = Lens(fx: k.fx, fy: k.fy, cx: w - k.cx, cy: h - k.cy)
+        }
+        let sx = Double(width) / (swapsSides ? h : w), sy = Double(height) / (swapsSides ? w : h)
+        return Lens(fx: turned.fx * sx, fy: turned.fy * sy, cx: turned.cx * sx, cy: turned.cy * sy)
+    }
+
+    /// Where a pixel of a `width` x `height` sensor map lands in the turned map, row-major.
+    func index(ofColumn column: Int, row: Int, width: Int, height: Int) -> Int {
+        switch self {
+        case .clockwise: return column * height + (height - 1 - row)
+        case .counterclockwise: return (width - 1 - column) * height + row
+        case .none: return row * width + column
+        case .half: return (height - 1 - row) * width + (width - 1 - column)
+        }
+    }
+}
+
+extension ScanFrameTurn {
+    init(screen: UIInterfaceOrientation) {
+        switch screen {
+        case .portraitUpsideDown: self = .counterclockwise
+        case .landscapeRight: self = .none
+        case .landscapeLeft: self = .half
+        default: self = .clockwise
+        }
+    }
+
+    var screen: UIInterfaceOrientation {
+        switch self {
+        case .clockwise: return .portrait
+        case .counterclockwise: return .portraitUpsideDown
+        case .none: return .landscapeRight
+        case .half: return .landscapeLeft
+        }
+    }
+
+    var image: CGImagePropertyOrientation {
+        switch self {
+        case .clockwise: return .right
+        case .counterclockwise: return .left
+        case .none: return .up
+        case .half: return .down
         }
     }
 }

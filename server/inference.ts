@@ -1,7 +1,7 @@
 /**
  * Inference engine — the server's object detector for /infer.
  *
- * Supports four modes (INFERENCE_MODE env, read by inferenceModeFrom in ./inference_mode.ts):
+ * Supports five modes (INFERENCE_MODE env, read by inferenceModeFrom in ./inference_mode.ts):
  * 1. "ollama" (default) — POSTs to an Ollama API (OLLAMA_HOST, OLLAMA_MODEL; DEFAULT_MODEL_TAG in
  *                         src/shared/model-catalog.ts). Ollama runs the model on whatever accelerator it has.
  *                         With OLLAMA_API_KEY, every call carries it (a Companion Hub's pool from outside that Hub),
@@ -12,6 +12,7 @@
  *                         shared CV palette colours (test-data/cv images, xr8-mock feed)
  * 4. "grounding-dino"   — POSTs to the detection service (scripts/grounding_dino_server.py) at GDINO_URL, with
  *                         GDINO_TOKEN if set: open-vocabulary boxes for the scanner's own labels (./grounding_dino.ts)
+ * 5. "libreyolo26"      — runs LibreYOLO26 in this process on the CPU: boxes for the 80 COCO classes (./libreyolo26.ts)
  *
  * The ollama path logs counts and timing, never the model's reply: a capture is the inside of someone's room, and the
  * reply describes it (F-07, the rule /infer in main.ts states for its own log line). The mock engine logs its palette
@@ -24,7 +25,7 @@
  * - `describe`: one object that fills the image (an object's thumbnail), as one detection with bbox [0, 0, 1, 1] and
  *   Memory's full ThingVisionListener attributes. `label` is what it is already called. Only the Ollama and mock
  *   engines can describe; the others throw DescribeUnsupportedError, which /infer answers with 501.
- * Grounding DINO and the ONNX driver give no attributes: their detections come back without the key.
+ * Grounding DINO, LibreYOLO26 and the ONNX driver give no attributes: their detections come back without the key.
  */
 import { questTagPrompt, parseQuestTags } from './quest_detection.ts'
 import { detectionReplies } from './stage_metrics.ts'
@@ -42,6 +43,8 @@ import { inferenceModeFrom } from './inference_mode.ts'
 import type { InferenceMode } from './inference_mode.ts'
 import { detectWithGroundingDino, groundingDinoConfigFromEnv, groundingDinoHealth } from './grounding_dino.ts'
 import type { GroundingDinoConfig } from './grounding_dino.ts'
+import { libreYolo26Dir, openLibreYolo26 } from './libreyolo26.ts'
+import type { LibreYolo26Detector } from './libreyolo26.ts'
 
 // Re-export shared types
 export type { RawDetection }
@@ -472,6 +475,8 @@ export class InferenceEngine {
       : this._mode === 'grounding-dino'
       // The model the service said it runs, once load() has asked it.
       ? `GroundingDINO/${this.gdinoModel ?? 'not yet asked'}`
+      : this._mode === 'libreyolo26'
+      ? `LibreYOLO26/${this.libreYolo26?.size ?? 'not loaded'}`
       : `Ollama/${this.ollamaModel}`
   }
   private _mode: InferenceMode
@@ -509,6 +514,10 @@ export class InferenceEngine {
   private gdinoConfig: GroundingDinoConfig | null = null
   private gdinoProblem: string | null = null
   private gdinoModel: string | null = null
+
+  // LibreYOLO26: the folder its model is in, and the model once load() has opened it
+  private readonly libreYolo26Dir: string
+  private libreYolo26: LibreYolo26Detector | null = null
   private readonly fetchImpl: typeof fetch
   /** Most tokens one Ollama reply may take (OLLAMA_NUM_PREDICT). */
   readonly numPredict: number
@@ -538,6 +547,7 @@ export class InferenceEngine {
     this._noThinkMethod = this.noThinkSetting !== 'auto'
       ? this.noThinkSetting
       : isQwen3Model(this.ollamaModel) ? 'prefill' : 'think-false'
+    this.libreYolo26Dir = libreYolo26Dir(env)
     if (this._mode === 'grounding-dino') {
       const { config, problem } = groundingDinoConfigFromEnv(env)
       this.gdinoConfig = config
@@ -700,6 +710,12 @@ export class InferenceEngine {
       return
     }
 
+    if (this._mode === 'libreyolo26') {
+      this.libreYolo26 = await openLibreYolo26(this.libreYolo26Dir)
+      console.log(`[engine] LibreYOLO26 ready (size ${this.libreYolo26.size}, CPU)`)
+      return
+    }
+
     // ONNX mode
     console.log(`[engine] Loading local ONNX model sessions (${NUM_THREADS} threads)…`)
 
@@ -762,6 +778,10 @@ export class InferenceEngine {
     if (this._mode === 'grounding-dino') {
       if (!this.gdinoConfig) return Promise.reject(new Error(this.gdinoProblem ?? 'GDINO_URL is not set'))
       return detectWithGroundingDino(imageBytes, this.gdinoConfig, this.fetchImpl, profile)
+    }
+
+    if (this._mode === 'libreyolo26') {
+      return this.libreYolo26?.detect(imageBytes) ?? Promise.reject(new Error('LibreYOLO26 is not loaded'))
     }
 
     // ONNX serialisation queue

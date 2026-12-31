@@ -419,10 +419,10 @@ test.describe('editor inventory fixes with a loaded world', () => {
       await page.selectOption('#mask-preset', 'pc-build')
       const picker = page.getByLabel('Segmentation model')
       const prompt = page.locator('#grounded-sam2-prompt')
-      await expect(picker.locator('optgroup[label="Local ONNX exports"] option')).toHaveCount(3)
+      await expect(picker.locator('optgroup[label="Local ONNX exports"] option')).toHaveCount(4)
       await expect(picker.locator('option[value="yolo11-seg"]')).toContainText('Needs setup')
       await expect(picker.locator('option[value="yolo26-seg"]')).not.toContainText('Needs setup')
-      for (const model of ['yolo26-seg', 'yolo11-seg', 'yolov8-seg']) {
+      for (const model of ['libreyolo26-seg', 'yolo26-seg', 'yolo11-seg', 'yolov8-seg']) {
         await picker.selectOption(model)
         await expect(prompt).toHaveValue('')
         await expect(prompt).toHaveAccessibleName('Exact export class names, separated by commas')

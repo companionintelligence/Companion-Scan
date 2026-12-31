@@ -20,7 +20,7 @@
  * GET  /capabilities       → CapabilityReport (external tools, GPU/Vulkan, pipeline readiness) + `basemap` (the map tile source, MAP_TILE_SOURCE)
  * GET  /jobs               → Job[]   (processing queue state)
  * GET  /jobs/:id           → Job
- * POST /sessions                       → { sessionId } — begin keyframe capture session
+ * POST /sessions                       JSON { sessionId? } → { sessionId } — begin keyframe capture session; one begun offline names itself
  * POST /sessions/:id/keyframes         multipart { image, meta } → { ok, index }
  * POST /sessions/:id/finalize          JSON { glbFilename?, … } → session record
  * GET  /sessions/:id                   → session record, with keyframeIndices: the frames it holds
@@ -139,7 +139,7 @@ import { attachmentDisposition, scanDownloadName } from './download_name.ts'
 import { retainedFrameTags } from '../src/shared/quest-frame-tags.ts'
 import { tryWithWorldLock, withWorldLock } from './world/world_lock.ts'
 import { legacyScanId, safeSlug, scanIdFor } from './scan_id.ts'
-import { isServerSessionId, newServerSessionId, openScansDir, openSessionsDir, resolveSessionDir, sessionDirPath } from './session_id.ts'
+import { CLIENT_SESSION_ID_RE, isServerSessionId, newServerSessionId, openScansDir, openSessionsDir, resolveSessionDir, sessionDirPath } from './session_id.ts'
 import { readSolvedFrames } from './solved_frames.ts'
 import {
   parseReferencePhotoMeta,
@@ -972,7 +972,7 @@ if (engine.mode === 'ollama' && HUB_LINK.env('OLLAMA_MODEL') === undefined) {
   console.log(formatSetupBanner())
 }
 // A load that failed (the model server was not there yet) is tried again when a frame comes, this long after it failed.
-// Not the ONNX engine's: it waits for no server, and each attempt reads its models into memory again.
+// Not the engines that read a model from this disk: they wait for no server, and each attempt reads it into memory again.
 const ENGINE_RETRY_MS = 10_000
 let engineLoading: Promise<void> | null = null
 let engineFailedAt = -Infinity
@@ -980,7 +980,7 @@ let engineFailedAt = -Infinity
 /** Loads the engine, one attempt at a time. Resolves when the attempt ends, or at once when there is none to make. */
 function loadEngine(): Promise<void> {
   if (engineLoading) return engineLoading
-  const waits = engine.mode === 'onnx' ? Infinity : ENGINE_RETRY_MS
+  const waits = engine.mode === 'onnx' || engine.mode === 'libreyolo26' ? Infinity : ENGINE_RETRY_MS
   if (modelLoaded || Date.now() - engineFailedAt < waits) return Promise.resolve()
   engineLoading = engine.load().then(() => {
     console.log('[server] Model sessions ready')
@@ -2883,11 +2883,17 @@ const questEnrichment = process.env.SCAN_QUEST_ENRICH === '1' && engine.mode ===
   : null
 
 app.post('/sessions', async (c) => {
-  // Where a streamed capture's session id is minted and its directory made. The server always names a session, which
-  // is what makes the id trustworthy downstream, but this is not the only place it does: /ingest-video and
+  // Where a streamed capture's session id is minted and its directory made. The server names a session, except one that
+  // began on a phone with no server to ask: that phone names it (a random UUID and nothing else, CLIENT_SESSION_ID_RE) and
+  // has it opened here before it sends the frames it kept. This is not the only place that mints: /ingest-video and
   // /ingest-photos mint ids for the sessions their scripts write (`sess-video-…`, `sess-photo-…`), and person-mode
   // /ingest-video makes its own folder when extraction failed (newServerSessionId).
-  const sessionId = newServerSessionId()
+  const body = await jsonBody(c) as { sessionId?: unknown; takeId?: unknown; clientId?: unknown }
+  if (body.sessionId !== undefined && !(typeof body.sessionId === 'string' && CLIENT_SESSION_ID_RE.test(body.sessionId))) {
+    return c.json({ error: 'Invalid session id' }, 400)
+  }
+  const sessionId = body.sessionId ?? newServerSessionId()
+  if (sessionIsBeingDeleted(sessionId)) return c.json({ error: 'Session not found' }, 404)
 
   // Optional take membership. A take is N simultaneous captures of one subject,
   // and it is the *derived* set of sessions sharing a takeId rather than a
@@ -2895,7 +2901,6 @@ app.post('/sessions', async (c) => {
   // key. Absent takeId keeps meaning exactly what it always has: an ordinary
   // solo capture. Both fields are validated rather than trusted; takeId is
   // echoed into a signalling room name, so a malformed one must not survive.
-  const body = await jsonBody(c) as { takeId?: unknown; clientId?: unknown }
   const takeId = isTakeId(body.takeId) ? body.takeId : null
   const clientId = takeId && isClientId(body.clientId) ? body.clientId : null
 
@@ -2914,7 +2919,15 @@ app.post('/sessions', async (c) => {
     ...(owner && !takeId && automaticMasksEnabled() ? { maskAutoEligible: true } : {}),
     ...(questEnrichment && (owner || !SESSION_GUARD_ON) ? { questEnrichmentEligible: true } : {}),
   }
-  await fs.writeFile(`${SESSIONS_DIR}/${sessionId}/session.json`, JSON.stringify(record, null, 2))
+  try {
+    await fs.writeFile(`${SESSIONS_DIR}/${sessionId}/session.json`, JSON.stringify(record, null, 2), { flag: 'wx' })
+  } catch (error) {
+    // Opened already, by the same phone: its first request's answer was lost, or two of its senders asked. Nothing of the
+    // record is said, and nothing is written over.
+    if ((error as { code?: unknown }).code !== 'EEXIST') throw error
+    if (await madeByAnotherAccount(c, () => sessionRecordOf(sessionId))) return c.json({ error: 'Only the owner of this walk can add to it.' }, 403)
+    return c.json({ sessionId }, 200)
+  }
   await SESSIONS.made(sessionId)
   console.log(`[session] opened ${sessionId}${takeId ? ` (take ${takeId})` : ''}`)
   broadcast({ type: EVENT.SESSION_STARTED, sessionId })

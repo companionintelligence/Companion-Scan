@@ -316,6 +316,13 @@ export const RUNTIME_ANCHOR_STORE_KEY = 'companion-scan-runtime-anchors'
 export const KEYFRAME_CONSENT_KEY = 'companion-scan-keyframe-consent'
 
 /**
+ * localStorage key: the Scan server, and the version of the consent words, a walk last asked about photos for 3D and was
+ * not told yes, so that the walks after it do not ask again. It is no answer: nothing is sent, and More and the camera's
+ * No 3D photos still ask. Read/written by src/capture/keyframe-consent.ts. Removing it only asks once more.
+ */
+export const KEYFRAME_ASKED_KEY = 'companion-scan-keyframe-asked'
+
+/**
  * localStorage key: the ids of the capture sessions this device streamed camera frames to, newest last, so that
  * "Delete frames this phone sent" can name them to the server. Read/written by src/capture/keyframe-consent.ts.
  * Brand new, frozen from here on for the same reason as KEYFRAME_CONSENT_KEY: renaming it leaves the frames

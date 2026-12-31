@@ -129,6 +129,80 @@ class Decoder(unittest.TestCase):
         self.assertEqual(run(photo(32, 32))[2], [])
 
 
+def libre_session(rows=((0, 0, 20, 20, .9, .1, .8),)):
+    """Each row is a box, two class scores and a mask quality, on a graph LibreYOLO would have written."""
+    session = fake_session()
+    session.get_outputs.return_value = [SimpleNamespace(name=n, type="tensor(float)") for n in yolo.LIBREYOLO26_OUTPUTS]
+    session.get_modelmeta.return_value.custom_metadata_map = {
+        "task": "segment", "names": '{"1": "Fern", "0": "Pine cone"}', "model_family": "libreyolo26", "size": "m",
+    }
+    table = np.array(rows, dtype=np.float32)
+    session.run.return_value = [
+        table[None, :, :4], table[None, :, 4:6], np.ones((1, len(table), 1), np.float32),
+        np.ones((1, 1, 8, 8), np.float32), table[None, :, 6:],
+    ]
+    return session
+
+
+@unittest.skipIf(np is None, "NumPy and Pillow are required for YOLO tensors")
+class LibreYolo26(unittest.TestCase):
+    def rows(self, session, accepted=(0, 1), threshold=.3, limit=12):
+        return [(d[0], round(d[1], 4), d[2]) for d in yolo.decoder(session, yolo.LIBREYOLO26)(
+            session.run.return_value, ["pine cone", "fern"], set(accepted), threshold, limit)]
+
+    def test_score_combines_class_and_mask_quality_with_the_weight_of_the_model_size(self):
+        session = libre_session()
+        self.assertEqual(self.rows(session), [("pine cone", round(.9 ** .25 * .8 ** .75, 4), (0, 0, 20, 20))])
+        session.get_modelmeta.return_value.custom_metadata_map["size"] = "s"
+        self.assertEqual(self.rows(session)[0][1], round(.9 ** .35 * .8 ** .65, 4))
+
+    def test_repeats_go_by_class_score_before_quality_reorders_what_is_left(self):
+        session = libre_session([
+            (0, 0, 20, 20, .9, 0, .5), (0, 0, 19, 20, .8, 0, 1), (0, 0, 20, 20, 0, .7, .9), (22, 0, 30, 20, .6, 0, .9),
+            (0, 22, 9, 30, .9, 0, .1)])
+        # The second box repeats the first, whatever its quality. The last one passes by class but not with its quality.
+        self.assertEqual([(d[0], d[2]) for d in self.rows(session)],
+                         [("fern", (0, 0, 20, 20)), ("pine cone", (22, 0, 30, 20)), ("pine cone", (0, 0, 20, 20))])
+        self.assertEqual([d[0] for d in self.rows(session, limit=1)], ["fern"])
+        self.assertEqual([d[0] for d in self.rows(session, accepted=(1,))], ["fern"])
+        self.assertEqual(self.rows(session, accepted=()), [])
+
+    def test_wrong_layouts_and_values_are_refused(self):
+        for index, change in [(0, lambda x: x[:, :, :3]), (1, lambda x: x[:, :, :1]), (1, lambda x: x + 1),
+                              (2, lambda x: x.repeat(2, axis=2)), (3, lambda x: x[0]), (3, lambda x: x * np.nan),
+                              (4, lambda x: x - 1), (4, lambda x: x[:, :0])]:
+            session = libre_session()
+            session.run.return_value[index] = change(session.run.return_value[index])
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                self.rows(session)
+
+    def test_masks_come_out_in_photo_pixels(self):
+        session = libre_session([(4, 11, 16, 18, 0, .9, .9)])
+        run = yolo.segmenter(session, ["pine cone", "fern"], [], .3, encode_instance, 12, yolo.LIBREYOLO26)
+        width, height, (item,) = run(photo(64, 30))
+        self.assertEqual((width, height, item["label"], item["bboxPx"]), (64, 30, "fern", [8, 6, 31, 19]))
+
+    def test_the_slot_takes_only_a_libreyolo26_segmentation_graph(self):
+        ort = Mock()
+        with patch.dict(sys.modules, {"onnxruntime": ort}):
+            ort.InferenceSession.return_value = session = libre_session()
+            info = yolo.manifest_for(yolo.LIBREYOLO26, b"graph")
+            self.assertEqual(info["labels"], ["pine cone", "fern"])
+            self.assertEqual(info["sha256"], hashlib.sha256(b"graph").hexdigest())
+            with self.assertRaisesRegex(ValueError, "two FP32"):
+                yolo.manifest_for("yolo26-seg", b"graph")
+            meta = session.get_modelmeta.return_value.custom_metadata_map
+            for key, value in [("model_family", "yolo9"), ("size", "huge"), ("task", "detect")]:
+                with self.subTest(key=key), patch.dict(meta, {key: value}), self.assertRaises(ValueError):
+                    yolo.manifest_for(yolo.LIBREYOLO26, b"graph")
+            session.get_outputs.return_value.reverse()
+            with self.assertRaisesRegex(ValueError, "five"):
+                yolo.manifest_for(yolo.LIBREYOLO26, b"graph")
+            ort.InferenceSession.return_value = fake_session()
+            with self.assertRaisesRegex(ValueError, "LibreYOLO"):
+                yolo.manifest_for(yolo.LIBREYOLO26, b"graph")
+
+
 @unittest.skipIf(np is None, "NumPy and Pillow are required for YOLO staging")
 class Staging(unittest.TestCase):
     def setUp(self):

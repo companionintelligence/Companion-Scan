@@ -782,7 +782,7 @@ test('a temporary camera error does not spend the only view of a corner', async 
   assert.equal(uploadedMeta.length, 1)
 })
 
-test('web object walks use denser overlapping views and room walks return to default spacing', async (t) => {
+test('web object walks and room walks both use the denser overlapping views', async (t) => {
   reset()
   const p = stubProvider(true, 'NORMAL')
   let object = true
@@ -801,7 +801,7 @@ test('web object walks use denser overlapping views and room walks return to def
   p.moveTo(.36)
   await tick(s)
   await settle()
-  assert.equal(uploadedMeta.length, 2)
+  assert.equal(uploadedMeta.length, 3)
 })
 
 /** A native JPEG was requested on the last tracking tick. Release it after Finish. */
