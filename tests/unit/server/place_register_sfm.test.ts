@@ -1476,7 +1476,7 @@ test('sfm: a Place folder that is, or links into, a session directory is never w
   await withScenario({}, async (s) => {
     const link = `${s.root}/scans/projects/${PROJECT}-link`
     await fs.mkdir(`${s.root}/scans/projects`, { recursive: true })
-    await fs.symlink(await fs.realpath(`${s.sessionsDir}/sess-sfm-new`), link)
+    await fs.symlink(await fs.realpath(`${s.sessionsDir}/sess-sfm-new`), link, 'junction') // the link to a folder that every Windows account may make
     const { result } = await runSfmRegistration({ ...s.host, workRoot: () => link }, s.request)
     assertEquals([result.status, result.reason], ['skipped', 'no-place'])
     assertEquals(s.fake.calls.length, 0)

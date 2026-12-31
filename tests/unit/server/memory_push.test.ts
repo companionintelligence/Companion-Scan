@@ -1076,6 +1076,25 @@ test('push: every splat encoding is referenced, exactly one is uploaded', async 
   }
 })
 
+test('push: a splat manifest that recorded a path is read as its file name, whichever system wrote it', async () => {
+  const srv = await stubServer()
+  const dir = await tempScans('none', {
+    files: { 'walk.splat.ply': 9, 'walk.sog': 5 },
+    sidecars: {
+      'room.splat-train.manifest.json': { ...TRAIN_MANIFEST, plyPath: 'D:\\scans\\.fit-a1b2c3\\walk.splat.ply' },
+      'room.splat-finish.manifest.json': { ...FINISH_MANIFEST, sogPath: '/srv/scans/walk.sog' },
+    },
+  })
+  try {
+    await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir })
+    const artifacts = (payloadOf(srv.seen).splat as Record<string, unknown>).artifacts as Array<Record<string, unknown>>
+    assertEquals(artifacts.map((a) => a.filename).join(','), 'walk.sog,walk.splat.ply')
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
 test('push: an encoding over the cap falls through to the next, and says why', async () => {
   const srv = await stubServer()
   const dir = await tempScans('none', { files: { 'room.sog': 40, 'room.compressed.ply': 3 } })

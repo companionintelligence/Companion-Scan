@@ -22,8 +22,12 @@ import {
   type ToolCapability,
   withoutAddress,
 } from '../../../server/capabilities.ts'
+import { onnxModelPaths } from '../../../server/lfm-driver-onnx.ts'
+import { REPO_ROOT } from '../../../server/repo-root.ts'
 import { VPS_WORKER_PIN, VPS_WORKER_REMEDIATION } from '../../../server/vps/vps_worker.ts'
+import { join, resolve, sep } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 function probe(env: Record<string, string>, opts: Partial<CapabilityProbeOptions> = {}) {
   return probeCapabilities({
@@ -179,6 +183,18 @@ test('capabilities: INFERENCE_MODE=onnx is found when its model directory exists
     _isDir: (p) => Promise.resolve(p === '/models/onnx/'),
   })
   assertEquals(row(present, 'inference-engine').found, true)
+})
+
+test('onnxModelPaths: an absolute folder is taken as written, any other from the repo root, and both end in a separator', () => {
+  const folder = resolve('models', 'lfm') // on Windows it starts with a drive, which as a URL is a scheme
+  const repo = fileURLToPath(REPO_ROOT)
+  const both = (value?: string) => Object.values(onnxModelPaths((name) => (/^(MODEL|TOKENIZER)_DIR$/.test(name) ? value : undefined)))
+  assertEquals(both(folder), [folder + sep, folder + sep])
+  assertEquals(both(`${folder}/`), [`${folder}/`, `${folder}/`])
+  assertEquals(both('./models/lfm'), [join(repo, 'models', 'lfm', sep), join(repo, 'models', 'lfm', sep)])
+  assertEquals(both(`${pathToFileURL(folder)}/`), [folder + sep, folder + sep])
+  const model = join(repo, 'public', 'models', 'LiquidAI', 'LFM2.5-VL-1.6B-ONNX', sep)
+  assertEquals(both(), [join(model, 'onnx', sep), model])
 })
 
 /** A VPS worker's `/health` answer at the pin. */

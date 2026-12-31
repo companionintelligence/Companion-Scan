@@ -155,7 +155,7 @@ import { buildTakeSync, exchangeFailed } from './world/take_sync.ts'
 import { type FileBody, fileBody, notModified, rangedResponse, readFileRange } from './http_range.ts'
 import { isJsonContentType, photoUploadRefusal, readFormDataCapped, readTextCapped } from './wp-a-body.ts'
 import { HUB_APP_HOST_VARIABLES, hostAllowlist, hostGuard, hubAllowedHosts, hubAppNames, onCompanionHub } from './host_check.ts'
-import { ingestUploadFailure, type StreamedForm, streamFormToDisk } from './multipart_stream.ts'
+import { ingestUploadFailure, STORED_NAME_CHARS, type StreamedForm, streamFormToDisk } from './multipart_stream.ts'
 import { createIngestSlots, INGEST_MAX_CONCURRENT_ENV, ingestSlotGuard, ingestSlotLimit } from './ingest_slots.ts'
 import { API_SERVER_OPTIONS } from './http_server_options.ts'
 import { escapeControlChars, jobWithoutServerPaths, jsonWithoutServerPaths, redactedRequestLogger, withoutServerPaths } from './wp-a-log.ts'
@@ -1738,7 +1738,8 @@ app.post('/upload-scan', async (c) => {
     .replace(/[^a-zA-Z0-9._-]/g, '_')
     .replace(/\.\./g, '__')
     .replace(/^[._-]+/, '') || 'scan'
-  const safeName = rawName.endsWith('.glb') ? rawName : `${rawName}.glb`
+  // A name too long to store is cut, never refused: public/sw.js deletes a queued scan on a 400.
+  const safeName = `${rawName.replace(/\.glb$/, '').slice(0, STORED_NAME_CHARS).replace(/\.$/, '')}.glb`
 
   let upload: UploadClaim | undefined
   try {
@@ -4296,7 +4297,8 @@ app.post('/ingest-photos', async (c) => {
           const safeStem = (part.filename.replace(/\.[^.]*$/, '') || 'photo')
             .replace(/[^a-zA-Z0-9._-]/g, '_')
             .replace(/\.\./g, '__')
-            .replace(/^[._-]+/, '') || 'photo'
+            .replace(/^[._-]+/, '')
+            .slice(0, STORED_NAME_CHARS) || 'photo'
           const basename = `${String(photoNames.length).padStart(4, '0')}-${safeStem}${ext}`
           photoNames.push(basename)
           return `${tmpDir}/${basename}`
@@ -12953,11 +12955,11 @@ if (staticAvailable) {
     const p = staticFilePath(new URL(c.req.url).pathname)
     if (p === null) return c.notFound()
     const file = `${STATIC_DIR}${p}`
+    const ext = p.slice(p.lastIndexOf('.')).toLowerCase()
     // Scrubbing a pre-rendered NeRF path needs byte ranges, particularly in WebKit.
-    if (p.endsWith('.mp4')) return await servedBinarySidecar(c, file, 'video/mp4')
+    if (ext === '.mp4') return await servedBinarySidecar(c, file, 'video/mp4')
     try {
       const bytes = await readBytes(file)
-      const ext = p.slice(p.lastIndexOf('.'))
       STATIC_FILE_REQUESTS.add(c.req.raw)
       return new Response(bytes, {
         headers: {

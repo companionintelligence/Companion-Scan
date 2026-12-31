@@ -46,6 +46,7 @@ import {
 } from '../../../server/colmap/colmap_poses.ts'
 import { deriveIntrinsics, openCvW2cToC2w, POSE_SOURCES, readSolvedCameras, SEED_CLOUDS } from '../../../server/splat/splat_train_dataset.ts'
 import * as fs from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { test } from 'node:test'
 import { makeTempDir, readBytes } from '../../../server/fs_util.ts'
 
@@ -196,13 +197,14 @@ test('a missing COLMAP binary is a skip, not a failure', async () => {
   const sessionDir = `${dir}/sess-photo-test`
   await fs.mkdir(sessionDir)
   try {
-    const r = await runColmapPoses({ sessionDir, colmapBin: `${dir}/definitely-not-here` })
+    const r = await runColmapPoses({ sessionDir: resolve(sessionDir), colmapBin: `${dir}/definitely-not-here` })
     assertEquals(r.status, 'skipped', 'an absent optional tool must not fail the job')
     assertEquals(r.exitCode, 0)
     assert(r.manifest.remediation, 'a skip must tell the operator how to fix it')
     // The manifest is written even on skip — the coordinator relies on that.
     const written = JSON.parse(await fs.readFile(`${sessionDir}/colmap-poses.manifest.json`, 'utf8'))
     assertEquals(written.status, 'skipped')
+    assertEquals(written.sessionId, 'sess-photo-test', 'the session id, not its folder on this server')
   } finally {
     await fs.rm(dir, { recursive: true })
   }

@@ -12,10 +12,9 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { normalizeDetections } from './prompt.ts'
 import type { RawDetection } from './prompt.ts'
-import { REPO_ROOT } from './repo-root.ts'
+import { fromRepoRoot } from './repo-root.ts'
 
 /** The candidate floor and overlap LibreYOLO's own predict() uses. normalizeDetections applies Scan's higher floor. */
 const MIN_SCORE = 0.25
@@ -36,7 +35,7 @@ export interface LibreYolo26Manifest {
 
 /** The folder with `model.onnx` and `manifest.json`. */
 export function libreYolo26Dir(env: (name: string) => string | undefined = (name) => process.env[name]): string {
-  return fileURLToPath(new URL(env('MODEL_DIR')?.trim() || './.runtime/libreyolo26/', REPO_ROOT))
+  return fromRepoRoot(env('MODEL_DIR')?.trim() || './.runtime/libreyolo26/')
 }
 
 /** The manifest, or an error saying what is wrong with it. */

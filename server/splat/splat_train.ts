@@ -507,8 +507,8 @@ export async function runSplatTrain(opts: SplatTrainRunOptions): Promise<SplatTr
   const manifest: SplatTrainManifestWithQuality = {
     ...baseManifest,
     status: 'ok',
-    plyPath: opts.outputPlyPath.split('/').pop(),
-    compressedPlyPath: compressedPlyPath?.split('/').pop(),
+    plyPath: opts.outputPlyPath.split(/[\\/]/).pop(),
+    compressedPlyPath: compressedPlyPath?.split(/[\\/]/).pop(),
     gaussianCount,
     ...(opts.evalHoldout === true ? brushHoldout(
       evaluating && exported.iter === params.trainIters

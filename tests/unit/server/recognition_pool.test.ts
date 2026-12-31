@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile, chmod, symlink } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { InferenceBusyError, InvalidDetectionReply, type RawDetection, type InferRequest } from '../../../server/inference.ts'
 import { RecognitionPool, burstEngine, burstImage, recognitionSlots } from '../../../server/recognition_pool.ts'
+import { letOthersRead, makePrivate } from './private_files.ts'
 import { startServer } from './server_core_harness.ts'
 import { readFile } from 'node:fs/promises'
 
@@ -117,11 +118,18 @@ test('failed probe or fast failure falls back to the primary and opens a cooldow
   assert.equal(pool.capabilities().inferenceConcurrency, 1)
 })
 
-test('extra Hub accepts only its own private credentials, exact model and HTTPS pool route', async (t) => {
+/** A private key file for the extra Hub, in a folder that goes with the test. */
+async function keyFile(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), 'scan-pool-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const file = join(dir, 'key')
   await writeFile(file, 'fixture-token\n', { mode: 0o600 })
+  makePrivate(file)
+  return file
+}
+
+test('extra Hub accepts only its own private credentials, exact model and HTTPS pool route', async (t) => {
+  const file = await keyFile(t)
   const url = 'https://node.invalid/api/inference/pool'
   const settings = { SCAN_BURST_KEY_FILE: file, SCAN_BURST_HUB_URL: url, SCAN_BURST_MODEL: 'gemma4:e4b', OLLAMA_API_KEY: 'primary-only' }
   let calls = 0
@@ -135,13 +143,12 @@ test('extra Hub accepts only its own private credentials, exact model and HTTPS 
   for (const bad of ['http://node.invalid/api/inference/pool', url + '?key=x', url + '/api', 'https://me@node.invalid/api/inference/pool']) {
     await assert.rejects(burstEngine(env({ ...settings, SCAN_BURST_HUB_URL: bad }), fake))
   }
-  await symlink(file, file + '-link')
-  await assert.rejects(burstEngine(env({ ...settings, SCAN_BURST_KEY_FILE: file + '-link' }), fake))
-  if (process.platform !== 'win32') {
-    await chmod(file, 0o644)
-    await assert.rejects(burstEngine(env(settings), fake))
-    await chmod(file, 0o600)
-  }
+  letOthersRead(file)
+  const warnings = t.mock.method(console, 'warn', () => {})
+  await assert.rejects(burstEngine(env(settings), fake), /^Error: Expected a private key file$/)
+  assert.match(String(warnings.mock.calls[0]?.arguments), /SCAN_BURST_KEY_FILE refused/, 'the log names the setting')
+  warnings.mock.restore()
+  makePrivate(file)
   assert.equal(calls, 0)
   await assert.rejects(burstEngine(env({ ...settings, SCAN_BURST_MODEL: 'missing:1' }), fake))
   const engine = await burstEngine(env(settings), fake)
@@ -149,6 +156,13 @@ test('extra Hub accepts only its own private credentials, exact model and HTTPS 
   assert.equal(calls, 2)
   const custom = await burstEngine(env({ ...settings, OLLAMA_NUM_PREDICT: '4096' }), fake)
   assert.equal(custom.numPredict, 4096)
+})
+
+test('extra Hub key is not read through a link, however private the file it leads to', async (t) => {
+  const file = await keyFile(t)
+  await symlink(file, file + '-link')
+  const settings = { SCAN_BURST_KEY_FILE: file + '-link', SCAN_BURST_HUB_URL: 'https://node.invalid/api/inference/pool', SCAN_BURST_MODEL: 'gemma4:e4b' }
+  await assert.rejects(burstEngine(env(settings), () => assert.fail('the Hub was asked')), /ELOOP|Expected a private key file/)
 })
 
 test('/infer preview is opt-in and works while the detailed model is offline', async (t) => {

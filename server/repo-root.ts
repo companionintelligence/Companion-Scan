@@ -14,4 +14,16 @@
  * Importers get the root regardless of their own nesting, because the depth is
  * stated once, here.
  */
+import { isAbsolute } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 export const REPO_ROOT = new URL('../', import.meta.url)
+
+/**
+ * Where a folder named in a setting is, seen from the root. On Windows an
+ * absolute path is taken as it is written: read as a URL, the drive of
+ * `D:\models` is a scheme, which stopped the server.
+ */
+export function fromRepoRoot(folder: string): string {
+  return process.platform === 'win32' && isAbsolute(folder) ? folder : fileURLToPath(new URL(folder, REPO_ROOT))
+}

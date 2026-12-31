@@ -13,7 +13,7 @@
  * another session's frames), it does not judge the solve (which sessions joined and which did not is reported; what to
  * do about it is the registration job's), and it does not keep a reference model between runs.
  */
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
   buildJointPosesJson,
   type ColmapCamera,
@@ -249,8 +249,9 @@ export async function locationOf(path: string): Promise<string> {
 }
 
 /** Whether `child` is `parent` or lies inside it, both as {@link locationOf} gives them. */
-function isWithin(child: string, parent: string): boolean {
-  return child === parent || child.startsWith(parent.endsWith('/') ? parent : `${parent}/`)
+export function isWithin(child: string, parent: string): boolean {
+  const path = relative(parent, child)
+  return path === '' || !(path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path))
 }
 
 async function finishJoint(

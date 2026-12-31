@@ -252,10 +252,11 @@ export function numFromEnv(name: string, fallback: number): number {
  * Whether a path's last segment is a server-minted session id. Delegates to the
  * shared `SESSION_ID_RE` (src/shared/session-id.ts): five runners used to carry
  * this check, and one of them once kept accepting the retired client-minted
- * `session-*` shape after every other copy had moved on.
+ * `session-*` shape after every other copy had moved on. The runners pass a path they have resolved, which Windows
+ * writes with backslashes.
  */
 export function isValidSessionDir(sessionDir: string): boolean {
-  const base = sessionDir.split('/').filter(Boolean).pop() ?? ''
+  const base = sessionDir.split(/[\\/]/).filter(Boolean).pop() ?? ''
   return isServerSessionId(base)
 }
 

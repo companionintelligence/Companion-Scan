@@ -25,6 +25,7 @@
 import { SESSION_ID_RE } from './session_id.ts'
 import * as fs from 'node:fs/promises'
 import { errorKind, isNotFound } from './fs_util.ts'
+import { STORED_NAME_CHARS } from './multipart_stream.ts'
 
 /** The folder the summaries that name no server session are kept in. No session id can be this name (`sess-…`). */
 export const UNLINKED_SUMMARIES = 'unlinked'
@@ -34,14 +35,13 @@ export function summaryFolderFor(summariesDir: string, sessionId: unknown): stri
   return typeof sessionId === 'string' && SESSION_ID_RE.test(sessionId) ? `${summariesDir}/${sessionId}` : null
 }
 
-/** A summary's file name: the upload time and a name of safe characters that ends in `.md`. */
+/** A summary's file name: the upload time and a name of safe characters, cut to what can be stored, that ends in `.md`. */
 export function summaryFileName(originalName: string, now: number = Date.now()): string {
   const rawName = (originalName || 'summary')
     .replace(/[^a-zA-Z0-9._-]/g, '_')
     .replace(/\.\./g, '__')
     .replace(/^[._-]+/, '')
-  const safeName = rawName.endsWith('.md') ? rawName : `${rawName}.md`
-  return `${now}_${safeName}`
+  return `${now}_${rawName.replace(/\.md$/, '').slice(0, STORED_NAME_CHARS)}.md`
 }
 
 /**

@@ -134,6 +134,11 @@ test('a photo upload over the count or the size of a photo is refused 413, and t
     assertStringIncludes(sized.json<{ error: string }>().error, 'a photo is 2000 bytes; the limit is 1000 bytes per photo')
     assertEquals(await leftInTmp(server), [])
 
+    const longName = new FormData()
+    longName.append('files', new Blob([new Uint8Array(2000)], { type: 'image/jpeg' }), `${'x'.repeat(251)}.jpg`)
+    const named = await server.request('POST', '/ingest-photos', { body: longName })
+    assertEquals(named.status, 413, `a very long name is written like any other: ${named.text}`)
+
     const notAForm = await server.request('POST', '/ingest-photos', { body: 'not multipart', headers: { 'Content-Type': 'text/plain' } })
     assertEquals([notAForm.status, notAForm.json<{ code: string }>().code], [400, 'bad-request'])
   } finally {

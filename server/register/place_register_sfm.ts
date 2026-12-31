@@ -77,7 +77,7 @@ import {
 } from '../../src/world/register-proposal.ts'
 import { checkPlacementMatrix } from '../../src/world/scan-placement.ts'
 import { cameraCentres, colmapNotFoundSkip, colmapStepBudgetMs, locateColmapBin, resolveParams, resolveQualityThresholds, frameFingerprint } from '../colmap/colmap_poses.ts'
-import { locationOf, readFrameSize } from '../colmap/colmap_joint.ts'
+import { isWithin, locationOf, readFrameSize } from '../colmap/colmap_joint.ts'
 import { colmapOptionsFor, colmapOptionsProblem, type HelpReader, spellParams, STAGE_COMMANDS } from '../colmap/colmap_options.ts'
 import { type JointFrame, planSessionFrames, deriveSessionCameraPrior } from '../colmap/colmap_sessions.ts'
 import {
@@ -662,8 +662,7 @@ async function run(host: SfmHost, request: SfmRequest, ctx: RunContext): Promise
   // The work directory must be somewhere nothing else lives: never a session directory or inside one.
   const workLocation = await locationOf(workRoot)
   for (const dir of [host.sessionsDir, lead.sessionDir, reference.session.sessionDir]) {
-    const location = await locationOf(dir)
-    if (workLocation === location || workLocation.startsWith(`${location}/`)) return skip('no-place')
+    if (isWithin(workLocation, await locationOf(dir))) return skip('no-place')
   }
 
   const clock = startWallClock(wallClockMs, now)

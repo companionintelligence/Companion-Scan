@@ -164,6 +164,13 @@ const MAX_PADDING = 64
 /** The most characters of a field name, file name or type kept in a record: the longest file name most file systems take. */
 const MAX_KEPT_TEXT = 255
 
+/**
+ * How much of an uploaded file's own name goes into the name it is stored under. A file system takes 255 characters, and
+ * the longest name made from a scan's adds 96: `<time>_<name>-<8 more>.depth-reconstruct.manifest.json.<uuid>.tmp`.
+ * With 120 the scan's id, made from its name, also stays within the 160 that Ask takes (server/scene_agent/scene.ts).
+ */
+export const STORED_NAME_CHARS = 120
+
 const CR = 0x0d
 const LF = 0x0a
 const DASH = 0x2d

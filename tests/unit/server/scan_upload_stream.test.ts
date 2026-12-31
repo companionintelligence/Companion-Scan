@@ -99,6 +99,29 @@ test('an upload is written to tmp while it arrives, stored byte for byte, and tm
   }
 })
 
+test('a scan with a very long name is stored under the start of it, with its details beside it, and one that fits keeps its name', async () => {
+  const server = await startServer()
+  try {
+    const store = async (name: string): Promise<string> => {
+      const form = new FormData()
+      form.append('file', new Blob([new Uint8Array(randomBytes(100))]), name)
+      form.append('metadata', '{"scanName":"Named"}')
+      const reply = await server.request('POST', '/upload-scan', { body: form })
+      assertEquals(reply.status, 200, `${name.length} characters: ${reply.text}\n${server.log()}`)
+      const { filename } = reply.json<{ filename: string }>()
+      assertEquals((await fs.stat(`${server.scansDir}/${filename}`)).size, 100)
+      assertEquals(JSON.parse(await fs.readFile(`${server.scansDir}/${filename.replace(/\.glb$/, '.json')}`, 'utf8')), { scanName: 'Named' })
+      return filename.replace(/^\d+_/, '')
+    }
+    const start = 'k'.repeat(119)
+    assertEquals(await store(`${start}.${'x'.repeat(180)}.glb`), `${start}.glb`, 'cut at a dot, which goes too')
+    assertEquals(await store(`${'x'.repeat(251)}.glb`), `${'x'.repeat(120)}.glb`, 'the longest name a phone or a PC can give')
+    assertEquals(await store(`${start}k.glb`), `${start}k.glb`)
+  } finally {
+    await server.stop()
+  }
+})
+
 test('delete-all leaves an upload being taken, which is then stored', async () => {
   const server = await startServer()
   try {

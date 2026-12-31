@@ -7,6 +7,7 @@ import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { InferenceBusyError, InferenceEngine, InvalidDetectionReply, isCloudModel, type InferRequest, type RawDetection } from './inference.ts'
 import { loadPreviewDetector, previewDetections } from './nanodet.ts'
+import { isPrivateOnWindows } from './private_file.ts'
 import { PREVIEW_HINT_MIN_SCORE } from '../src/shared/quest-frame-tags.ts'
 
 type Env = (name: string) => string | undefined
@@ -40,7 +41,11 @@ async function keyFromFile(file: string) {
   const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
   try {
     const st = await handle.stat()
-    if (!st.isFile() || st.size > 4096 || (st.mode & 0o077)) throw new Error('Expected a private key file')
+    if (!st.isFile() || st.size > 4096 ||
+        (process.platform === 'win32' ? !(await isPrivateOnWindows(file, handle)) : (st.mode & 0o077))) {
+      console.warn('[infer] SCAN_BURST_KEY_FILE refused. It must be a private file with only the key in it (docs/operations/HUB_POOL.md).')
+      throw new Error('Expected a private key file')
+    }
     const key = (await handle.readFile('utf8')).trim()
     if (!/^[!-~]+$/.test(key)) throw new Error('Invalid Hub key')
     return key

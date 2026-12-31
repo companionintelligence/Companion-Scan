@@ -395,7 +395,7 @@ async function discoverSplatArtifacts(
     if (!value) return
     // Manifests store basenames relative to SCANS_DIR; take the last segment
     // anyway so a manifest that recorded a path cannot walk out of the dir.
-    const filename = value.split('/').pop() ?? ''
+    const filename = value.split(/[\\/]/).pop() ?? ''
     if (!filename || filename.startsWith('.') || candidates.some((c) => c.filename === filename)) return
     candidates.push({ kind, filename })
   }

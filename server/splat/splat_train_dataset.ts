@@ -556,7 +556,7 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
     // Our WebXR intrinsics are distortion-free pinhole → 'PERSPECTIVE'.
     camera_model: opts.cameraModel ?? 'PERSPECTIVE',
     ci_source: {
-      sessionId: sessionDir.split('/').filter(Boolean).pop() ?? '',
+      sessionId: sessionDir.split(/[\\/]/).filter(Boolean).pop() ?? '',
       frameCount: frames.length,
       generatedAt: new Date().toISOString(),
     },

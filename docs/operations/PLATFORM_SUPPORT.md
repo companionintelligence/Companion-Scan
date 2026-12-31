@@ -152,7 +152,9 @@ measurement lives. Spirula has not trained a capture here.
 
 1. `isRunnable()` and `whichPath()` (`server/exec_probe.ts`) both carry an explicit Windows
    branch — no POSIX exec bit, `;` as the PATH separator, PATHEXT suffixes tried before the
-   bare name. Both branches are unit-tested from Linux via the injectable `ExecPlatform`
+   bare name. A report lists each PATH folder once and probes only the names it finds there. In a
+   folder that it cannot list, it probes every name.
+   Both branches are unit-tested from Linux via the injectable `ExecPlatform`
    (`tests/unit/server/capabilities.test.ts`, `tests/unit/server/exec_probe.test.ts`).
    **UNVERIFIED on real Windows** — the tests prove the logic, not the host.
 2. Every fallback install path is built from the home directory by `resolveHome`
