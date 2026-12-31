@@ -6075,7 +6075,7 @@ html[data-left="open"] .page-viewer #btn-panel .ed-start-rail { display: none; }
 .page-viewer .place-georef-swatch[data-role="by-hand"] { border-top: 2px dashed var(--foreground); }
 .page-viewer .place-georef-swatch[data-role="stays"] { border-top: 2px dotted var(--muted-foreground); }
 .page-viewer .place-georef .georef-history-list { margin-top: 8px; }
-.page-viewer #map-plane-panel { order: 2; display: grid; gap: 4px; max-width: min(288px, 100%); max-height: calc(100dvh - 300px); margin: -8px 0 0 auto; overflow: auto; box-sizing: border-box; padding: 6px 12px; border-radius: 12px; background: var(--ed-view-glass); color: var(--foreground); font: var(--ed-second); box-shadow: var(--ed-lift); }
+.page-viewer #map-plane-panel { order: 2; display: grid; gap: 4px; max-width: min(288px, 100%); max-height: calc(100dvh - 190px); margin: -8px 0 0 auto; overflow: auto; box-sizing: border-box; padding: 6px 12px; border-radius: 12px; background: var(--ed-view-glass); color: var(--foreground); font: var(--ed-second); box-shadow: var(--ed-lift); }
 /* It has a line of its own under the compass and the scale. */
 .page-viewer #view-top:has(#map-plane-panel:not([hidden]))::after { content: ""; order: 1; flex-basis: 100%; height: 0; }
 .page-viewer #map-plane-panel[hidden], .page-viewer .map-plane-row:empty { display: none; }
@@ -6262,6 +6262,8 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   .page-viewer .geo-placement-body { flex-direction: column; }
   .page-viewer .geo-placement-map { flex: 0 0 42%; min-height: 160px; }
   .page-viewer .geo-placement-form { flex: 1; width: auto; min-height: 0; border: 0; border-top: 1px solid var(--ed-line); }
+  /* A sheet leaves a strip of the view, which is for the rooms' names. */
+  .page-viewer #main-area:has(> :is(#sidebar, #details-drawer):not(.collapsed)) :is(#world-hud, #map-plane-panel) { display: none; }
 }
 /* The narrowest phones: the place's name instead of the arrow beside it, which says no more than the name does. */
 @media (max-width: 374px) {
@@ -6271,10 +6273,12 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
 @media (max-height: 500px) {
   .page-viewer #main-area:has(> :is(#sidebar, #details-drawer):not(.collapsed)) #viewport:has(#banner-slot > :not([hidden])) #tool-dock { display: none; }
   .page-viewer #coord-readout { display: none; }
+  /* Opened, the map's panel takes the place of the compass and the scale, so its question fits with both answers. */
+  .page-viewer #map-plane-panel:has(.map-plane-more[open]) { max-width: min(420px, 100%); max-height: calc(100dvh - 138px); margin-top: 0; }
+  .page-viewer #view-top:has(#map-plane-panel:not([hidden]) .map-plane-more[open]) #world-hud, .page-viewer #view-top:has(#map-plane-panel:not([hidden]) .map-plane-more[open])::after { display: none; }
 }
 @media (max-width: 720px) and (max-height: 500px) {
   .page-viewer #main-area #view-dock { bottom: calc(10px + env(safe-area-inset-bottom)); }
-  .page-viewer #main-area:has(> :is(#sidebar, #details-drawer):not(.collapsed)) #world-hud { display: none; }
   .page-viewer #main-area:where(:has(> #details-reopen-tab:not([hidden]))) #tool-dock { max-width: calc(100vw - 220px); }
   .page-viewer #details-reopen-tab:not([hidden]), .page-viewer #details-drawer.collapsed + #details-reopen-tab:not([hidden]) { left: auto; width: auto; max-width: 92px; padding: 0 10px; }
 }

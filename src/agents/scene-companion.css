@@ -433,6 +433,13 @@ button.scene-companion-trigger {
 @media (min-width: 1150px) {
   .page-viewer:has(> .scene-companion.has-figure:not([hidden])) #main-area { margin-right: 416px; }
 }
+/* Where nothing else makes room for it, the compass, the scale and the map's question stand beside it, not behind it. */
+@media (min-width: 1150px) and (min-height: 531px) {
+  .page-viewer:has(> .scene-companion:not([hidden], .has-figure)) #view-top { right: max(12px, calc(424px - var(--ed-cover-right, 0px))); }
+}
+@media (min-width: 721px) and (max-width: 1149px) and (min-height: 531px) {
+  .page-viewer:has(> .scene-companion:not([hidden])) #view-top { right: max(12px, calc(424px - var(--ed-cover-right, 0px))); }
+}
 @media (max-width: 600px) and (min-height: 560px) {
   .page-viewer > .scene-companion.has-figure { top: auto; bottom: 8px; height: 54dvh; }
   .page-viewer:has(> .scene-companion.has-figure:not([hidden])):not(:has(#main-area > :is(#sidebar, #details-drawer):not(.collapsed))) #main-area { margin-bottom: calc(54dvh + 12px); }

@@ -1138,6 +1138,21 @@ test('no, and turning it off, leave the pins on a blank canvas and ask the host 
   assert.deepEqual(withdraw.handle.status(), { state: 'declined', host: HOST })
 })
 
+test('a no on one map stops every map on the page, and a map that is gone hears nothing', async () => {
+  const storage = fakeStorage({ [BASEMAP_CONSENT_KEY]: JSON.stringify({ host: HOST, allowed: true }) })
+  const other = await attach(THIRD_PARTY, { storage })
+  const own = await attach(THIRD_PARTY, { storage, own: ['https://tiles.example.com'] })
+  const gone = await attach(THIRD_PARTY, { storage })
+  gone.handle.dispose()
+  const pressed = await attach(THIRD_PARTY, { storage })
+  buttonsIn(box(pressed.map)).find((b) => b.textContent === 'Turn off')!.click()
+  assert.deepEqual(other.handle.status(), { state: 'declined', host: HOST })
+  assert.equal(other.leaflet.layers[0]!.removed, true)
+  assert.deepEqual(buttonsIn(box(other.map)).map((b) => b.textContent), ['Show map'])
+  assert.equal(own.handle.status().state, 'ready', 'tiles of the app\'s own origin were never asked about')
+  assert.equal(gone.handle.status().state, 'ready')
+})
+
 test('the app\'s own origin, the page\'s or the Scan server\'s, is not asked about', async () => {
   for (const own of [['https://tiles.example.com'], ['https://scan.example.test', 'https://tiles.example.com']]) {
     const { status, requested, map } = await attach(THIRD_PARTY, { own })

@@ -16,9 +16,11 @@
  *
  * A Place with no georeference has nothing that registers its scene on Earth. Its origin is a phone's GPS fix, which may be tens
  * of metres out, or, after Clear location, where the cleared location put it (a clear keeps the world's origin and placements,
- * `applyPlaceGeoreference` in server/world/world_origin.ts), and the world does not say which. So the plane is off there until
- * the person turns it on, and the toggle says only what is known: the Place has no georeference. A Place with no origin, or one
- * written before the map axes were fixed, gets no plane at all.
+ * `applyPlaceGeoreference` in server/world/world_origin.ts). A phone's fix is a copy of one of the scans' own
+ * (`resolveWorldOrigin`), which tells the two apart (`MapPlaneSetup.fromFix`). The headset editor has the plane off in both
+ * until the person turns it on. The desktop editor has it on over a phone's fix and says it is rough, and off after a clear,
+ * which told the person that the scans are no longer on the map. A Place with no origin, or one written before the map axes were
+ * fixed, gets no plane at all.
  *
  * ## Tiles, and how many
  *
@@ -32,6 +34,7 @@
  *
  * With no basemap set (`MAP_TILE_SOURCE` unset, the default), or one that cannot be used, the plane is a metric grid in round
  * metres along true north and east and a north arrow at the origin (`metricGridLines`, `northArrow`), and nothing is fetched.
+ * The desktop editor has a metre grid already, which goes with Show's Floor, so there the plane draws only the arrow.
  * The basemap is the Scan server's setting and the device's own answer to the question about a third-party host, the same
  * setting and the same answer the 2D maps use (`PlaneBasemap`, src/geo/basemap-layer.ts).
  *
@@ -44,7 +47,7 @@
  * anchor, and a save in either moves the scan in both.
  */
 import { BASEMAP_CONSENT_KEY } from '../shared/storage-keys.ts'
-import { readConsent, writeConsent, type ConsentAnswer, type ConsentStorage } from '../geo/consent.ts'
+import { onConsent, readConsent, writeConsent, type ConsentStorage } from '../geo/consent.ts'
 import type { TileAccess } from '../geo/tile-access.ts'
 import {
   basemapProblemText,
@@ -62,6 +65,7 @@ import {
   type TileSample,
 } from '../geo/tile-source.ts'
 import type { RayCamera } from '../ar/ground-gate.ts'
+import { hasGeoPose } from '../world/geo.ts'
 import { sceneEarthFrame, type FootprintShape, type SceneEarthFrame, type ScanGeoPoseReply } from '../world/scan-geo.ts'
 import type { ScanGeoSaveOutcome } from '../world/scan-geo-client.ts'
 import type { ScanEarthAnchor, WorldProject } from '../world/types.ts'
@@ -128,6 +132,8 @@ export interface MapPlaneSetup {
    * origin is a phone's fix or where a location since cleared put it.
    */
   kind: 'registered' | 'approximate'
+  /** Whether an approximate origin is a phone's fix: one of the Place's scans has the same. False where a cleared location left it. */
+  fromFix: boolean
   frame: MapPlaneFrame
   /** The true bearing of the Place frame's +Z, from the georeference; null without one. */
   bearingDeg: number | null
@@ -142,7 +148,7 @@ export type MapPlaneSetupResult = { ok: true; setup: MapPlaneSetup } | { ok: fal
  * asks: an orthometric height is not an ellipsoid one, and the difference changes the plane by under a millimetre at 100 m).
  */
 export function mapPlaneSetup(
-  world: Pick<WorldProject, 'localFrame' | 'originGeoPose' | 'georeference'>,
+  world: Pick<WorldProject, 'localFrame' | 'originGeoPose' | 'georeference' | 'scans'>,
   display: MapPlaneDisplay = 'scene',
 ): MapPlaneSetupResult {
   const got = sceneEarthFrame(world)
@@ -150,10 +156,14 @@ export function mapPlaneSetup(
   const earth = got.frame
   const bearingDeg = earth.georeference ? earth.georeference.bearingDeg : null
   const altitudeM = earth.originHeight?.datum === 'ellipsoid' ? earth.originHeight.heightM : 0
+  const from = world.originGeoPose
   return {
     ok: true,
     setup: {
       kind: earth.georeference ? 'registered' : 'approximate',
+      // A cleared location's origin has the time it was set (`georeferenceOriginAsGeoPose`), which is no scan's fix.
+      fromFix: !earth.georeference && world.scans.some(({ geoPose }) => hasGeoPose(geoPose)
+        && geoPose.lat === from.lat && geoPose.lng === from.lng && (geoPose.fixedAt ?? null) === (from.fixedAt ?? null)),
       bearingDeg,
       earth,
       frame: {
@@ -180,17 +190,18 @@ export interface MapPlaneToggle {
 /**
  * The toggle for a Place, given the person's own choice in this Place (null when they made none): on by default where the
  * Place's georeference places the map, off by default where the Place has none, and disabled where nothing places it.
- * `roughToo` (the desktop editor) has it on by default there as well: it says beside the map that it is rough.
+ * `roughToo` (the desktop editor) has it on by default over a phone's fix as well: it says beside the map that it is rough.
+ * Where a location was cleared it is off until asked for there too: clearing it took the scans off the map.
  */
 export function mapPlaneToggle(setup: MapPlaneSetupResult | null, choice: boolean | null, roughToo = false): MapPlaneToggle {
   if (!setup) return { enabled: false, on: false, title: 'Open a Place to show the map under its scans.' }
   if (!setup.ok) return { enabled: false, on: false, title: `No map under the scans: ${setup.reason}`, why: setup.reason }
   if (setup.setup.kind === 'approximate') {
-    if (roughToo) return { enabled: true, on: choice ?? true, title: ROUGH_MAP }
+    if (roughToo) return { enabled: true, on: choice ?? setup.setup.fromFix, title: ROUGH_MAP }
     return {
       enabled: true,
       on: choice === true,
-      // Only what is known: a phone's fix and the origin of a location since cleared are not told apart in the world.
+      // True over a phone's fix and over the origin of a location since cleared.
       title: 'Off until you turn it on: this Place has no georeference, so nothing says the map lines up with its scans. Set the Place location to line it up.',
     }
   }
@@ -583,7 +594,7 @@ export interface PlaneTiles {
 /**
  * The plane's basemap, as `attachBasemap` decides it for a 2D map (src/geo/basemap-layer.ts) and without Leaflet: the Scan
  * server's setting; for a third-party host, the device's answer, asked once and kept under the same key as the 2D maps'
- * (`BASEMAP_CONSENT_KEY`); then a check of the tile at the Place's origin and the one beside it (`judgeTiles`). Only a check
+ * (`BASEMAP_CONSENT_KEY`), so a no given on one of them ends the tiles here too; then a check of the tile at the Place's origin and the one beside it (`judgeTiles`). Only a check
  * that passes gives `tiles`. Tiles that stop loading afterwards are reported as the 2D maps report them (`TILE_ERROR_RUN`).
  */
 export class PlaneBasemap {
@@ -596,16 +607,25 @@ export class PlaneBasemap {
   private readonly deps: PlaneBasemapDeps
   private config: BasemapConfig = noBasemap()
   private at: { lat: number; lng: number } = { lat: 0, lng: 0 }
-  /** The answer given on this page: blocked storage (a private window) loses it, and the page keeps it until it closes. */
-  private remembered: ConsentAnswer | null = null
   /** Whether the check could judge the tiles, for the state a stalled map comes back to. */
   private checked = true
   private generation = 0
   private failedInARow = 0
   private disposed = false
+  private readonly stopListening: () => void
 
   constructor(deps: PlaneBasemapDeps) {
     this.deps = deps
+    this.stopListening = onConsent(deps.storage, BASEMAP_CONSENT_KEY, () => this.heard())
+  }
+
+  /** An answer was given, here or on another map: a no for this host ends its tiles at once. */
+  private heard(): void {
+    const answer = readConsent(this.deps.storage, BASEMAP_CONSENT_KEY)
+    if (!this.revocable || !answer || answer.allowed || answer.host !== this.hostName()) return
+    this.generation++
+    this.dropTiles()
+    this.show({ state: 'declined', host: answer.host })
   }
 
   private show(next: BasemapStatus): BasemapStatus {
@@ -652,8 +672,8 @@ export class PlaneBasemap {
       const origin = tileOrigin(config.urlTemplate)
       if (origin === null || !this.deps.ownOrigins().includes(origin)) {
         this.revocable = true
-        const answer = [this.remembered, readConsent(this.deps.storage, BASEMAP_CONSENT_KEY)].find((a) => a?.host === host) ?? null
-        if (answer === null) return this.show({ state: 'needs-consent', host })
+        const answer = readConsent(this.deps.storage, BASEMAP_CONSENT_KEY)
+        if (answer?.host !== host) return this.show({ state: 'needs-consent', host })
         if (!answer.allowed) return this.show({ state: 'declined', host })
       }
       return await this.check(host, mine)
@@ -691,25 +711,19 @@ export class PlaneBasemap {
     }
   }
 
-  private remember(allowed: boolean): string {
-    const host = this.hostName()
-    this.remembered = { host, allowed }
-    writeConsent(this.deps.storage, BASEMAP_CONSENT_KEY, this.remembered)
-    return host
+  private answer(allowed: boolean): void {
+    writeConsent(this.deps.storage, BASEMAP_CONSENT_KEY, { host: this.hostName(), allowed })
   }
 
   /** "Show map": yes for this host, kept on this device, and the check runs. */
   allow(): Promise<BasemapStatus> {
-    this.remember(true)
+    this.answer(true)
     return this.start(this.at)
   }
 
-  /** "Keep blank" or "Turn off": no for this host, kept on this device; the tiles go. */
+  /** "Keep blank" or "Turn off": no for this host, kept on this device; the tiles go (`heard`). */
   decline(): void {
-    const host = this.remember(false)
-    this.generation++
-    this.dropTiles()
-    this.show({ state: 'declined', host })
+    this.answer(false)
   }
 
   retry(): Promise<BasemapStatus> {
@@ -736,6 +750,7 @@ export class PlaneBasemap {
   dispose(): void {
     this.disposed = true
     this.generation++
+    this.stopListening()
     this.dropTiles()
   }
 }
@@ -767,27 +782,26 @@ export function planeCreditText(credits: ReadonlyArray<{ text: string }>): strin
   return credits.length > 0 ? `Map: ${credits.map((credit) => credit.text).join(' · ')}` : ''
 }
 
-const GRID_INSTEAD = 'A metric grid and a north arrow show instead.'
-
 /**
  * The words for the plane's basemap: the 2D maps' (`basemapStatusText`), except where those speak of pins on a blank map, which
- * the plane shows as a grid.
+ * the plane shows as a grid. `gridLines` is the plane's own: false where it draws only its north arrow.
  */
-export function planeBasemapWords(status: BasemapStatus): { headline: string; detail: string } {
+export function planeBasemapWords(status: BasemapStatus, gridLines = true): { headline: string; detail: string } {
+  const instead = gridLines ? 'A metric grid and a north arrow show instead.' : 'A north arrow shows instead.'
   switch (status.state) {
     case 'none':
-      return { headline: 'No basemap configured', detail: GRID_INSTEAD }
+      return { headline: 'No basemap configured', detail: instead }
     case 'unavailable':
-      return { headline: 'Basemap settings unavailable', detail: `The Scan server did not send them. ${GRID_INSTEAD}` }
+      return { headline: 'Basemap settings unavailable', detail: `The Scan server did not send them. ${instead}` }
     case 'misconfigured':
-      return { headline: 'Basemap setting is not valid', detail: `${basemapProblemText(status.problem)} ${GRID_INSTEAD}` }
+      return { headline: 'Basemap setting is not valid', detail: `${basemapProblemText(status.problem)} ${instead}` }
     case 'needs-consent':
       return {
         headline: `Show map tiles from ${status.host}?`,
-        detail: 'That host sees where the map is looking, your IP address and this app\'s address. Say no and a metric grid shows instead.',
+        detail: `That host sees where the map is looking, your IP address and this app's address. Say no and a ${gridLines ? 'metric grid' : 'north arrow'} shows instead.`,
       }
     case 'declined':
-      return { headline: 'Map tiles are off on this device', detail: `They would come from ${status.host}. ${GRID_INSTEAD}` }
+      return { headline: 'Map tiles are off on this device', detail: `They would come from ${status.host}. ${instead}` }
     default:
       return basemapStatusText(status)
   }

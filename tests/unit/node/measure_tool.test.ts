@@ -15,6 +15,7 @@ import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import { MeasureTool, distanceLabel } from '../../../src/viewer/measure.ts'
+import { describeHit } from '../../../src/viewer/measure-area-tool.ts'
 import type { PointScale } from '../../../src/viewer/measure-area.ts'
 
 /** The distance label is a DOM element: a stand-in for the little of `document` the tool uses, removed after the test. */
@@ -153,6 +154,22 @@ function measuresTheFloor(tool: MeasureTool, camera: THREE.Camera): void {
   assert.ok(distance !== null)
   assert.ok(Math.abs(distance - A.distanceTo(B)) < 1e-6, `read ${distance}, the floor points are ${A.distanceTo(B)} apart`)
 }
+
+test('it knows whether an end is on a dot: outlines and boxes are measured on their surface', (t) => {
+  fakeDocument(t)
+  const { camera, scene, scan, controls } = room()
+  controls.detach()
+  const tool = new MeasureTool(() => scene, viewport, (object) => describeHit(object, () => undefined))
+  tool.toggle()
+  measuresTheFloor(tool, camera)
+  assert.equal(tool.onDots, false)
+  tool.clear()
+  scan.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints([A.clone().setY(0.01)]), new THREE.PointsMaterial()))
+  scene.updateMatrixWorld(true)
+  const { x, y } = ndcOf(camera, A.clone().setY(0.01))
+  tool.handleClick(x, y, camera)
+  assert.equal(tool.onDots, true)
+})
 
 test('a detail level that is not being drawn is passed through', (t) => {
   fakeDocument(t)

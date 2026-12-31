@@ -4,8 +4,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
+import { applyCompareStyle } from '../../../src/viewer/compare-style.ts'
 import { SceneEditor } from '../../../src/viewer/editor.ts'
 import { kindColour, kindCss, STRUCTURE_COLOUR } from '../../../src/viewer/kind-colours.ts'
+import { buildDetectBoxes } from '../../../src/viewer/splat-detect-layer.ts'
 import { CV_PALETTE, labelDisplayHex } from '../../../src/shared/cv-palette.ts'
 
 const hsl = (hex: number): { h: number, s: number, l: number } => new THREE.Color(hex).getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace)
@@ -103,4 +105,130 @@ test('a scan\'s own dense mesh is drawn as wires: its edges would take too long 
   s.editor.setMode('wireframe')
   assert.equal((dense.material as unknown as THREE.MeshBasicMaterial).wireframe, true)
   assert.equal(dense.children.length, 0)
+})
+
+const fillOf = (mesh: THREE.Mesh): number => (mesh.material as THREE.Material).opacity
+
+test('a whole scan picked keeps its light fills, and a thing picked in it stands out', () => {
+  const s = scene()
+  const room = new THREE.Group()
+  room.userData = { scope: 'scan-root' }
+  s.root.add(room)
+  room.add(s.box)
+  s.editor.setMode('wireframe')
+  const light = fillOf(s.box)
+  s.editor.selectObject(room)
+  assert.equal(fillOf(s.box), light, 'as the other rooms are drawn')
+  s.editor.selectObject(s.box)
+  assert.ok(fillOf(s.box) > light)
+  s.editor.clearSelection()
+  assert.equal(fillOf(s.box), light)
+})
+
+test('the picked thing stays highlighted through a rename, a late stand-in and a switch of look', () => {
+  const s = scene()
+  s.editor.setMode('wireframe')
+  const light = fillOf(s.box)
+  s.editor.selectObject(s.box)
+  const picked = fillOf(s.box)
+  assert.ok(picked > light)
+
+  s.box.userData['label'] = 'bed'
+  s.editor.syncFromUserData(s.box)
+  assert.equal(fillOf(s.box), picked, 'renamed')
+  const late = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
+  s.box.add(late)
+  s.editor.drawLate(late)
+  assert.equal(fillOf(late), picked, 'its stand-in came in late')
+  s.editor.setMode('wireframe')
+  assert.equal(fillOf(s.box), picked, 'drawn again')
+
+  const tint = (): number => (s.box.material as THREE.MeshStandardMaterial).emissive.getHex()
+  s.editor.setMode('solid')
+  assert.notEqual(tint(), 0, 'the tint of the other looks')
+  s.editor.setMode('wireframe')
+  s.editor.clearSelection()
+  s.editor.setMode('solid')
+  assert.equal(tint(), 0, 'let go of in another look, it keeps no tint')
+})
+
+/**
+ * A chair as the editor holds it once loaded: `optimized` has its box in an LOD beside the exporter's wires, under the
+ * labelled node, where the box edges hang on those wires. Otherwise the labelled box is itself in the LOD, with its edges.
+ */
+function chair(optimized: boolean) {
+  const box = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
+  const lod = new THREE.LOD()
+  lod.addLevel(box, 8)
+  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(box.geometry), new THREE.LineBasicMaterial())
+  edges.userData = { kindOutline: true, layerType: 'detections' }
+  let top: THREE.Object3D = lod
+  if (optimized) {
+    top = new THREE.Group()
+    top.userData = { label: 'chair' }
+    const wires = new THREE.Mesh(box.geometry, new THREE.MeshBasicMaterial({ wireframe: true }))
+    wires.add(edges)
+    top.add(wires, lod)
+  } else {
+    box.userData = { label: 'chair' }
+    box.add(edges)
+  }
+  // The object's own fields, which its edits are written to. What it was made from keeps the scan's.
+  lod.userData = { label: 'chair' }
+  const root = new THREE.Scene()
+  root.add(top)
+  const editor = new SceneEditor()
+  editor.setScene(root)
+  const colours = (): number[] => [box, edges].map((node) => (node.material as THREE.MeshBasicMaterial).color.getHex())
+  return { root, lod, edges, editor, colours }
+}
+
+test('a renamed thing\'s box edges take its new colour with its fill, at once and when the scan is loaded again', () => {
+  for (const optimized of [true, false]) {
+    const { lod, editor, colours } = chair(optimized)
+    editor.setMode('wireframe')
+    assert.deepEqual(colours(), [kindColour('chair'), kindColour('chair')])
+    lod.userData['label'] = 'plant'
+    editor.syncFromUserData(lod)
+    assert.deepEqual(colours(), [kindColour('plant'), kindColour('plant')], `renamed, ${optimized ? 'optimized' : 'as uploaded'}`)
+
+    // A reload lays the saved name on the object before anything is drawn.
+    const again = chair(optimized)
+    again.lod.userData['label'] = 'plant'
+    again.editor.setMode('wireframe')
+    assert.deepEqual(again.colours(), [kindColour('plant'), kindColour('plant')], `loaded again, ${optimized ? 'optimized' : 'as uploaded'}`)
+  }
+})
+
+test('an unlabelled wall beside a thing in an LOD is no such thing', () => {
+  const { root, editor } = chair(false)
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshStandardMaterial())
+  root.add(wall)
+  editor.setMode('wireframe')
+  assert.equal((wall.material as unknown as THREE.MeshBasicMaterial).color.getHex(), STRUCTURE_COLOUR)
+})
+
+test('the compare tools\' tint goes over the box edges again after they are coloured', () => {
+  const { root, edges, editor } = chair(true)
+  editor.setMode('wireframe')
+  applyCompareStyle(root, { tint: 0xf06292, ghost: false })
+  const tinted = edges.material.color.getHex()
+  assert.notEqual(tinted, kindColour('chair'))
+  editor.setMode('wireframe')
+  applyCompareStyle(root, { tint: 0xf06292, ghost: false })
+  assert.equal(edges.material.color.getHex(), tinted)
+})
+
+test('the boxes of Detect objects keep their look: their own switch hides them', () => {
+  const { group, labels } = buildDetectBoxes([{ label: 'stool', position: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } }])
+  const box = labels[0]!.object as THREE.LineSegments
+  const own = box.material
+  const root = new THREE.Scene()
+  root.add(group)
+  const editor = new SceneEditor()
+  editor.setScene(root)
+  for (const mode of ['wireframe', 'semantic'] as const) {
+    editor.setMode(mode)
+    assert.equal(box.material, own, mode)
+  }
 })

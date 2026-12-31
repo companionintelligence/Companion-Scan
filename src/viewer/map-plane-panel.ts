@@ -6,8 +6,9 @@
  * decision is src/viewer/map-plane-model.ts's (tests/unit/node/wp-geo-map-plane.test.ts):
  *
  *  - It is on by default in a Place whose georeference places the map and disabled where nothing does. Where only a phone's
- *    fix places it, the desktop editor has it on and says it is rough, and the headset off (`mapPlaneToggle`). Nothing is asked of the Scan server or of a
- *    tile host until the plane is shown.
+ *    fix places it, the desktop editor has it on and says it is rough, and the headset off. After Clear location it is off in
+ *    both until it is turned on (`mapPlaneToggle`). Nothing is asked of the Scan server or of a tile host until the plane is
+ *    shown.
  *  - The basemap is the 2D maps' (`PlaneBasemap`): the Scan server's setting, the device's own answer about a third-party host,
  *    and a check of two tiles. Its words and buttons are in the panel, and while tiles are drawn their credit is too, as links;
  *    in a headset session, where no page is on screen, the plane draws it on the floor ahead (`MapPlane.setCredit`).
@@ -56,8 +57,15 @@ const ASKS: ReadonlySet<string> = new Set(['needs-consent', 'misconfigured', 'pr
 /** Side of a vector tile's picture on the floor, px: twice a plain tile's, for edges that hold up close. */
 const VECTOR_TILE_PX = 512
 
-/** How the plane asks for tiles: the checked basemap's addresses, signed when it is asked, and its status counters. */
-function sourceOf(tiles: PlaneTiles, basemap: PlaneBasemap): MapPlaneTileSource {
+/** Bright street tiles at this grey sit behind the scans' colours. */
+const DARK_TILES = 0x6a7280
+
+/**
+ * How the plane asks for tiles: the checked basemap's addresses, signed when it is asked, and its status counters. In the
+ * desktop editor (`desk`) tiles that come as pictures are darkened. Vector ones are drawn dark already: darkened again, their
+ * roads can't be told from the land.
+ */
+export function sourceOf(tiles: PlaneTiles, basemap: Pick<PlaneBasemap, 'tileLoaded' | 'tileFailed'>, desk: boolean): MapPlaneTileSource {
   const { config, access } = tiles
   // The scans' stage is dark in both themes, and the map under them with it.
   let vector: ReturnType<typeof openVectorTiles> | null = null
@@ -71,6 +79,7 @@ function sourceOf(tiles: PlaneTiles, basemap: PlaneBasemap): MapPlaneTileSource 
     maxZoom: config.kind === 'vector' ? VECTOR_PLANE_ZOOM : config.maxZoom,
     // Vector tiles have had their second try (`openVectorTiles`).
     retry: config.kind !== 'vector' && config.proxiedFrom !== undefined,
+    ...(desk && config.kind !== 'vector' ? { tint: DARK_TILES } : {}),
     loaded: () => basemap.tileLoaded(),
     failed: () => basemap.tileFailed(),
   }
@@ -93,12 +102,12 @@ class PlaneDriver {
   private source: MapPlaneTileSource | null = null
   private ownNear: number | null = null
 
-  private readonly roughToo: boolean
+  /** The desktop editor: on over a phone's fix too (mapPlaneToggle), darkened tiles (sourceOf), and a metre grid the view has already. */
+  readonly desk: boolean
 
-  /** `roughToo`: on by default over a rough location too (mapPlaneToggle). `tint`: what the tiles are multiplied by. */
-  constructor(deps: PlaneBasemapDeps, anisotropy: number, { roughToo = false, tint }: { roughToo?: boolean; tint?: number } = {}) {
-    this.roughToo = roughToo
-    this.plane = new MapPlane({ anisotropy, tint })
+  constructor(deps: PlaneBasemapDeps, anisotropy: number, desk = false) {
+    this.desk = desk
+    this.plane = new MapPlane({ anisotropy, gridLines: !desk })
     this.basemap = new PlaneBasemap(deps)
     this.basemap.onChange = () => {
       this.syncSource()
@@ -128,7 +137,7 @@ class PlaneDriver {
   }
 
   refresh(): void {
-    this.toggle = mapPlaneToggle(this.setup, this.slug === null ? null : this.choices.get(this.slug) ?? null, this.roughToo)
+    this.toggle = mapPlaneToggle(this.setup, this.slug === null ? null : this.choices.get(this.slug) ?? null, this.desk)
     this.plane.setVisible(this.toggle.on)
     // The basemap is read once the plane is first shown in a Place, and checked at that Place's origin.
     if (this.toggle.on && !this.started && this.setup?.ok) {
@@ -142,7 +151,7 @@ class PlaneDriver {
     const tiles = this.basemap.tiles
     if (tiles !== this.tiles) {
       this.tiles = tiles
-      this.source = tiles ? sourceOf(tiles, this.basemap) : null
+      this.source = tiles ? sourceOf(tiles, this.basemap, this.desk) : null
     }
     this.plane.setSource(this.source)
   }
@@ -175,7 +184,7 @@ function renderBasemap(
   doc: Document,
   parts: { status: HTMLElement | null; actions: HTMLElement | null; credit: HTMLElement | null },
 ): void {
-  const words = planeBasemapWords(driver.basemap.status)
+  const words = planeBasemapWords(driver.basemap.status, !driver.desk)
   if (parts.status) parts.status.innerHTML = `<strong>${escapeHtml(words.headline)}</strong>${words.detail ? ` ${escapeHtml(words.detail)}` : ''}`
   if (parts.actions) {
     parts.actions.replaceChildren(...planeBasemapActions(driver.basemap.status, driver.basemap.revocable).map(({ action, label }) => {
@@ -223,7 +232,7 @@ export interface EditorMapPlaneHost {
   footprintOf(scanId: string): FootprintShape[]
   /** The map can be shown, or not, for another reason than before: Show reads it again. */
   changed?(): void
-  /** The desktop editor: the map is on over a rough location too, and its tiles are darkened for the dark view. */
+  /** The desktop editor: the map is on over a phone's fix too, its bright tiles are darkened, and the metre grid is Floor's. */
   desk: boolean
 }
 
@@ -240,9 +249,6 @@ export interface EditorMapPlane {
   scanPlaced(scanId: string, placement: number[]): void
 }
 
-/** Bright street tiles at this grey sit behind the scans' colours. */
-const DARK_TILES = 0x6a7280
-
 /** The map plane of the desktop editor's 3D view and its panel (`#map-plane-panel`). Its switch is Show's (./show-menu.ts). */
 export function createEditorMapPlane(host: EditorMapPlaneHost, doc: Document = document): EditorMapPlane {
   let driver: PlaneDriver | null = null
@@ -257,7 +263,7 @@ export function createEditorMapPlane(host: EditorMapPlaneHost, doc: Document = d
   const part = <T extends HTMLElement>(role: string): T | null => panel?.querySelector<T>(`[data-role="${role}"]`) ?? null
 
   function build(renderer: THREE.WebGLRenderer): PlaneDriver {
-    const made = new PlaneDriver(browserBasemapDeps(), renderer.capabilities.getMaxAnisotropy(), host.desk ? { roughToo: true, tint: DARK_TILES } : {})
+    const made = new PlaneDriver(browserBasemapDeps(), renderer.capabilities.getMaxAnisotropy(), host.desk)
     made.onChange = () => { signature = '' }
     panel = doc.getElementById('map-plane-panel')
     if (panel) {

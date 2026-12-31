@@ -18,6 +18,7 @@ Ask can also read back what people wrote about their things in **More details �
 | --- | --- |
 | “Where are the chairs?” or “What do they look like?” | The saved descriptions, one per labelled object. Text the vision model wrote is left out, because it can quote what it read in a photo. |
 | “Which chair has the green scarf?” or “How many chairs are in the kitchen?” | The descriptions that contain those words. An object nobody described is not in the list. |
+| “Where is the red chair?”, then “What does it look like?” | The same descriptions again. “It” and “they” keep the words of the question before. Where Ask can't tell which ones were meant, it doesn't list them all as an answer. |
 
 Ask finds words. It does not work out what they are about: a chair “by the wooden cabinet” is listed for “wooden chairs”, so the answer shows each description and says to read it. A description kept from the vision model with a build from before 25 December 2026 carries no mark of it, so it reads as a person's.
 

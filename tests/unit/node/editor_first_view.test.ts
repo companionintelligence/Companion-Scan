@@ -540,10 +540,10 @@ function viewerLine(head: string): string {
 }
 
 /** The editor's openPlace, with the layers as the page starts them and the last place's switches and look. */
-function placeSwitch() {
+function placeSwitch(explore = false) {
   const body = new Set(['room-view-no-names'])
   const opened = new Function('LAYER_ORDER', 'LAYERS_HIDDEN_BY_DEFAULT', 'document', `
-    const DESK_ON = true
+    const DESK_ON = true, EXPLORE_ON = ${explore}
     ${viewerLine('const DESK_HIDDEN')}
     ${viewerFunction('layerStartsOn')}
     const globalLayerVisible = Object.fromEntries(LAYER_ORDER.map((type) => [type, layerStartsOn(type)]))
@@ -579,6 +579,14 @@ test('each place opens on its outlines and names, whatever the last one had swit
   assert.deepEqual([named, read], ['Lake cabin', null])
   // The grid is part of the floor.
   assert.match(viewerFunction('initWorldScene'), /grid\.visible = DESK_ON \? floorOn : groundGrid\?\.visible \?\? true/)
+})
+
+test('a curated gallery opens every place without the capture rig, the next one too', () => {
+  const { layers } = placeSwitch(true)
+  assert.deepEqual([layers['cameraPath'], layers['cameraFrustums'], layers['labels']], [false, false, true])
+  // The page starts from the same rule, with nothing laid over it.
+  assert.match(VIEWER, /\nconst EXPLORE_ON = explorePath\(/)
+  assert.doesNotMatch(VIEWER, /globalLayerVisible\.camera\w+ = false/)
 })
 
 test('the things\' shapes follow the look until somebody switches them', () => {

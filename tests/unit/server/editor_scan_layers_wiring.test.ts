@@ -46,9 +46,11 @@ test('G4: a scan layer\'s points are neither in the point cloud layer nor among 
 
 test('a new scan root takes over the scan\'s layers before the scan is registered and the view applied', () => {
   const integrate = fn('integrateScanRoot')
-  inOrder(integrate, 'collectPoints(root)', 'scanLayers.adoptRoot(scan.scanId, root)', 'the layers are read after the point cloud is')
-  inOrder(integrate, 'scanLayers.adoptRoot(scan.scanId, root)', 'loadedScans.set(scan.scanId', 'and before the root is the scan\'s')
-  inOrder(integrate, 'scanLayers.adoptRoot(scan.scanId, root)', 'applyLayerVisibility()', 'and before the switches are applied')
+  inOrder(integrate, 'collectPoints(root)', 'scanLayers.adoptRoot(scan.scanId, root, lidarStartsOn)', 'the layers are read after the point cloud is')
+  inOrder(integrate, 'scanLayers.adoptRoot(scan.scanId, root, lidarStartsOn)', 'loadedScans.set(scan.scanId', 'and before the root is the scan\'s')
+  inOrder(integrate, 'scanLayers.adoptRoot(scan.scanId, root, lidarStartsOn)', 'applyLayerVisibility()', 'and before the switches are applied')
+  // The editor's raw LiDAR starts off, unless it is all the scan has.
+  assertMatch(integrate, /const lidarStartsOn = !DESK_ON \|\| !\(\['points', 'mesh', 'detections'\] as const\)\.some\(\(type\) => layerNodes\.get\(type\)\?\.size\)/)
   // The outlines hide the point cloud. A scan layer follows its own switch over them.
   assertMatch(fn('applyLayerVisibility'), /scanLayers\.applyVisibility\(true\)/)
 })

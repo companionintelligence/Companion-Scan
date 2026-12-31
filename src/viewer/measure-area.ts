@@ -360,6 +360,8 @@ export interface PointSource {
   scanId: string | null
   /** The point is on a stand-in model drawn for a detected object, not on the captured surface. */
   standIn: boolean
+  /** The point is a dot of a point cloud, not on a mesh. */
+  onDots?: true
 }
 
 /** How far a scan root's scale may be from 1 and still count as the captured size. */

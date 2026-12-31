@@ -103,6 +103,8 @@ export function buildDetectBoxes(objects: DetectObject[]): {
 } {
   const group = new THREE.Group()
   group.name = 'splat-detect-boxes'
+  // Their switch alone shows or hides them, in every view mode (SceneEditor.setMode).
+  group.userData['overView'] = true
   const labels: DetectLabelMarker[] = []
   const unitEdges = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1))
   for (let i = 0; i < objects.length; i++) {

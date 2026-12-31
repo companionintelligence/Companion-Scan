@@ -376,19 +376,24 @@ const withoutWhereabouts = (text: string) => text.replace(/\b(?:in|inside|around
 const aboutThePlace = /\b(?:rooms|floors|scans)\b|^\W*what(?:'s|’s| is| are| do (?:i|we) have)\b.*\b(?:in|inside|around) (?:my|our|the|this) (?:whole )?(?:house|home|place)\b/i
 
 /** History may identify a subject, never supply its count or assert it exists.
- * Stop at a topic switch or ambiguous reference. Ignore assistant claims. */
-export function followUpKind(task: SceneTask, question: string, history: Message[]) {
+ * Stop at a topic switch or ambiguous reference. Ignore assistant claims.
+ * `questions` runs from the one that named the kind to the latest: "it" can be the red one that was asked for. */
+export function followUp(task: SceneTask, question: string, history: Message[]): { kind: string; questions: string[] } | undefined {
+  const questions: string[] = []
   if (!refersToPriorKind(question) || mentionedKinds(withoutWhereabouts(question)).size) return
   for (const message of history.slice().reverse()) {
     if (message.role !== 'user') continue
     const topic = taskFor({ question: message.content, history: [] })
     if (topic !== 'overview' && topic !== task) return
     const kinds = mentionedKinds(withoutWhereabouts(message.content))
-    if (kinds.size) return kinds.size === 1 ? [...kinds][0] : undefined
+    questions.unshift(message.content)
+    if (kinds.size) return kinds.size === 1 ? { kind: [...kinds][0]!, questions } : undefined
     // An older kind is not what "they" means after a question about the house. "And in my house?" is still about it.
     if (!refersToPriorKind(message.content) && aboutThePlace.test(message.content)) return
   }
 }
+
+export const followUpKind = (task: SceneTask, question: string, history: Message[]) => followUp(task, question, history)?.kind
 
 export const asksForChanges = (text: string) =>
   /\b(what(?:'s| has)? changed|what(?:'s| is) different|changes since|compare (?:the |these |both )?(?:two )?(?:walks|scans|rescans))\b/i.test(text)

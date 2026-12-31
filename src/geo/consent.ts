@@ -5,8 +5,9 @@
  * look up the street address?", ./geocode-consent.ts) is the second, under its own key (wave 14, ticket 0004; F-08). An answer
  * belongs to the host it named: a different host is asked again.
  *
- * Nothing here throws: unreadable or blocked storage reads as no answer, and a save that storage refuses is lost
- * (a private window), so a caller keeps the answer for the page itself.
+ * There is one answer on a page, whichever of its maps asked: a save tells the others (`onConsent`), so a no stops them all at
+ * once. Nothing here throws: unreadable or blocked storage reads as no answer, and an answer storage refuses to keep (a
+ * private window) is kept here until the page closes.
  */
 
 /** What an answer needs of localStorage. */
@@ -21,8 +22,14 @@ export interface ConsentAnswer {
   allowed: boolean
 }
 
-/** The answer saved under `key`, or null when there is none, it is unreadable, or storage is blocked. */
+/** The answers storage refused to keep, by key. Each is newer than what storage still holds, so an old yes there never beats a no. */
+const unkept = new Map<string, { storage: ConsentStorage | null; answer: ConsentAnswer }>()
+const listeners = new Set<{ storage: ConsentStorage | null; key: string; heard: () => void }>()
+
+/** The answer given under `key`, or null when there is none, it is unreadable, or storage is blocked. */
 export function readConsent(storage: ConsentStorage | null, key: string): ConsentAnswer | null {
+  const held = unkept.get(key)
+  if (held && held.storage === storage) return held.answer
   try {
     const raw = storage?.getItem(key)
     if (!raw) return null
@@ -33,11 +40,33 @@ export function readConsent(storage: ConsentStorage | null, key: string): Consen
   }
 }
 
-/** Saves the answer under `key`. Blocked storage (a private window) loses it: the page keeps it until it closes. */
+/** Saves the answer under `key` and tells whoever listens. Blocked storage (a private window) loses it: the page keeps it until it closes. */
 export function writeConsent(storage: ConsentStorage | null, key: string, answer: ConsentAnswer): void {
+  let kept = false
   try {
     storage?.setItem(key, JSON.stringify(answer))
+    kept = storage !== null
   } catch { /* blocked or full */ }
+  if (kept) unkept.delete(key)
+  else unkept.set(key, { storage, answer })
+  for (const listener of [...listeners]) if (listener.storage === storage && listener.key === key) listener.heard()
+}
+
+/** Calls `heard` after every answer saved under `key`, on this page or in another tab. Returns what stops it. */
+export function onConsent(storage: ConsentStorage | null, key: string, heard: () => void): () => void {
+  const listener = { storage, key, heard }
+  const inAnotherTab = (event: StorageEvent): void => {
+    if (event.key !== key) return
+    // Storage has it, and it is newer than an answer this page could not keep.
+    unkept.delete(key)
+    heard()
+  }
+  listeners.add(listener)
+  globalThis.addEventListener?.('storage', inAnotherTab)
+  return () => {
+    listeners.delete(listener)
+    globalThis.removeEventListener?.('storage', inAnotherTab)
+  }
 }
 
 /** localStorage, or null where reading it throws (blocked storage) or there is none (a test, a worker). */

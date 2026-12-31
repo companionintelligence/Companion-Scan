@@ -11,7 +11,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import * as THREE from 'three'
+import { VIEW_COPY } from '../../../src/ui/fp/view-copy.ts'
 import { madeAt, madeState } from '../../../src/project/room-model.ts'
+import { SceneEditor } from '../../../src/viewer/editor.ts'
+import { pictureHiddenNodes, scannedInView } from '../../../src/viewer/object-picture.ts'
 import { createPlanView } from '../../../src/viewer/plan-view.ts'
 
 const VIEWER = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
@@ -103,7 +106,7 @@ test('Photo-real that none of the rooms can draw leaves Show on the look that is
   const said: string[] = []
   const { setLook, alone, look } = new Function('setLingBotPointsVisible', 'document', 'setScanSplatVisible', 'applyLayerVisibility', 'worldGen', 'shownScans',
     'madeAt', 'world', 'refusedSplatScans', 'loadTrainedSplat', 'standSplat', 'say', 'tooBigToShow', 'roomOrScan', 'scanSplatLayers', 'refreshPanel', 'editor',
-    `let lookAsked = 'outlines', photoRealAlone = false, scanSplatVisible = false, dotColour = 'own', lingbotShowPoints = false
+    `let lookAsked = 'outlines', photoRealAlone = false, scanSplatVisible = false, dotColour = 'own', lingbotShowPoints = false, lookBeforeSplat = 'outlines'
     const drawShapes = () => {}
     ${viewerFunction('lookNow')}
     ${viewerFunction('drawLook')}
@@ -151,25 +154,132 @@ test('Show\'s Meshes switch turns the scans\' mesh layer on and off', () => {
   assert.match(VIEWER, /^const SHOWN_LAYERS: [^\n]*\n[^\n]* mesh: \['mesh'\],/m)
 })
 
-test('unticking Show trained splat while Photo-real is picked brings the dots back', () => {
-  const handlers = new Map<string, (event: { target: { checked: boolean } }) => void>()
-  const document = { getElementById: (id: string) => ({ addEventListener: (_type: string, handler: (event: { target: { checked: boolean } }) => void) => handlers.set(id, handler) }) }
-  const calls: string[] = []
-  const state = new Function('document', 'selectedScanId', 'scanLayers', 'setScanSplatVisible', 'applyLayerVisibility',
-    `let photoRealAlone = true
+/** "Show trained splat" and Show's looks over one scan, which has a trained splat or none. */
+function splatSwitch(splat: { loaded: object } | null) {
+  let toggled: (event: { target: { checked: boolean } }) => void = () => {}
+  const document = { getElementById: () => ({ addEventListener: (_type: string, handler: typeof toggled) => { toggled = handler } }) }
+  const editor = { mode: 'wireframe', setMode(mode: string) { this.mode = mode } }
+  const root = { add() {} }
+  const layers = new Map<string, unknown>(splat ? [['kitchen', splat]] : [])
+  const page = new Function('document', 'editor', 'scanSplatLayers', 'root', 'madeAt',
+    `let lookAsked = 'outlines', lookBeforeSplat = 'outlines', photoRealAlone = false, scanSplatVisible = false, dotColour = 'own', lingbotShowPoints = false, drawn = 0
+    const selectedScanId = 'kitchen', scanLayers = { hideSplats() {} }, world = { jobs: [] }, worldGen = 1, refusedSplatScans = new Set(), lingbotOverlays = new Map()
+    const scene = {}, renderer = {}, attachSparkRenderer = () => {}, ensureScanRootInWorld = () => root
+    const shownScans = () => [{ scanId: 'kitchen' }], drawShapes = () => {}, refreshPanel = () => {}, applyLayerVisibility = () => { drawn += 1 }
+    const setLingBotPointsVisible = (on) => { lingbotShowPoints = on }, setScanSplatVisible = (on) => { scanSplatVisible = on }
+    ${viewerFunction('lookNow')}
+    ${viewerFunction('drawLook')}
+    ${viewerFunction('setLook')}
+    ${viewerFunction('standSplat')}
     ${viewerStatement("document.getElementById('splat-layer-toggle')?.addEventListener('change'")}
-    return () => photoRealAlone`,
-  )(
-    document,
-    null,
-    { hideSplats: () => {} },
-    (on: boolean) => calls.push(`splat ${on}`),
-    () => calls.push('redraw'),
-  ) as () => boolean
+    return { setLook, standSplat, now: () => [lookNow(), editor.mode, lookAsked], drawn: () => drawn, alone: () => photoRealAlone }`,
+  )(document, editor, layers, root, () => null) as {
+    setLook(look: string): Promise<void>, standSplat(scan: object, layer: object): void, now(): string[], drawn(): number, alone(): boolean
+  }
+  return { ...page, layers, tick: (checked: boolean) => toggled({ target: { checked } }) }
+}
 
-  handlers.get('splat-layer-toggle')!({ target: { checked: false } })
-  assert.equal(state(), false)
-  assert.deepEqual(calls, ['splat false', 'redraw'])
+test('unticking Show trained splat while Photo-real is picked brings the dots back', async () => {
+  const page = splatSwitch({ loaded: {} })
+  await page.setLook('dots')
+  await page.setLook('photoReal')
+  const before = page.drawn()
+  page.tick(false)
+  assert.equal(page.alone(), false)
+  assert.deepEqual(page.now(), ['dots', 'solid', 'dots'])
+  assert.ok(page.drawn() > before)
+})
+
+test('Show trained splat takes the outlines away with the look Show names, and gives them back', () => {
+  const page = splatSwitch({ loaded: {} })
+  page.tick(true)
+  assert.deepEqual(page.now(), ['photoReal', 'solid', 'photoReal'])
+  page.tick(false)
+  assert.deepEqual(page.now(), ['outlines', 'wireframe', 'outlines'])
+})
+
+test('Show trained splat with no splat to draw leaves the look, until one that was loading is there', () => {
+  const page = splatSwitch(null)
+  page.tick(true)
+  assert.deepEqual(page.now(), ['outlines', 'wireframe', 'outlines'])
+  const layer = { loaded: { mesh: { parent: null } } }
+  page.layers.set('kitchen', layer)
+  page.standSplat({ scanId: 'kitchen' }, layer)
+  assert.deepEqual(page.now().slice(0, 2), ['photoReal', 'solid'])
+  page.tick(false)
+  assert.deepEqual(page.now(), ['outlines', 'wireframe', 'outlines'])
+})
+
+test('another scan\'s load leaves the picked thing picked, and drawn so', () => {
+  const integrate = viewerFunction('integrateScanRoot')
+  assert.match(integrate, /\n {2}\} else if \(selectedTransformTarget\) \{\n[^\n]*\n {4}editor\.selectObject\(selectedTransformTarget\)\n {2}\}\n/)
+  assert.ok(integrate.indexOf('editor.setMode(editor.mode)') < integrate.indexOf('editor.selectObject(selectedTransformTarget)'), 'after everything is drawn again')
+})
+
+test('a press that hits nothing is told to press the dots only while some are drawn', () => {
+  const words = (look: string, clouds: Array<{ visible: boolean }>) => new Function('lookNow', 'drawnScans', 'loadedScans', 'VIEW_COPY',
+    `${viewerFunction('missWords')}return missWords()`)(() => look, () => [{ scanId: 'kitchen' }], new Map([['kitchen', { points: clouds }]]), VIEW_COPY)
+  assert.equal(words('outlines', [{ visible: false }]), VIEW_COPY.missNoDots)
+  assert.equal(words('outlines', [{ visible: true }]), VIEW_COPY.miss, 'a scan with nothing to outline keeps its dots')
+  assert.equal(words('model', []), VIEW_COPY.miss)
+  assert.doesNotMatch(VIEW_COPY.missNoDots, /dots/)
+  // Add a thing takes its place from the same view.
+  assert.match(viewerFunction('placeObjectAt'), /pressed\(missWords\(\), TOUCH\)/)
+})
+
+test('Fill with AI pictures the scan itself in the outlines look, and puts the look back', async () => {
+  const scene = new THREE.Scene()
+  const root = new THREE.Group()
+  root.userData = { scope: 'scan-root' }
+  const cloud = new THREE.Points(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0.1, 0.2, 0), new THREE.Vector3(-0.2, 0.4, 0.1)]), new THREE.PointsMaterial())
+  const hiddenCloud = cloud.clone()
+  hiddenCloud.userData = { hidden: true }
+  const sofa = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
+  sofa.userData = { label: 'sofa' }
+  const rug = new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshStandardMaterial({ map: new THREE.Texture() }))
+  const rugOwn = rug.material
+  root.add(cloud, hiddenCloud, sofa, rug)
+  const map = new THREE.Group()
+  map.name = 'Map plane'
+  map.userData = { overView: true }
+  map.add(new THREE.Mesh(new THREE.PlaneGeometry(9, 9), new THREE.MeshBasicMaterial({ map: new THREE.Texture() })))
+  scene.add(root, map)
+  const editor = new SceneEditor()
+  editor.setScene(scene)
+  editor.setMode('wireframe')
+  editor.selectObject(sofa)
+  const camera = new THREE.PerspectiveCamera()
+  camera.position.set(0, 0, 5)
+  camera.updateMatrixWorld(true)
+  let shot: unknown[] | null = null
+  const seen = () => [cloud.visible, hiddenCloud.visible, sofa.visible, map.visible, rug.material === rugOwn]
+  const renderer = {
+    domElement: { width: 300, height: 200, toDataURL: () => 'data:image/jpeg;base64,AAAA' },
+    render: () => { shot = seen() },
+  }
+  const loadedScans = new Map([['kitchen', { loaded: true, root, layerNodes: new Map([['points', new Set([cloud, hiddenCloud])], ['mesh', new Set([sofa, rug])]]) }]])
+  const { picture, draw } = new Function('THREE', 'scene', 'renderer', 'camera', 'editor', 'loadedScans', 'pictureHiddenNodes', 'scannedInView',
+    `let marksStale = false
+    const transformControls = null, splatsAround = () => [], spaceViews = { unwind() {}, sync() {} }, scanRendered = () => true, trainedSplatShown = () => false
+    const scanSplatLayers = new Map(), globalLayerVisible = { points: true, mesh: true }, liveState = {}, scanSplat4DLayers = new Map(), scanLayers = { applyVisibility() {} }
+    const syncTrainedSplats = () => {}, syncSplatReview = () => {}, worldGroup = null, labels = [], stitch = null, frameReference = { apply() {} }, drawShow = () => {}
+    ${viewerFunction('hasOutlines')}
+    ${viewerFunction('applyLayerVisibility')}
+    ${viewerFunction('renderObjectPicture')}
+    return { picture: renderObjectPicture, draw: applyLayerVisibility }`,
+  )(THREE, scene, renderer, camera, editor, loadedScans, pictureHiddenNodes, scannedInView) as { picture(obj: THREE.Object3D): Promise<Blob | null>, draw(): void }
+  draw()
+  const [before, fill] = [seen(), (sofa.material as THREE.Material).opacity]
+  assert.deepEqual(before, [false, false, true, true, false], 'the outlines look')
+
+  assert.ok(await picture(sofa), 'there is a picture')
+  assert.deepEqual(shot, [true, false, false, false, true], 'the dots and the capture\'s own colours, with no box and no street map')
+  assert.deepEqual([editor.mode, seen(), (sofa.material as THREE.Material).opacity], ['wireframe', before, fill], 'the look is back, with the sofa picked')
+
+  // Only the street map is in the shot: nothing was scanned there.
+  root.remove(cloud, rug)
+  loadedScans.get('kitchen')!.layerNodes.get('points')!.clear()
+  assert.equal(await picture(sofa), null)
 })
 
 test('model dots read before a scan\'s 3D file came move to the root it brings', () => {

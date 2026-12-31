@@ -390,6 +390,29 @@ test('a layered GLB opened as a scan: its LiDAR node starts shown, its splat hid
   assertEquals(rows(page).map((row) => row.toggle.checked), [true, true])
 })
 
+test('where the page keeps raw LiDAR off, the LiDAR in a scan\'s GLB starts off and keeps a person\'s switch', async () => {
+  const page = fakePage()
+  const { host } = fakeHost(() => new Response('no', { status: 404 }))
+  const panel = createScanLayersPanel(host)
+  const lidarOf = (root: THREE.Object3D): THREE.Object3D => {
+    let found: THREE.Object3D | null = null
+    root.traverse((obj) => { if (obj instanceof THREE.Points) found = obj })
+    return found!
+  }
+  const first = await loadGlb(buildGlb([lidarNode()], [KHR]))
+  panel.adoptRoot('scan-1', first, false)
+  await settle()
+  panel.applyVisibility(true)
+  assertEquals([rows(page)[0]!.toggle.checked, lidarOf(first).visible], [false, false])
+
+  switchRow(page, 0, true)
+  const again = await loadGlb(buildGlb([lidarNode()], [KHR]))
+  panel.adoptRoot('scan-1', again, false)
+  await settle()
+  panel.applyVisibility(true)
+  assertEquals([rows(page)[0]!.toggle.checked, lidarOf(again).visible], [true, true])
+})
+
 test('a Place switch while a layer file loads frees the file and draws nothing', async () => {
   const page = fakePage()
   let release: () => void = () => {}

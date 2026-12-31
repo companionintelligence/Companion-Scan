@@ -9,7 +9,7 @@ import type { PlaceSource } from '../agent_mcp/mcp_server.ts'
 import { isJsonContentType, readTextCapped } from '../wp-a-body.ts'
 import { roomIdeaLabels, wantsRoomIdea } from './room_idea.ts'
 import { askSceneHub, sceneHubModels, SceneHubError } from './hub.ts'
-import { asksForChanges, boundsFor, checkLiveAnswer, compareScans, evidenceAnswer, followUpKind, mentionedKinds } from './evidence.ts'
+import { asksForChanges, boundsFor, checkLiveAnswer, compareScans, evidenceAnswer, followUp, mentionedKinds } from './evidence.ts'
 import { savedMemoryAnswer } from './saved_memory.ts'
 import { describedAnswer, describedNote, personDescriptions, withoutDescriptions } from './described.ts'
 import { captureAnswer } from './capture.ts'
@@ -108,7 +108,8 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
         if (!await check()) return c.json(stale, 409)
         return c.json(reply)
       }
-      const focus = followUpKind(task, safe.question, safe.history)
+      const earlier = followUp(task, safe.question, safe.history)
+      const focus = earlier?.kind
       const current = async () => {
         if (!await check()) changed = true
         return !changed
@@ -119,8 +120,10 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
       const diagnostic = task !== 'workshop' && !previous ? captureAnswer(safe.question, facts.diagnostic) : null
       // Redacted before it is matched or cut: a cut through an address would leave a part the redaction does not know.
       const said = memory ? await source.redact(personDescriptions(memory), worlds) : []
+      // "It" keeps the words of the earlier questions, "load-bearing" among them, so their limit is kept too.
+      const limit = boundsFor(task, [safe.question, ...earlier?.questions ?? []].join('\n').toLowerCase())
       const recall = memory && !diagnostic && task !== 'workshop'
-        ? describedAnswer(memory, said, safe.question, focus, boundsFor(task, safe.question.toLowerCase())) ?? savedMemoryAnswer(memory, safe.question, focus, said)
+        ? describedAnswer(memory, said, safe.question, earlier, limit) ?? savedMemoryAnswer(memory, safe.question, focus, said)
         : null
       const direct: ReturnType<typeof evidenceAnswer> = previous ?? diagnostic ?? recall ?? (compare && task !== 'workshop' && asksForChanges(safe.question)
         ? compare() : evidenceAnswer(facts, safe.question, focus, safe.history))

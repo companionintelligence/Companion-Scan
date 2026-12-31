@@ -226,7 +226,7 @@ import { boundsFootprint, planFootprint, type FootprintShape } from '../world/sc
 import { fetchScanDetails, saveScanDetails, type ScanDetailsAnswer, type ScanDetailsSaveOutcome, type ScanGeoClientEnv } from '../world/scan-geo-client'
 import { createEditorMapPlane } from './map-plane-panel'
 import { mapPlaneSetup } from './map-plane-model'
-import { kindColour, kindCss } from './kind-colours'
+import { kindCss } from './kind-colours'
 import { LAYER_ORDER, LAYERS_HIDDEN_BY_DEFAULT } from '../world/layers'
 import { buildAnchorPin } from '../world/anchor-marker'
 import { sessionAnchorPositions } from '../world/anchor-placement'
@@ -874,20 +874,17 @@ const floorPlanFiles = new Map<string, { plan: PlanFileData | null; loading: boo
  * in 4D. The rest is on: the outlines, the names, the floor, the path and the line-up marks.
  */
 const DESK_HIDDEN: ReadonlySet<LayerType> = new Set<LayerType>(['cameraFrustums', 'rgbFrames', 'depth', 'semanticMasks', 'splat4d'])
+/** A curated gallery opens on the room. The capture rig is still available from the normal View controls. */
+const EXPLORE_ON = explorePath(document.querySelector<HTMLMetaElement>('meta[name="scan-explore"]')?.content, location.origin, !accessToken) !== null
 /** Whether a layer is on when the page opens, and in the editor when it opens another place. */
 function layerStartsOn(type: LayerType): boolean {
+  if (EXPLORE_ON && (type === 'cameraPath' || type === 'cameraFrustums')) return false
   return !(DESK_ON ? DESK_HIDDEN : LAYERS_HIDDEN_BY_DEFAULT).has(type)
 }
 const globalLayerVisible = LAYER_ORDER.reduce((acc, type) => {
   acc[type] = layerStartsOn(type)
   return acc
 }, {} as Record<LayerType, boolean>)
-
-// A curated gallery opens on the room. The capture rig is still available from the normal View controls.
-if (explorePath(document.querySelector<HTMLMetaElement>('meta[name="scan-explore"]')?.content, location.origin, !accessToken)) {
-  globalLayerVisible.cameraPath = false
-  globalLayerVisible.cameraFrustums = false
-}
 
 let renderer: THREE.WebGLRenderer
 let camera: THREE.PerspectiveCamera
@@ -3919,7 +3916,9 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
   addAnchorMarker(root, scan, layerNodes)
   createSemanticLabels(root, scan.scanId)
   // The scan layers drawn under the root this replaces move to this one; the layer nodes in this GLB are read from it.
-  scanLayers.adoptRoot(scan.scanId, root)
+  // The editor keeps raw LiDAR off, unless it is all this scan has to look at (showDepthAlone says the same of the phone's).
+  const lidarStartsOn = !DESK_ON || !(['points', 'mesh', 'detections'] as const).some((type) => layerNodes.get(type)?.size)
+  scanLayers.adoptRoot(scan.scanId, root, lidarStartsOn)
 
   worldGroup.add(root)
   const visible = previous?.loaded ? previous.visible : scanChosen(scan)
@@ -3959,6 +3958,9 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
     // stays nobody's pick (openingScanId).
     if (match) selectEditableObject(match, false, match === root && openingScanId === scan.scanId)
     else clearSelection()
+  } else if (selectedTransformTarget) {
+    // What is picked is in another scan, and is drawn as picked again: setScene() let go of it.
+    editor.selectObject(selectedTransformTarget)
   }
   // Lifted objects belong to the scan, not to the selection: a world of rooms
   // should show every room's placed furniture at once. Gated on the world's own
@@ -4591,7 +4593,7 @@ function addDetectionBounds(
 
   const edges = new THREE.EdgesGeometry(mesh.geometry, 15)
   const wire = new THREE.LineSegments(edges, boundEdgeMaterial.clone())
-  wire.material.color.setHex(kindColour(String(data['tag'] ?? data['label'] ?? '')))
+  // The editor colours it by what the thing is, here and after a rename (SceneEditor.setMode, syncFromUserData).
   wire.userData['kindOutline'] = true
   wire.name = `${node.name || data['label']} detection bounds`
   wire.renderOrder = 2
@@ -5365,8 +5367,9 @@ function standSplat(scan: ScanManifest, layer: ScanSplatLayer | null): void {
   if (!scene || !root || layer!.loaded!.mesh.parent === root) return
   attachSparkRenderer(renderer, scene)
   root.add(layer!.loaded!.mesh)
-  // What can be shown by itself changed with it.
-  applyLayerVisibility()
+  // What can be shown by itself changed with it. One asked for in the Splat tools while it loaded takes the outlines' place.
+  if (editor.mode === 'wireframe' && lookNow() === 'photoReal') drawLook('photoReal')
+  else applyLayerVisibility()
 }
 
 async function refreshSplatLayerPanel(scanId: string): Promise<void> {
@@ -6964,7 +6967,7 @@ function placeObjectAt(ndx: number, ndy: number): void {
     if (scan && floor) target = { scanId: scan.manifest.scanId, position: { x: floor.x, y: floor.y, z: floor.z } }
   }
   if (!target) {
-    say({ message: pressed(VIEW_COPY.miss, TOUCH), kind: 'err' })
+    say({ message: pressed(missWords(), TOUCH), kind: 'err' })
     return
   }
   setAddToolActive(false)
@@ -7173,11 +7176,21 @@ async function renderObjectPicture(obj: THREE.Object3D): Promise<Blob | null> {
   shot.position.copy(center).addScaledVector(direction, -(radius / Math.sin(THREE.MathUtils.degToRad(shot.fov / 2))) * 1.15)
   shot.lookAt(center)
   shot.updateMatrixWorld(true)
-  // The gizmo is not part of the object, and nothing the editor draws for the objects and the room is scanned. They are
-  // hidden for the shot only: the canvas is read in the same task as the render, before it is shown.
+  // Outlines hide the dots and paint over the capture's own colours, as colouring by kind does, so the shot is of the
+  // scans as they are. The look is put back below.
+  const look = editor.mode
+  const drawAs = (mode: ViewMode): void => {
+    if (editor.mode === mode) return
+    editor.setMode(mode)
+    applyLayerVisibility()
+  }
+  drawAs('solid')
+  // The gizmo is not part of the object, the street map is not of the room, and nothing the editor draws for the objects
+  // and the room is scanned. They are hidden for the shot only: the canvas is read in the same task as the render, before
+  // it is shown.
   const roots = [...loadedScans.values()].filter((loaded) => loaded.loaded).map((loaded) => loaded.root)
-  const helper = transformControls?.getHelper()
-  const hidden = [...(helper ? [helper] : []), ...pictureHiddenNodes(roots)]
+  const aside = [transformControls?.getHelper(), scene.getObjectByName('Map plane')].filter((node) => node !== undefined)
+  const hidden = [...aside, ...pictureHiddenNodes(roots)]
   const wasVisible = hidden.map((node) => node.visible)
   for (const node of hidden) node.visible = false
   let dataUrl: string | null = null
@@ -7188,6 +7201,7 @@ async function renderObjectPicture(obj: THREE.Object3D): Promise<Blob | null> {
     }
   } finally {
     hidden.forEach((node, index) => { node.visible = wasVisible[index]! })
+    drawAs(look)
   }
   if (!dataUrl) return null
   try {
@@ -9120,14 +9134,22 @@ document.getElementById('lingbot-map-points-toggle')?.addEventListener('change',
 document.getElementById('lingbot-map-path-toggle')?.addEventListener('change', (e) => {
   setLingBotPathVisible((e.target as HTMLInputElement).checked)
 })
+// "Show trained splat". Asked for, it takes the place of the selected scan's Scan layers splat.
 document.getElementById('splat-layer-toggle')?.addEventListener('change', (e) => {
   const on = (e.target as HTMLInputElement).checked
-  // Asked for, the trained splat takes the place of the selected scan's Scan layers splat.
+  const before = lookNow()
   if (on && selectedScanId) scanLayers.hideSplats(selectedScanId)
   setScanSplatVisible(on)
-  // Photo-real hid the dots of each room with a splat. With the splats hidden, the dots come back.
   if (!on) photoRealAlone = false
-  applyLayerVisibility()
+  if (on && before !== 'photoReal') lookBeforeSplat = before
+  // A splat that is drawn is Show's Photo-real: the outlines or dots give way to it, and come back once it is hidden. A
+  // splat that isn't there leaves the look alone.
+  if (lookNow() === before) {
+    applyLayerVisibility()
+    return
+  }
+  lookAsked = on ? 'photoReal' : lookBeforeSplat
+  drawLook(lookAsked)
 })
 document.getElementById('splat-detect-toggle')?.addEventListener('change', (e) => {
   setScanDetectVisible((e.target as HTMLInputElement).checked)
@@ -9204,6 +9226,12 @@ function measureView(): MeasureView {
   return { kind: 'area', points: areaMeasure.points.length, result, missed: areaMeasure.missed, closed: areaMeasure.closed }
 }
 
+/** What a press that hit nothing is told to press. Outlines and a trained splat can hide every dot. */
+function missWords(): string {
+  const dots = lookNow() === 'model' || drawnScans().some((scan) => loadedScans.get(scan.scanId)!.points.some((cloud) => cloud.visible))
+  return dots ? VIEW_COPY.miss : VIEW_COPY.missNoDots
+}
+
 // Area and angles (./measure-area-tool.ts), which has its own clicks and keys.
 const areaMeasure = installAreaMeasure({
   getScene: () => scene,
@@ -9231,7 +9259,11 @@ const strips = mountToolStrips({
   stopAdding: () => setAddToolActive(false),
   onPlan: () => planOn,
   measuring: () => (measuringKind() === null || ROOM_VIEW_ON ? null : measureView()),
-  onModel: () => lookNow() === 'model',
+  measuredOn: () => {
+    const dots = measure.active ? measure.onDots : areaMeasure.points.some(({ source }) => source.onDots)
+    return !dots ? 'surface' : lookNow() === 'model' ? 'model' : 'dots'
+  },
+  miss: missWords,
   measure: setMeasuring,
   undoPoint: () => areaMeasure.undo(),
   clearPoints: () => {
@@ -9518,10 +9550,13 @@ function drawLook(look: Look): void {
 
 /** The look asked for last: one that is still loading stops when another is picked. */
 let lookAsked: Look = DESK_ON ? 'outlines' : 'dots'
+/** The look Photo-real took the place of, for when the trained splat is hidden again. */
+let lookBeforeSplat: Look = lookAsked
 
 async function setLook(look: Look): Promise<void> {
   const before = lookNow()
   lookAsked = look
+  if (look === 'photoReal' && before !== 'photoReal') lookBeforeSplat = before
   drawLook(look)
   const gen = worldGen
   // One at a time: a splat can be a hundred megabytes.

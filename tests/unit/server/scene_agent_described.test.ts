@@ -248,3 +248,57 @@ test('"they" is the last thing asked about, and the house is one', async t => {
   for (const middle of ['Where are they in my house?', 'How many are in my house?', 'And in the whole house?'])
     assert.deepEqual(listed(await ask('What do they look like?', turns('How many chairs are there?', middle))), [true, true, true, true], middle)
 })
+
+/** Asks the last of `questions` after the others. */
+const after = (ask: (question: string, history: unknown[]) => Promise<Reply>, questions: readonly string[]) =>
+  ask(questions.at(-1)!, questions.slice(0, -1).flatMap(content => [{ role: 'user', content }, { role: 'assistant', content: 'ok' }]))
+
+test('"it" and "they" are the ones that were asked for, not every one of that kind', async t => {
+  const { ask, requests } = await place(t)
+  const [red, attic, all] = [[false, false, true, false], [false, false, false, true], [true, true, true, true]]
+  for (const [expected, ...questions] of [
+    [red, 'Where is the red chair?', 'What does it look like?'],
+    [red, 'Which chair is red?', 'Where is it?'],
+    [red, 'Where is the red chair?', 'What does it look like?', 'And where is it?'],
+    [red, 'Where is the red chair?', 'Is it heavy?', 'Where is it?'],
+    [red, 'Where are the two red chairs?', 'What do they look like?'],
+    [attic, 'Which chairs are in the attic?', 'Where are they?'],
+    // A word in the follow-up is added.
+    [attic, 'How many chairs are there?', 'Where are they in the attic?', 'What do they look like?'],
+    [[true, false, false, false], 'How many chairs are on the patio?', 'Where are they with a scarf?'],
+    // Nothing told them apart.
+    [all, 'Where are the chairs?', 'What do they look like?'],
+    [all, 'How many chairs did I scan?', 'Where are they?'],
+    [all, 'Are there any chairs?', 'Where are they?'],
+    [all, 'Where is the red chair?', 'What about the chairs?', 'Where are they?'],
+  ] as [boolean[], ...string[]][]) assert.deepEqual(listed(await after(ask, questions)), expected, questions.join(' '))
+  assert.equal(requests.length, 0)
+})
+
+test('where the ones meant can\'t be told, "it" and "they" go on as before', async t => {
+  const { ask, add, replies } = await place(t)
+  await add('table', { description: 'pine table, kitchen' })
+  for (const questions of [
+    ['Which chair is not red?', 'What does it look like?'],
+    ['Which chair is broken?', 'What does it look like?'],
+    ['Is there a red chair?', 'What does it look like?'],
+    ['Where are the chair and the table?', 'What do they look like?'],
+    ['Where are the chairs?', 'Which ones are red?', 'What do they look like?'],
+    ['Where are the chairs?', 'And the other one?', 'What does it look like?'],
+    ['Where is the red chair?', 'Where are they in the kitchen?'],
+  ]) {
+    replies.push(async () => ({ data: completion('From the Hub.') }))
+    assert.equal((await after(ask, questions)).answer, 'From the Hub.', questions.join(' '))
+  }
+  assert.match((await after(ask, ['Which chair is not red?', 'Where is it?'])).answer, /matches need a closer look/)
+  // A kind named in the follow-up is a new subject.
+  assert.match((await after(ask, ['Where is the red chair?', 'What does the table look like?'])).answer, /^I have 1 label for “table”\.\npine table/)
+})
+
+test('"it" keeps the limit of the question it goes back to, and one dated thing its last sighting', async t => {
+  const { ask, add, patch, scanId } = await place(t)
+  await add('wall', { description: 'brick wall, load bearing I think' })
+  assert.match((await after(ask, ['Which wall is load-bearing?', 'What does it look like?'])).answer, /^A scan cannot identify load-bearing walls[^]*brick wall/)
+  await patch({ targetId: scanId + ':sofa_002:lod', description: 'green, under the window' })
+  assert.match((await after(ask, ['Where is the green sofa?', 'Where is it?'])).answer, /2026-11-10 18:00 UTC\.\nIts saved description: green, under the window/)
+})

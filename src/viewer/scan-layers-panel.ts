@@ -9,7 +9,7 @@
  *    and degree are checked once read; a layer refused then is switched off with the reason, and stays off.
  *  - A layer node inside the scan's own GLB (a layered GLB opened as a scan) is the same layer, already loaded. It is
  *    filed here, not under the point cloud (G4). Its LiDAR points start shown, as they were when they counted as the
- *    scan's points; its splat's fallback points stay hidden, and switching the row on puts a SplatMesh in their place
+ *    scan's points, unless the page keeps raw LiDAR off (the editor's Show); its splat's fallback points stay hidden, and switching the row on puts a SplatMesh in their place
  *    (./khr-splat.ts).
  *  - The LiDAR controls (point size; colour by RGB or by confidence) set every LiDAR layer in the Place.
  *  - "Download layered GLB" is the server's bundle: the scan with every layer in one file.
@@ -92,8 +92,9 @@ export interface ScanLayersHost {
 export interface ScanLayersPanel {
   /** Draws the section for the selected scan, asking for its layer list the first time. */
   render(): void
-  /** A scan's GLB root was attached or replaced: the layers drawn from files move to it, the ones in the GLB are read from it. */
-  adoptRoot(scanId: string, root: THREE.Object3D): void
+  /** A scan's GLB root was attached or replaced: the layers drawn from files move to it, the ones in the GLB are read from it. `lidarStartsOn` is
+   *  whether LiDAR points in the GLB are drawn until somebody switches them. */
+  adoptRoot(scanId: string, root: THREE.Object3D, lidarStartsOn?: boolean): void
   /** Puts each layer's visibility back (a view-mode switch shows every point). `pointsAllowed` is the view mode's say on points. */
   applyVisibility(pointsAllowed: boolean): void
   /** The splat one of the scan's rows draws now, or null. The scan's trained splat is not drawn with it (./viewer.ts). */
@@ -650,7 +651,7 @@ export function createScanLayersPanel(host: ScanLayersHost): ScanLayersPanel {
       }
     },
 
-    adoptRoot(scanId, root) {
+    adoptRoot(scanId, root, lidarStartsOn = true) {
       const state = stateOf(scanId)
       state.phonePoints = hasPhonePoints(root)
       for (const layer of state.layers.values()) {
@@ -675,9 +676,8 @@ export function createScanLayersPanel(host: ScanLayersHost): ScanLayersPanel {
       }
       for (const [key, next] of found) {
         if (state.layers.has(key)) continue
-        // A LiDAR node starts shown, as it was when it counted as the scan's points; a splat starts hidden, its fallback
-        // points never drawn.
-        const layer = newLayer(key, next.type, next.record, 'glb', switches.get(key) ?? next.type === 'lidar-points')
+        // A LiDAR node starts as the page says; a splat starts hidden, its fallback points never drawn.
+        const layer = newLayer(key, next.type, next.record, 'glb', switches.get(key) ?? (next.type === 'lidar-points' && lidarStartsOn))
         layer.node = next.points
         layer.count = positionCount(next.points)
         if (next.type === 'lidar-points') {

@@ -4,15 +4,19 @@
  *
  *   VITE_URL=https://localhost:5199 npx playwright test --project=chromium-mock mock-editor-street-map
  */
-import { test, expect, type Page } from '@playwright/test'
-import { closeShow, openShow, showSwitch } from './support/editor-page'
-import { openSampleHome, sampleHome } from './support/sample-home'
+import { test, expect, type Locator, type Page } from '@playwright/test'
+import { closeShow, openLeftPanel, openShow, showSwitch } from './support/editor-page'
+import { homeWorld, openSampleHome, sampleHome } from './support/sample-home'
 
 test.use({ serviceWorkers: 'block' })
 test.setTimeout(120_000)
 
-/** Greenwich, where the meridian is. */
-const LOCATED = { localFrame: { axes: { x: 'east', y: 'up', z: 'south' }, units: 'meters' }, originGeoPose: { lat: 51.4779, lng: -0.0015 } }
+/** Greenwich, where the meridian is: a phone's fix, so one of the scans has it too. */
+const FIX = { lat: 51.4779, lng: -0.0015 }
+const LOCATED = {
+  localFrame: { axes: { x: 'east', y: 'up', z: 'south' }, units: 'meters' }, originGeoPose: FIX,
+  scans: (homeWorld()['scans'] as object[]).map((scan, i) => (i === 0 ? { ...scan, geoPose: FIX } : scan)),
+}
 const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
 
 async function tileServer(page: Page): Promise<string[]> {
@@ -65,6 +69,62 @@ for (const viewport of [{ width: 1440, height: 860 }, { width: 390, height: 844 
     await expect(panel).toBeHidden()
   })
 }
+
+/** A press in the middle of it, and at each end, reaches it: nothing cuts it off or lies over it. */
+const whole = (item: Locator) => expect.poll(() => item.evaluate((el) => {
+  const { left, right, top, bottom } = el.getBoundingClientRect()
+  const y = (top + bottom) / 2
+  return [[(left + right) / 2, top + 2], [(left + right) / 2, bottom - 2], [left + 4, y], [right - 4, y]].every(([x, at]) => {
+    const hit = document.elementFromPoint(x!, at!)
+    return hit !== null && el.contains(hit)
+  })
+}))
+
+for (const viewport of [{ width: 844, height: 390 }, { width: 844, height: 340 }, { width: 667, height: 331 }, { width: 568, height: 320 }]) {
+  test(`on a phone on its side the question, both answers and the credit are in view, at ${viewport.width} by ${viewport.height}`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await sampleHome(page, { world: LOCATED })
+    await tileServer(page)
+    await openSampleHome(page)
+    const panel = page.locator('#map-plane-panel')
+    await expect(panel).toContainText('Show map tiles from tiles.example.test?')
+    await whole(panel.getByRole('button', { name: 'Keep blank' })).toBe(true)
+    await whole(panel.getByRole('button', { name: 'Show map' })).toBe(true)
+    await panel.getByRole('button', { name: 'Show map' }).click()
+    await expect(panel.locator('details')).toHaveJSProperty('open', false)
+    await whole(panel.getByRole('link', { name: '© Example maps' })).toBe(true)
+    await expect(page.locator('#compass-widget')).toBeVisible()
+  })
+}
+
+for (const width of [768, 1024, 1440]) {
+  test(`the assistant leaves the compass, the scale and the map's question in view, at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 })
+    await sampleHome(page, { world: LOCATED })
+    await tileServer(page)
+    await openSampleHome(page)
+    await expect(page.locator('#map-plane-panel')).toContainText('Show map tiles from')
+    await page.locator('#editor-companion').getByRole('button', { name: 'Ask Companion' }).click()
+    await expect(page.locator('.scene-companion')).toBeVisible()
+    await whole(page.locator('#compass-widget')).toBe(true)
+    await whole(page.locator('#scale-widget')).toBe(true)
+    await whole(page.locator('#map-plane-panel').getByRole('button', { name: 'Show map' })).toBe(true)
+  })
+}
+
+test('on a phone an open list leaves the strip over it to the rooms\' names', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 667 })
+  await sampleHome(page, { world: LOCATED })
+  await tileServer(page)
+  await openSampleHome(page)
+  await expect(page.locator('#map-plane-panel')).toBeVisible()
+  await openLeftPanel(page)
+  await expect(page.locator('#world-hud')).toBeHidden()
+  await expect(page.locator('#map-plane-panel')).toBeHidden()
+  await page.locator('#sidebar-close').click()
+  await expect(page.locator('#world-hud')).toBeVisible()
+  await expect(page.locator('#map-plane-panel')).toBeVisible()
+})
 
 test('a place with no location says so in Show and opens where it is set', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 860 })

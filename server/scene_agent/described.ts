@@ -56,6 +56,11 @@ const fill = new Set(['a', 'an', 'the', 'my', 'our', 'its', 'it', 'them', 'is', 
   'this', 'these', 'those', 'with', 'has', 'have', 'in', 'inside', 'at', 'on', 'by', 'near', 'beside', 'next', 'against', 'around',
   // Where everything asked about is: they narrow nothing.
   'house', 'home', 'place', 'scan', 'scene'])
+/** Words that ask about a kind and don't say which of them: "Did I scan any chairs?", "And in the whole house?" */
+const asking = new Set(['how', 'many', 'what', 'where', 'when', 'about', 'any', 'some', 'do', 'does', 'did', 'can', 'was', 'were', 'i', 'we', 'you',
+  'they', 'me', 's', 'show', 'find', 'count', 'number', 'see', 'seen', 'scanned', 'leave', 'put', 'last', 'whole'])
+/** A later question that can settle on some of them: "Which ones are red?", "And the other one?" */
+const picks = /^(?:and|(?:what|how) about|how many)\b|\b(?:which|ones?|others?|another|rest|of (?:them|these|those))\b/i
 
 const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
 /** What a plural can be the plural of: "vases" is not "vas", so each spelling is tried. */
@@ -76,7 +81,7 @@ function named(phrase: string, kinds: ReadonlySet<string>): { kind: string; befo
 
 function request(question: string, kinds: ReadonlySet<string>, focus?: string) {
   const ask = question.trim().toLowerCase().replace(/’/g, '\'').replace(/\s+/g, ' ').replace(/[?.! ]+$/, '')
-    .replace(/^(?:please |(?:can|could|would) you (?:please )?)/, '').replace(/^(where|what)'s /, '$1 is ')
+    .replace(/^(?:and )?(?:please |(?:can|could|would) you (?:please )?)?/, '').replace(/^(where|what)'s /, '$1 is ')
   if (unanswerable.test(ask)) return
   const first = (list: RegExp[]) => list.map(form => form.exec(ask)?.[1]).find(Boolean)
   const where = first(askWhere)
@@ -90,7 +95,8 @@ function request(question: string, kinds: ReadonlySet<string>, focus?: string) {
   if (linked) [noun, rest] = [linked[1]!, linked[2]! + ' ' + rest]
   // "The chair and the table" are two questions.
   if (/,| and /.test(noun)) return
-  const subject = pronoun.test(noun) ? focus ? { kind: focus, before: '' } : undefined : named(noun, kinds)
+  const back = pronoun.test(noun)
+  const subject = back ? focus ? { kind: focus, before: '' } : undefined : named(noun, kinds)
   if (!subject) return
   // "How many rooms have a chair" is about rooms, and "the other chairs" about what was said before.
   if (/\b(?:has|have|is|are|that|other|others|another|rest)\b/.test(subject.before)) return
@@ -100,10 +106,28 @@ function request(question: string, kinds: ReadonlySet<string>, focus?: string) {
   const asked = [...before, ...words(rest.replace(/ ones?$/, ''))].filter(word => !fill.has(word))
   // "The room" is where it all is. "The living room" isn't.
   if (asked.length === 1 && asked[0] === 'room') asked.pop()
-  // A bare count is the inventory's (evidence.ts), and so is one that a word here can't narrow.
-  if ((count || which) && !asked.length) return
   // "The two red chairs": the number is a word like any other until nothing has it.
-  return { kind: subject.kind, asked: [...new Set(asked)], without: counted && before.length ? before[0] : undefined, where: !!where, place: !!where || !!first(askLook) }
+  return { kind: subject.kind, asked: [...new Set(asked)], without: counted && before.length ? before[0] : undefined, where: !!where, place: !!where || !!first(askLook),
+    back, bare: !!(count || which) && !asked.length }
+}
+
+/** The words that say which ones "it" or "they" are, from the questions since the kind was named: none for all of them, and
+ * undefined where it can't be told. */
+function narrowed(questions: readonly string[], kinds: ReadonlySet<string>, kind: string) {
+  const asked: string[] = []
+  let without: string | undefined
+  for (const [i, question] of questions.entries()) {
+    const turn = request(question, kinds, i ? kind : undefined)
+    if (turn) {
+      if (turn.kind !== kind) return
+      asked.push(...turn.asked)
+      without ??= turn.without
+      continue
+    }
+    const rest = words(question).filter(word => !fill.has(word) && !asking.has(word)).join(' ')
+    if (i ? rest && picks.test(question.trim()) : requestedKind(rest) !== kind) return
+  }
+  return { asked, without }
 }
 
 const cut = (text: string) => text.length > LINE_MAX ? text.slice(0, LINE_MAX - 1).trimEnd() + '…' : text
@@ -120,33 +144,40 @@ function cutAround(text: string, asked: readonly string[]): string {
 }
 
 /** `said` is `personDescriptions`, redacted. `limit` is what no scan can settle (evidence.ts `boundsFor`): said first where
- * only a place or a look is asked for, and otherwise the whole answer. Null for a question this can't answer. */
-export function describedAnswer(memory: SavedSightings, said: readonly string[], question: string, focus?: string, limit?: string | null) {
+ * only a place or a look is asked for, and otherwise the whole answer. `earlier` is what "it" goes back to (evidence.ts
+ * `followUp`). Null for a question this can't answer. */
+export function describedAnswer(memory: SavedSightings, said: readonly string[], question: string,
+  earlier?: { kind: string; questions: readonly string[] }, limit?: string | null) {
   const kinds = memory.inventory.things.map(({ object }) => briefKind(kindOf(object)))
-  const query = request(question, new Set(kinds), focus)
-  if (!query || (limit && !query.place)) return null
+  const query = request(question, new Set(kinds), earlier?.kind)
+  // A bare count is the inventory's (evidence.ts), and so is one that a word here can't narrow.
+  if (!query || query.bare || (limit && !query.place)) return null
+  const before = query.back && earlier ? narrowed(earlier.questions, new Set(kinds), earlier.kind) : undefined
+  // One of them was meant, and which can't be told: listing them all would hide that.
+  if (query.back && !before) return null
   const { kind } = query
   const all = kinds.flatMap((own, i) => own === kind ? [said[i] ?? ''] : [])
   const written = all.filter(Boolean)
   if (!written.length) return null
-  // One dated object has a fuller answer to "where": when it was seen and what is near it.
-  if (!limit && query.where && all.length === 1 && !query.asked.length) {
-    const dated = savedMemoryAnswer(memory, 'where is the ' + kind, undefined, said)
-    if (dated?.savedText) return dated
-  }
   // Only whether the words are there. What each is said of (the chair, or the cabinet it stands by) is the reader's to see.
   const having = (asked: readonly string[]) => written.filter(text => {
     const own = words(text)
     return asked.every(word => own.some(other => sameWord(word, other)))
   })
-  let asked: readonly string[] = query.asked
+  const without = before?.without ?? query.without
+  let asked: readonly string[] = [...new Set([...before?.asked ?? [], ...query.asked])]
   let found = having(asked)
-  if (!found.length && query.without) {
-    asked = asked.filter(word => word !== query.without)
+  if (!found.length && without) {
+    asked = asked.filter(word => word !== without)
     found = having(asked)
   }
   // Nobody wrote it down. That says nothing about the objects themselves.
   if (!found.length) return null
+  // One dated object has a fuller answer to "where": when it was seen and what is near it.
+  if (!limit && query.where && all.length === 1 && !query.asked.length) {
+    const dated = savedMemoryAnswer(memory, 'where is the ' + kind, undefined, said)
+    if (dated?.savedText) return dated
+  }
   const total = all.length + (all.length === 1 ? ' label' : ' labels') + ' for “' + kind + '”'
   const blank = all.length - written.length
   const lead = (limit ? limit + '\n' : '') + (asked.length

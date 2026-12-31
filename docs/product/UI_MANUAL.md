@@ -454,7 +454,7 @@ hasn't got. Where it is off they take the request from anybody, so only the edit
 
 **Scan with a phone**, under Add a room in the left panel, gives a link and a QR to the scanner for this Place, naming the Place (`?world=` and `?project=`) and holding no key: a phone signs in, and a signed-in account holds a role on every Place. Where the server has no sign-in and asks for a key all the same, the link is the scanner link the server gave, with the Place named as well. A copy the page cannot make itself (plain http) leaves the text selected in a field (`src/viewer/device-link.ts`, `src/viewer/scanner-share.ts`; `tests/unit/node/phone_scan_link.test.ts`, `tests/unit/server/phone_scan_link.test.ts`).
 
-In a window under 1100 px Help and Account are behind **More**. A menu closes on a press outside it or on Escape.
+In a window under 1100 px Help and Account are behind the **?** button, which opens Help at once where there is no account. A menu closes on a press outside it or on Escape.
 
 #### The tools
 
