@@ -416,6 +416,16 @@ test('offline, a share link opens the page an earlier load kept whatever token i
     'another world is another page, never loaded: the editor\'s precached copy, as the server answers /editor with it')
 })
 
+test('offline, local room proposal navigation stays in its own shell without a Place or scanner fallback', async () => {
+  const worker = loadFetchHandler()
+  worker.keep('/index.html', 'scanner home', HTML)
+  worker.keep('/room-proposal.html', 'proposal picker', HTML)
+  worker.setNetwork(unreachable)
+  for (const path of ['/room-proposal', '/room-proposal.html?reload']) {
+    assert.equal(await worker.answer(path, { navigate: true }), 'proposal picker')
+  }
+})
+
 test('offline, the editor\'s address opens the editor\'s precached page, as the server answers it, and no other page does', async () => {
   const worker = loadFetchHandler()
   worker.keep('/index.html', 'scanner home', HTML)

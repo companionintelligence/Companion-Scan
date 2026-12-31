@@ -34,7 +34,7 @@ try {
       for (const [, ref] of refs) await check(ref)
     }
   }
-  for (const entry of ['/', '/viewer.html', '/scanner.html', '/pair.html', '/agents.html', '/webxr.html',
+  for (const entry of ['/', '/viewer.html', '/room-proposal.html', '/scanner.html', '/pair.html', '/agents.html', '/webxr.html',
     '/quest.html', '/xr-world.html', '/icon-192.png', '/manifest.json', '/sw.js']) await check(entry)
   assert(checked.size > 11, 'No linked assets exercised')
   console.log(JSON.stringify({ server: health.version, checked: checked.size, files: [...checked] }, null, 2))

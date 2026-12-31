@@ -1,0 +1,143 @@
+import { expect, test, type Page } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { readProposal } from '../src/viewer/proposal/model'
+import { openSampleHome, sampleHome } from './support/sample-home'
+
+const fixture = 'tests/fixtures/room-proposal.glb'
+test.use({ serviceWorkers: 'block', reducedMotion: 'reduce' })
+async function open(page: Page) {
+  await page.locator('#file').setInputFiles(fixture)
+  await expect(page.getByRole('heading', { name: 'Room proposal', exact: true })).toBeVisible()
+  await expect(page.locator('#counts')).toHaveText('1 movable · 1 fixed')
+  await expect(page.locator('#piece option')).toHaveCount(1)
+  await expect(page.locator('canvas')).toBeInViewport({ ratio: 0.99 })
+}
+
+test('the Place menu opens an independent proposal page without carrying the Place, query or referrer', async ({
+  page,
+}) => {
+  const home = await sampleHome(page)
+  await openSampleHome(page)
+  await page.locator('#place-menu > summary').click()
+  await page.getByRole('link', { name: 'Review a room proposal' }).click()
+  await expect(page).toHaveURL(/\/room-proposal\.html$/)
+  expect(await page.evaluate(() => document.referrer)).toBe('')
+  await expect(page.locator('#command')).toHaveText('python3 scripts/video-room.py VIDEO OUTPUTDIR')
+  await page.locator('#source').selectOption('photos')
+  await expect(page.locator('#command')).toHaveText(
+    'python3 scripts/video-room.py --frames DIRECTORY OUTPUTDIR',
+  )
+  await open(page)
+  expect(home.writes).toEqual([])
+})
+
+test('a shared Place link never hands a token to the local proposal picker', async ({ page }) => {
+  await sampleHome(page, { world: { members: [{ memberId: 'editor', role: 'editor', token: 'editor-key' }] } })
+  await openSampleHome(page, '&token=editor-key')
+  await expect(page.locator('[href="/room-proposal.html"]')).toHaveCount(0)
+})
+
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+  [320, 568],
+  [568, 320],
+]) {
+  test(
+    'a local edit exports a new GLB and resets without account or evidence access at ' + width,
+    async ({ page }) => {
+      await page.setViewportSize({ width, height })
+      const requests: string[] = []
+      page.on('request', (request) => {
+        const url = new URL(request.url())
+        if (
+          request.method() !== 'GET' ||
+          (['xhr', 'fetch'].includes(request.resourceType()) && url.protocol !== 'blob:')
+        ) {
+          requests.push(request.method() + ' ' + url.pathname)
+        }
+      })
+      await page.goto('/room-proposal.html')
+      await open(page)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+      for (const id of ['#fit', '#top', '#export', '#another']) {
+        const button = page.locator(id)
+        await expect(button).toBeInViewport({ ratio: 0.99 })
+        expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      }
+      await page.locator('#top').click()
+      await page.locator('#fit').click()
+      await page.locator('#x').press('ArrowRight')
+      await page.locator('#z').press('ArrowLeft')
+      await page.locator('#y').press('ArrowRight')
+      await expect(page.locator('#reset')).toBeEnabled()
+      await page.screenshot({ path: test.info().outputPath('room-' + width + '.png') })
+      const download = page.waitForEvent('download')
+      await page.locator('#export').click()
+      const saved = await download
+      expect(saved.suggestedFilename()).toBe('room-design.glb')
+      const file = readProposal(Uint8Array.from(readFileSync(await saved.path())).buffer)
+      expect(file.parts[0].position).toEqual([0.5, -1, -1])
+      expect(file.parts[1].position).toEqual([0.01, -0.49, -0.51])
+      await page.locator('#reset').click()
+      await expect(page.locator('#dx')).toHaveText('0')
+      await expect(page.locator('#reset-all')).toBeDisabled()
+      await page.locator('#back').click()
+      await page.getByRole('button', { name: 'Keep editing' }).click()
+      await expect(page.locator('canvas')).toBeVisible()
+      expect(requests).toEqual([])
+    },
+  )
+}
+
+test('an invalid replacement cannot erase the previous proposal or request external images', async ({
+  page,
+}) => {
+  await page.goto('/room-proposal.html')
+  await open(page)
+  await page.locator('#x').press('ArrowRight')
+  let leaked = false
+  await page.route('https://example.invalid/**', async (r) => {
+    leaked = true
+    await r.abort()
+  })
+  const bad = Buffer.from('{"images":[{"uri":"https://example.invalid/asset.png"}]}')
+  await page.locator('#file').setInputFiles({ name: 'room.glb', mimeType: 'model/gltf-binary', buffer: bad })
+  await page.getByRole('button', { name: 'Discard edits' }).click()
+  await expect(page.locator('#status')).toContainText('Could not open')
+  await expect(page.locator('#reset-all')).toBeEnabled()
+  await expect(page.locator('#dx')).toHaveText('0.01')
+  await expect(page.locator('canvas')).toBeVisible()
+  expect(leaked).toBe(false)
+})
+
+test('an emulated headset can view a local tabletop and return to the same edits', async ({ page }) => {
+  await page.goto('/room-proposal.html')
+  await page.evaluate(async () => {
+    const module = '/src/test/webxr-emulation.ts'
+    const { installWebXREmulation } = await import(/* @vite-ignore */ module)
+    await installWebXREmulation()
+    const xr = navigator.xr!
+    const request = xr.requestSession.bind(xr)
+    xr.requestSession = async (mode, options) => {
+      const session = await request(mode, options)
+      ;(window as unknown as { reviewSession: XRSession }).reviewSession = session
+      return session
+    }
+  })
+  await open(page)
+  await page.locator('#z').press('ArrowRight')
+  await page.locator('#vr').click()
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as unknown as { reviewSession?: XRSession }).reviewSession?.renderState.baseLayer != null,
+      ),
+    )
+    .toBe(true)
+  await page.evaluate(() => (window as unknown as { reviewSession: XRSession }).reviewSession.end())
+  await expect(page.locator('#dz')).toHaveText('0.01')
+  await page.locator('#reset-all').click()
+  await expect(page.locator('#dz')).toHaveText('0')
+  await expect(page.locator('canvas')).toBeInViewport({ ratio: 0.99 })
+})

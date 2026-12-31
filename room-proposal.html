@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="theme-color" content="#061c25" />
+    <title>Room proposal · Companion Scan</title>
+    <link rel="icon" href="/icon-192.png" />
+    <link rel="stylesheet" href="/styles/room-proposal.css" />
+  </head>
+  <body>
+    <header>
+      <a href="/viewer.html" id="back"><span aria-hidden="true">‹</span> Scan editor</a>
+      <span class="badge">Local only</span>
+      <button type="button" id="another" hidden>Open another</button>
+      <button type="button" id="export" class="primary" hidden>Export copy</button>
+      <input id="file" type="file" accept=".glb,model/gltf-binary" hidden />
+    </header>
+
+    <main id="intro">
+      <section>
+        <svg width="74" height="74" viewBox="0 0 80 80" aria-hidden="true" fill="none" stroke-linejoin="round" stroke-width="1.6">
+          <path d="m7 23 32-16 34 16v33L40 73 7 56Z" fill="#0e363e" stroke="#8cd5c4"/>
+          <path d="m7 56 32-16V7m0 33 34 16" stroke="#65a7aa"/>
+          <path d="m23 48 19-9 14 7-18 10Z" fill="#ffd693" stroke="#ffd693"/>
+          <path d="M23 48v9l15 7 18-9v-9L38 56Z" fill="#aa7b45" stroke="#ffd693"/>
+        </svg>
+        <h1>Review a room proposal</h1>
+        <p>Open a <strong>room.glb</strong> generated from video or photos. Inspect the surfaces, move individual pieces and export a new design.</p>
+        <button type="button" id="open" class="primary" disabled>Open room.glb</button>
+        <p class="fine">The file stays on this device. Nothing is added to a Place, Memory or your account.</p>
+      </section>
+      <details open>
+        <summary>Generate a room on your computer</summary>
+        <p>From the Scan repository, choose one command and replace the example paths. Run it in your own terminal only if you want to process this footage. Copying the command here never runs it.</p>
+        <label for="source">Input</label>
+        <select id="source" disabled><option value="video">Video file</option><option value="photos">Photo folder</option></select>
+        <code id="command">python3 scripts/video-room.py VIDEO OUTPUTDIR</code>
+        <button type="button" id="copy" disabled>Copy command</button>
+        <p class="fine">Use a new output folder. If the reconstruction succeeds, open its room.glb above. Keep the output private. The model can contain recognizable images of the room.</p>
+      </details>
+    </main>
+
+    <main id="workspace" tabindex="-1" hidden>
+      <section id="stage" aria-label="3D preview">
+        <div id="canvas"></div>
+        <nav aria-label="Room views">
+          <button type="button" id="camera" hidden>Camera</button>
+          <button type="button" id="fit">Fit room</button>
+          <button type="button" id="top">Top view</button>
+          <button type="button" id="vr" hidden>View in VR</button>
+        </nav>
+        <span id="hint">Drag to orbit · Pinch or scroll to zoom</span>
+      </section>
+      <aside>
+        <h1>Room proposal</h1>
+        <span id="counts"></span>
+        <p class="warning">Estimated geometry. Scale and object boundaries are unverified.</p>
+        <fieldset id="movement">
+          <legend>Move a component</legend>
+          <select id="piece" aria-label="Movable component"></select>
+          <div class="offsets"><span>Offsets in model units</span><label><input type="checkbox" id="outline" /> Outline</label></div>
+          <label for="x">Across <output for="x" id="dx">0</output></label>
+          <input id="x" type="range" aria-label="Across" />
+          <label for="z">Depth <output for="z" id="dz">0</output></label>
+          <input id="z" type="range" aria-label="Depth" />
+          <label for="y">Height <output for="y" id="dy">0</output></label>
+          <input id="y" type="range" aria-label="Height" />
+          <div class="buttons">
+            <button type="button" id="reset">Reset piece</button>
+            <button type="button" id="reset-all">Reset all</button>
+          </div>
+        </fieldset>
+        <p id="fixed" hidden>No movable pieces were recovered. Inspect the fixed surfaces or open another proposal.</p>
+        <p class="fine" id="privacy">Exports contain room imagery and edits. Keep the file private. Nothing is added to scan evidence or Memory.</p>
+      </aside>
+    </main>
+
+    <div role="status" id="status"></div>
+    <dialog id="discard" aria-labelledby="discard-title">
+      <h2 id="discard-title">Discard your edits?</h2>
+      <p>Your changes exist only in this window. Export a copy first to keep them.</p>
+      <form method="dialog" class="buttons">
+        <button value="stay" autofocus>Keep editing</button>
+        <button value="leave">Discard edits</button>
+      </form>
+    </dialog>
+    <script type="module" src="/src/viewer/proposal/page.ts"></script>
+  </body>
+</html>
