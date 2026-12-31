@@ -24,7 +24,8 @@ const cases = [
   'live phone coverage', 'preview stays unobstructed', 'arkit sync ring blocks',
   'A06, A07 and A08 are drawn', 'Settings and Your server are drawn', 'A place\'s menu and its Details are drawn',
   'rehearse a live walk • Office inventory', 'settings keep icon', 'every row with its value',
-  'A09 to A10', 'desktop walk keeps actions together', 'library consent offers photos', 'filter new tags', 'Skip moves past', 'landscape keeps the room list',
+  'A09 to A10', 'desktop walk keeps actions together', 'library consent offers photos',
+  'filter new tags', 'Skip moves past', 'landscape keeps the room list', 'Quick capture keeps an offline mark',
 ]
 
 async function run(...args: string[]) {
@@ -60,13 +61,15 @@ try {
     const playwright = ['node_modules/@playwright/test/cli.js', 'test', '--project=chromium-mock',
       '--workers=1', '--retries=0', '--reporter=list']
     await run(...playwright, '--output=' + join(stage, 'ui'), 'mock-ui-mobile', 'mock-ui-desktop')
-    await run(...playwright, '--output=' + screens, 'mock-footprint-camera', 'mock-footprint-desktop', 'mock-scan-library-consent', 'mock-pair-entry', 'mock-scene-companion',
+    await run(...playwright, '--output=' + screens, 'mock-footprint-camera', 'mock-footprint-desktop',
+      'mock-scan-library-consent', 'mock-pair-entry', 'mock-scene-companion', 'mock-quick-capture',
       'mock-footprint-home', 'mock-native-ar', 'mock-companion-rehearsal', 'mock-footprint-settings',
       'mock-rescan-guide', 'mock-editor-navigation',
       '-g', cases.join('|'))
     await mkdir(layouts, { recursive: true })
     process.env.SHOTS = layouts
-    await run(...playwright, '--output=' + join(stage, 'touch'), 'mock-footprint-home', '-g', 'Home at a glance')
+    await run(...playwright, '--output=' + join(stage, 'touch'), 'mock-footprint-home',
+      '-g', 'Home at a glance|A24: Look around in 3D|A24: a tap on a room|A24: Plan draws')
   } finally { await app.close() }
 } finally { await api.stop() }
 
@@ -86,6 +89,9 @@ for (const name of home) {
     copies.set(join('docs/ui-flow', folder, name + '.png'), join(layouts, name + '-' + device + '.png'))
   }
 }
+for (const name of ['home-in-3d', 'room-picked', 'plan', 'plan-zoomed']) {
+  copies.set(join('docs/ui-flow/mobile', name + '.png'), join(layouts, 'A24-' + name + '.png'))
+}
 const assets = await readdir(screens, { recursive: true })
 const current = 'docs/images/screens/current'
 const controls = 'docs/images/screens/scan-controls'
@@ -93,6 +99,8 @@ const destinations = [
   ...Object.entries(gallery).map(([source, name]) => [source, join(current, name + '.png')] as const),
   ['desktop-walk', join(controls, 'browser.png')] as const,
   ['a10-walk', join(controls, 'phone.png')] as const,
+  ['quick', join('docs/ui-flow/mobile', 'quick-capture.png')] as const,
+  ['receipt', join('docs/ui-flow/mobile', 'quick-receipt.png')] as const,
 ]
 for (const [source, path] of destinations) {
   const matches = assets.filter(file => basename(file) === source + '.png')

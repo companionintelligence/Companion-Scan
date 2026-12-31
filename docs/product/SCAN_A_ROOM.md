@@ -14,6 +14,8 @@ The pictures show test scenes and example data from the [display checks](../test
 
 **Scanning alone?** Check the server and select the Place on Home. Choose **Scan a room**. A room code is for joining a shared walk. If sign-in is disabled, skip pairing. [Home tests](../../tests/mock-footprint-home.spec.ts) · [Server settings](../../tests/mock-footprint-settings.spec.ts)
 
+**Need one detail?** Use [Quick capture](../ui-flow/README.md#quick-capture) for a marked photo or note. For a room plan, start a walk instead. [Capture and receipt tests](../../tests/mock-quick-capture.spec.ts)
+
 ## Phone
 
 **Already paired?** Open **Settings → Account** to scan a new sign-in QR, enter a code, or switch accounts. You can cancel a switch before approving it. For the current Place itself, use the **Details** tab on Home. [Account screen](../images/screens/current/account.png) · [Account checks](../../tests/mock-pair-entry.spec.ts) · [Place menu](../../tests/mock-footprint-settings.spec.ts)
@@ -106,6 +108,8 @@ Walk past the same features from several angles. Include the floor, adjoining wa
 The **Office saved** example still has a floor warning. Before relying on a plan, check coverage even when the server accepted the walk. [Save and recovery examples](../ui-flow/README.md#save-and-recover)
 
 [Phone save states](../../tests/unit/node/footprint_finish.test.ts) · [Retry and local storage](../../tests/mock-native-ar.spec.ts) · [Quest confirmation checks](../targets/meta-quest.md#join-a-room-from-your-phone)
+
+After saving, choose [See in 3D](../ui-flow/README.md#home-in-3d) on Home. Check the **Line up** prompt if a room is missing from the shared plan. [Room selection and alignment tests](../../tests/mock-footprint-home-3d.spec.ts)
 
 ## Find a photo in a saved walk
 

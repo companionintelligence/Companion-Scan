@@ -1,8 +1,8 @@
 # UI flow screenshots
 
-[First scan](#first-scan) · [Phone and tablet](#phone-and-tablet) · [Save and recover](#save-and-recover) · [Small screens](#does-new-place-fit-a-small-phone) · [Desktop editor](#desktop-editor) · [Reproduce](#what-produced-these)
+[First scan](#first-scan) · [Phone and tablet](#phone-and-tablet) · [Home in 3D](#home-in-3d) · [Quick capture](#quick-capture) · [Save and recover](#save-and-recover) · [Small screens](#does-new-place-fit-a-small-phone) · [Desktop editor](#desktop-editor) · [Reproduce](#what-produced-these)
 
-Use these 46 screens to find a control, compare layouts or check the outcome of a save. Open any image at full size. The app ran in Chromium with synthetic rooms and scripted camera input. The coloured blocks in the walk stand in for furniture.
+Use these 52 screens to find a control, compare layouts or check the outcome of a save. Open any image at full size. The app ran in Chromium with synthetic rooms and scripted camera input. The coloured blocks in the walk stand in for furniture.
 
 [Pairing and Ask Companion](../images/screens/current/README.md) · [Device gallery](../images/screens/devices/README.md) · [Browser tools](../images/screens/browser/README.md) · [Scan a room](../product/SCAN_A_ROOM.md) · [Camera, voice and save checks](../testing/SCAN_CONTROLS.md)
 
@@ -39,6 +39,26 @@ The same example Home has 25 marked things and one without a position. Tap a mar
 | Tablet | [![Things on tablet](tablet/glance-things.png)](tablet/glance-things.png) | [![Choose a Place on tablet](tablet/glance-places.png)](tablet/glance-places.png) | [![Ask AI on tablet](tablet/glance-ask.png)](tablet/glance-ask.png) |
 
 The [Home checks](../../tests/mock-footprint-home.spec.ts) exercise both widths. They check that the action bar stays on one row, that each button is at least 44 × 44 CSS pixels and that **Ask AI** opens on the selected Place. These views use 390 × 844 and 1024 × 1366 CSS pixels.
+
+## Home in 3D
+
+Choose **See in 3D** on Home. Tap a room name to dim the others, then choose **Open Living room** to inspect that room. Here the bedroom still needs **Line up**, so the shared view and plan leave it out. In **Plan**, pinch to enlarge the drawing while the controls stay in place.
+
+| See in 3D | Pick a room | Plan | Pinch to zoom |
+| --- | --- | --- | --- |
+| [![Three labelled rooms with a separate Bedroom alignment prompt](mobile/home-in-3d.png)](mobile/home-in-3d.png) | [![Living room selected with 18 things and Open Living room](mobile/room-picked.png)](mobile/room-picked.png) | [![Rough plan of Hall, Living room and Kitchen](mobile/plan.png)](mobile/plan.png) | [![Zoomed plan with the toolbar still visible](mobile/plan-zoomed.png)](mobile/plan-zoomed.png) |
+
+The [3D Home checks](../../tests/mock-footprint-home-3d.spec.ts) open a generated Place at 411 × 960, check the room labels against object labels and confirm that the page itself stays at 1× zoom.
+
+## Quick capture
+
+Use **More ways to scan → Quick capture** for one observation. A photo, video, imported file or voice note can have a title and checklist. Here the owner used **Arrow** to mark an example fitting. **Saved on this device** means the draft is local. To send it later, reopen **Inbox** with the same account, open the observation and choose **Send**. Check for **Received by server**.
+
+| Start a capture | Check the receipt |
+| --- | --- |
+| [<img src="mobile/quick-capture.png" width="235" alt="Quick capture with Photo, Video, Import, Voice and the visit checklist">](mobile/quick-capture.png) | [<img src="mobile/quick-receipt.png" width="235" alt="Marked Supply line example with Received by server, Visit brief and Preview and share">](mobile/quick-receipt.png) |
+
+The [Quick capture check](../../tests/mock-quick-capture.spec.ts) uses a 390 × 844 viewport and a generated image. It verifies that the second account sees an empty inbox and the first account can send the original mark and checklist. The example server address and receipt time come from that local test.
 
 ## Save and recover
 
@@ -98,4 +118,4 @@ npm run docs:screens
 
 - The [phone and tablet tests](../../tests/mock-ui-mobile.spec.ts) script camera input, motion access, model choices and upload responses. Numbered phone views use 393 × 852 CSS pixels at 2× unless marked. Tablet Finish uses 1024 × 1366 and 1366 × 1024.
 - The [desktop test](../../tests/mock-ui-desktop.spec.ts) opens the web editor at 1440 × 900. The runner sets `MAP_TILE_SOURCE=none` so no tile provider receives location requests.
-- Ordinary Playwright runs keep images under test output. Set `SCAN_SCREENSHOT_DIR` to a scratch directory for the numbered tests or `SHOTS` for Home comparisons. The full runner keeps its own staging directory. Review the captures before committing.
+- Ordinary Playwright runs keep images under test output. Set `SCAN_SCREENSHOT_DIR` to a scratch directory for the numbered tests or `SHOTS` for Home comparisons and 3D plans. The runner also copies the Quick capture form and receipt from the offline test output. The full runner keeps its own staging directory. Review the captures before committing.
