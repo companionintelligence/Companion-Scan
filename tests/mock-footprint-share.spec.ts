@@ -898,6 +898,25 @@ test.describe('Ask an AI about Home', () => {
     await expect(page.locator('.fp-ask-steps')).toBeVisible()
   })
 
+  test('A30b: with AI access off, the owner still turns off a key made before', async ({ page }) => {
+    const state = await scanServer(page)
+    state.role = 'owner'
+    state.agents = 'off'
+    state.world.members.push(member('viewer', { memberId: 'k-laptop', label: 'Laptop', expiresAt: new Date(Date.now() + 27 * DAY).toISOString() }))
+    await openAsk(page)
+    await expect(page.locator('#ask-off')).toBeVisible()
+    await expect(page.locator('.fp-ask-steps')).toBeHidden()
+    const rows = page.locator('#ask-keys .fp-row')
+    await expect(rows.locator('.fp-row-title')).toHaveText(['Laptop'])
+    await expect(rows.first()).toBeVisible()
+    await shot(page, 'ask-off-keys')
+    await rows.first().getByRole('button').click()
+    await page.locator('.fp-confirm').getByRole('button', { name: ASK_COPY.turnOff }).click()
+    await expect(toastText(page)).toHaveText(turnedOff('Laptop'))
+    await expect(page.locator('#ask-keys')).toBeHidden()
+    expect(state.revoked).toEqual(['k-laptop'])
+  })
+
   test('A30: twenty keys is the most, and the owner turns one off', async ({ page }) => {
     const state = await scanServer(page)
     state.role = 'owner'

@@ -354,7 +354,7 @@ mountKeptFrames()
 // the phone is shown without a server (./solved-splat.ts).
 mountShellMenu(document, {
   askForServer: solvedSplatIdFrom(location.search) === null,
-  scanAgain: { href: scannerHref, mayLeave: () => leavesUnsaved('Go back to scanning anyway?') },
+  scanAgain: { href: scannerHref, mayLeave: leavesForScanner },
 })
 installDownloadLinks(document, say)
 // Whether sign-in is off is known only once whoami answers, which can be after the share route has answered. Publish to
@@ -2577,6 +2577,41 @@ function leavesUnsaved(question = 'Switch Places anyway?'): boolean {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   const unsaved = unsavedChangeCount()
   return unsaved === 0 || window.confirm(`${unsaved} ${unsaved === 1 ? 'change is' : 'changes are'} not saved. ${question}`)
+}
+
+/** How long the way back to scanning waits for what is on its way to the server. What takes longer is asked about. */
+const LEAVE_WAITS_MS = 3000
+
+/** Whether a change, or the Undo of one, is on its way to the server. */
+function changeOnItsWay(): boolean {
+  return settingSaves > 0 || editSaves.inFlight || objectUndoBusy
+}
+
+/**
+ * Whether the way back to scanning may leave the page (./shell-menu.ts). A switch of places stays in the page, so a save on
+ * its way still arrives. Leaving the page cuts it off, so this waits for it first.
+ */
+async function leavesForScanner(): Promise<'leave' | 'answered' | 'stay'> {
+  const until = Date.now() + LEAVE_WAITS_MS
+  let saving: ToastHandle | null = null
+  let edited = false
+  for (;;) {
+    // A field saves itself when it is left, also one that is typed in while this waits.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    edited ||= editSaves.inFlight
+    if (!changeOnItsWay() || Date.now() >= until) break
+    saving ??= say({ message: 'Saving…', stays: true })
+    await delay(50)
+  }
+  saving?.dismiss()
+  // An edit that lost to somebody else's is dropped, so nothing counts it as unsaved: the page would go before it is read.
+  if (edited && !editSaves.inFlight && editSaveState === 'conflict') {
+    const others = unsavedChangeCount() > 0 ? ' Other changes are not saved yet.' : ''
+    return window.confirm(`Not saved. ${editConflictNote}${others} Go back to scanning anyway?`) ? 'answered' : 'stay'
+  }
+  if (unsavedChangeCount() > 0) return leavesUnsaved('Go back to scanning anyway?') ? 'answered' : 'stay'
+  if (!changeOnItsWay()) return 'leave'
+  return window.confirm('A change is still being saved and may be lost. Go back to scanning anyway?') ? 'answered' : 'stay'
 }
 
 function selectActiveProject(projectId: string): void {

@@ -557,7 +557,7 @@ test('the Capacitor the app links has no cryptography but the SHA-256 hash of it
 test('Info.plist keeps the purpose strings device:preflight checks, the motion one included', () => {
   const info = parsePlist(read('mobile/ios/App/App/Info.plist')) as { [key: string]: PlistValue }
   const preflight = read('scripts/device-preflight.mjs')
-  for (const key of ['NSCameraUsageDescription', 'NSLocationWhenInUseUsageDescription', 'NSMicrophoneUsageDescription', 'NSMotionUsageDescription']) {
+  for (const key of ['NSCameraUsageDescription', 'NSLocationWhenInUseUsageDescription', 'NSMicrophoneUsageDescription', 'NSPhotoLibraryAddUsageDescription', 'NSMotionUsageDescription']) {
     assert.ok(preflight.includes(`'${key}'`), `device:preflight checks ${key}`)
     const purpose = info[key]
     assert.ok(typeof purpose === 'string' && purpose.trim().length > 0, `${key} is in Info.plist, with words`)

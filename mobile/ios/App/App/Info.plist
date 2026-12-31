@@ -79,6 +79,8 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Scan adds a picture or a video to your photo library when you choose to save it there.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan reads sign-in QR codes on this device and uses the camera to map rooms and make 3D models. Optional LiDAR capture adds room geometry and colored depth points. When you scan with a server, photos, room data and walkthrough videos can be sent there.</string>
 	<key>NSLocalNetworkUsageDescription</key>

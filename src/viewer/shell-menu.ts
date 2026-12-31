@@ -126,10 +126,13 @@ function wireAccountChip(doc: Document): void {
   resumePortalSignIn(reloadAfter())
 }
 
-/** Where the way back to scanning goes, and whether the page may be left. The editor gives both as they stand at the press. */
+/**
+ * Where the way back to scanning goes, and whether the page may be left: `leave` with nothing to ask about, `answered` when
+ * the person was asked and said yes, `stay` when they said no. The editor gives both as they stand at the press.
+ */
 export interface ScanAgain {
   href: () => string
-  mayLeave: () => boolean
+  mayLeave: () => Promise<'leave' | 'answered' | 'stay'>
 }
 
 /**
@@ -147,12 +150,16 @@ function addScanLink(doc: Document, again: ScanAgain): void {
     if (answered) leaving.stopImmediatePropagation()
     answered = false
   })
-  link.addEventListener('click', (event) => {
+  link.addEventListener('click', async (event) => {
+    // The editor may wait for a save first, so the page goes by itself afterwards. Until then a second press does nothing.
     event.preventDefault()
-    if (!again.mayLeave()) return
+    if (link.getAttribute('aria-busy') === 'true') return
+    link.setAttribute('aria-busy', 'true')
+    const answer = await again.mayLeave().finally(() => link.removeAttribute('aria-busy'))
+    if (answer === 'stay') return
     const href = again.href()
     leavePage(() => {
-      answered = true
+      answered = answer === 'answered'
       location.assign(href)
     })
   })

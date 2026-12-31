@@ -32,8 +32,14 @@ public class ScanExportFilesTest {
     }
 
     @Test public void takesEveryKindOfFileTheServerMakes() throws IOException {
-        for (String ending : "glb json geojson las svg ifc dxf ply sog zip md".split(" ")) {
+        for (String ending : "glb json geojson las svg ifc dxf ply sog zip md fbx usdz".split(" ")) {
             assertEquals("Hall-1." + ending, prepare("Hall-1." + ending, "AAAA").getName());
+        }
+    }
+
+    @Test public void takesTheFrameAndVideoOfARoomTour() throws IOException {
+        for (String name : new String[] {"room-tour.png", "room-tour.mp4", "room-tour.webm"}) {
+            assertEquals(name, prepare(name, "AAAA").getName());
         }
     }
 

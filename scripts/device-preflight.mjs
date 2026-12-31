@@ -227,6 +227,7 @@ async function main() {
     ['NSCameraUsageDescription', 'ARKit fails every AR session without it (ARError.h)'],
     ['NSLocationWhenInUseUsageDescription', 'a location request does nothing without it (CLLocationManager.h)'],
     ['NSMicrophoneUsageDescription', 'iOS ends the app when a video is recorded with sound in the file picker (not run on a device)'],
+    ['NSPhotoLibraryAddUsageDescription', 'iOS ends the app when the person picks Save Image or Save Video in the share sheet (not run on a device)'],
     ['NSMotionUsageDescription', "no prompt is known to show it (not yet seen on a device; the iOS 27.2 SDK adds CMMotionManager.authorizationStatus); native code that read Core Motion's activity, steps or altitude would need it"],
   ]
   for (const [key, without] of purposeStrings) {

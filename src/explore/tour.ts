@@ -1,14 +1,10 @@
+import { isCapacitorShell } from '../shared/api-base.ts'
+import { MOST_SHARED_BYTES } from '../shared/save-file.ts'
+import { DOWNLOAD_COPY } from '../ui/fp/share-copy.ts'
+import { giveFile } from './give-file.ts'
 import type { Space } from './model.ts'
 import type { Scene } from './scene.ts'
 import { frameAt, resolveTour, stopsFor, type Tour } from './tour-plan.ts'
-
-function save(blob: Blob, extension: string) {
-  const link = document.createElement('a')
-  link.download = 'room-tour.' + extension
-  link.href = URL.createObjectURL(blob)
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(link.href), 60000)
-}
 
 // All rendering stays on the current device. The recorder receives only the
 // preview canvas, never the screen, a microphone or a server credential.
@@ -59,7 +55,9 @@ export function openTour(scene: Scene, space: Space) {
   const field = el<HTMLFieldSetElement>('fieldset')
   const video = button('video')
   const play = button('play')
-  const local = 'Saved files stay on this device. Check for personal details before sharing.'
+  // A phone app hands the file to its share sheet (../shared/save-file.ts).
+  const phone = isCapacitorShell()
+  const local = (phone ? 'You choose where the file goes.' : 'Saved files stay on this device.') + ' Check for personal details before sharing.'
   const options = stopsFor(space.anchors)
   const camera = scene.tourCamera()
   const history: Tour[] = []
@@ -194,11 +192,17 @@ export function openTour(scene: Scene, space: Space) {
   }
   slider.oninput = () => seek(Number(slider.value) / 1000)
   play.onclick = () => animation ? halt() : run()
+  function save(blob: Blob, extension: string) {
+    status.textContent = DOWNLOAD_COPY.preparing
+    return giveFile('room-tour.' + extension, blob, status, 'This video is too large to share here. Make the tour shorter.')
+  }
   button('still').onclick = () => {
     halt()
-    preview.toBlob(blob => {
-      if (blob && !disposed) save(blob, 'png')
+    button('still').disabled = video.disabled = true
+    preview.toBlob(async blob => {
+      if (blob && !disposed) await save(blob, 'png')
       else status.textContent = 'Could not save this frame.'
+      unlocked()
     })
   }
   function unlocked() {
@@ -214,16 +218,16 @@ export function openTour(scene: Scene, space: Space) {
     let stream: MediaStream | undefined
     try {
       stream = preview.captureStream(24)
-      const record = recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 5000000 })
+      // A minute at 5 Mbit/s is more than a phone app can share, so a long tour is recorded at less there, an eighth under it.
+      const most = phone ? Math.floor(MOST_SHARED_BYTES * 7 / tour.seconds) : Infinity
+      const record = recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: Math.min(5000000, most) })
       const chunks: Blob[] = []
       record.ondataavailable = e => { if (e.data.size) chunks.push(e.data) }
       record.onerror = () => { stopRecording(false) }
-      record.onstop = () => {
+      record.onstop = async () => {
         stream?.getTracks().forEach(t => t.stop())
-        if (finished && !disposed && chunks.length) {
-          save(new Blob(chunks, { type: mime }), mime.startsWith('video/mp4') ? 'mp4' : 'webm')
-          status.textContent = 'Video download requested.'
-        } else status.textContent = 'Recording cancelled. No video saved.'
+        if (finished && !disposed && chunks.length) await save(new Blob(chunks, { type: mime }), mime.startsWith('video/mp4') ? 'mp4' : 'webm')
+        else status.textContent = 'Recording cancelled. No video saved.'
         unlocked()
       }
       finished = false

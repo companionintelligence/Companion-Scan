@@ -891,6 +891,8 @@ tracking: there is no code that does either.
   These prompts do not replace consent in the app. The optional colored depth layer in the GLB is separate from
   sending depth with each keyframe. The latter stays off unless `VITE_ENABLE_KEYFRAME_DEPTH=true`
   (`src/capture/keyframe-depth-feature.ts`), and the consent words of a build with it on say so (section 3).
+- iOS asks to add to the photo library when the person first saves a picture or a video there from the share sheet, as a room
+  tour's. The app adds that file alone and has no key to read the library.
 
 ## 9. Store answers (DRAFT, after section 1)
 

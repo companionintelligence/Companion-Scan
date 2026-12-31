@@ -51,7 +51,7 @@ public class ScanExportPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func prepare(_ call: CAPPluginCall) {
         guard let name = call.getString("name"), name.utf8.count <= 188,
-              name.range(of: #"\A[A-Za-z0-9_-]{1,180}\.(glb|json|geojson|las|svg|ifc|dxf|ply|sog|zip|md)\z"#, options: .regularExpression) != nil,
+              name.range(of: #"\A[A-Za-z0-9_-]{1,180}\.(glb|json|geojson|las|svg|ifc|dxf|ply|sog|zip|md|fbx|usdz|png|mp4|webm)\z"#, options: .regularExpression) != nil,
               let encoded = call.getString("base64") else {
             call.reject("Invalid export.")
             return
