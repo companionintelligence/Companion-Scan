@@ -191,13 +191,15 @@ export const UNPUBLISHED_UPLOAD_MAX_AGE_MS = 60 * 60 * 1000
  * Throws while a sidecar is there and cannot be read, as while another program holds it: it may name a session, and what a
  * deletion takes is gone for good. A damaged one names none: it never mends by itself, and must not keep every other scan
  * with frames. The sidecar of the scan `leaving`, the one being deleted, never throws: what it does not say is no reason to
- * keep its scan.
+ * keep its scan. With `unreadable` set to `names-none`, one that cannot be read names none either and is logged. That is
+ * for a deletion that can take no frames, as when every session it would take is gone already (`planForScan`).
  */
 export async function collectScanSessionLinks(
   scansDir: string,
   index: SessionIndex,
   now: number = Date.now(),
   leaving?: string,
+  unreadable: 'throw' | 'names-none' = 'throw',
 ): Promise<Map<string, string[]>> {
   const glbs = new Set<string>()
   const uploadSidecars: string[] = []
@@ -229,7 +231,7 @@ export async function collectScanSessionLinks(
       if (isNotFound(error) || filename === leaving) return {}
       const damaged = error instanceof SyntaxError
       console.warn(`[scan delete] the sidecar of ${filename} ${damaged ? 'is damaged' : `cannot be read (${errorKind(error)})`}, so it is not known which sessions it names`)
-      if (damaged) return {}
+      if (damaged || unreadable === 'names-none') return {}
       throw error
     })
     links.set(filename, sessionIdsLinkedToScan(index, filename, meta))
@@ -427,14 +429,30 @@ async function planForScan(opts: { scansDir: string; sessionsDir: string; filena
   const index = await loadSessionIndex(sessionsDir)
   const meta = await readSidecar(`${scansDir}/${filename.replace(/\.glb$/, '.json')}`)
   const own = sessionIdsLinkedToScan(index, filename, meta)
-  const links = own.length > 0 ? await collectScanSessionLinks(scansDir, index, Date.now(), filename) : new Map<string, string[]>()
+  if (own.length === 0) return planScanSessionDeletion(own, new Map<string, string[]>(), filename)
+  // Another scan's sidecar that cannot be read keeps the scan while one of its sessions is still here: it may name that
+  // session, whose frames would go for good. Once every one of them is gone, it has no frames left to keep. Refusing then
+  // would fail each try while it cannot be read (a withdrawal deletes `<sessionId>.glb` by name once the frames are gone,
+  // deleteSessionWithScans).
+  const unreadable = await anySessionHere(sessionsDir, own) ? 'throw' : 'names-none'
+  const links = await collectScanSessionLinks(scansDir, index, Date.now(), filename, unreadable)
   return planScanSessionDeletion(own, links, filename)
+}
+
+/** Whether the folder of one of the sessions `ids` is still under `sessionsDir`. One that cannot be looked at counts as here. */
+async function anySessionHere(sessionsDir: string, ids: readonly string[]): Promise<boolean> {
+  const here = await mapBounded(ids, async (id) => {
+    const dir = sessionDirPath(sessionsDir, id)
+    return dir !== null && await fs.lstat(dir).then(() => true, (error: unknown) => !isNotFound(error))
+  })
+  return here.includes(true)
 }
 
 /**
  * Removes the sessions that only the scan `filename` names. Reads the scan's sidecar itself (missing or
  * unreadable counts as empty, so a scan whose sidecar is already gone still finds the sessions that name it).
- * Throws, and removes nothing, while it cannot be told what another scan uses (`collectScanSessionLinks`).
+ * Throws, and removes nothing, while one of those sessions is still here and it cannot be told what another scan uses
+ * (`collectScanSessionLinks`).
  */
 export async function deleteScanSessions(opts: {
   scansDir: string
