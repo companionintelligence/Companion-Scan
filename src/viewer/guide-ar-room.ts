@@ -2,7 +2,6 @@
  * XR coordinates and persistent runtime handles are meaningful only on this device. */
 import {
   createPersistentAnchorStore,
-  forgetPersistedAnchor,
   MAX_PERSISTENT_ANCHORS,
   type AnchorCapability,
   type AnchorHandle,
@@ -15,6 +14,7 @@ import { composeYUpTransform, transformPoint, twoPointHeadingDeg } from '../worl
 import type { Vec3 } from '../world/types.ts'
 import type { Proposal } from './guide/design.ts'
 import { footprint } from './guide/designFootprint.ts'
+import { roomAnchorKeys, selectedAnchor } from './guide-ar-device.ts'
 import { guideAnchorCheck } from './guide-ar-drift.ts'
 
 type XZ = [number, number]
@@ -43,7 +43,6 @@ const distance = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0]
 const metres = ([x, z]: XZ): Vec3 => ({ x, y: 0, z })
 const gap = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
 const finite = (v: Vec3) => [v.x, v.y, v.z].every(Number.isFinite)
-const role = 'memory-guide-v1'
 
 /** A minimum altitude keeps long, nearly collinear triangles out of the fit. */
 export function validGuideMarks(marks: readonly (readonly number[])[]) {
@@ -101,12 +100,6 @@ function asAnchor({ toXR }: Registration, origin: XZ): PoseLike {
   }
 }
 
-async function deviceKey(scope: string, ...controls: unknown[]) {
-  const data = new TextEncoder().encode(JSON.stringify([role, scope, ...controls]))
-  const hash = await globalThis.crypto.subtle.digest('SHA-256', data)
-  return role + '-' + Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('')
-}
-
 export type RoomPrompt = { marks: GuideARRoom['marks']; index: number }
 
 /** A restored WebXR anchor checks two physical measurements before
@@ -159,8 +152,12 @@ export function guideRoomSession(
   let frame: Registration | null = null
   let diagnostic: ReturnType<typeof guideAnchorCheck> | undefined
   let handle: AnchorHandle | undefined
-  let projectId: string | undefined
-  let frameId: string | undefined
+  let keys: Awaited<ReturnType<typeof roomAnchorKeys>> | undefined
+  let linked: ReturnType<typeof selectedAnchor> | undefined
+  let pinning = false
+  let persisting = false
+  let anchorIssue = ''
+  let started = false
   let hasEntries = false,
     forgetting = false,
     suppressPersistence = false
@@ -195,24 +192,55 @@ export function guideRoomSession(
       : null
   }
 
-  function reset(reason: string) {
+  function reset(reason: string, recover = false) {
+    // Retain only the runtime handle of an acknowledged, scoped anchor.
+    // Never retain any tap, baseline, placement or rendering transform.
+    const retain = recover && !!linked && current() && ready()
+    if (recover && restoring) started = false
     epoch++
     confirmUntil = 0
-    if (handle) anchors?.release(handle)
-    handle = undefined
+    if (!retain) {
+      if (handle) anchors?.release(handle)
+      handle = undefined
+      linked = undefined
+    }
     diagnostic = undefined
     frame = null
     samples.length = 0
     floor = undefined
-    restoring = locating = checked = moving = false
+    pinning = persisting = restoring = locating = checked = moving = false
+    anchorIssue = ''
     message = reason
   }
 
   // Only this opener, owner and visit. Older control sets can be forgotten
   // together, but may never be used to accelerate today's registration.
-  const entries = () => store.list().filter((e) => e.role === role && e.projectId === projectId)
+  const entries = () =>
+    store.list().filter((e) => keys && e.role === keys.role && e.projectId === keys.projectId)
+  const matching = () => entries().find((e) => e.frameId === keys?.frameId)
   const confirming = () => performance.now() < confirmUntil
-  const canForget = () => hasEntries && !restoring && !saving && !forgetting
+  function storageChanged() {
+    if (!keys || !current()) return
+    hasEntries = entries().length > 0
+    if (!linked || linked.owned()) return
+    // Another tab cleared this room. A manual fit is still allowed, but may
+    // not silently undo the owner's decision to stop remembering this spot.
+    suppressPersistence = true
+    reset('Anchor removed. Mark all three points.')
+  }
+  const canForget = () => hasEntries && !restoring && !saving && !persisting && !forgetting
+  const canRemember = () =>
+    !!keys &&
+    checked &&
+    !linked &&
+    !hasEntries &&
+    !pinning &&
+    !persisting &&
+    !locating &&
+    !saving &&
+    !forgetting &&
+    !unconfirmed &&
+    !!anchorIssue
   async function forget() {
     if (!current() || !anchors?.supportsPersistence || !canForget()) return
     if (!confirming()) {
@@ -226,8 +254,9 @@ export function guideRoomSession(
     try {
       for (const item of selected) {
         if (!current()) return
-        if (!entries().some((e) => e.uuid === item.uuid)) continue
-        const deleted = await forgetPersistedAnchor(anchors, store, item.uuid)
+        const target = selectedAnchor(store, item, current)
+        if (!target.owned()) continue
+        const deleted = await target.forget(anchors)
         if (!deleted.runtime || !deleted.store) complete = false
       }
     } catch {
@@ -249,68 +278,116 @@ export function guideRoomSession(
     const id = epoch
     restoring = true
     try {
-      ;[projectId, frameId] = await Promise.all([deviceKey(scope), deviceKey(scope, marks, labels)])
+      const owner = await roomAnchorKeys(scope, marks, labels)
       if (!active(id)) return
-      const mine = entries()
-      hasEntries = mine.length > 0
-      const entry = mine.find((e) => e.frameId === frameId)
+      keys = owner
+      hasEntries = entries().length > 0
+      const entry = matching()
       if (!entry) return
-      const result = await anchors.restorePersistentAnchor(entry.uuid)
-      if (result.status !== 'restored') return
-      if (!active(id)) {
-        anchors.release(result.handle)
+      const target = selectedAnchor(store, entry, () => active(id))
+      const result = await target.restore(anchors)
+      const restored = result.restored[0]
+      if (!active(id) || !target.owned() || !restored) {
+        if (restored) anchors.release(restored.handle)
+        if (active(id)) {
+          if (restored) suppressPersistence = true
+          hasEntries = entries().length > 0
+          message = 'Anchor unavailable. Mark all three points.'
+        }
         return
       }
-      handle = result.handle
-      diagnostic = guideAnchorCheck(anchors, handle, checkpoints)
-      locating = true
-      until = performance.now() + 2000
+      handle = restored.handle
+      linked = selectedAnchor(store, entry, current)
+      locate(handle)
     } catch {
-      // No device storage or anchor API. Re-measure with the same Memory marks.
+      if (active(id)) message = 'Anchor unavailable. Mark all three points.'
     } finally {
       if (id === epoch) restoring = false
     }
   }
 
+  function locate(h: AnchorHandle) {
+    if (!anchors) return
+    diagnostic = guideAnchorCheck(anchors, h, checkpoints)
+    locating = true
+    until = performance.now() + 2000
+  }
+
   async function persist(h: AnchorHandle) {
-    if (!anchors?.supportsPersistence || !projectId || !frameId || suppressPersistence || !current()) return
-    const id = epoch
-    const matching = () => entries().some((e) => e.frameId === frameId)
-    // Never erase another room or spend a new slot because a restore was refused.
-    if (matching() || store.list().length >= MAX_PERSISTENT_ANCHORS) return
-    const uuid = await anchors.requestPersistentHandle(h)
-    if (!uuid) return
-    const list = store.list()
-    if (list.some((e) => e.uuid === uuid)) return
-    if (
-      active(id) &&
-      !matching() &&
-      store.save({ uuid, projectId, frameId, role, savedAtMs: Date.now() }).ok
-    ) {
-      hasEntries = true
+    if (!anchors?.supportsPersistence || !keys || persisting || !current()) return
+    if (suppressPersistence) {
+      anchorIssue = 'Session only. Choose Save anchor to keep it.'
       return
     }
-    // A newly created runtime record without a matching local entry has no owner.
-    if (handle === h) {
-      handle = undefined
-      diagnostic = undefined
+    const id = epoch
+    persisting = true
+    anchorIssue = ''
+    try {
+      // An unavailable anchor may be in another room. Never silently replace it.
+      if (matching()) {
+        hasEntries = true
+        anchorIssue = 'Session only. Forget anchors to replace the old link.'
+        return
+      }
+      if (store.list().length >= MAX_PERSISTENT_ANCHORS) {
+        anchorIssue = 'Anchor storage full. Session only.'
+        return
+      }
+      const uuid = await anchors.requestPersistentHandle(h)
+      if (!uuid || store.list().some((e) => e.uuid === uuid)) {
+        if (active(id)) anchorIssue = 'Session only. Could not save the anchor.'
+        return
+      }
+      const entry = { uuid, ...keys, savedAtMs: Date.now() }
+      const target = selectedAnchor(store, entry, current)
+      if (active(id) && !matching() && store.save(entry).ok && target.owned()) {
+        linked = target
+        hasEntries = true
+        return
+      }
+      // Save was revoked, conflicted, or could not be read back. Return only
+      // the new, unclaimed handle. Deleting it also ends live tracking.
+      if (active(id) && handle === h) {
+        diagnostic = handle = undefined
+        anchorIssue = 'Session only. Could not verify anchor storage.'
+      }
+      if (!store.list().some((e) => e.uuid === uuid)) await anchors.deletePersistentAnchor(uuid)
+    } catch {
+      if (active(id)) anchorIssue = 'Session only. Could not save the anchor.'
+    } finally {
+      if (id === epoch) persisting = false
     }
-    await anchors.deletePersistentAnchor(uuid)
   }
 
   async function pin(fit: Registration) {
-    if (!anchors || !current()) return
+    if (!anchors || !current() || pinning) return
     const id = epoch
-    const fresh = await anchors.createAnchor(asAnchor(fit, marks[0]))
-    if (!fresh) return
-    if (!active(id)) {
-      anchors.release(fresh)
-      return
+    pinning = true
+    anchorIssue = ''
+    try {
+      const fresh = await anchors.createAnchor(asAnchor(fit, marks[0]))
+      if (!fresh) {
+        if (active(id)) anchorIssue = 'Session only. Could not create the anchor.'
+        return
+      }
+      if (!active(id)) {
+        anchors.release(fresh)
+        return
+      }
+      handle = fresh
+      locate(fresh)
+    } catch {
+      if (active(id)) anchorIssue = 'Session only. Could not create the anchor.'
+    } finally {
+      if (id === epoch) pinning = false
     }
-    handle = fresh
-    diagnostic = guideAnchorCheck(anchors, handle, checkpoints)
-    locating = true
-    until = performance.now() + 2000
+  }
+
+  function remember() {
+    if (!canRemember() || !current() || !ready() || !frame) return
+    suppressPersistence = false
+    if (!handle) void pin(frame)
+    else if (agrees(frame)) void persist(handle)
   }
 
   function agrees(fit: Registration) {
@@ -320,7 +397,6 @@ export function guideRoomSession(
     return checkpoints.every(matches) && (!position || matches(metres(position)))
   }
 
-  let started = false
   function track(height: number | undefined) {
     if (!current()) return false
     if (!ready()) {
@@ -328,19 +404,24 @@ export function guideRoomSession(
       started = false
       return false
     }
-    if (!started) {
-      started = true
-      void restore()
-    }
     if (
       height === undefined ||
       !Number.isFinite(height) ||
       (floor !== undefined && Math.abs(height - floor) > 0.08)
     ) {
-      if (floor !== undefined || checked || samples.length) reset('Tracking changed. Mark the room again.')
+      if (floor !== undefined || checked || samples.length) reset('Tracking changed. Recheck the room.', true)
       return false
     }
     floor ??= height
+    if (!started) {
+      started = true
+      void restore()
+    }
+    if (linked && handle && !diagnostic) {
+      storageChanged()
+      if (!handle) return false
+      locate(handle)
+    }
     if (!handle || !anchors || !diagnostic) return true
     const verdict = diagnostic.check(height)
     if (verdict === 'missing' && locating && performance.now() < until) return true
@@ -350,7 +431,12 @@ export function guideRoomSession(
       handle = undefined
       locating = false
       diagnostic = undefined
+      anchorIssue = 'Session only. The anchor could not be located.'
       return true
+    }
+    if (verdict === 'missing' && !locating && linked) {
+      reset('Tracking lost. Recheck the room.', true)
+      return false
     }
     if (verdict !== 'tracked' || (frame && !agrees(frame))) {
       reset('Anchor lost or shifted. Mark the room again.')
@@ -358,7 +444,7 @@ export function guideRoomSession(
     }
     const created = locating && checked
     locating = false
-    if (created) void persist(handle).catch(() => {})
+    if (created) void persist(handle)
     return true
   }
 
@@ -410,7 +496,9 @@ export function guideRoomSession(
       return 'Only on this headset. Memory keeps the model, floor points and guide spot.'
     if (message) return message
     if (!checked) return 'Look down at the same floor point, 1–5 m away. Select the ring.'
-    return handle && !locating ? 'Tracking on this headset.' : 'Recheck floor points on return.'
+    if (pinning || locating || persisting) return 'Checking headset anchor…'
+    if (linked) return 'Anchor saved on this headset. Recheck two points on return.'
+    return anchorIssue || 'Session only. Recheck three points on return.'
   }
 
   async function moveTo(spot: Vec3) {
@@ -478,7 +566,7 @@ export function guideRoomSession(
         return
       }
       checked = true
-      void pin(frame).catch(() => {})
+      void pin(frame)
     }
     if (checked) moving = !position
   }
@@ -487,7 +575,7 @@ export function guideRoomSession(
       confirmUntil = 0
       return
     }
-    if (!current() || !ready() || saving || unconfirmed || forgetting) return
+    if (!current() || !ready() || saving || unconfirmed || restoring || forgetting) return
     if (!checked) {
       reset('Select the same three points in order.')
       return
@@ -507,6 +595,9 @@ export function guideRoomSession(
     hint,
     detail,
     forget,
+    remember,
+    canRemember,
+    storageChanged,
     forgetLabel: () => (canForget() ? (confirming() ? 'Confirm' : 'Forget anchors') : undefined),
     moveLabel: () =>
       confirming()
@@ -517,7 +608,7 @@ export function guideRoomSession(
             ? 'Cancel move'
             : 'Move guide',
     lost() {
-      reset('Tracking changed. Mark the room again.')
+      reset('Tracking changed. Recheck the room.', true)
     },
     dispose() {
       disposed = true

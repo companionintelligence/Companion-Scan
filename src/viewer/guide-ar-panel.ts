@@ -113,11 +113,13 @@ export function guidePanel(scene: THREE.Scene, capture = false) {
   let placement: PanelPlacement | undefined
   let last = ''
   let canForget = false
+  let canRemember = false
   let hasLayout = false
   function hit(ray: XRRigidTransform) {
     if (!placement) return null
     const target = guidePanelHit(ray, placement, canForget, hasLayout)
     if (capture && target?.action !== 'exit') return null
+    if (canRemember && target?.action === 'forget') return { ...target, action: 'remember' as const }
     return target
   }
   return {
@@ -136,8 +138,10 @@ export function guidePanel(scene: THREE.Scene, capture = false) {
       moveLabel?: string,
       forgetLabel?: string,
       layout?: 'shown' | 'hidden',
+      remember = false,
     ) {
-      canForget = !!forgetLabel
+      canRemember = remember && !forgetLabel
+      canForget = !!forgetLabel || canRemember
       hasLayout = !!layout
       if (!placement || card.position.distanceTo(viewer.position) > 1.75) {
         placement = guidePanelPlacement(viewer)
@@ -152,10 +156,20 @@ export function guidePanel(scene: THREE.Scene, capture = false) {
         if (!target) continue
         dot.visible = true
         dot.position.copy(ray.position).addScaledVector(target.direction, target.distance)
-        hover = target.action
+        hover = target.action === 'remember' ? 'forget' : target.action
         if (hover) break
       }
-      const key = JSON.stringify([hint, status, moving, hover, prompt?.index, moveLabel, forgetLabel, layout])
+      const key = JSON.stringify([
+        hint,
+        status,
+        moving,
+        hover,
+        prompt?.index,
+        moveLabel,
+        forgetLabel,
+        layout,
+        canRemember,
+      ])
       if (key === last) return
       last = key
       paintGlass(ctx, 295)
@@ -198,13 +212,15 @@ export function guidePanel(scene: THREE.Scene, capture = false) {
         ctx.fillStyle = primary ? '#06262d' : 'white'
         ctx.textAlign = 'center'
         ctx.fillText(
-          button.action === 'forget' && forgetLabel
-            ? forgetLabel
-            : button.action === 'move' && moveLabel
-              ? moveLabel
-              : button.action === 'layout' && layout === 'hidden'
-                ? 'Show layout'
-                : button.label,
+          button.action === 'forget' && canRemember
+            ? 'Save anchor'
+            : button.action === 'forget' && forgetLabel
+              ? forgetLabel
+              : button.action === 'move' && moveLabel
+                ? moveLabel
+                : button.action === 'layout' && layout === 'hidden'
+                  ? 'Show layout'
+                  : button.label,
           button.x + button.w / 2,
           button.y + button.h / 2,
           button.w - 12,

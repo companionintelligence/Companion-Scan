@@ -18,7 +18,7 @@ type State = {
   stop(): void
   move(x: number, z: number): void
   trigger(n: number): void
-  aimForget(): void
+  aimDeviceButton(): void
   shift(): void
 }
 declare global {
@@ -85,15 +85,20 @@ async function enter(page: Page, mode: Mode) {
         floor!.dispatchEvent(new Event('reset'))
       },
       move(x, z) {
+        // Aim down with the viewer. A fixed controller at world origin can
+        // hit the recentered card instead of confirming a floor tap.
+        controller.position.set(x - 0.22, 1.1, -0.1)
         device.position.set(x, 1.6, 0)
         const pitch = -Math.atan2(1.6, -z)
         device.quaternion.set(Math.sin(pitch / 2), 0, 0, Math.cos(pitch / 2))
+        controller.quaternion.set(Math.sin(pitch / 2), 0, 0, Math.cos(pitch / 2))
       },
-      aimForget() {
+      aimDeviceButton() {
         const card = guidePanelPlacement(new XRRigidTransform({ x: 0, y: 1.6, z: 0 }))
         const key = anchorKeys.find((k) => k.action === 'forget')!
         const pt = panelPointToWorld(key.x + key.w / 2, key.y + key.h / 2, card)
         controller.position.set(pt.x, pt.y, -0.1)
+        controller.quaternion.set(0, 0, 0, 1)
         device.position.set(0, 1.6, 0)
         device.quaternion.set(0, 0, 0, 1)
       },
@@ -182,12 +187,12 @@ async function enter(page: Page, mode: Mode) {
   expect(await page.evaluate(() => window.guideAnchorTest.error)).toBe('')
 }
 
-async function select(page: Page, x: number | 'forget', z = 0) {
+async function select(page: Page, x: number | 'forget' | 'save', z = 0) {
   const wait = async () => {
     const frame = await page.evaluate(() => window.guideAnchorTest.frames)
     await page.waitForFunction((then) => window.guideAnchorTest.frames > then + 2, frame)
   }
-  if (x === 'forget') await page.evaluate(() => window.guideAnchorTest.aimForget())
+  if (typeof x === 'string') await page.evaluate(() => window.guideAnchorTest.aimDeviceButton())
   else await page.evaluate(([x, z]) => window.guideAnchorTest.move(x, z), [x, z])
   await wait()
   await page.evaluate(() => window.guideAnchorTest.trigger(1))
@@ -238,6 +243,11 @@ test('a new headset session checks its anchor and reuses Oscar’s Memory spot f
   expect(returned.guides[2]).toBeCloseTo(-2.1, 2)
   await page.evaluate(() => window.guideAnchorTest.shift())
   await page.waitForFunction(() => !window.guideAnchorTest.visible)
+  await select(page, -1, -3)
+  expect(await page.evaluate(() => window.guideAnchorTest.visible)).toBe(false)
+  await select(page, 1, -3)
+  await page.waitForFunction(() => window.guideAnchorTest.visible)
+  expect(await page.evaluate(() => window.guideAnchorTest.writes)).toHaveLength(0)
   await exit(page)
 
   await enter(page, 'other')
@@ -256,7 +266,9 @@ test('a new headset session checks its anchor and reuses Oscar’s Memory spot f
   expect(await page.evaluate(() => window.guideAnchorTest.writes)).toHaveLength(0)
   await exit(page)
 })
-test('only a separate capture requests scene geometry, uses local-floor and aborts on reset', async ({ page }) => {
+test('only a separate capture requests scene geometry, uses local-floor and aborts on reset', async ({
+  page,
+}) => {
   await enter(page, 'capture')
   const capture = await page.evaluate(() => window.guideAnchorTest)
   expect(capture.features).toEqual(expect.arrayContaining(['mesh-detection', 'plane-detection']))
@@ -284,6 +296,26 @@ test('forgetting headset anchors requires confirmation and retains the Memory sp
   expect(await page.evaluate(() => window.guideAnchorTest.handles)).toBe(1)
   await select(page, 'forget')
   expect(await page.evaluate(() => window.guideAnchorTest.handles)).toBe(0)
+  await select(page, -1, -3)
+  await select(page, 1, -3)
+  expect(await page.evaluate(() => window.guideAnchorTest.visible)).toBe(false)
+  await select(page, -0.5, -1.5)
+  await page.waitForFunction(() => window.guideAnchorTest.visible)
+  // The same button now offers Save anchor. A new fit alone cannot undo Forget.
+  expect(await page.evaluate(() => window.guideAnchorTest.handles)).toBe(0)
+  await select(page, 'save')
+  await page.waitForFunction(() => window.guideAnchorTest.handles === 1)
+  const sibling = await page.context().newPage()
+  await sibling.route('**/other-tab', (route) => route.fulfill({ contentType: 'text/html', body: '<p>Other tab</p>' }))
+  await sibling.goto('/other-tab')
+  await sibling.evaluate(async () => {
+    const load = (path: string) => import(/* @vite-ignore */ path)
+    const { createPersistentAnchorStore } = await load('/src/ar/anchors.ts')
+    const store = createPersistentAnchorStore()
+    if (!store.remove(store.list()[0].uuid)) throw Error('Failed to clear the test record')
+  })
+  await page.waitForFunction(() => !window.guideAnchorTest.visible && !window.guideAnchorTest.handles)
+  await sibling.close()
   expect(await page.evaluate(() => window.guideAnchorTest.writes)).toHaveLength(0)
   await exit(page)
 })

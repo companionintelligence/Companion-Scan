@@ -1,6 +1,7 @@
 /** Guide placement and optional Memory room calibration. The runtime owns passthrough, Scan never reads its pixels. */
 import * as THREE from 'three'
 import { ANCHORS_FEATURE, createWebXRAnchors } from '../ar/anchors.ts'
+import { RUNTIME_ANCHOR_STORE_KEY } from '../shared/storage-keys.ts'
 import { guideRoomSession, type GuideARRoom } from './guide-ar-room.ts'
 import { proposalLayer } from './guide/proposalLayer.ts'
 import { guidePanel } from './guide-ar-panel.ts'
@@ -197,6 +198,13 @@ export async function startGuideAR(host: GuideARHost): Promise<void> {
     if (room) {
       anchors = createWebXRAnchors(session)
       calibration = guideRoomSession(room, anchors)
+      window.addEventListener(
+        'storage',
+        (event) => {
+          if (event.key === null || event.key === RUNTIME_ANCHOR_STORE_KEY) calibration?.storageChanged()
+        },
+        { signal },
+      )
       if (room.proposal) {
         layout = proposalLayer(scene, 'passthrough')
         layout.replace(room.proposal)
@@ -232,7 +240,7 @@ export async function startGuideAR(host: GuideARHost): Promise<void> {
         if (session.visibilityState !== 'visible') {
           host.onStop()
           reset()
-        }
+        } else anchors?.noteResumed()
       },
       { signal },
     )
@@ -268,6 +276,10 @@ export async function startGuideAR(host: GuideARHost): Promise<void> {
               break
             case 'layout':
               if (calibration?.proposalTransform()) displayLayout = !displayLayout
+              break
+            case 'remember':
+              calibration?.remember()
+              candidate = null
               break
             case 'forget':
               void calibration?.forget()
@@ -401,6 +413,7 @@ export async function startGuideAR(host: GuideARHost): Promise<void> {
           calibration?.moveLabel(),
           calibration?.forgetLabel(),
           layoutStatus,
+          calibration?.canRemember(),
         )
         if (host.actor.visible) host.update(time, previous ? Math.min(0.1, (time - previous) / 1000) : 0)
         previous = time
