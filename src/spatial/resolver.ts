@@ -34,7 +34,7 @@ import type {
 import type { FactsWithSources } from '../shared/object-facts.ts'
 import { MAX_DEPTH_M, MIN_DEPTH_M } from '../shared/panoptic_lift.ts'
 import { factsFromBox, isFactsEmpty, mergeFacts, normalizeFacts, sourcesFor } from '../shared/object-facts.ts'
-import { defaultCategoryForTag } from '../shared/scene-labels.ts'
+import { defaultCategoryForTag, normalizeSceneLabel } from '../shared/scene-labels.ts'
 import { newObjectId } from '../shared/object-id.ts'
 import { placeDetectionOnScene } from './scene-raycast.ts'
 import type { SceneCaptureCamera, ScenePlacement } from './scene-raycast.ts'
@@ -547,7 +547,7 @@ export function isMeasuredBox(box: ObjectBox | null | undefined): boolean {
  */
 export function sceneObjectFacts(size: Vec3, tag: string | null | undefined): FactsWithSources {
   const facts: ObjectFacts = { ...factsFromBox(size) }
-  const category = defaultCategoryForTag(tag)
+  const category = defaultCategoryForTag(tag) ?? defaultCategoryForTag(normalizeSceneLabel(tag).tag)
   if (category) facts.category = category
   return { facts, sources: sourcesFor(facts, 'measured') }
 }

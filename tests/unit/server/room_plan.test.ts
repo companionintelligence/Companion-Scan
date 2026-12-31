@@ -1,5 +1,5 @@
 /**
- * The RoomPlan room an upload may carry (R-18 of the 2026-12-02 iOS review, a prototype; server/room_plan.ts): read by the
+ * The RoomPlan room an upload may carry (server/room_plan.ts): read by the
  * contract reader (src/world/room-plan.ts) with its bounds, stored beside the scan as `<base>.roomplan.json` before the
  * scan can be listed (server/world/scan_store.ts), served with the scan's sidecars, deleted with the scan
  * (server/scan_deletion.ts), and never a reason to refuse the scan. The last part runs on the real server
@@ -49,7 +49,7 @@ function sentRoom(over: Record<string, unknown> = {}): Record<string, unknown> {
     windows: [{ id: '5f0c1e52-8a43-4f7b-9a1e-0c7d2b4e6a13', dimensions: [1.2, 1, 0], transform: MOVED, confidence: 'low', parentId: WALL_ID }],
     openings: [],
     floors: [{ id: '5f0c1e52-8a43-4f7b-9a1e-0c7d2b4e6a14', dimensions: [4.2, 3, 0], transform: MOVED, confidence: 'high', polygonCorners: [[-2.1, -1.5, 0], [2.1, -1.5, 0], [2.1, 1.5, 0], [-2.1, 1.5, 0]] }],
-    objects: [{ category: 'sofa' }],
+    objects: [{ id: '5F0C1E52-8A43-4F7B-9A1E-0C7D2B4E6A15', category: 'sofa', dimensions: [2, 0.8, 0.9], transform: MOVED, confidence: 'high', attributes: ['private'] }],
     deviceName: 'Somebody\'s iPhone',
     ...over,
   }
@@ -66,14 +66,15 @@ function keptRoom(value: unknown): { room: RoomPlanRoom; dropped: number } {
 test('the reader keeps the fields it names and nothing else, in lower-case ids', () => {
   const { room, dropped } = keptRoom(sentRoom())
   assertEquals(dropped, 0)
-  assertEquals(Object.keys(room), ['version', 'source', 'roomPlanVersion', 'osVersion', 'capturedAt', 'frame', 'walls', 'doors', 'windows', 'openings', 'floors'])
+  assertEquals(Object.keys(room), ['version', 'source', 'roomPlanVersion', 'osVersion', 'capturedAt', 'frame', 'walls', 'doors', 'windows', 'openings', 'floors', 'objects'])
   assertEquals([room.version, room.source, room.roomPlanVersion, room.osVersion, room.capturedAt, room.frame], [1, 'roomplan', 2, '27.2.0', '2026-12-03T10:00:00Z', 'scan'])
   assertEquals(room.walls, [{ id: WALL_ID.toLowerCase(), dimensions: [4.2, 2.5, 0], transform: MOVED, confidence: 'high' }])
   assertEquals(room.doors[0]?.isOpen, false)
   assertEquals(room.doors[0]?.parentId, WALL_ID.toLowerCase())
   assertEquals(room.floors[0]?.polygonCorners?.length, 4)
   assertEquals(roomPlanSurfaceCount(room), 4)
-  assertFalse(JSON.stringify(room).includes('sofa') || JSON.stringify(room).includes('iPhone'), 'objects and unnamed fields stay behind')
+  assertEquals(room.objects, [{ id: '5f0c1e52-8a43-4f7b-9a1e-0c7d2b4e6a15', category: 'sofa', dimensions: [2, 0.8, 0.9], transform: MOVED, confidence: 'high' }])
+  assertFalse(JSON.stringify(room).includes('private') || JSON.stringify(room).includes('iPhone'), 'unnamed fields stay behind')
   // A list the room does not have is an empty one, and anything but "scan" is a frame nobody checked.
   const sparse = keptRoom({ version: 1, source: 'roomplan', frame: 'world', walls: [wall()] })
   assertEquals([sparse.room.doors, sparse.room.floors, sparse.room.frame], [[], [], 'unverified'])
