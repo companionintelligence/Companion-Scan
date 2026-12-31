@@ -127,7 +127,9 @@ is [mobile/README.md](../../mobile/README.md).
   the scanner's More sheet has a **Room outline** row for a room or whole-home walk (`src/ui/fp/walk-sheets.ts`); on the
   web, on Android and on a device without LiDAR there is none. Turning it off there is remembered. With it on, **Save room** on the finish sheet first opens Apple's RoomPlan screen on the
   scan's own ARKit session (`captureRoomForScan` in `src/main.ts`). The person walks the
-  walls, taps Done and then Save room, or **Skip** at any point, which saves the scan without it, and the room goes up with the scan as the upload's `roomPlan` part: its walls,
+  walls and taps **Done**, and the finished room is sent without another tap. **Skip** before that saves the scan without it. When RoomPlan stops with an error, or does not
+  finish within 30 s, the room as far as it had got is sent if it has a wall. The scan's `roomOutline` extra says what came of it and why
+  (`tests/unit/node/native_ar_room_plan.test.ts`). The room goes up with the scan as the upload's `roomPlan` part: its walls,
   doors, windows, openings and floors, each with RoomPlan's dimensions, transform and confidence, and RoomPlan's data
   version, and its furniture as boxes with RoomPlan's category. The page also puts the room in the scan's own room scene
   (`src/ar/room-plan-scene.ts`), so the floor plan has its walls, doors, open doorways and windows, the furniture becomes

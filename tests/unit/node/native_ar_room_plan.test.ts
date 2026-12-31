@@ -24,7 +24,7 @@ import { rememberRoomModel, roomModelOffered, roomModelWanted } from '../../../s
 import { exportToGLB } from '../../../src/export/gltf.ts'
 import { ROOM_PLAN_PART, ROOM_PLAN_VERSION, readRoomPlanRoom } from '../../../src/world/room-plan.ts'
 import { ROOM_MODEL_KEY } from '../../../src/shared/storage-keys.ts'
-import type { RoomPlanRoom } from '../../../src/world/types.ts'
+import type { RoomOutline, RoomPlanRoom } from '../../../src/world/types.ts'
 import type { DetectionStore } from '../../../src/scene/store.ts'
 import type { PointCloud } from '../../../src/scene/pointcloud.ts'
 import type { Pose } from '../../../src/ar/provider.ts'
@@ -142,6 +142,7 @@ test('Save room takes the room before the save, only with Room on and a provider
   assert.match(capture, /^async function captureRoomForScan\(\): Promise<void> \{\n\s*if \(!canOutlineRoom\(\) \|\| !roomModelWanted\(\) \|\| !\(provider instanceof NativeARProvider\) \|\| !provider\.canCaptureRoom\(\)\) return\n/,
     'nothing runs unless this walk allows an outline, Room is on and the native provider can')
   assert.match(capture, /roomForUpload = room\.room/)
+  assert.match(capture, /const room = await provider\.captureRoom\(\)[\s\S]{0,200}roomOutline = \{ outcome: room\.outcome/, 'the scan says what came of it, whatever it was')
   assert.match(capture, /followRoomScene\(\)\s*await sceneObjects\?\.syncNow\(\)/, 'its furniture is in the things the save reads')
   // Once the room capture has ended the session, the Person button says that AR stopped, as after a failure.
   assert.match(capture, /if \(room\.outcome !== 'unavailable'\) \{\n\s*arStopped = true\n\s*locationWatch\.end\(\)\n\s*autoCapture\.paused = true\n(\s*\/\/.*\n)*\s*if \(!clipRecorder\) setPersonCaptureUI\(false, ''\)\n\s*\}/,
@@ -151,7 +152,7 @@ test('Save room takes the room before the save, only with Room on and a provider
   assert.ok(exports.length >= 3, `the page's exports were read (${exports.length})`)
   const carrying = exports.filter((fields) => /\broomPlan\b/.test(fields))
   assert.equal(carrying.length, 1, 'one export carries the room')
-  assert.match(carrying[0] ?? '', /, roomPlan: roomForUpload,/)
+  assert.match(carrying[0] ?? '', /, roomPlan: roomForUpload, roomOutline,/)
   assert.match(main, /exportScan: async \(\) => \{[\s\S]{0,400}?exportToGLB\(\s*\{[^}]*roomPlan: roomForUpload, /, 'and it is the save Stop makes (scanHost.exportScan)')
 })
 
@@ -160,7 +161,7 @@ test('Save room takes the room before the save, only with Room on and a provider
 interface RoomPlugin {
   plugin: FakePlugin
   asked(): number
-  answer(value: { room?: unknown; cancelled?: boolean }): void
+  answer(value: { room?: unknown; stopped?: string; cancelled?: boolean }): void
   refuse(message: string): void
 }
 
@@ -170,7 +171,7 @@ function roomPlugin(extra: Record<string, unknown> = { roomPlan: true }, withMet
   const base = plugin.capabilities.bind(plugin)
   plugin.capabilities = async () => ({ ...(await base()), ...extra })
   let asked = 0
-  let answer: (value: { room?: unknown; cancelled?: boolean }) => void = () => undefined
+  let answer: (value: { room?: unknown; stopped?: string; cancelled?: boolean }) => void = () => undefined
   let refuse: (error: Error) => void = () => undefined
   if (withMethod) {
     plugin.captureRoom = () => {
@@ -265,6 +266,33 @@ test('while RoomPlan has the session the scan reads and captures nothing more fr
   assert.equal(room.plugin.stopped, 1, 'a cancelled room ends the scan session too: the walk is over')
 })
 
+test('a room RoomPlan did not finish is kept like any other, with the reason it stopped', async () => {
+  const room = roomPlugin()
+  const provider = await running(room)
+  const pending = provider.captureRoom()
+  room.answer({ room: SENT, stopped: 'RoomPlan did not finish the room in time.' })
+  const result = await pending
+  assert.equal(result.outcome, 'kept')
+  if (result.outcome !== 'kept') return
+  assert.equal(result.stopped, 'RoomPlan did not finish the room in time.')
+  assert.equal(result.room.walls.length, 1)
+  assert.deepEqual(provider.sceneGraph?.snapshot().planes.map((plane) => plane.semanticLabel), ['wall', 'door'])
+})
+
+test('RoomPlan\'s screen sends what it had measured whenever RoomPlan does not finish, and a finished room without a second tap', () => {
+  const swift = read('mobile/ios/App/App/ScanARPlugin+RoomPlan.swift')
+  const screen = swift.slice(swift.indexOf('final class RoomCaptureController'), swift.indexOf('final class RoomFrameCheck'))
+  assert.match(screen, /captureView\.captureSession\.delegate = self/)
+  assert.match(screen, /didUpdate room: CapturedRoom\) \{\n\s*DispatchQueue\.main\.async \{ self\.growing = room \}/)
+  assert.match(screen, /if let room = growing, !room\.walls\.isEmpty \{\n\s*end\(\.unfinished\(room, reason\)\)/)
+  // The time limit, RoomPlan stopping and a room it could not build: each goes through it, and nothing else gives up by itself.
+  assert.equal([...screen.matchAll(/endUnfinished\("RoomPlan /g)].length, 3)
+  assert.equal([...screen.matchAll(/end\(\.failed\(/g)].length, 1)
+  const built = screen.slice(screen.indexOf('didPresent processedResult'))
+  assert.match(built, /cancelButton\.isHidden = true/, 'Skip can no longer throw the finished room away')
+  assert.match(built, /asyncAfter\(deadline: \.now\(\) \+ RoomCaptureController\.showFor\) \{ \[weak self\] in\n\s*self\?\.end\(\.kept\(processedResult\)\)/)
+})
+
 test('a refusal, and a room that does not read, still end the scan session, and say why', async () => {
   const refused = roomPlugin()
   const provider = await running(refused)
@@ -349,9 +377,9 @@ const cloud = {
 } as unknown as PointCloud
 const pose: Pose = { position: { x: 0, y: 1.5, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } }
 
-async function upload(roomPlan?: RoomPlanRoom | null): Promise<FormData> {
+async function upload(roomPlan?: RoomPlanRoom | null, roomOutline?: RoomOutline): Promise<FormData> {
   lastForm = null
-  await exportToGLB({ store, pointCloud: cloud, poseHistory: [pose], ...(roomPlan !== undefined ? { roomPlan } : {}) }, { download: false, upload: true })
+  await exportToGLB({ store, pointCloud: cloud, poseHistory: [pose], ...(roomPlan !== undefined ? { roomPlan } : {}), ...(roomOutline ? { roomOutline } : {}) }, { download: false, upload: true })
   assert.ok(lastForm, 'the export uploaded')
   return lastForm
 }
@@ -434,4 +462,15 @@ test('the new Swift file is compiled into the app target', () => {
   const sources = project.match(/\/\* Sources \*\/ = \{\s*isa = PBXSourcesBuildPhase;[\s\S]*?files = \(([\s\S]*?)\);/)?.[1] ?? ''
   assert.match(sources, /ScanARPlugin\.swift in Sources/, "the app target's Sources phase was read")
   assert.ok(sources.includes(`${buildFile[1]} /* ScanARPlugin+RoomPlan.swift in Sources */`), "in the app target's Sources phase")
+})
+
+test('the saved scan says what came of asking for its room, and says nothing where it was not asked', async () => {
+  const extras = async (outline?: RoomOutline) => {
+    const file = new Uint8Array(await ((await upload(null, outline)).get('file') as Blob).arrayBuffer())
+    const length = new DataView(file.buffer).getUint32(12, true)
+    return (JSON.parse(new TextDecoder().decode(file.subarray(20, 20 + length))) as { scenes: Array<{ extras: Record<string, unknown> }> }).scenes[0]!.extras
+  }
+  const failed: RoomOutline = { outcome: 'failed', reason: 'RoomPlan stopped: the room is too large.' }
+  assert.deepEqual((await extras(failed))['roomOutline'], failed)
+  assert.equal('roomOutline' in await extras(), false)
 })

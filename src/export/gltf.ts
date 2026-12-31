@@ -53,7 +53,7 @@ import type { ScanProvenance } from '../shared/provenance'
 import type { ScanEntry } from '../project/project-store'
 import type { GeoFix } from '../geo/geo-tracker'
 import { bearingReferenceOf } from '../geo/compass-heading.ts'
-import type { ObjectBox, ObjectFactSources, RoomPlanRoom, ScanQualitySummary, SceneGraphSummary } from '../world/types'
+import type { ObjectBox, ObjectFactSources, RoomOutline, RoomPlanRoom, ScanQualitySummary, SceneGraphSummary } from '../world/types'
 import { ROOM_PLAN_PART } from '../world/room-plan.ts'
 import type { GeoSession } from '../world/geo-session.ts'
 import type { FrameEpochsSidecar } from '../ar/frame-epoch'
@@ -270,6 +270,8 @@ export interface ExportData {
    * null: no part is sent, and the upload is what it always was.
    */
   roomPlan?: RoomPlanRoom | null
+  /** What came of asking RoomPlan for the room, as `roomOutline` in the scene extras. Absent or null: it was not asked. */
+  roomOutline?: RoomOutline | null
   /**
    * The raw LiDAR depth points the walk kept, on an iPhone or iPad with LiDAR with the layer turned on (src/ar/lidar-layer.ts): written as
    * the `lidar-points` group (./lidar-gltf.ts) and as `lidarPointCount` and `lidar` in the scene extras and the upload's sidecar. Absent,
@@ -515,6 +517,8 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     ...(geoSession ? { geoSession } : {}),
     // Only when the person kept the LiDAR layer and the walk recorded points: the keys of a scan without one are the keys it always had.
     ...(lidar ? { lidarPointCount: lidar.count, lidar: lidar.record } : {}),
+    // Only when RoomPlan was asked.
+    ...(data.roomOutline ? { roomOutline: data.roomOutline } : {}),
   }
 
   // ── Hierarchy: Scene > Floor group > Room group >Content ────────────────────

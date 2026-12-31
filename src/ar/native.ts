@@ -339,7 +339,7 @@ export type WorldMapState = NativeWorldMapStart | 'unsupported'
  * nothing asked and nothing stopped, no room capture here.
  */
 export type RoomCapture =
-  | { outcome: 'kept'; room: RoomPlanRoom; dropped: number }
+  | { outcome: 'kept'; room: RoomPlanRoom; dropped: number; stopped?: string }
   | { outcome: 'cancelled' }
   | { outcome: 'failed'; reason: string }
   | { outcome: 'unreadable'; reason: RoomPlanRejection }
@@ -626,7 +626,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
       if ('rejected' in read) return { outcome: 'unreadable', reason: read.rejected }
       this.nativeScene ??= new NativeScene('arkit')
       this.nativeScene.setRoomPlan(read.room, epoch)
-      return { outcome: 'kept', room: read.room, dropped: read.dropped }
+      return { outcome: 'kept', room: read.room, dropped: read.dropped, ...(answer.stopped ? { stopped: answer.stopped } : {}) }
     } catch (err) {
       return { outcome: 'failed', reason: err instanceof Error ? err.message : String(err) }
     } finally {
