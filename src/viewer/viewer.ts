@@ -9669,7 +9669,7 @@ let agentsHref = '/agents.html'
 /** Share's sheets stand under its button and add nothing to the browser's history, whose Back goes between places. */
 const deskSheets = innerBackStack(document.getElementById('desk-sheets')!)
 // Android's Back closes the top one first, as the bar's Back does: the Ask an AI page too. Left to the WebView it stepped
-// back off the editor from under them. The desk has no other stack that hears it (the room view and Line up have theirs).
+// back off the editor from under them. A question over them stands on the page's own stack, which answers the same Back.
 if (DESK_ON) handleBackButton(deskSheets, window.history, (globalThis as { Capacitor?: { Plugins?: { App?: BackButtonSource } } }).Capacitor?.Plugins?.App, document)
 
 function closeShare(): void {
