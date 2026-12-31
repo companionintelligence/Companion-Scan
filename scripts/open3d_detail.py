@@ -48,7 +48,7 @@ def measured_rays(folder, frames):
         yield o3d.core.Tensor(rays), depth[y, x] * 0.001
 
 
-def first_hits(folder, frames, points, faces, *, visible=None):
+def first_hits(folder, frames, points, faces, *, visible=None, coverage=None):
     mesh = scene(points, faces)
     hits = close = wrong = 0
     for rays, z in measured_rays(folder, frames):
@@ -58,6 +58,8 @@ def first_hits(folder, frames, points, faces, *, visible=None):
         if visible is not None:
             visible[cast["primitive_ids"].numpy()[measured]] = True
         error = np.abs(t[measured] - z[measured])
+        if coverage is not None:
+            coverage.append(len(error))
         hits += len(error)
         close += np.count_nonzero(error <= 0.05)
         wrong += np.count_nonzero(error > 0.10)
@@ -274,7 +276,7 @@ def edge_samples(folder, frames):
     return trees
 
 
-def edge_support(frames, index, centres, normals, trees):
+def edge_support(frames, index, centres, normals, trees, *, nearest=.02, radius=.05):
     """A second view must measure a close sample or three coplanar neighbours."""
     origin = np.asarray(frames[index][-1])[:3, 3]
     confirmed = np.zeros(len(centres), dtype=bool)
@@ -285,8 +287,8 @@ def edge_support(frames, index, centres, normals, trees):
         targets = np.flatnonzero(~confirmed)
         if not len(targets):
             break
-        distance, nn = tree.query(centres[targets], k=3, distance_upper_bound=0.05)
-        confirmed[targets] |= distance[:, 0] < 0.02
+        distance, nn = tree.query(centres[targets], k=3, distance_upper_bound=radius)
+        confirmed[targets] |= distance[:, 0] < nearest
         valid = np.isfinite(distance[:, -1])
         ids = targets[valid]
         if not len(ids):
@@ -455,7 +457,7 @@ def window_extrema(depth, y, x, step):
     return patch.min(axis=(1, 2)), patch.max(axis=(1, 2))
 
 
-def foreground_patches(folder, frames, support, v, faces, max_faces, *, windows=None):
+def foreground_patches(folder, frames, support, v, faces, max_faces, *, windows=None, seam_test=None):
     """Restore near-field detail from overhead and floor sweeps on the review mesh.
 
     Only append measured, locally continuous quads. Never synthesize a patch
@@ -470,9 +472,14 @@ def foreground_patches(folder, frames, support, v, faces, max_faces, *, windows=
     used_views = set()
     trees = edge_samples(folder, frames) if budget >= 2 else {}
     views = patch_views(frames) if windows is None else windows
+    if seam_test:
+        views = steep_views(frames)
+    maximum = 1500 if seam_test else PATCH_MAX_MM
     for i in views:
         w, h, fx, fy, cx, cy, transform = frames[i]
         pose = np.asarray(transform, dtype=float)
+        if seam_test and pose[1, 2] > -.85:
+            continue
         if budget < 2:
             break
         # Identical pose and intrinsics provide no new baseline.
@@ -481,7 +488,7 @@ def foreground_patches(folder, frames, support, v, faces, max_faces, *, windows=
             continue
         used_views.add(key)
         depth = np.fromfile(folder / f"{i}.u16", dtype="<u2").reshape(h, w)
-        if not np.any((depth > 100) & (depth < PATCH_MAX_MM)):
+        if not np.any((depth > 100) & (depth < maximum)):
             continue
         # Split cells at silhouettes and holes. Examine every enclosed pixel,
         # not just the corners. Keep the projected footprint below 40 mm.
@@ -492,7 +499,7 @@ def foreground_patches(folder, frames, support, v, faces, max_faces, *, windows=
         y, x = y.ravel(), x.ravel()
         cells = []
         for step in (8, 4, 2, 1):
-            if not len(x):
+            if not len(x) or (seam_test and step == 1):
                 break
             if windows is None:
                 opts = {"size": step + 1, "origin": -((step + 1) // 2)}
@@ -500,10 +507,10 @@ def foreground_patches(folder, frames, support, v, faces, max_faces, *, windows=
                 hi = maximum_filter(depth, **opts)[y, x]
             else:
                 lo, hi = window_extrema(depth, y, x, step)
-            near = (lo < PATCH_MAX_MM) & (hi > 100)
+            near = (lo < maximum) & (hi > 100)
             ok = (
                 (lo > 100)
-                & (hi < PATCH_MAX_MM)
+                & (hi < maximum)
                 & (hi - lo < 10 + 0.02 * lo)
                 & (hi.astype(float) * step <= 40 * min(fx, fy))
                 & (x + step < w)
@@ -539,14 +546,20 @@ def foreground_patches(folder, frames, support, v, faces, max_faces, *, windows=
         # An overhang may still hide part of a measured background cell.
         # Only revisit such cells in the bounded edge neighbourhood.
         gap = hit - z > 0.010 if windows is None else np.abs(hit - z) > 0.055
+        if seam_test:
+            gap = hit - z > .055
         q = q[gap[q].any(axis=1)]
         if not len(q):
             continue
-        near = z[q].max(axis=1) < 1.4
-        pts = xyz[q]
-        normals = np.cross(pts[:, 1] - pts[:, 0], pts[:, 2] - pts[:, 0])
-        normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-10)
-        accepted = consistent_cells(folder, frames, i, pts.mean(axis=1), near, normals, trees)
+        if seam_test:
+            q = q[:4096]
+            accepted = seam_test(folder, frames, i, xyz[q], trees)
+        else:
+            near = z[q].max(axis=1) < 1.4
+            pts = xyz[q]
+            normals = np.cross(pts[:, 1] - pts[:, 0], pts[:, 2] - pts[:, 0])
+            normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-10)
+            accepted = consistent_cells(folder, frames, i, pts.mean(axis=1), near, normals, trees)
         q = q[accepted][: budget // 2]
         if not len(q):
             continue

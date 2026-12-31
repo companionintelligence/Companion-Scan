@@ -256,6 +256,28 @@ only whole pairs that no sampled input ray hit. The exchange preserves
 all base faces. The [visibility and edge tests](../../tests/unit/python/test_open3d_detail.py)
 cover missing support, visible half-pairs and the fallback.
 
+The [completion pass](../../scripts/open3d_completion.py) can then revisit
+a clipped sweep that still has room for detail. It checks small ceiling
+triangles against two separated cameras, local surface normals and clear
+sightlines. Calibrated pixel footprints can recover thin surfaces. Up to
+1,024 additional continuous tiles must pass a second-camera check and
+visibility tests at the centre, four corners and four edge midpoints.
+See the [ceiling tests](../../tests/unit/python/test_open3d_ceiling.py).
+
+A protruding edge can hide the floor behind furniture. The
+[floor pass](../../scripts/open3d_floor.py) requires different views
+through the edge to the same measured floor. It restricts removal to a
+connected, unsupported boundary region and keeps directly observed side
+faces. Short triangles between measured floor points fill local gaps.
+See the [floor tests](../../tests/unit/python/test_open3d_floor.py).
+
+The combined proposal keeps prior patches and can simplify closed, flat
+interiors to keep the total within the original base count plus 65,536
+triangles and the overall face limit. It falls back to the previous mesh
+if it cannot fit or any sampled input view loses hits. Per-view coverage
+compares hit counts. It does not guarantee the same pixels remain covered.
+See the [completion tests](../../tests/unit/python/test_open3d_completion.py).
+
 The worker checks proposed changes against at most 524,288 sampled rays
 from the input. It requires at least as many hits, more hits within 5 cm
 and no increase in errors over 10 cm compared with the original mesh.

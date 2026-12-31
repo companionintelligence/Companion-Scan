@@ -1,0 +1,135 @@
+"""Finish near-field surfaces without discarding any previous measured patch."""
+
+import numpy as np
+import open3d as o3d
+
+import open3d_detail as detail
+from open3d_budget import compact_flats
+from open3d_ceiling import corroborated_tiles, repair_ceiling
+from open3d_floor import repair_floor
+
+
+def footprints(depth, x, y, frame, support):
+    """Follow the closer neighbour on each axis. Never span a discontinuity."""
+    w, h, fx, fy, cx, cy, transform = frame
+    pose = np.asarray(transform)
+    u = np.clip(x[:, None] + [0, -1, 1, 0, 0], 0, w - 1)
+    t = np.clip(y[:, None] + [0, 0, 0, -1, 1], 0, h - 1)
+    d = depth[t, u]
+    p = np.stack([(u + .5 - cx) * d / fx, (cy - t - .5) * d / fy, -d], axis=-1)
+    p = p @ pose[:3, :3].T + pose[:3, 3]
+    forward = p[:, [2, 4]] - p[:, :1]
+    backward = p[:, :1] - p[:, [1, 3]]
+    a = np.linalg.norm(forward, axis=2)
+    b = np.linalg.norm(backward, axis=2)
+    axes = np.where((a < b)[:, :, None], forward, backward)
+    normal = np.cross(axes[:, 0], axes[:, 1])
+    area = np.linalg.norm(normal, axis=1)
+    ok = (area > 1e-10) & (np.minimum(a, b).max(axis=1) < .012)
+    ok &= support.query(p[:, 0])[0] < .055
+    return p[ok, 0], axes[ok], normal[ok] / area[ok, None]
+
+
+def missing_pixels(folder, frames, support, v, faces):
+    """Resolve thin silhouettes left behind a coarse depth grid."""
+    mesh = detail.scene(v, faces)
+    extra = o3d.t.geometry.RaycastingScene(nthreads=2)
+    trees = detail.edge_samples(folder, frames)
+    patches = []
+    remaining = 4096
+    processed = set()
+    for i in detail.steep_views(frames):
+        w, h, fx, fy, cx, cy, transform = frames[i]
+        pose = np.asarray(transform, dtype=float)
+        key = (w, h, fx, fy, cx, cy, pose.tobytes())
+        if pose[1, 2] > -.85 or key in processed:
+            continue
+        processed.add(key)
+        depth = np.fromfile(folder / f"{i}.u16", dtype="<u2").reshape(h, w) * .001
+        step = int(np.ceil(np.sqrt(w * h / 200000)))
+        sample = depth[::step, ::step]
+        y, x = np.where((sample > .1) & (sample < detail.PATCH_MAX_MM * .001))
+        if not len(y):
+            continue
+        x, y = x * step, y * step
+        direction = np.column_stack(((x + .5 - cx) / fx, (cy - y - .5) / fy, -np.ones(len(x))))
+        direction = direction @ pose[:3, :3].T
+        rays = np.column_stack((np.broadcast_to(pose[:3, 3], direction.shape), direction))
+        hit = mesh.cast_rays(o3d.core.Tensor(rays.astype("f4")), nthreads=2)["t_hit"].numpy()
+        if patches:
+            hit = np.minimum(hit, extra.cast_rays(o3d.core.Tensor(rays.astype("f4")), nthreads=2)["t_hit"].numpy())
+        gaps = np.flatnonzero(hit - depth[y, x] > .055)
+        if not len(gaps):
+            continue
+        gaps = gaps[::(len(gaps) + 16383) // 16384]
+        centre, axes, normals = footprints(depth, x[gaps], y[gaps], frames[i], support)
+        if not len(centre):
+            continue
+        ok = detail.consistent_cells(folder, frames, i, centre, np.ones(len(centre), bool), normals, trees)
+        # One measured pixel, with its centre at (x + .5, y + .5).
+        offsets = .5 * np.array([[-1, -1], [1, -1], [-1, 1], [1, 1]])
+        corners = centre[ok, None] + offsets @ axes[ok]
+        keep = support.query(corners)[0].max(axis=1) < .055
+        selected = corners[keep][:remaining]
+        if len(selected):
+            pairs = np.arange(len(selected))[:, None] * 4 + [0, 2, 3, 0, 3, 1]
+            extra.add_triangles(o3d.core.Tensor(selected.reshape(-1, 3).astype("f4")),
+                                o3d.core.Tensor(pairs.reshape(-1, 3).astype("u4")))
+            patches.append(selected)
+            remaining -= len(selected)
+            if not remaining:
+                break
+    if not patches:
+        return None
+    points = np.vstack(patches)
+    pairs = np.arange(len(points))[:, None] * 4 + [0, 2, 3, 0, 3, 1]
+    return points.reshape(-1, 3), pairs.reshape(-1, 3)
+
+
+def fit_completion(points, faces, base_count, max_faces):
+    """Exchange flat interiors for detail. Fall back if a safe exchange cannot fit."""
+    limit = min(max_faces, base_count + 65536)
+    base = compact_flats(points, faces[:base_count], len(faces) - limit)
+    if len(base) + len(faces) - base_count > limit:
+        return None
+    combined = np.vstack([base, faces[base_count:]])
+    used, indices = np.unique(combined.ravel(), return_inverse=True)
+    if len(used) > 750000:
+        return None
+    return points[used].astype("f4"), indices.reshape(-1, 3)
+
+
+def complete_detail(folder, frames, support, v, faces, colors, base_count, max_faces):
+    """Test the assembled, quantized mesh against the currently accepted result."""
+    fallback = v, faces, colors
+    # A prior budget contraction may have reordered the base. Leave it alone.
+    if not base_count < len(faces) < max_faces - 1 or not detail.clipped_overhead(folder, frames):
+        return fallback
+    source = v.astype("f4", copy=False)
+    points, triangles, preserved = repair_floor(folder, frames, support, source, faces, base_count, max_faces)
+    if preserved is not None:
+        base_count = preserved
+    points, triangles = repair_ceiling(folder, frames, support, points, triangles)
+    pixels = missing_pixels(folder, frames, support, points, triangles)
+    if pixels is not None:
+        extra, pairs = pixels
+        triangles = np.vstack((triangles, pairs + len(points)))
+        points = np.vstack((points, extra))
+    if triangles is faces:
+        return fallback
+    points, triangles = detail.foreground_patches(
+        folder, frames, support, points, triangles, len(triangles) + 2048, seam_test=corroborated_tiles
+    )
+    fit = fit_completion(points, triangles, base_count, max_faces)
+    if fit is None:
+        return fallback
+    points, triangles = fit
+    distance, ids = support.query(points)
+    if distance.max() > .055:
+        return fallback
+    baseline, proposed = [], []
+    before = detail.first_hits(folder, frames, source, faces, coverage=baseline)
+    after = detail.first_hits(folder, frames, points, triangles, coverage=proposed)
+    if any(new < old for old, new in zip(baseline, proposed)):
+        return fallback
+    return (points, triangles, ids) if detail.improves(before, after) else fallback

@@ -208,6 +208,9 @@ def integrate(folder, frames, support, voxel_m):
     from open3d_detail import recover_detail
     points, triangles, colors = recover_detail(
         folder, frames, support, v[used], inverse.reshape(-1, 3), voxel_m, ids[used], MAX_FACES)
+    from open3d_completion import complete_detail
+    points, triangles, colors = complete_detail(
+        folder, frames, support, points, triangles, colors, len(faces), MAX_FACES)
     points.astype('<f4').tofile(folder/'vertices.f32')
     colors.astype('<u4').tofile(folder/'colors.u32')
     triangles.astype('<u4').tofile(folder/'faces.u32')
