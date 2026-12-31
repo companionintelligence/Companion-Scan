@@ -10915,11 +10915,11 @@ function findRoomArea(): { areaId: string | null, name: string } | null {
 function scopeToRoom(): void {
   roomScanIds.clear()
   const scanId = query.get('scan')
-  const homeIds = HOME_VIEW_ON ? new Set(homeRooms().map((room) => room.id)) : null
+  // Home in 3D draws the scans of the rooms Show leaves on (A24).
+  const homeScans = HOME_VIEW_ON ? new Set(viewRooms().flatMap((entry) => entry.scanIds)) : null
   for (const scan of world?.scans ?? []) {
-    // Home in 3D draws the lined-up scans of the rooms Show leaves on (A24).
-    const inRoom = homeIds
-      ? Boolean(world) && scanLinedUp(scan, world) && !homeHidden.has(homeRoomOf(scan, homeIds))
+    const inRoom = homeScans
+      ? homeScans.has(scan.scanId)
       : roomArea?.areaId ? scan.areaId === roomArea.areaId : scan.scanId === scanId
     if (inRoom) roomScanIds.add(scan.scanId)
   }
@@ -11573,16 +11573,25 @@ function homeViewRoom(room: HomeRoom): HomeViewRoom {
   return { id: room.id, name: room.name ?? HOME_COPY.noRoom, things: room.things }
 }
 
-/** The rooms Home in 3D can draw, in Home's order: each with a lined-up scan, with those scans. */
+/** Whether no room of the place is lined up yet: Home in 3D then shows them side by side, as the editor does, and not an empty view. */
+function homeRoomsApart(): boolean {
+  const current = world
+  return current !== null && current.scans.length > 0 && !current.scans.some((scan) => scanLinedUp(scan, current))
+}
+
+/** The rooms Home in 3D can draw, in Home's order: each with its lined-up scans or, with no room lined up, its newest. */
 function homeViewRooms(): Array<{ room: HomeViewRoom, scanIds: string[] }> {
   const current = world
   if (!current) return []
   const rooms = homeRooms()
   const ids = new Set(rooms.map((room) => room.id))
+  const apart = homeRoomsApart()
   return rooms
     .map((room) => ({
       room: homeViewRoom(room),
-      scanIds: current.scans.filter((scan) => homeRoomOf(scan, ids) === room.id && scanLinedUp(scan, current)).map((scan) => scan.scanId),
+      scanIds: current.scans
+        .filter((scan) => homeRoomOf(scan, ids) === room.id && (apart ? scan.scanId === room.latestScanId : scanLinedUp(scan, current)))
+        .map((scan) => scan.scanId),
     }))
     .filter((entry) => entry.scanIds.length > 0)
 }
@@ -13462,6 +13471,7 @@ function homeViewHost(): HomeViewHost {
       const first = placeModel().tray[0]
       return first ? homeViewRoom(first) : null
     },
+    apart: homeRoomsApart,
     openRoom: (id) => openHomeRoom(id, false),
     lineUp: (id) => openHomeRoom(id, true),
     roomShown: (id) => !homeHidden.has(id),

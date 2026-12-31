@@ -89,6 +89,8 @@ export interface HomeViewHost {
   things(): number | null
   /** The first room not lined up, in Home's order, or null. */
   notLinedUp(): HomeViewRoom | null
+  /** No room is lined up, so they are drawn side by side. */
+  apart(): boolean
   /** The room's own 3D view. */
   openRoom(id: string): void
   /** Line up by hand (A26). */
@@ -917,7 +919,7 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
       if (home) {
         notShownRoom = home.notLinedUp()
         notShownCard.hidden = notShownRoom === null
-        if (notShownRoom) notShownWords.textContent = notShown(notShownRoom.name)
+        if (notShownRoom) notShownWords.textContent = home.apart() ? HOME_VIEW_COPY.apart : notShown(notShownRoom.name)
       }
     },
     openThing,

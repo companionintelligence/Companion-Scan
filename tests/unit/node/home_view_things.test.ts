@@ -52,6 +52,7 @@ function homeView(placeInventory: InventoryThing[] | null, HOME_VIEW_ON = true) 
     ${viewerFunction('placeModel')}
     ${viewerFunction('homeRooms')}
     ${viewerFunction('homeViewRoom')}
+    ${viewerFunction('homeRoomsApart')}
     ${viewerFunction('homeViewRooms')}
     ${viewerFunction('homeViewHost')}
     const host = homeViewHost()

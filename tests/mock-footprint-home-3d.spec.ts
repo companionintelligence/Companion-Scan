@@ -64,12 +64,12 @@ const things = ROOMS.flatMap((room) => Array.from({ length: COUNTS[room.areaId]!
   observationIds: [], createdAt: at(room.hours), updatedAt: at(room.hours), origin: 'user',
 })))
 
-async function scanServer(page: Page): Promise<void> {
+async function scanServer(page: Page, { linedUp = true } = {}): Promise<void> {
   const world = {
     worldId: 'w', projectId: 'home', name: 'Home', shareSlug: 'project-home',
     scans: ROOMS.map((room) => ({
       scanId: room.scanId, projectId: 'home', areaId: room.areaId, filename: `${room.scanId}.glb`, name: room.name, glbUrl: `/scans/${room.scanId}.glb`,
-      capturedAt: at(room.hours), calibrationStatus: room.status, localToWorld: room.matrix, calibratedLocalToWorld: room.matrix,
+      capturedAt: at(room.hours), calibrationStatus: linedUp ? room.status : 'uncalibrated', localToWorld: room.matrix, calibratedLocalToWorld: room.matrix,
       pointCount: 9000, detectionCount: room.things.length, status: 'ready', layerIndex: [],
     })),
     things, thingObservations: [], members: [], comments: [], jobs: [], editPatches: [], createdAt: at(200), updatedAt: at(1), patchRevision: 0,
@@ -138,6 +138,14 @@ test.describe('Home in 3D', () => {
     expect(card.y + card.height).toBeLessThanOrEqual(tools.y)
     expect(compass.y + compass.height).toBeLessThanOrEqual(card.y)
     await shot(page, 'A24-home-in-3d')
+  })
+
+  test('with no room lined up the view shows each room side by side, and says so', async ({ page }) => {
+    await scanServer(page, { linedUp: false })
+    await openHome3d(page)
+    await expect.poll(async () => (await labels(page).allTextContents()).sort(), { timeout: 15_000 }).toEqual(['Bedroom', 'Hall', 'Kitchen', 'Living room'])
+    await expect(page.locator('#room-view-not-shown')).toContainText(HOME_VIEW_COPY.apart)
+    await expect(page.locator('#room-view-line-up')).toBeVisible()
   })
 
   test('A24: a tap on a room picks it, dims the others and opens its card; the plate again puts them back', async ({ page }) => {
