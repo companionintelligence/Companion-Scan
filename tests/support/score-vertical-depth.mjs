@@ -1,6 +1,6 @@
 // Diagnostics only. Cast from the centre of the original walk, where a camera
 // looking out from the ring never sees the floor or ceiling directly.
-// Usage: node tests/support/score-vertical-depth.mjs ROOMS RGBD MODELS NEW_OUTPUT [--offsets | --extra]
+// Usage: node tests/support/score-vertical-depth.mjs ROOMS RGBD MODELS NEW_OUTPUT [--offsets | --extra | --tilted]
 // Input GLBs must come from replay-fused-depth.py. Only the scorer sees the
 // simulator mesh. It cannot add surfaces to a capture or alter a saved scan.
 import assert from 'node:assert/strict'
@@ -12,10 +12,10 @@ import sharp from 'sharp'
 import { Matrix4, Vector3 } from 'three'
 import { asFaces, boundedFile } from '../../scripts/lib/room-geometry.mjs'
 import { depthBuffer } from '../../scripts/lib/simulator-surface.mjs'
-import { extraProbes, offsetProbes } from './offset-probes.mjs'
+import { extraProbes, offsetProbes, tiltedFloorProbes } from './offset-probes.mjs'
 
 const [rooms, walks, models, output, option] = process.argv.slice(2)
-assert(process.argv.length <= 7 && [undefined, '--offsets', '--extra'].includes(option),
+assert(process.argv.length <= 7 && [undefined, '--offsets', '--extra', '--tilted'].includes(option),
   'Expected --offsets, --extra or no option')
 const group = option ? option.slice(2) : 'vertical'
 assert(rooms && walks && models && output, 'Expected ROOMS RGBD MODELS NEW_OUTPUT')
@@ -61,6 +61,7 @@ for (const dir of await readdir(rooms, { withFileTypes: true })) {
   })
   const scores = { centre: centre.toArray() }
   const probes = group === 'extra' ? extraProbes(lines.map(JSON.parse), centre)
+    : group === 'tilted' ? tiltedFloorProbes(lines.map(JSON.parse), centre)
     : group === 'offsets' ? offsetProbes(rows, centre)
     : [
         ['down', centre, new Matrix4().makeRotationX(-Math.PI / 2)],
