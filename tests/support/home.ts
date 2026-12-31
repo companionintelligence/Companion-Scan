@@ -17,3 +17,12 @@ export async function openYourPlaces(page: Page, timeout = 30_000): Promise<Loca
   await expect(places).toBeVisible({ timeout })
   return places
 }
+
+/** Presses one of Home's ways to scan: the bar's own, or the one under More ways to scan. */
+export async function pressWay(page: Page, way: string, options: { timeout?: number } = {}): Promise<void> {
+  const button = page.locator(`#home-way-${way}`)
+  const more = page.locator('#home-ways-more')
+  await more.waitFor({ timeout: options.timeout ?? 30_000 })
+  if (!await button.isVisible()) await more.click()
+  await button.click()
+}

@@ -19,15 +19,19 @@ export const HOME_COPY = {
   sharedRoom: 'Start or join a room',
   sharedRoomLine: 'Scan with a second device',
   emptyPlan: 'Each room you scan joins this plan.',
-  lookAround: 'Look around in 3D',
+  /** The bar at the foot, beside Scan a room. On a wide screen the editor is the 3D view too: one button for both. */
+  thisPlace: 'This place',
+  see3d: 'See in 3D',
+  viewAndEdit: 'View and edit',
+  askAi: 'Ask AI',
+  edit: 'Edit',
+  ownAi: 'Use your own AI',
+  moreWays: 'More ways to scan',
   trayHeading: 'Not lined up yet',
   trayLine: 'Sits apart from the plan until you line it up.',
   lineUp: 'Line up',
   rooms: 'Rooms',
   ways: 'Ways to scan',
-  /** The tiles that hold more than one way. Space's own press is Scan a room. */
-  space: 'Space',
-  media: 'Media',
   scanRoom: 'Scan a room',
   noLiveScanning: 'This phone can\'t scan as you walk',
   // A computer's, in the words of the page that sent it back to Home (cantStartWords in ./problem-copy.ts).
@@ -51,7 +55,7 @@ export interface Way {
   id: WayId
   icon: LucideName
   title: string
-  /** Its second line; empty for the ways that share a tile, whose names say it. */
+  /** Its second line; empty where the name says it. */
   line: string
   /** Needs a phone that scans as you walk. */
   live: boolean
@@ -60,8 +64,8 @@ export interface Way {
 }
 
 /**
- * Ways to scan, in the grid's order: Space (Scan a room, with Whole home under it), Object, Tripod control and Media (Photos and
- * Video). Person and Photo-real on this iPhone, iOS's alone, are rows of their own above the grid.
+ * More ways to scan, in order. Scan a room is the bar's own. Person and Photo-real on this iPhone, iOS's alone, are rows of
+ * their own on the page.
  */
 export const WAYS: readonly Way[] = [
   { id: 'whole-home', icon: 'house', title: 'Whole home', line: '', live: true, rebuilds: false },
@@ -139,11 +143,18 @@ export const HOME_NOTICE_COPY = {
 export const THINGS_COPY = {
   rooms: 'Rooms',
   things: 'Things',
+  places: 'Places',
   clear: 'Clear',
   empty: 'No things yet. Things appear as you scan rooms.',
   offline: 'Searching what\'s on this phone.',
   checkThese: 'Check these',
 } as const
+
+/** The line under the plan: what its markers are for, and how many of the place's things have no spot on it. */
+export function mapHint(marked: number, things: number): string {
+  const missing = things - marked
+  return `Tap a marker to see what it is.${missing > 0 ? ` ${missing} more under Things.` : ''}`
+}
 
 /** The search's placeholder: Find a thing in Home. With no place open (an empty name), Find a thing. */
 export function findThingIn(place: string): string {

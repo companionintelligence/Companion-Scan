@@ -255,7 +255,7 @@ test.describe('when a walk can\'t start', () => {
     await page.goBack()
     // Home knows the phone now: Tripod control leads and the walks are set apart.
     await expect(page.locator('#home-way-tripod')).toHaveClass(/is-lead/)
-    await expect(page.locator('#home-ways-off')).toBeVisible()
+    await expect(page.locator('#home-ways-off-why')).toBeVisible()
   })
 
   test('A32c: motion access refused: the camera doesn\'t open', async ({ page }) => {

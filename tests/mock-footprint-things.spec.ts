@@ -107,7 +107,7 @@ test.describe('Things in Home', () => {
     await expect(answers(page).locator('.fp-row-meta')).toHaveText([seenIn('Living room', TODAY, NOW), seenIn('Bedroom', DAYS_AGO_6, NOW)])
     await expect(page.locator('#home-search-offline')).toBeHidden()
     // Home's other blocks step aside while answers show.
-    for (const id of ['#home-place-meta', '#home-switch', '#home-rooms', '#home-ways']) await expect(page.locator(id)).toBeHidden()
+    for (const id of ['#home-place-meta', '#home-switch', '#home-rooms', '#home-ways-more']) await expect(page.locator(id)).toBeHidden()
     await shot(page, 'A23b-search')
 
     // A word that is the start of a description's word finds it too.
@@ -157,7 +157,7 @@ test.describe('Things in Home', () => {
     await expect(things.locator('.fp-things-room')).toHaveText(['Living room', 'Bedroom'])
     await expect(things.locator('.fp-things-count')).toHaveText(['3', '2'])
     const living = things.getByRole('list', { name: 'Living room' }).locator('.fp-row')
-    await expect(living.locator('.fp-row-title')).toHaveText(['Lamp', 'Sofa', 'Desk'])
+    await expect(living.locator('.fp-row-title')).toHaveText(['Desk', 'Lamp', 'Sofa'])
     await expect(living.filter({ hasText: 'Sofa' }).locator('.fp-row-meta')).toHaveText('Grey, three seats')
     await expect(living.filter({ hasText: 'Desk' }).locator('.fp-row-meta')).toHaveText(seenInScans(2, TODAY, NOW))
     await shot(page, 'A23-things')

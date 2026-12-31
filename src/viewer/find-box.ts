@@ -81,7 +81,7 @@ export function createFindBox(host: FindBoxHost, doc: Document = document): Find
     const say = h(doc, 'p', 'ed-say', { role: 'status' }, [answer])
     const rows = found.map((thing, index) => {
       const row = h(doc, 'div', 'ed-row is-link', { role: 'option', id: `find-answer-${index}`, 'data-thing': thing.id }, [
-        h(doc, 'span', 'ed-thumb', {}, [thumbs.thumb(thing)]),
+        h(doc, 'span', 'ed-thumb', {}, [thumbs.thumb({ photo: thing.photo, label: thing.name })]),
         h(doc, 'span', 'ed-row-words', {}, [h(doc, 'span', 'ed-row-title', {}, [thing.unsure ? `${thing.name}?` : thing.name]), h(doc, 'span', 'ed-row-sub', {}, [thing.where])]),
       ])
       row.addEventListener('click', () => pick(thing))

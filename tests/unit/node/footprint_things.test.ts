@@ -39,6 +39,7 @@ test('the words are the design\'s (A23, A23b to A23d)', () => {
   assert.deepEqual({ ...THINGS_COPY }, {
     rooms: 'Rooms',
     things: 'Things',
+    places: 'Places',
     clear: 'Clear',
     empty: 'No things yet. Things appear as you scan rooms.',
     offline: 'Searching what\'s on this phone.',

@@ -153,6 +153,7 @@ import { PHONE_CODE_LABEL, SCAN_QR_LABEL } from '../../src/ui/pair-entry.ts'
  * The shared-room row adds ten words. Keeping experimental person capture off removes seven.
  * Including boot help, the default Home then reached 123 words in browsers and 150 in the apps.
  * On 2026-12-30 the list of ways became four tiles and lost its sentences: 97 words in browsers and 124 in the apps.
+ * The same day they went under More ways to scan, a press from the bar at the foot: 81 in browsers and 108 in the apps.
  * The first-run copy and its ceiling do not change.
  * The phone apps' first run has its own ceiling, APP_FIRST_RUN_WORDS_MAX.
  */
@@ -508,14 +509,11 @@ const HOME_SERVER_NAME = 'beta-red'
 
 /**
  * Everything Home says in one state, in reading order: the top bar, the banner, the place and its line, the empty plan,
- * Ways to scan (the ones that can't run here as titles under one reason), the simulated room's link, the kept extras
- * and the pinned button.
- * The tiles' second lines in the set-apart group are not shown (app.css `.fp-ways-off`), so only their titles count.
+ * the simulated room's link, the kept extras and the bar. More ways to scan is a press away, so its words aren't here.
  */
 export function homeText(state: HomeState, extras: HomeExtrasCopy = homeExtrasCopy()): string[] {
   const shown = WAYS.filter((way) => way.id !== 'iphone' || state.iphone)
   const on = shown.filter((way) => state.live || !way.live)
-  const off = state.live ? [] : shown.filter((way) => way.live)
   return [
     HOME_MIRRORS.brand.words,
     ...(state.offline ? [HOME_MIRRORS.offline.words] : []),
@@ -536,12 +534,11 @@ export function homeText(state: HomeState, extras: HomeExtrasCopy = homeExtrasCo
     ...(state.kept ? [HOME_MIRRORS.kept.words] : []),
     ...(state.outbox ? [HOME_MIRRORS.outbox.words] : []),
     ...(state.privacy ? [extras.privacy] : []),
-    // The grid pinned at the foot, under its heading for a screen reader.
-    HOME_COPY.ways, HOME_COPY.space, HOME_COPY.media,
-    ...on.flatMap((way) => [way.title, way.line]),
-    ...(state.live ? [HOME_COPY.scanRoom] : []),
-    ...(off.length ? [...off.map((way) => way.title), HOME_COPY.noLiveScanning] : []),
-    ...(state.rebuilds === 'no' ? [cantRebuildLine(HOME_SERVER_NAME)] : []),
+    // The rows outside More ways to scan, which is closed until it is pressed.
+    ...on.filter((way) => way.id === 'person' || way.id === 'iphone').flatMap((way) => [way.title, way.line]),
+    // The bar: Scan a room, or Tripod control and why.
+    ...(state.live ? [HOME_COPY.scanRoom] : [WAYS.find((way) => way.id === 'tripod')!.title, HOME_COPY.noLiveScanning]),
+    ...(state.rebuilds === 'no' && !state.live ? [cantRebuildLine(HOME_SERVER_NAME)] : []),
   ]
 }
 

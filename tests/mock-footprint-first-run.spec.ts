@@ -16,6 +16,7 @@ import { test, expect, type Page, type Route } from '@playwright/test'
 import { KEYFRAME_CONSENT_KEY, ONBOARDING_KEY, PORTAL_SESSION_KEY, SCAN_SERVER_KEY, SHELL_SIGN_IN_PENDING_KEY, SHELL_SESSION_KEY } from '../src/shared/storage-keys'
 import { SERVER_PROBLEM_COPY, serverProblemText } from '../src/ui/fp/problem-copy'
 import { CHECK_TEXT } from '../src/ui/server-setting'
+import { pressWay } from './support/home'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -562,7 +563,7 @@ test.describe('the first run', () => {
       return route.abort('failed')
     })
     await page.goto('/?mock=xr8&project=home')
-    await page.locator('#home-way-video').click()
+    await pressWay(page, 'video')
     const picking = page.waitForEvent('filechooser')
     await page.locator('#upload-choose').click()
     await (await picking).setFiles({ name: 'kitchen.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(2048) })

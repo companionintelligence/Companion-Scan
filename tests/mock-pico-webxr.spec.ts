@@ -3,6 +3,7 @@ import { pressButton } from './support/xr-panel'
 import { finishSheet, saveFrom } from './support/finish'
 import type { SessionPanelTestState } from '../src/ar/xr-session-panel'
 import { AUTO_CAPTURE_KEY, SCAN_SERVER_KEY } from '../src/shared/storage-keys'
+import { pressWay } from './support/home'
 
 // PICO OS 6.3 advertises immersive AR and VR even on an emulator that rejects both.
 test.use({ userAgent: 'Mozilla/5.0 (Linux; Android 16; Pico-emulator OS6.3.0; wv) Mobile VR', serviceWorkers: 'block' })
@@ -228,7 +229,7 @@ test.describe('generic Android WebView', () => {
       await expect(page.locator('#home-tripod-kept')).toBeHidden()
       const way = page.locator('#home-way-' + kind)
       await expect(way).toContainText('Import ' + kind)
-      await way.click()
+      await pressWay(page, kind)
       await importMedia(page, kind)
     })
   }
@@ -239,7 +240,7 @@ test.describe('generic Android WebView', () => {
     })
     await page.goto('/?ar=webxr&onboarding=0')
     await expect(page.locator('#home-way-tripod')).toBeVisible()
-    await page.locator('#home-way-video').click()
+    await pressWay(page, 'video')
     await expect(page.locator('#upload-film')).toBeVisible()
   })
 

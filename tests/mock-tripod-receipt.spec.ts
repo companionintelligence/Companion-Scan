@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { pressWay } from './support/home'
 
 test('a tripod upload shows skipped photos and the server’s warning when the tripod closes', async ({ page }) => {
   test.setTimeout(60_000)
@@ -24,7 +25,7 @@ test('a tripod upload shows skipped photos and the server’s warning when the t
   }))
   await page.goto('/?mock=xr8&project=home')
   await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
-  await page.locator('#home-way-tripod').click()
+  await pressWay(page, 'tripod')
   await expect(page.locator('#tripod-say-body')).toContainText(/floor.*ceiling/)
   for (let spot = 1; spot <= 3; ++spot) {
     await page.locator(spot === 1 ? '#tripod-start' : '#tripod-next').click()
