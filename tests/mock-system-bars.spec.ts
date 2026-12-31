@@ -50,17 +50,16 @@ test.describe('The status bar', () => {
     await icons(page).toBe('dark')
 
     const places = await openYourPlaces(page)
-    await icons(page).toBe('light')
-    await page.goBack()
-    await expect(places).toBeHidden()
+    // Places is a full light page. Its action menu is transparent above the page.
     await icons(page).toBe('dark')
-
-    // A menu shades nothing: the page still shows under the bar.
     const said = (await styles(page)).length
-    await page.locator('#home-more').click()
+    await places.locator('.fp-place-more').first().click()
     await expect(page.locator('.fp-menu-layer[open]')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(page.locator('.fp-menu-layer')).toHaveCount(0)
+    await page.goBack()
+    await expect(places).toBeHidden()
+    await icons(page).toBe('dark')
     await page.locator('#home-topbar').getByRole('button', { name: 'Settings' }).click()
     await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible()
     await icons(page).toBe('dark')

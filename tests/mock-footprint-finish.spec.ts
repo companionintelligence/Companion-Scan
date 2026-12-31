@@ -1,4 +1,3 @@
-import { openYourPlaces } from './support/home'
 /**
  * Finish, saving and sending (wave 29, docs/factory/29-footprint-redesign/0009) in Chromium at 411 x 960, on the mock
  * 8th Wall engine: the Finish sheet over the running camera with the suggested name and the place (A15), Keep scanning,
@@ -550,8 +549,8 @@ test('a first walk keeps the Place picked in Your places before it, when Your fi
   await page.getByRole('button', { name: 'Other ways to scan' }).click()
   // Other ways to scan opens Home's ways to scan; Home is under it.
   if (await page.locator('dialog[open]').count() > 0) await page.keyboard.press('Escape')
-  await openYourPlaces(page)
-  await page.locator('dialog[open] .fp-place', { hasText: 'Test flat' }).click()
+  await page.locator('#home-places .fp-place', { hasText: 'Test flat' }).click()
+  await expect(page.locator('#home-place-name')).toHaveText('Test flat')
   // The app is closed and opened before the first walk, so Your first room is back, over Home on Test flat (K-766).
   await page.reload()
   await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })

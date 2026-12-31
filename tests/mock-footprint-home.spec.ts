@@ -443,7 +443,7 @@ test.describe('Home', () => {
     await openHome(page, { projectId: 'home' })
     await expect(page.locator('#home-place-meta')).toHaveText('4 rooms. 44 things.', { timeout: 15_000 })
     const open = page.locator('#start-screen .fp-place-switch')
-    const sheet = page.getByRole('dialog', { name: 'Your places' })
+    const sheet = page.getByRole('dialog', { name: 'Places' })
     const names = sheet.locator('.fp-place .fp-place-name')
     server.places = [HOME, place('cabin', 'Cabin', [])]
     await open.click()
@@ -454,9 +454,10 @@ test.describe('Home', () => {
     // The place Home shows is deleted elsewhere: Home asks for one, and the list stays open on the one that is left.
     server.places = [place('cabin', 'Cabin', [])]
     await open.click()
-    await expect(names).toHaveText(['Cabin'], { timeout: 15_000 })
-    await expect(page.locator('#home-place-name')).toHaveText('Choose a place')
-    await sheet.locator('.fp-place', { hasText: 'Cabin' }).click()
+    // With the current place gone, Home can show the list directly under the Places page.
+    const visibleList = page.getByRole('list', { name: 'Places', exact: true })
+    await expect(visibleList.locator('.fp-place-name')).toHaveText(['Cabin'], { timeout: 15_000 })
+    await visibleList.getByRole('button', { name: /^Cabin/ }).click()
     await expect(sheet).toBeHidden()
     await expect(page.locator('#home-place-name')).toHaveText('Cabin')
   })

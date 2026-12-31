@@ -272,7 +272,12 @@ export function placesPane(doc: Document, handlers: PlacesHandlers): PlacesPane 
     if (!mapEl.hidden) await map.updatePins([...locations], picked ?? view.current)
   }
 
+  let drawn = ''
   const draw = (): void => {
+    // Keep a focused card and its menu trigger attached during an unchanged background refresh.
+    const next = JSON.stringify([onMap, view])
+    if (next === drawn) return
+    drawn = next
     segments.select(onMap ? 1 : 0)
     list.hidden = onMap
     mapPart.hidden = !onMap

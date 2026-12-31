@@ -123,7 +123,6 @@ test('Quick capture keeps an offline mark and review private until a matching ow
   await button(page, 'Delete capture').click()
   await expect.poll(() => deleted).toBe(true)
   await expect(page.locator('.fp-observation')).toHaveCount(0)
-  await page.locator('#home-quick-capture').click()
   await openQuick(page)
   await button(page, 'Inbox').click()
   await expect(page.getByText('No captures yet.')).toBeVisible()
@@ -214,7 +213,7 @@ test.describe('Voice', () => {
       Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)' })
     }, macApp)
     await page.goto('/?mock=xr8')
-    await page.locator('#home-quick-capture').click({ timeout: 30_000 })
+    await openQuick(page)
     await expect(button(page, 'Voice')).toBeVisible({ timeout: 15_000 })
     return () => page.evaluate(() => (window as unknown as { micAsks: number }).micAsks)
   }
