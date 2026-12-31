@@ -1,9 +1,10 @@
 /** The phone's camera HUD, presented on a texture when the browser hides the document during XR. */
-import { cameraLine, sceneLine, type PanelCameraState, type PanelState, type PanelWalk } from './xr-panel-layout.ts'
+import { cameraLine, roomLine, sceneLine, type PanelCameraState, type PanelState, type PanelWalk } from './xr-panel-layout.ts'
 import { paintWell, ALERT_INK } from './xr-panel-glass.ts'
 import { guideTarget } from '../ui/fp/rescan-guide.ts'
 import type { GuideTarget } from '../capture/rescan-guide.ts'
 import type { XrWalkTags } from './xr-walk-tags.ts'
+import { thingTitle } from '../ui/fp/walk-copy.ts'
 
 const PAGE_SIZE = 4
 
@@ -99,8 +100,8 @@ function drawMap(ctx: CanvasRenderingContext2D, svg: SVGSVGElement): void {
   const { width, height } = svg.viewBox.baseVal
   if (!width || !height) return
   ctx.save()
-  ctx.translate(36, 130)
-  const scale = 202 / Math.max(width, height)
+  ctx.translate(36, 145)
+  const scale = 242 / Math.max(width, height)
   ctx.scale(scale, scale)
   ctx.beginPath()
   ctx.rect(0, 0, width, height)
@@ -190,10 +191,10 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
     text(walk.guide ? summary : preview ? status : sending, 250, 42, walk.guide ? 192 : 375,
       27, /Offline|Not sending/.test(sending) ? AMBER : WHITE)
     if (map) {
-      paintWell(ctx, 32, 116, 210, 222)
+      paintWell(ctx, 32, 116, 250, 300)
       drawMap(ctx, map)
     }
-    const left = map ? 260 : 40
+    const left = map ? 302 : 40
     const space = 840 - left
     text(walk.context || 'Companion Scan', left, 119, space, 25, SAGE)
     const blocked = state.camera === 'off' || state.camera === 'stalled' || state.camera === 'timeout'
@@ -209,13 +210,9 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
       text(line, left, 158 + i * 40, space, 33, walk.blocked ? AMBER : WHITE, 700)
     }
     text(state.note || walk.hint || state.sweepHint?.match(/Object arc.*/)?.[0] ||
-      state.roomPlanes || (state.scene ? sceneLine(state.scene) : ''), left, 293, space, 24, SAGE)
+      roomLine(state), left, 293, space, 24, SAGE)
     text(!preview ? (state.camera === 'off' ? 'Camera off · tracking only' : camera) : 'Tracking only',
-      40, 355, 436, 24, blocked ? AMBER : rec)
-    if (!guiding || !walk.canChat) {
-      text(guiding ? 'End guide clears tips' : walk.things ? 'Pinch a tag to inspect it' : 'More to add a tag', 494, 355, 346, 24, SAGE)
-    }
-    text('Finish & exit to review and save in the browser.', 40, 399, guiding && walk.canChat ? 600 : 800, 24, '#bdcfd5', 500)
+      left, 340, guiding && walk.canChat ? 640 - left : space, 24, blocked ? AMBER : rec)
     return
   }
   if (walk.page === 'ask' || walk.page === 'chat') {
@@ -232,18 +229,18 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
       return
     }
     const source = preview ? 'On this headset · Tracking only' : 'On this headset · Current walk'
-    text(source + (walk.things ? ` · ${walk.things} ${walk.things === 1 ? 'tag' : 'tags'}` : ''), 40, 96, 800, 25, SAGE)
+    text(source + (walk.things ? ` · ${walk.things} ${walk.things === 1 ? 'thing' : 'things'}` : ''), 40, 96, 800, 25, SAGE)
     if (walk.guide && walk.labels.length) {
       const repeated = (walk.labelCounts?.[0] ?? 0) > 1
-      text(state.note || (repeated ? 'Select a tag to check for duplicate sightings.' : 'Select a tag to find it or check its depth.'),
+      text(state.note || (repeated ? 'Choose one to check for duplicates.' : 'Choose a thing to find it.'),
         40, 140, 800, 28, state.note ? AMBER : WHITE)
     } else {
-      text(state.note || (walk.labels.length ? 'Open All tags to review the walk.' : 'No tags yet'), 40, 152, 800, 33, state.note ? AMBER : WHITE)
+      text(state.note || (walk.labels.length ? 'Open All things to review the walk.' : 'No things found yet.'), 40, 152, 800, 33, state.note ? AMBER : WHITE)
       text(preview ? 'Practice a room scan with the guide.'
-        : state.scene ? 'Add a tag to the room or follow the guide.' : 'Use the guide to check coverage.',
+        : state.scene ? 'Add a thing or follow the guide.' : 'Use the guide to check coverage.',
         40, 211, 800, 29)
     }
-    text(state.roomPlanes || (state.scene ? sceneLine(state.scene) : 'Check tags in person before relying on them.'), 40, 289, 800, 26, SAGE)
+    text(roomLine(state) || 'Check things in person before relying on them.', 40, 289, 800, 26, SAGE)
     return
   }
   if (walk.page === 'things') {
@@ -251,17 +248,20 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
     if (live) text('● REC', 333, 48, 136, 26, rec)
     if (walk.pageCount > 1) text(`${walk.pageIndex + 1} / ${walk.pageCount}`, 482, 48, 158)
     if (!walk.labels.length) text('No things found yet.', 40, 148, 800)
-    if (walk.guide && walk.labels.length) text(state.note || 'Choose a tag to find it or check depth.', 40, 88, 600, 24, state.note ? AMBER : SAGE)
+    if (walk.guide && state.note) text(state.note, 40, 92, 600, 24, AMBER)
     if (!walk.guide) for (const [index, label] of walk.labels.entries()) {
       text(`${walk.pageIndex * PAGE_SIZE + index + 1}`, 40, 118 + index * 52, 70, 27, SAGE)
-      text(label, 118, 118 + index * 52, 704, 31)
+      text(thingTitle(label), 118, 118 + index * 52, 704, 31)
     }
     return
   }
   text('More', 40, 40, 600, 38, SAGE)
   text(state.camera === 'off' ? 'Camera off · tracking only' : status, 40, 112, 800, 28, rec)
   text(preview ? 'Tracking only' : sending, 40, 156, 800)
-  text(state.scene ? sceneLine(state.scene) : state.roomPlanes ?? '', 40, 200, 800, 27)
-  text(state.pose, 40, 244, 800, 24, SAGE)
-  text(state.note || state.status, 40, 286, 800, 25, AMBER)
+  const room = state.debug && state.scene ? sceneLine(state.scene) : roomLine(state)
+  if (room) text(room, 40, 200, 800, 27)
+  if (state.debug) text(state.pose, 40, 244, 800, 24, SAGE)
+  // Tracking is the ordinary state: only what departs from it is said.
+  const said = state.note || (state.status === 'Tracking' ? '' : state.status)
+  if (said) text(said, 40, state.debug ? 286 : 244, 800, 25, AMBER)
 }

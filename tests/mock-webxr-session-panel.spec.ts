@@ -41,7 +41,7 @@ test.describe('WebXR scanner in a headset session (no dom-overlay)', () => {
     const coach = page.locator('#camera-hud .fp-coach-line')
     await expect.poll(async () => (await panel(page))?.state.walk?.coach === (await coach.textContent())?.trim()).toBe(true)
     await pressButton(page, 'more', 'controller')
-    expect((await panel(page))!.buttons.map((b) => b.action)).toEqual(['back', 'export', 'add-tag', 'guide', 'toggle-scan', 'capture', 'finish-scan'])
+    expect((await panel(page))!.buttons.map((b) => b.action)).toEqual(['back', 'export', 'add-tag', 'toggle-scan', 'capture', 'finish-scan'])
     // A headset with no camera model: its keyframes carry the eyes' pose, and the panel says so.
     expect((first as never as { state: { pose: string } }).state.pose).toBe('pose: the eyes, no camera model set')
 
@@ -64,6 +64,9 @@ test.describe('WebXR scanner in a headset session (no dom-overlay)', () => {
     // cannot show: the panel asks it instead. Answer "Not now", so nothing is sent.
     await expect.poll(async () => (await panel(page))?.state.mode, { timeout: 5_000 }).toBe('consent')
     expect((await panel(page))!.buttons.map((b) => b.action)).toEqual(['consent-allow', 'consent-decline'])
+    const asked = await page.evaluate(() => (window as never as { __xrSessionPanel: { state: { consent: string[] } } }).__xrSessionPanel.state.consent.join(' '))
+    expect(asked).toContain('open More and choose Stop photos')
+    expect(asked).not.toContain('your phone')
     await expect(page.locator('#keyframe-consent-allow')).toHaveCount(1)
     await pressButton(page, 'consent-decline', 'controller')
     await expect.poll(async () => (await panel(page))?.state.mode, { timeout: 5_000 }).toBe('scan')

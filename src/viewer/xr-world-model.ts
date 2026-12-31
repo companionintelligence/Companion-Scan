@@ -375,21 +375,21 @@ export function editorText(state: EditorCardState): { icon: IconName; title: str
   if (state.view === 'things') return { icon: 'list', title: 'Things', hints: [] }
   if (state.view === 'rename') return { icon: 'pencil', title: `Rename ${label}`, hints: [] }
   if (state.view === 'move') {
-    return { icon: 'move', title: `Move ${label}`, hints: ['Pinch or pull the trigger and hold, move your hand, then let go.'] }
+    return { icon: 'move', title: `Move ${label}`, hints: [] }
   }
   if (state.view === 'item') {
     return {
       icon: 'tag',
       title: label,
       hints: [
-        ...(state.group ? [state.choosingGroup ? `Choosing a group: ${state.group}` : `Group: ${state.group}`] : []),
-        state.canMove ? 'Hold pinch or trigger on its marker to drag it.' : 'To move it, use the editor.',
+        ...(state.group && state.choosingGroup ? [`Choosing a group: ${state.group}`] : []),
+        ...(state.canMove ? [] : ['To move it, use the editor.']),
         ...(state.thumbstick ? [state.canMove ? 'Controller: thumbstick renames, grip moves.' : 'Controller: thumbstick renames.'] : []),
       ],
     }
   }
   const selectHint = state.things > 0
-    ? 'Point at a marker, then pinch or pull the trigger to select it.'
+    ? 'Point at a thing, then pinch or pull the trigger.'
     : 'No things found here yet.'
   return {
     icon: 'target',
@@ -399,7 +399,7 @@ export function editorText(state: EditorCardState): { icon: IconName; title: str
         ? 'Grid and markers hidden. Choose Show marks to edit.'
         : selectHint,
       ...(state.loadNote ? [state.loadNote] : []),
-      'Pinch or trigger at empty space to bring this card to you.',
+      'Pinch at empty space to bring this card to you.',
     ],
   }
 }

@@ -122,10 +122,10 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
     await expect.poll(async () => (await panel(page))?.state.scene).toEqual({ planes: 6, meshes: 2, volumes: 2, roomSetup: 'none' })
     expect(lines.some((line) => line.startsWith('[webxr] scene label "couch" → sofa'))).toBe(true)
     await expect.poll(async () => (await panel(page))!.buttons.map(b => b.action))
-      .toEqual(['more', 'ask', 'things', 'tag-sync', 'finish-scan'])
+      .toEqual(['more', 'ask', 'things', 'finish-scan'])
     await pressButton(page, 'more')
     const actions = (await panel(page))!.buttons.map((b) => b.action)
-    expect(actions).toEqual(['back', 'export', 'add-tag', 'guide', 'toggle-scan', 'capture', 'finish-scan'])
+    expect(actions).toEqual(['back', 'export', 'add-tag', 'tag-sync', 'toggle-scan', 'capture', 'finish-scan'])
     // During navigation into More the first objects may already have enabled Export.
     await expect.poll(async () => (await panel(page))!.buttons.find(b => b.action === 'export')?.enabled
       === await page.locator('#panel-export-glb-btn').isEnabled()).toBe(true)
@@ -137,10 +137,11 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
     // This controller action runs locally while the document is hidden in WebXR.
     const guide = page.locator('#camera-hud .fp-guide')
     await expect(guide).toBeHidden()
+    await pressButton(page, 'back')
+    await pressButton(page, 'ask')
     await pressButton(page, 'guide')
     await expect(guide).toBeVisible()
     await expect.poll(async () => (await panel(page))?.state.walk?.page).toBe('walk')
-    await pressButton(page, 'more')
     await pressButton(page, 'dismiss-guide')
     await expect(guide).toBeHidden()
 
@@ -148,6 +149,7 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
     await page.evaluate(() => { (window as never as { __iwerDevice: any }).__iwerDevice.primaryInputMode = 'hand' })
     // Add tag: the one tag menu (wave 27, 0004). Its groups in its order: Next steps to the second, Previous back to the
     // first. Open it, one step along its labels, then the floor 1.5 m ahead.
+    await pressButton(page, 'more')
     await pressButton(page, 'tag-sync')
     await expect.poll(async () => (await panel(page))?.state.tag?.sync).toBe('origin')
     await pressButton(page, 'tag-back')
@@ -156,7 +158,7 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
     await expect.poll(async () => (await panel(page))?.state.walk?.page).toBe('things')
     await pressButton(page, 'add-tag')
     await expect.poll(async () => (await panel(page))?.state.mode).toBe('tag')
-    expect((await panel(page))!.state.tag).toMatchObject({ group: TAG_MENU[0]!.name, label: null, sync: 'offer' })
+    expect((await panel(page))!.state.tag).toMatchObject({ group: TAG_MENU[0]!.name, label: null })
     await pressButton(page, 'tag-next')
     await expect.poll(async () => (await panel(page))?.state.tag?.group).toBe(TAG_MENU[1]!.name)
     await pressButton(page, 'tag-prev')
@@ -281,6 +283,7 @@ test.describe('WebXR scene mode: Export from the headset panel', () => {
     await pressButton(page, 'things')
     await expect.poll(async () => (await panel(page))?.state.walk?.labels ?? [], { timeout: 30_000 }).toEqual(expect.arrayContaining(['sofa', 'table']))
     await pressButton(page, 'back')
+    await pressButton(page, 'more')
     await pressButton(page, 'tag-sync')
     await point(page, { x: -.9, y: 0, z: -1.5 })
     await expect.poll(async () => (await panel(page))?.state.tag?.floorAim?.ready).toBe(true)

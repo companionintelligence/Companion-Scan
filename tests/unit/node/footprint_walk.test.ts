@@ -124,6 +124,7 @@ test('the question on an unsure find takes a or an, and a name in capitals keeps
   assert.equal(isItA('Umbrella'), 'Is it an umbrella?')
   assert.equal(isItA('TV'), 'Is it a TV?')
   assert.equal(thingTitle('  lamp '), 'Lamp')
+  assert.equal(thingTitle('tv'), 'TV')
 })
 
 // ── The unsure rule ────────────────────────────────────────────────────────────────────────────────────────────────

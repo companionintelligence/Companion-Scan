@@ -14,7 +14,7 @@ test('a connected Place keeps sweep guidance and Sync point accessible without a
   await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
   await page.locator('#start-ar-btn').click()
   await expect.poll(async () => (await panel(page))?.state.walk?.context, { timeout: 30_000 }).toContain('Home')
-  await expect.poll(async () => (await panel(page))?.buttons.map(b => b.action)).toContain('tag-sync')
+  await expect.poll(() => page.evaluate(() => window.__xrSessionPanel?.state.syncStatus)).toBe('ready')
   const hint = page.locator('#camera-hud .fp-coach-line')
   await expect(hint).toContainText('Tilt down', { timeout: 18_000 })
   await expect(page.locator('#project-calibration')).toHaveCount(0)
