@@ -405,12 +405,12 @@ test('a thing picked from the list is said to be where it is from the viewer', (
 })
 
 test('the card says what is selected and what to do next', () => {
-  const home = editorText(card({ loadNote: '1 scan has no geometry to show.' }))
+  const home = editorText(card({ loadNote: '1 scan has no 3D model yet.' }))
   assert.equal(home.title, 'Kitchen')
-  assert.match(home.hints.join(' '), /Point at a marker.*1 scan has no geometry/)
+  assert.match(home.hints.join(' '), /Point at a thing.*1 scan has no 3D model/)
   assert.match(editorText(card({ things: 0 })).hints[0]!, /No things found here yet/)
   const item = editorText(card({ view: 'item', label: 'sofa', group: 'Furniture' }))
-  assert.deepEqual([item.title, item.hints[0]], ['sofa', 'Group: Furniture'])
+  assert.deepEqual([item.title, item.hints], ['sofa', []], 'the card names the thing and leaves the rest to its buttons')
   assert.doesNotMatch(item.hints.join(' '), /thumbstick/, 'no controller, no stick to name')
   assert.match(editorText(card({ view: 'item', label: 'sofa', group: 'Furniture', choosingGroup: true, thumbstick: true })).hints.join(' '), /Choosing a group.*thumbstick/)
   assert.equal(editorText(card({ view: 'rename', label: 'sofa' })).title, 'Rename sofa')

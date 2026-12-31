@@ -131,9 +131,9 @@ export function discardSavedLine(server: string): string {
   return `Copies of the walk already saved on ${server} stay there until you delete them.`
 }
 
-/** A name as a row or a card shows it: its first letter a capital. */
+/** A name as a row or a card shows it: its first letter a capital, and TV as people write it. */
 export function thingTitle(label: string): string {
-  const name = label.trim()
+  const name = label.trim().replace(/\btv\b/i, 'TV')
   return name.charAt(0).toUpperCase() + name.slice(1)
 }
 

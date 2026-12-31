@@ -173,7 +173,7 @@ See [guest UI tests](../../meta/app/src/test/java/com/companionintelligence/scan
 - Whether a camera prompt appears, and whether the console says `[webxr] No camera stream — frame capture disabled`.
   Then `(await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput')`.
 - After Stop: whether the session reaches the server, and whether its poses line up in the editor. Until a camera model
-  is set, a keyframe's pose and field of view are the eyes', and the panel's last line says so (`pose: the eyes, no
+  is set, a keyframe's pose and field of view are the eyes', and under `?debug=` the panel's **More** says so (`pose: the eyes, no
   camera model set`).
 
 ### Measuring the camera, for the WebXR page

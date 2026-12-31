@@ -267,6 +267,6 @@ test.describe('what a person did, over two walks', () => {
     await page.goto('/viewer.html?world=default')
     await openEditorTab(page, 'things')
     // By name, whatever the case. The lamp hidden in the later walk is still the earlier one's, and the dog is gone from both.
-    await expect.poll(() => page.locator('#things-list .ed-row-title').allTextContents(), { timeout: 30_000 }).toEqual(['Lamp', 'Reading chair', 'Tv'])
+    await expect.poll(() => page.locator('#things-list .ed-row-title').allTextContents(), { timeout: 30_000 }).toEqual(['Lamp', 'Reading chair', 'TV'])
   })
 })

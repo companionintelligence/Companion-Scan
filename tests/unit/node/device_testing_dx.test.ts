@@ -760,21 +760,21 @@ test('Checklist F quotes the entry page and the panel as they are', () => {
     scene: { planes: 6, meshes: 2, volumes: 2, roomSetup: 'offered' }, camera: 'live', exportButton: { ready: true, busy: false },
   }
   const labels = panelButtons(room).map((b) => b.label)
-  for (const label of ['Set up room', 'Export', 'Add tag', 'Capture']) assert.ok(labels.includes(label) && body.includes(`**${label}**`), label)
+  for (const label of ['Set up room', 'Export', 'Add a thing', 'Capture']) assert.ok(labels.includes(label) && body.includes(`**${label}**`), label)
   const furniture = TAG_MENU[0]!
   const choosing: PanelState = { ...room, mode: 'tag', tag: { group: furniture.name, groupNumber: 1, groups: TAG_MENU.length, label: null, aim: null } }
-  assert.ok(panelLines(choosing).includes('Add tag: Furniture') && body.includes('`Add tag: Furniture`'), 'step 8 starts on the menu\'s first group')
-  assert.deepEqual(panelButtons(choosing).map((b) => b.label), ['Previous', 'Next', 'Open', 'Done tagging', 'Finish & exit'])
+  assert.ok(panelLines(choosing).includes('Furniture') && body.includes('the card reads `Furniture`'), 'step 8 starts on the menu\'s first group')
+  assert.deepEqual(panelButtons(choosing).map((b) => b.label), ['Previous', 'Next', 'Open', 'Done', 'Finish & exit'])
   const tagging: PanelState = { ...room, mode: 'tag', tag: { group: furniture.name, groupNumber: 1, groups: TAG_MENU.length, label: furniture.labels[1]!, aim: 'floor' }, note: 'Placed: table' }
-  assert.deepEqual(panelButtons(tagging).map((b) => b.label), ['Previous', 'Next', 'Groups', 'Done tagging', 'Finish & exit'])
-  for (const button of ['Next', 'Previous', 'Open', 'Groups', 'Done tagging', 'Finish & exit']) assert.ok(body.includes(`**${button}**`), button)
+  assert.deepEqual(panelButtons(tagging).map((b) => b.label), ['Previous', 'Next', 'Groups', 'Done', 'Finish & exit'])
+  for (const button of ['Next', 'Previous', 'Open', 'Groups', 'Done', 'Finish & exit']) assert.ok(body.includes(`**${button}**`), button)
   assert.equal(furniture.labels[1], 'table', 'one Next from the first label of Furniture is the label step 8 places')
-  assert.ok(panelLines(tagging).includes('Add tag: table') && body.includes('`Add tag: table`'))
+  assert.ok(panelLines(tagging).includes('Table') && body.includes('the card reads `Table`'))
   assert.ok(panelLines(tagging).includes('Aiming at: floor') && body.includes('`Aiming at: floor`'))
   assert.ok(panelLines(tagging).includes('Placed: table') && body.includes('`Placed: table`'))
   assert.ok(read('src/ar/xr-session-panel.ts').includes('this.say(`Placed: ${detail.label}`)'))
   assert.ok(body.includes(`\`${cameraLine('live')}\` in red`) && body.includes(`\`${cameraLine('off')}\``))
-  assert.ok(sceneLine(room.scene!).startsWith('Room: ') && body.includes("The panel's Room line counts planes, meshes and objects"))
+  assert.ok(sceneLine(room.scene!).startsWith('Room: ') && body.includes('**More** on the panel counts planes, meshes and objects on its Room line (shown under `?debug=`)'))
 })
 
 test('Checklist E row 14 says what the Android plugin sends for planes, and row 2 that it says so', () => {

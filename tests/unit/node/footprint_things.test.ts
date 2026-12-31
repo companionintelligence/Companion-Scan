@@ -310,7 +310,7 @@ test('Home: Things lists Check these, then each room under its header with its c
   const heads = doc.querySelectorAll('.fp-things-head')
   assert.deepEqual(heads.map((head) => reads(head)), ['Living room 2', 'Bedroom 1'])
   const living = byId('home-things').querySelectorAll('[data-thing]').map((item) => reads(item))
-  assert.deepEqual(living, ['Lamp Small brass lamp Seen in 2 scans, last today.', 'Tv Wall-mounted, black', 'Lamp'])
+  assert.deepEqual(living, ['Lamp Small brass lamp Seen in 2 scans, last today.', 'TV Wall-mounted, black', 'Lamp'])
 })
 
 test('Home: a place with no things yet says so on Things', () => {
