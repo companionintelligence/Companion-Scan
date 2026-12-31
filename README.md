@@ -25,7 +25,7 @@ Open a **Place**, scan a room and check the things the scanner found. Ask Compan
 
 | To get started | Open |
 | --- | --- |
-| Try it without a headset | [Local setup](#quick-setup) · [Simulation](docs/SIMULATION.md) · [Current screen tour](docs/images/screens/current/README.md) |
+| Try it without a headset | [Local setup](#quick-setup) · [Simulation](docs/SIMULATION.md) · [Screens by device](docs/product/DEVICE_PARITY.md) · [Editor tour](docs/images/screens/editor/README.md) |
 | Document a single detail | [Quick capture and return visits](docs/pipelines/field-observations.md) · [Browser checks](tests/mock-quick-capture.spec.ts) |
 | Revise a measured plan | [Wall views and Pascal Editor](docs/pipelines/pascal-editor.md) · [Verify the local handoff](tests/support/check-pascal-scene.py) |
 | Choose a client | [Builds](#builds) · [Target capabilities](docs/targets/README.md) · [Sign in another device](#companion-account-sign-in) |
@@ -230,7 +230,21 @@ full documentation index see [docs/README.md](docs/README.md).
 | --- | --- | --- |
 | [![Home with one room waiting to be lined up](docs/images/screens/current/home.png)](docs/images/screens/current/home.png) | [![Expanded walk coverage and missing ceiling](docs/images/screens/current/coverage.png)](docs/images/screens/current/coverage.png) | [![Desk highlighted in a simulated walk](docs/images/screens/current/find.png)](docs/images/screens/current/find.png) |
 
-[Take the screen tour](docs/images/screens/current/README.md) for account access, menus, layout findings and the editor. [Browse all 30 workflow screens](docs/ui-flow/README.md) for onboarding, recovery and processing. These captures use [local test scenes](tests/support/refresh-gallery.ts). The generated objects and scripted replies illustrate the interface.
+[Follow a scan from first run to recovery](docs/ui-flow/README.md) or [find an account, camera or editor control](docs/images/screens/current/README.md). The [device comparison](docs/product/DEVICE_PARITY.md) separates native windows, browser layouts and headset simulations. All new examples use local test scenes.
+
+Build the [searchable offline gallery](docs/product/DEVICE_PARITY.md) with `npm run docs:gallery`. Open `.test-run/scan-gallery.html` in your browser.
+
+### Review a room in the editor
+
+[![Private What if layout in Scan with three numbered floor marks, a proposed kitchen and Oscar beside the island](docs/images/screens/editor/desktop.png)](docs/images/screens/editor/README.md)
+
+Choose a visit in [Memory](docs/memory-guides.md), then open it in **Scan**. Keep **Scan plan**, **Reviewed points** and **What if** separate. Try **Top view** to inspect a proposal or **Face guide** to talk to Oscar, June or Iris. **Ask guide** jumps to the question. **Back to design** returns without saving. [See the steps on six screen sizes](docs/images/screens/editor/README.md) · [Interaction tests](tests/mock-guide-layout.spec.ts)
+
+| Phone · June | Tablet · Iris | Immersive preview · Oscar |
+| --- | --- | --- |
+| [![June answering a layout question on a phone](docs/images/screens/editor/answer-june.png)](docs/images/screens/editor/answer-june.png) | [![Iris in the synthetic kitchen on a tablet](docs/images/screens/editor/meet-iris.png)](docs/images/screens/editor/meet-iris.png) | [![Floor placement in a simulated XR session](docs/images/screens/xr/what-if.jpg)](docs/images/screens/xr/README.md) |
+
+[Android, WebKit and Linux](docs/images/screens/devices/README.md) · [Browser tools and permission states](docs/images/screens/browser/README.md) · [Quest, WebXR and Mapper](docs/images/screens/xr/README.md)
 
 ### Controls by device
 
@@ -247,14 +261,13 @@ full documentation index see [docs/README.md](docs/README.md).
 These examples use test data from the [phone](tests/mock-native-ar.spec.ts), [Quest](meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt) and [immersive browser](tests/mock-webxr-session-panel.spec.ts) display checks. They show the controls, without measuring camera quality or headset readability.
 
 <details>
-<summary>Earlier examples from phone, browser and headset simulators</summary>
+<summary>Reference gallery and older builds</summary>
 
 
-Captured on 2026-12-07 and 2026-12-08 in simulators, emulators, headless browsers and test harnesses. None is
+The phone, web, desktop, Sessions, Unity and Probe examples below date from 7–8 December 2026. The [headset browser and Mapper examples](docs/images/screens/xr/README.md) were refreshed separately. None is
 from a physical phone or headset. The camera pictures are each simulator's own test scene, or blank, and the
 object labels come from the server's mock engine, so neither says anything about capture or recognition quality.
-The pictures of the phone editor, the floor map and Scan WebXR's start screen were taken before the fixes made to
-those screens on 2026-12-08.
+For current controls, start with the [device comparison](docs/product/DEVICE_PARITY.md).
 
 [Phone apps](#phone-apps) · [Scan Web](#scan-web) · [Companion Scan Editor](#companion-scan-editor) ·
 [Scan Sessions](#scan-sessions) · [Headsets](#headsets)
@@ -440,7 +453,7 @@ None of these is a picture from inside a headset.
 
 #### Scan Web in a headset browser
 
-An emulated Quest 3 (IWER) in headless Chromium.
+See the [XR screen guide](docs/images/screens/xr/README.md) for the test setups and hardware limits.
 
 <table>
   <tr>

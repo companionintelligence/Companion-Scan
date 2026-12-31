@@ -7,6 +7,14 @@ has to be opened inside a WebXR-enabled iOS browser such as HelloXR.
 
 For a headset, start with [browser sign-in](../../tests/mock-xr-browser-sign-in.spec.ts) and the [immersive panel](../product/SCAN_A_ROOM.md#browser). Check an actual session, changing poses, camera images and the saved result separately. A [tracking-only preview](../../tests/mock-pico-webxr.spec.ts) can show guidance without supplying photos. For **Ask**, rehearse [pointing, holding and voice interruption](../testing/ASK_SPATIAL_REHEARSAL.md) before testing on hardware.
 
+## From scanning to editing
+
+| Capture in AR | Review in VR |
+| --- | --- |
+| ![Ask, Things, Sync point and Finish and exit on the emulated panel](../images/screens/scan-controls/webxr.png) | ![Chair selected in the headset editor](../images/screens/xr/picked.jpg) |
+
+**Finish & exit** takes the scan to browser review. Check the save receipt before opening the place in the editor. The editor requests a separate VR session. Compare [the two interfaces](../images/screens/xr/README.md) and the [What if floor checks](../images/screens/xr/README.md#check-a-placement) in the emulator, then verify each session type on hardware.
+
 ## What it is
 
 - One client for every browser. At `/` the scanner asks

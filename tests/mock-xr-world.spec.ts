@@ -275,9 +275,16 @@ async function trigger(page: Page, hand: Hand, value: 0 | 1): Promise<void> {
 
 /** Points an input at a card button from 30 cm in front of it, and presses and lets go. */
 async function pressCard(page: Page, input: 'hand' | 'controller', action: string): Promise<void> {
-  await expect.poll(async () => (await card(page)).buttons.find((button) => button.action === action)?.enabled, { message: `${action} on the card` }).toBe(true)
-  const { at } = (await card(page)).buttons.find((button) => button.action === action)!
-  const from: Vector = [at!.x, at!.y, at!.z + 0.3]
+  // The card can report enabled actions before the first XR frame places it in the room.
+  // Aim at the coordinates from the same frame that passed the readiness check.
+  let from!: Vector
+  await expect.poll(async () => {
+    const button = (await card(page)).buttons.find((candidate) => candidate.action === action)
+    if (!button?.enabled || !button.at) return false
+    const { x, y, z } = button.at
+    from = [x, y, z + 0.3]
+    return true
+  }, { message: `${action} enabled and positioned on the card` }).toBe(true)
   if (input === 'hand') {
     await aimHand(page, 'right', from)
     await pinch(page, 'right', 1)

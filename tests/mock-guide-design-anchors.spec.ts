@@ -2,13 +2,12 @@
  * Inspect rendered world coordinates independently of the fitting functions. */
 import { expect, test, type Page } from '@playwright/test'
 import type { Scene } from 'three'
-import { newDesign, newItem, type DesignState } from '../src/viewer/guide/design.ts'
+import { memoryFixture } from './support/guide-design.ts'
 
 test.use({ serviceWorkers: 'block', permissions: [] })
 
 declare global {
   interface Window {
-    anchorReview: { calls: string[]; revoke(): void }
     furnitureXR: {
       frame: XRSession
       floor?: XRReferenceSpace
@@ -19,120 +18,6 @@ declare global {
       select(x: number, z: number): Promise<void>
     }
   }
-}
-
-async function memoryFixture(page: Page, scan: string) {
-  const memory = 'http://127.0.0.1:52681'
-  await page.route(memory + '/**', (r) =>
-    r.fulfill({ contentType: 'text/html', body: '<button>Open kitchen</button>' }),
-  )
-  await page.goto(memory)
-  const design = newDesign()
-  design.layouts[0].items.push({ ...newItem('dishwasher', [1.15, 1.08]), rotation: 90, open: true })
-  const saved: DesignState = {
-    scope: crypto.randomUUID(),
-    version: 1,
-    design: {
-      ...design,
-      registration: {
-        marks: [
-          [0, 0],
-          [2, 0],
-          [0.5, 1.5],
-        ],
-        position: [0.25, 0.6],
-      },
-    },
-    history: [{ name: design.layouts[0].name, decision: 'draft', note: '', version: 1 }],
-  }
-  await page.evaluate(
-    ({ scan, saved }) => {
-      const id = (n: number) => String(n).repeat(32)
-      const pair = {
-        schema: 'companion.visits.v1',
-        visits: [1, 2].map((n) => ({
-          visitId: id(n),
-          placeId: id(3),
-          roomId: id(4),
-          frameId: id(5),
-          revision: 1,
-          aligned: true,
-          placeName: 'Test',
-          roomName: 'Kitchen',
-          observedAt: '2026-02-0' + n + 'T12:00:00.000Z',
-          objects: [
-            {
-              objectId: id(6),
-              label: 'Shelf',
-              confirmed: true,
-              positionM: [n, 1, 0],
-              accuracyM: 0.05,
-              earth: null,
-              evidenceId: null,
-            },
-          ],
-        })),
-      }
-      const plan = {
-        outlines: [
-          [
-            [0, 0],
-            [4, 0],
-            [4, 4],
-            [0, 4],
-          ],
-        ],
-        walls: [[0, 0, 4, 0]],
-        openings: [],
-      }
-      const room = { version: 0, room: null, scope: crypto.randomUUID() }
-      let editor: Window | null
-      let port: MessagePort
-      let count = 0
-      window.anchorReview = { calls: [], revoke: () => port.postMessage('companion.review.close.v1') }
-      document.querySelector('button')!.onclick = () => {
-        editor = window.open(
-          scan +
-            '/editor?voiceReview=1&roomReview=1&designReview=1&mockscene=room#spatial-review?from=' +
-            encodeURIComponent(location.origin),
-        )
-      }
-      window.onmessage = (e) => {
-        if (e.origin !== scan || e.source !== editor || e.data !== 'companion.review.ready.v1') return
-        port = e.ports[0]
-        port.onmessage = ({ data }) => {
-          if (data.type !== 'companion.dialogue.request.v1') return
-          window.anchorReview.calls.push(data.action)
-          if (
-            data.action === 'design-save' &&
-            data.record === 'a' &&
-            data.scope === saved.scope &&
-            data.version === saved.version
-          ) {
-            saved.design = data.design
-            saved.version++
-            saved.history.push({ ...saved.history[0], version: saved.version })
-          }
-          const state =
-            data.action === 'read'
-              ? { version: 0, plans: [plan, plan], turns: [] }
-              : data.action === 'room-read'
-                ? room
-                : ['design-read', 'design-save'].includes(data.action) && data.record === 'a'
-                  ? saved
-                  : null
-          port.postMessage({ type: 'companion.dialogue.response.v1', id: data.id, state })
-        }
-        port.postMessage({
-          type: 'companion.review.open.v1',
-          pair,
-          dialogue: { guide: count++ ? 'iris' : 'oscar', room: true, design: true },
-        })
-      }
-      setInterval(() => port?.postMessage('companion.review.renew.v1'), 5000)
-    },
-    { scan, saved },
-  )
 }
 
 async function enter(memory: Page) {

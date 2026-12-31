@@ -85,6 +85,12 @@ is, how to make it, and what was checked. These are the reasons for it on this d
 
 ## The capture path to try first
 
+| Preview without photos | After Finish & exit |
+| --- | --- |
+| ![Emulated PICO preview with surfaces but no camera images](../images/screens/xr/pico-preview.jpg) | ![Save room sheet in the browser](../images/screens/xr/pico-review.jpg) |
+
+In the [emulated PICO flow](../images/screens/xr/README.md#pico), **Try anyway** preserves the requested world. **Preview** can show tracked planes with no photos. When the session ends, check **Save room** and the final destination. The [browser test](../../tests/mock-pico-webxr.spec.ts) reads the saved GLB and surface counts. Confirm real tracking and camera support separately on the target headset.
+
 - **PICO OS 6:** the APK itself, since its WebView has WebXR, and PICO Browser's `/webxr.html` to
   compare.
 - **PICO OS 5:** PICO Browser, at `https://<host>:<port>/webxr.html` on the person's own Scan server.

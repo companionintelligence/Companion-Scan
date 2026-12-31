@@ -3,6 +3,12 @@
 The same Android shell as [android-arcore.md](android-arcore.md), built so that the scanner
 starts on the 8th Wall engine and never on the phone's ARCore session.
 
+## First launch
+
+[<img src="../images/screens/devices/android-8thwall.png" width="260" alt="Scan 8W debug app showing sign-in, Local mode and simulation">](../images/screens/devices/android-8thwall.png)
+
+The **Scan 8W** APK opened with the same account, QR and Local mode choices as the default APK on the Android 16 emulator. [Compare all three packages](../images/screens/devices/README.md#android-variants). Test the camera and motion sensors on the intended phone before relying on tracking. [Package checks](../../mobile/tests/native-config.test.mjs) · [Runtime checks](../../tests/unit/node/native_ar_runtime_select.test.ts)
+
 ## What it is
 
 - A web build made with `VITE_AR_RUNTIME=8thwall` forces the 8th Wall runtime when the page's

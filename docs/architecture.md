@@ -1,5 +1,7 @@
 # Companion Scan architecture
 
+[UI by runtime](product/DEVICE_PARITY.md) · [Place and capture workflow](ui-flow/README.md) · [Memory handoff and editor](images/screens/editor/README.md)
+
 [Shipping boundaries](release/README.md) · [Location lifecycle](release/location-behavior.md) · [Capture under load](release/device-load.md)
 
 A **Place** is the unit a person opens, edits and shares. A **walk** records one visit. The server can retain the walk even if its alignment fails or a reconstruction worker is unavailable. Check the [save receipt](#native-capture-receipts), [measured fit](../tests/unit/node/room_sync.test.ts) and [job result](../tests/unit/server/job_outcome_route.test.ts) separately.

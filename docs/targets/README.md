@@ -1,5 +1,7 @@
 # Device targets
 
+[Compare devices and limits](../product/DEVICE_PARITY.md) · [Android, WebKit and Linux](../images/screens/devices/README.md) · [Quest, WebXR and Mapper](../images/screens/xr/README.md)
+
 [Release by channel](../release/README.md) · [Walk location](../release/location-behavior.md) · [Test reports and rollout checks](../release/device-load.md)
 
 [Scan a room](../product/SCAN_A_ROOM.md) · [Check the controls](../testing/SCAN_CONTROLS.md) · [Compare two walks](../paired-room.md) · [Store copy](../release/store-copy.md)

@@ -5,6 +5,8 @@ uses of "world" as the top-level noun. `WorldProject` remains the compatible
 internal scene and ENU-frame record until a storage migration is explicitly
 scheduled.
 
+[Compare Place and room layouts](DEVICE_PARITY.md) · [Phone and tablet examples](../ui-flow/README.md#phone-and-tablet) · [Selected Place tests](../../tests/mock-footprint-home.spec.ts)
+
 ## Product Promise
 
 Companion Scan lets a person build a private, trustworthy spatial record of a

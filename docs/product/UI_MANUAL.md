@@ -22,7 +22,20 @@ See the [interface standard](SCAN_INTERFACE.md) for headset sign-in, model selec
 
 People capture and unfinished processing actions are off by default. [Build flags](SCANNER_REHEARSALS.md) explain how to review them in development.
 
+## Review a Memory visit
+
+1. Open a pair in [Memory](../memory-guides.md) and verify the sending site. Choose **Record A** or **Record B** in Scan. Check whether the time is an upload or a capture.
+2. Under **Room view**, try **Scan plan** and **Reviewed points**. A **3D room** appears only with available geometry. Keep proposals separate in **What if**.
+3. Use **Top view** for the layout and **Fit room** to restore perspective. Choose **Face guide**, then **Ask guide**. Use **Back to design** to continue editing. Save explicitly when ready.
+4. For a supported headset, follow the [floor checks](../images/screens/xr/README.md). End review before sharing a device.
+
+[![Layout controls below the plan on a short landscape screen](../images/screens/editor/landscape.png)](../images/screens/editor/README.md)
+
+[Editor tour](../images/screens/editor/README.md) · [Keyboard, view and teardown checks](../../tests/mock-guide-layout.spec.ts) · [Persistent placement checks](../../tests/mock-guide-design-anchors.spec.ts)
+
 ## Reference and earlier screens
+
+Use the [current device comparison](DEVICE_PARITY.md) and [workflow screenshots](../ui-flow/README.md) for current button locations. The reference below preserves previous interfaces for older builds.
 
 > **Current product model:** the scanner and uploader start with a Place
 > selection, optionally choose an Area, and open the Companion Scan Spatial
