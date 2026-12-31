@@ -175,6 +175,11 @@ public final class ScanARRules {
         REQUEST_INSTALL,
         /** ARCore is still finding out what this device can do: the answer is not final, so the caller asks again. */
         CHECKING,
+        /**
+         * ARCore couldn't find out (UNKNOWN_ERROR, or UNKNOWN_TIMED_OUT while offline). Unlike CHECKING this is ARCore's
+         * answer, not a step on the way to one (Availability.isTransient() is false), so asking again at once gives it again.
+         */
+        UNKNOWN,
         /** This device cannot run ARCore. */
         UNSUPPORTED,
     }
@@ -189,6 +194,9 @@ public final class ScanARRules {
                 return InstallStep.REQUEST_INSTALL;
             case UNSUPPORTED_DEVICE_NOT_CAPABLE:
                 return InstallStep.UNSUPPORTED;
+            case UNKNOWN_ERROR:
+            case UNKNOWN_TIMED_OUT:
+                return InstallStep.UNKNOWN;
             default:
                 return InstallStep.CHECKING;
         }

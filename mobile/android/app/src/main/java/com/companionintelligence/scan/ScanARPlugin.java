@@ -354,22 +354,20 @@ public class ScanARPlugin extends Plugin {
                 return "ARCore is not installed. Install or update Google Play Services for AR.";
             case SUPPORTED_APK_TOO_OLD:
                 return "ARCore needs an update. Update Google Play Services for AR.";
+            case UNKNOWN_ERROR:
+            case UNKNOWN_TIMED_OUT:
+                return "ARCore couldn't check this device. Install or update Google Play Services for AR.";
             default:
                 return "ARCore is still checking this device. Try again in a moment.";
         }
     }
 
-    /** The answers reasonFor() words as "still checking": every state it does not name. */
+    /**
+     * The answers reasonFor() words as "still checking": the ones ScanARRules.installStep() says ARCore is still working
+     * out. UNKNOWN_ERROR and UNKNOWN_TIMED_OUT are final answers, so the page doesn't wait on them (#961).
+     */
     private static boolean stillChecking(ArCoreApk.Availability availability) {
-        switch (availability) {
-            case UNSUPPORTED_DEVICE_NOT_CAPABLE:
-            case SUPPORTED_NOT_INSTALLED:
-            case SUPPORTED_APK_TOO_OLD:
-            case SUPPORTED_INSTALLED:
-                return false;
-            default:
-                return true;
-        }
+        return ScanARRules.installStep(availability) == ScanARRules.InstallStep.CHECKING;
     }
 
     /**
@@ -440,6 +438,7 @@ public class ScanARPlugin extends Plugin {
                 askToInstall(call, true);
                 return;
             case CHECKING:
+            case UNKNOWN:
             case UNSUPPORTED:
             default:
                 call.reject(reasonFor(availability));

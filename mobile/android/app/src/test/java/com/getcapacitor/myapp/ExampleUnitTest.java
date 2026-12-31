@@ -78,13 +78,17 @@ public class ExampleUnitTest {
         assertSame(InstallStep.REQUEST_INSTALL, ScanARRules.installStep(ArCoreApk.Availability.SUPPORTED_APK_TOO_OLD));
         assertSame(InstallStep.UNSUPPORTED, ScanARRules.installStep(ArCoreApk.Availability.UNSUPPORTED_DEVICE_NOT_CAPABLE));
         assertSame(InstallStep.CHECKING, ScanARRules.installStep(ArCoreApk.Availability.UNKNOWN_CHECKING));
-        assertSame(InstallStep.CHECKING, ScanARRules.installStep(ArCoreApk.Availability.UNKNOWN_TIMED_OUT));
-        assertSame(InstallStep.CHECKING, ScanARRules.installStep(ArCoreApk.Availability.UNKNOWN_ERROR));
+        // ARCore's own final answers when it couldn't find out: asking again at once gives them again (#961).
+        assertSame(InstallStep.UNKNOWN, ScanARRules.installStep(ArCoreApk.Availability.UNKNOWN_TIMED_OUT));
+        assertSame(InstallStep.UNKNOWN, ScanARRules.installStep(ArCoreApk.Availability.UNKNOWN_ERROR));
         for (ArCoreApk.Availability availability : ArCoreApk.Availability.values()) {
             // Every state has a step: a state a later ARCore adds is still being worked out, never a session.
             InstallStep step = ScanARRules.installStep(availability);
             assertTrue(availability + " opens a session only when installed",
                 step != InstallStep.READY || availability == ArCoreApk.Availability.SUPPORTED_INSTALLED);
+            // Only an answer ARCore itself calls transient is waited on.
+            assertEquals(availability + " is waited on only while ARCore says it is transient",
+                availability.isTransient(), step == InstallStep.CHECKING);
         }
     }
 
