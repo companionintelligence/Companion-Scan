@@ -651,7 +651,7 @@ export default defineConfig({
         if (process.env.VITE_DISABLE_PWA) return
 
         // A first visit loads the entry modules before the new worker is in control.
-        // Precache the generated scanner entry and its static imports, including
+        // Precache the scanner and local room editors with their static imports, including
         // the main chunk chosen by index.html after its simulation check.
         const files = new Set<string>()
         function visit(file: string) {
@@ -663,6 +663,7 @@ export default defineConfig({
         }
         for (const [file, item] of Object.entries(bundle)) {
           if (item.type === 'chunk' && (item.name === 'main' || item.name === 'scanner' ||
+              item.name === 'roomProposal' || item.name === 'roomCompare' ||
               item.facadeModuleId?.endsWith('/src/main.ts'))) visit(file)
           if (item.type === 'asset' && file.endsWith('.css')) files.add(file)
         }
