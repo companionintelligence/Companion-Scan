@@ -377,7 +377,8 @@ test('PICO preview shows room planes while keeping photo acquisition disabled', 
 })
 
 test('AR that ends while the scan is being saved leaves the save alone, and one that cannot be sent is kept', async ({ page }) => {
-  // An unknown account is saved locally without ever attempting the upload under test.
+  // A missing server or unknown account is saved locally without attempting the upload under test.
+  await page.route('**/health', route => route.fulfill({ json: { status: 'ok' } }))
   await page.route('**/authenticate/whoami*', route => route.fulfill({ json: { sub: 'pico-save-fixture' } }))
   let release = () => {}
   const held = new Promise<void>(resolve => { release = resolve })
@@ -391,13 +392,17 @@ test('AR that ends while the scan is being saved leaves the save alone, and one 
     .toBe('Planes · Floor 1 · Walls 4 · Ceiling 1')
   await page.locator('#stop-scan-btn').press('Enter')
   const sheet = finishSheet(page)
-  const sending = page.waitForRequest('**/upload-scan')
-  await sheet.getByRole('button', { name: 'Save room' }).press('Enter')
-  await sending
-  await page.evaluate(() => window.__iwerDevice!.activeSession!.end())
-  await page.waitForTimeout(500)
-  await expect(sheet.locator('.fp-sheet-title')).toHaveText('Saving the scan')
-  release()
+  try {
+    await Promise.all([
+      page.waitForRequest('**/upload-scan', { timeout: 20_000 }),
+      sheet.getByRole('button', { name: 'Save room' }).press('Enter'),
+    ])
+    await page.evaluate(() => window.__iwerDevice!.activeSession!.end())
+    await page.waitForTimeout(500)
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText('Saving the scan')
+  } finally {
+    release()
+  }
   await expect(sheet.locator('.fp-sheet-title')).toHaveText('Saved on this headset', { timeout: 20_000 })
 })
 
