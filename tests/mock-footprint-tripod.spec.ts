@@ -10,6 +10,7 @@
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { ROOM_COPY } from '../src/ui/fp/room-copy'
 import { TRIPOD_COPY } from '../src/ui/fp/tripod-copy'
+import { pressWay } from './support/home'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -125,7 +126,7 @@ async function openHome(page: Page): Promise<void> {
 
 async function openTripod(page: Page): Promise<void> {
   await openHome(page)
-  await page.locator('#home-way-tripod').click()
+  await pressWay(page, 'tripod')
   await expect(page.locator('#tripod')).toBeVisible()
 }
 
@@ -341,7 +342,7 @@ test('a kept Tripod draft survives sign-out but only its original account can re
   await expect(page.locator('#home-carry-on')).toHaveCount(0)
   await page.reload()
   await expect(page.locator('#start-screen')).toHaveAttribute('data-probe', 'settled')
-  await page.locator('#home-way-tripod').click()
+  await pressWay(page, 'tripod')
   await expect(page.getByText(/Reconnect to your Scan server to open Tripod/)).toBeVisible()
   await expect(page.locator('#tripod')).toHaveCount(0)
 
@@ -349,7 +350,7 @@ test('a kept Tripod draft survives sign-out but only its original account can re
   await page.reload()
   await expect(page.locator('#start-screen')).toHaveAttribute('data-probe', 'settled')
   await expect(page.locator('#home-carry-on')).toHaveCount(0)
-  await page.locator('#home-way-tripod').click()
+  await pressWay(page, 'tripod')
   await expect(page.locator('#tripod-start')).toBeVisible()
   await expect(page.locator('#tripod-room-name')).toHaveCount(0)
   await expect(page.locator('#tripod')).not.toContainText('Room A Private')

@@ -95,29 +95,42 @@ function placeCard(doc: Document, card: PlaceCard, current: boolean, onOpen: () 
   return button
 }
 
+/**
+ * The places as cards, the open one checked, then the ones shared with this account under their heading. For Your places
+ * and for Home's Places list.
+ */
+export function placeLists(doc: Document, view: PlacesView, onOpen: (projectId: string) => void, onFirst: () => void): HTMLElement[] {
+  const item = (card: PlaceCard): HTMLElement =>
+    h(doc, 'li', 'fp-list-item', {}, [placeCard(doc, card, card.projectId === view.current, () => onOpen(card.projectId))])
+  const cards = view.cards.filter((card) => !card.role).map(item)
+  const shared = view.cards.filter((card) => card.role).map(item)
+  if (view.current === null && view.firstPlace) {
+    const first: PlaceCard = { projectId: '', name: view.firstPlace, meta: placeMeta(0, null), waiting: 0, empty: true }
+    cards.unshift(h(doc, 'li', 'fp-list-item', {}, [placeCard(doc, first, true, onFirst)]))
+  }
+  return [
+    h(doc, 'ul', 'fp-list fp-place-list', { 'aria-label': PLACES_COPY.title }, cards),
+    ...(shared.length > 0 ? [
+      h(doc, 'h3', 'fp-t-heading fp-h-section', {}, [PLACES_COPY.shared]),
+      h(doc, 'ul', 'fp-list fp-place-list fp-places-shared', { 'aria-label': PLACES_COPY.shared }, shared),
+    ] : []),
+  ]
+}
+
+export function newPlaceButton(doc: Document, id: string, onClick: () => void): HTMLButtonElement {
+  const button = fpButton(doc, { label: PLACES_COPY.newPlace, kind: 'secondary', icon: 'plus', block: true, onClick })
+  button.id = id
+  return button
+}
+
 /** Opens Your places. */
 export function openPlaceSwitcher(options: PlaceSwitcherOptions): PlaceSwitcher {
   const doc = options.doc ?? document
   const content = h(doc, 'div', 'fp-places')
-  const newPlace = fpButton(doc, { label: PLACES_COPY.newPlace, kind: 'secondary', icon: 'plus', block: true, onClick: () => options.onNewPlace() })
-  newPlace.id = 'places-new'
+  const newPlace = newPlaceButton(doc, 'places-new', () => options.onNewPlace())
 
   const draw = (view: PlacesView): void => {
-    const item = (card: PlaceCard): HTMLElement =>
-      h(doc, 'li', 'fp-list-item', {}, [placeCard(doc, card, card.projectId === view.current, () => options.onOpen(card.projectId))])
-    const cards = view.cards.filter((card) => !card.role).map(item)
-    const shared = view.cards.filter((card) => card.role).map(item)
-    if (view.current === null && view.firstPlace) {
-      const first: PlaceCard = { projectId: '', name: view.firstPlace, meta: placeMeta(0, null), waiting: 0, empty: true }
-      cards.unshift(h(doc, 'li', 'fp-list-item', {}, [placeCard(doc, first, true, () => sheet.close())]))
-    }
-    content.replaceChildren(h(doc, 'ul', 'fp-list fp-place-list', { 'aria-label': PLACES_COPY.title }, cards))
-    if (shared.length > 0) {
-      content.append(
-        h(doc, 'h3', 'fp-t-heading fp-h-section', {}, [PLACES_COPY.shared]),
-        h(doc, 'ul', 'fp-list fp-place-list fp-places-shared', { 'aria-label': PLACES_COPY.shared }, shared),
-      )
-    }
+    content.replaceChildren(...placeLists(doc, view, options.onOpen, () => sheet.close()))
     if (view.older > 0) {
       const move = fpButton(doc, { label: PLACES_COPY.moveToPlace, kind: 'text', onClick: () => options.onMove() })
       move.append(iconEl(doc, 'chevron-right'))

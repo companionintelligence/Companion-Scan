@@ -27,6 +27,7 @@ import { test, expect } from '@playwright/test'
 import { pipelineScreenshot } from './support/pipeline-screenshot'
 import { openSplatFixture, openSplatTools, splatFixtureServed } from './support/splat-specs'
 import { openScanPanel } from './support/editor-page'
+import { pressWay } from './support/home'
 
 const SCAN_BASE = 'splat-fixture'
 
@@ -246,9 +247,7 @@ test.describe('Web scanner walkthrough-video upload', () => {
     await page.goto('/?mock=xr8')
     await expect(page.locator('#start-ar-btn')).toBeVisible({ timeout: 15_000 })
     // Video, among Home's ways to scan, opens its page (docs/factory/29-footprint-redesign/0014) and the page the picker.
-    const video = page.locator('#home-way-video')
-    await expect(video).toBeVisible()
-    await video.click()
+    await pressWay(page, 'video')
     const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 20_000 }), page.locator('#upload-choose').click()])
 
     // Feed a tiny fake video blob to it (never a real 4K clip).

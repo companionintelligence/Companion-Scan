@@ -666,10 +666,10 @@ test.describe('Ask an AI about Home', () => {
   test('A30: Home opens it too, and Back is Home', async ({ page }) => {
     await scanServer(page)
     await openHome(page)
-    await expect(page.locator('#home-ask-ai')).toHaveText(askTitle('Home'))
     await page.waitForTimeout(300)
     await shot(page, 'home-ask')
-    await page.locator('#home-ask-ai').click()
+    await page.locator('.fp-home').getByRole('button', { name: 'More', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Use your own AI' }).click()
     await expect(page.locator('#ask-page h1')).toBeFocused()
     await page.goBack()
     await expect(page.locator('#ask-page')).toHaveCount(0)

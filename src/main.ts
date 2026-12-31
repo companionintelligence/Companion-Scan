@@ -158,6 +158,7 @@ import { triedLines, type StartTried } from './ui/fp/problem-copy.ts'
 import { openFirstHref, readOpenFirst, type OpenFirst, type OpenFirstRequest } from './shared/open-first.ts'
 import { openSettingsScreen, readSuggestNearest, signInAgain, type SettingsScreenOptions } from './ui/fp/settings-screen.ts'
 import { mountHome, type Home } from './ui/fp/home.ts'
+import { HOME_COPY } from './ui/fp/home-copy.ts'
 import { createHomeScreen, type HomeScreen, type PlacedFirst } from './ui/fp/home-screen.ts'
 import type { WayId } from './ui/fp/home-copy.ts'
 import { serverName } from './ui/fp/sign-in-page.ts'
@@ -957,7 +958,8 @@ async function main() {
       // A 404 is a file the server hasn't made yet, which the app says in place of a file it couldn't make.
       download: (filename) => { void downloadFile(document, `/scans/${encodeURIComponent(filename)}`, { name: filename, missing: ROOM_COPY.fileNotReady }) },
       share: (place, scanId, canEdit) => openShareSheet(place, scanId, canEdit),
-      askAi: (place) => openAskAi(place),
+      askAi: () => talkAbout(() => (startPressed || startSpent ? null : selectedProject)),
+      ownAi: (place) => openAskAi(place),
       loadPhoto: (url) => fetchPicture(apiUrl(url)),
       firstFrame: (projectId, scanId) => readFirstFrame(projectId, scanId),
       roomTiles: (filename, placement) => readScanTiles(filename, placement),
@@ -4197,6 +4199,8 @@ async function main() {
   // Only now is the start screen no longer the user's way out: AR is running,
   // so the live camera behind it is the thing to look at. A spec asserts this
   // (tests/mock-ftue.spec.ts expects #start-screen gone once scanning begins).
+  homeCompanion?.destroy()
+  homeCompanion = undefined
   document.getElementById('start-screen')?.remove()
   settleFirstWalk(true)
   // The camera's walk begins: the Recording timer starts now and the coach takes over from the loading line (A09).
@@ -5890,6 +5894,51 @@ function openShareSheet(place: Project, scanId: string | null, canEdit: boolean)
     .catch(() => showToast(document, { message: cantReach(host.serverName), kind: 'err' }))
 }
 
+let homeCompanion: ReturnType<typeof mountSceneCompanion> | undefined
+
+/**
+ * Ask AI: the assistant over Home, about the place Home shows. It is the editor's (src/agents/scene-companion.ts) and
+ * asks the same `POST /worlds/:slug/ask`. `selected` is null once a walk starts. A server that can't answer says why, with the person's own AI as the way on.
+ */
+function talkAbout(selected: () => Project | null): void {
+  if (homeCompanion) return homeCompanion.open()
+  homeCompanion = mountSceneCompanion({
+    // The bar's Ask AI is its button.
+    host: document.createElement('div'),
+    surface: 'editor',
+    stack: backStack(),
+    scope: () => {
+      const shown = selected()
+      return shown
+        ? { key: JSON.stringify([apiBase(), shown.projectId, captureSession().signed]), label: shown.name }
+        : null
+    },
+    ask: async (question, history, signal) => {
+      const asked = selected()
+      if (!asked) throw new Error('No place')
+      const [{ askScene, SceneRequestError }, { urgentReply }, { honestReply }] = await Promise.all([
+        import('./agents/scene-client.ts'), import('./viewer/guide/urgentReply.ts'), import('./viewer/guide/honestReply.ts'),
+      ])
+      // The app's own words for somebody in danger, and for whether this is a person, come before any model's.
+      const plain = urgentReply(question)?.response ?? honestReply(question)
+      if (plain) return { answer: plain, local: true, source: 'On this device' }
+      try {
+        return await askScene({ slug: `project-${asked.projectId}`, scanIds: null, token: '' }, question, history, signal)
+      } catch (error) {
+        if (signal.aborted || !(error instanceof SceneRequestError)) throw error
+        return { answer: error.message, local: true, source: 'On this device', actions: [{ id: 'own-ai', label: HOME_COPY.ownAi, icon: 'message-circle-question' }] }
+      }
+    },
+    onAction: (id) => {
+      if (id === 'own-ai') homeScreen?.ownAi()
+      else if (id === 'things') home?.showList('things')
+      else if (id === 'photos') homeScreen?.edit()
+      else if (id.startsWith('find:')) home?.search(id.slice('find:'.length))
+    },
+  })
+  homeCompanion.open()
+}
+
 /** Ask an AI (A30, src/ui/fp/ask-ai.ts) from Home itself, whose Back is Home. */
 function openAskAi(place: Project): void {
   const host = shareHost(place, null, true)
@@ -6023,7 +6072,12 @@ function mountHomePage(): void {
     way: runWay,
     // More (A07, 0005).
     share: () => homeScreen?.share(),
+    edit: () => homeScreen?.edit(),
     askAi: () => homeScreen?.askAi(),
+    ownAi: () => homeScreen?.ownAi(),
+    openPlace: (projectId) => homeScreen?.openPlace(projectId),
+    newPlace: () => homeScreen?.newPlace(),
+    placesShown: (shown) => homeScreen?.placesShown(shown),
     placeSettings: () => homeScreen?.openPlaceSettings(),
     deletePlace: () => { void homeScreen?.deletePlace() },
     // Things in Home (A23, 0013).
@@ -6301,7 +6355,7 @@ function takeOpenFirst(): OpenFirstRequest | null {
 
 /** Home's Ways to scan, where Tripod, Video and Photos are. */
 function showWays(): void {
-  document.getElementById('home-ways-heading')?.scrollIntoView({ block: 'start' })
+  home?.openWays()
 }
 
 function shortName(filename: string): string {

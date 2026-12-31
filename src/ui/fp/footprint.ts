@@ -863,6 +863,14 @@ export interface PlacePlanOptions {
   wallTap?: readonly [string, number]
   /** Dots are drawn as for tiles no bigger than this, in px. */
   dotTile?: number
+  /**
+   * Marks the things with a pin that says what each is, in place of the dots: this gives a thing's icon, as the elements
+   * of a 24 px box. The biggest and surest have the pins. One with no room for a pin, or one to check, is a dot. Looked at
+   * closer, more have pins and the ones with room for it their names.
+   */
+  pins?: (thing: FootprintThing) => string
+  /** The marker picked: drawn last, in the accent, with its name. */
+  picked?: string | null
   alt?: string
   measure?: MeasureText
   /** Looked at closer (./plan-zoom.ts): names and dots keep their size. */
@@ -871,13 +879,57 @@ export interface PlacePlanOptions {
   bounds?: { minX: number, minY: number, maxX: number, maxY: number }
 }
 
+/** A thing's marker on a place plan, in px of the drawing, for a tap on it. */
+export interface PlanMarker { id: string, x: number, y: number }
+
+/** A pin's radius and its icon's size, in px, whatever the plan's scale. */
+const PIN_R = 11
+const PIN_ICON = 13
+const PIN_DOT_R = 4
+/** Names join the pins once the plan is looked at this much closer: the whole plan stays clear. */
+const PIN_NAMES_SCALE = 1.5
+
+/**
+ * The things' markers. A pin never covers another, so where things crowd the less sure ones are dots, moved to the rim of
+ * a pin that would hide them. Every thing given has a marker.
+ */
+function drawPins(
+  doc: Document, svg: Element, things: ReadonlyArray<PlanMarker & { thing: FootprintThing }>, iconOf: (thing: FootprintThing) => string, picked: string | null,
+): { markers: PlanMarker[], pinned: Array<PlanMarker & { thing: FootprintThing }> } {
+  const first = (id: string): number => (id === picked ? 1 : 0)
+  const ranked = [...things].sort((a, b) => first(b.id) - first(a.id) || b.thing.size - a.thing.size || (b.thing.confidence ?? 0) - (a.thing.confidence ?? 0))
+  const pinned: Array<PlanMarker & { thing: FootprintThing }> = []
+  const dots: PlanMarker[] = []
+  for (const one of ranked) {
+    const near = pinned.filter((pin) => Math.hypot(pin.x - one.x, pin.y - one.y) < 2 * PIN_R + 2)
+    if (near.length === 0 && (!one.thing.unsure || one.id === picked)) {
+      pinned.push(one)
+      continue
+    }
+    const over = near.find((pin) => Math.hypot(pin.x - one.x, pin.y - one.y) < PIN_R + PIN_DOT_R)
+    const away = over ? Math.atan2(one.y - over.y, one.x - over.x) : 0
+    dots.push(over
+      ? { id: one.id, x: over.x + Math.cos(away) * (PIN_R + PIN_DOT_R), y: over.y + Math.sin(away) * (PIN_R + PIN_DOT_R) }
+      : { id: one.id, x: one.x, y: one.y })
+  }
+  const g = svgEl(doc, 'g', { class: 'fp-pins' }, svg)
+  for (const dot of dots) svgEl(doc, 'circle', { cx: r2(dot.x), cy: r2(dot.y), r: PIN_DOT_R, class: 'fp-pin-dot', 'data-thing': dot.id }, g)
+  for (const pin of [...pinned].reverse()) {
+    const at = svgEl(doc, 'g', { class: `fp-pin${pin.id === picked ? ' is-picked' : ''}`, 'data-thing': pin.id }, g)
+    svgEl(doc, 'circle', { cx: r2(pin.x), cy: r2(pin.y), r: PIN_R, class: 'fp-pin-back' }, at)
+    const icon = svgEl(doc, 'g', { class: 'fp-pin-icon', transform: `translate(${r2(pin.x - PIN_ICON / 2)} ${r2(pin.y - PIN_ICON / 2)}) scale(${r2(PIN_ICON / 24)})` }, at)
+    icon.innerHTML = iconOf(pin.thing)
+  }
+  return { markers: [...pinned.map(({ id, x, y }) => ({ id, x, y })), ...dots], pinned }
+}
+
 /** "A, B and C". */
 function listWords(words: readonly string[]): string {
   return words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}` : (words[0] ?? '')
 }
 
 /** Home's place plan: the lined-up rooms at one scale, names on plates inside each room. */
-export function drawPlacePlan(doc: Document, rooms: readonly PlacedRoom[], options: PlacePlanOptions): { svg: SVGSVGElement, tile: number, width: number, height: number, offX: number, offY: number } {
+export function drawPlacePlan(doc: Document, rooms: readonly PlacedRoom[], options: PlacePlanOptions): { svg: SVGSVGElement, tile: number, width: number, height: number, offX: number, offY: number, markers: PlanMarker[] } {
   const thumb = options.thumb === true
   const names = thumb ? false : options.names !== false
   const dots = thumb ? false : options.dots !== false
@@ -915,6 +967,7 @@ export function drawPlacePlan(doc: Document, rooms: readonly PlacedRoom[], optio
   const svg = svgEl(doc, 'svg', { class: rooms.some((p) => p.room.outline) ? 'fp-footprint-svg is-map' : 'fp-footprint-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img' }) as SVGSVGElement
   const obstacles: Obstacle[] = []
   const labels: Array<LabelItem & { roomId: string }> = []
+  const toPin: Array<PlanMarker & { thing: FootprintThing }> = []
   const dt = Math.min(t, options.dotTile ?? 14)
   rooms.forEach((p, index) => {
     const rm = p.room
@@ -938,6 +991,10 @@ export function drawPlacePlan(doc: Document, rooms: readonly PlacedRoom[], optio
       for (const th of rm.things ?? []) {
         const cx = ox + th.x * t
         const cy = oy + th.y * t
+        if (options.pins) {
+          toPin.push({ id: th.id, x: cx, y: cy, thing: th })
+          continue
+        }
         const rr = drawDot(doc, g, cx, cy, dt)
         if (!p.rot) obstacles.push({ x: cx - rr - 1, y: cy - rr - 1, w: 2 * rr + 2, h: 2 * rr + 2, id: roomId + th.id })
       }
@@ -947,13 +1004,16 @@ export function drawPlacePlan(doc: Document, rooms: readonly PlacedRoom[], optio
       const dash = svgEl(doc, 'rect', { x: r2(ox - 3), y: r2(oy - 3), width: r2(rm.cols * t + 6), height: r2(rm.rows * t + 6), rx: 4, class: 'fp-dash' }, svg)
       if (turn) dash.setAttribute('transform', turn)
     }
-    if (names) {
+    if (names && rm.name) {
       const [lx, ly] = rm.label ?? [rm.cols / 2, rm.rows / 2]
       labels.push({ id: `_room${roomId}`, text: rm.name, x: ox + lx * t, y: oy + ly * t, roomId })
     }
   })
+  const { markers, pinned } = options.pins ? drawPins(doc, svg, toPin, options.pins, options.picked ?? null) : { markers: [], pinned: [] }
+  for (const { id, x, y } of markers) obstacles.push({ x: x - PIN_R, y: y - PIN_R, w: 2 * PIN_R, h: 2 * PIN_R, id })
+  const plates: Box[] = []
   if (names) {
-    const placed: Box[] = []
+    const placed = plates
     const g2 = svgEl(doc, 'g', { class: 'fp-labels' }, svg)
     for (const lb of labels) {
       const w = Math.ceil(measure(lb.text, 14) + 14)
@@ -963,6 +1023,11 @@ export function drawPlacePlan(doc: Document, rooms: readonly PlacedRoom[], optio
         [0, 0], [0, -0.6], [0, 0.6], [-0.8, 0], [0.8, 0], [0, -1.2], [0, 1.2], [-1, -0.8], [1, 0.8],
         [-1, 0.8], [1, -0.8], [0, -1.8], [0, 1.8], [-1.6, 0], [1.6, 0], [-0.5, -0.5], [0.5, 0.5], [-0.5, 0.5], [0.5, -0.5],
       ]
+      // Among pins it takes more looking: every spot up to five label heights off, the nearest first.
+      if (options.pins) {
+        for (let dy = -5; dy <= 5; dy += 0.25) for (let dx = -5; dx <= 5; dx += 0.25) tries.push([dx * hgt / t, dy * hgt / t])
+        tries.sort((a, b) => Math.hypot(...a) - Math.hypot(...b))
+      }
       let best: Box | null = null
       let bestHits = Infinity
       for (const [dx, dy] of tries) {
@@ -985,8 +1050,15 @@ export function drawPlacePlan(doc: Document, rooms: readonly PlacedRoom[], optio
       svgText(doc, { x: r2(best.x + w / 2), y: r2(best.y + 15.5), 'text-anchor': 'middle', class: 'fp-room' }, lb.text, lg)
     }
   }
-  svg.setAttribute('aria-label', options.alt ?? `Plan of ${options.place}: ${listWords(rooms.filter((p) => !p.ghost).map((p) => p.room.name))}.`)
-  return { svg, tile: t, width: W, height: H, offX, offY }
+  const named = pinned.filter(({ id }) => id === options.picked || view.scale >= PIN_NAMES_SCALE)
+  if (named.length) {
+    placeLabels(doc, svg, named.map(({ id, thing, x, y }) => ({ id, text: thing.name, x, y })), [...obstacles, ...plates.map((plate) => ({ ...plate, id: '' }))],
+      { x: 2, y: 2, w: W - 4, h: H - 4 }, 13, PIN_R + 2, measure)
+  }
+  const said = listWords(rooms.filter((p) => !p.ghost && p.room.name).map((p) => p.room.name))
+  const marked = markers.length ? ` ${markers.length} ${markers.length === 1 ? 'thing' : 'things'} marked.` : ''
+  svg.setAttribute('aria-label', options.alt ?? `Plan of ${options.place}${said ? `: ${said}` : ''}.${marked}`)
+  return { svg, tile: t, width: W, height: H, offX, offY, markers }
 }
 
 /** Home's place plan in a `div.fp-footprint`. */
