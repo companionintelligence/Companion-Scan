@@ -110,7 +110,8 @@ export function scansDue(world: WorldProject, facts: KeepFacts): { scan: ScanMan
       if (record === 'unknown' || isAnotherAccounts(record, keep.by)) return []
     }
     const version = versionNow(world, scan, facts)
-    return keep.sent[scan.scanId] === version || keep.incomplete?.[scan.scanId] === version ? [] : [{ scan, version }]
+    const blocked = keep.incomplete?.[scan.scanId] === version && keep.retryFiles?.[scan.scanId] !== version
+    return keep.sent[scan.scanId] === version || blocked ? [] : [{ scan, version }]
   })
 }
 
@@ -119,17 +120,20 @@ export function scansDue(world: WorldProject, facts: KeepFacts): { scan: ScanMan
  * the others are another account's than `by`, whose yes never sends them. What the app saved in the middle of a walk goes only
  * when a person sends it, so it isn't counted.
  */
-export function keepCounts(world: WorldProject, kept: KeptScans, by: ScanOwner | null): { sent: number; incomplete: number; others: number; scans: number } {
+export function keepCounts(world: WorldProject, kept: KeptScans, by: ScanOwner | null): { sent: number; incomplete: number; retrying?: number; others: number; scans: number } {
   const scans = world.scans.filter((scan) => !savedMidWalk(kept.sidecar(scan)))
+  let retrying = 0
   const counts = { sent: 0, incomplete: 0, others: 0, scans: scans.length }
   for (const scan of scans) {
     const version = versionNow(world, scan, kept)
     const owner = kept.owner(scan)
     if (world.memoryKeep?.sent[scan.scanId] === version) counts.sent += 1
-    else if (world.memoryKeep?.incomplete?.[scan.scanId] === version) counts.incomplete += 1
-    else if (owner === 'unknown' || isAnotherAccounts(owner, by)) counts.others += 1
+    else if (world.memoryKeep?.incomplete?.[scan.scanId] === version) {
+      counts.incomplete += 1
+      if (world.memoryKeep.retryFiles?.[scan.scanId] === version && owner !== 'unknown' && !isAnotherAccounts(owner, by)) retrying += 1
+    } else if (owner === 'unknown' || isAnotherAccounts(owner, by)) counts.others += 1
   }
-  return counts
+  return retrying ? { ...counts, retrying } : counts
 }
 
 /** Notes a push that reached Memory, by hand or not, so the same version is not sent again. True when there was something to note. */
@@ -140,8 +144,14 @@ export function noteSent(world: WorldProject, job: WorldJob): boolean {
   const { sent, incomplete = {} } = world.memoryKeep
   delete sent[job.scanId]
   delete incomplete[job.scanId]
-  const went = Array.isArray(event['leftOut']) ? incomplete : sent
-  went[job.scanId] = version
+  delete world.memoryKeep.retryFiles?.[job.scanId]
+  if (Array.isArray(event['leftOut']) && event['leftOut'].length > 0) {
+    incomplete[job.scanId] = version
+    if (event['retryFiles'] === true) {
+      world.memoryKeep.retryFiles ??= {}
+      world.memoryKeep.retryFiles[job.scanId] = version
+    }
+  } else sent[job.scanId] = version
   world.memoryKeep.incomplete = incomplete
   return true
 }

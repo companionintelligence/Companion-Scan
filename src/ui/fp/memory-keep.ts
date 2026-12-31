@@ -49,6 +49,8 @@ export interface MemoryKeepState {
   sent: number
   /** Those that went without one of their 3D files. */
   incomplete: number
+  /** Already counted as incomplete. */
+  retrying?: number
   /** Those another account made, which don't go. Null from an older server. */
   others: number | null
   scans: number
@@ -72,6 +74,7 @@ export function memoryKeepLine(place: string, keep: MemoryKeepState, connected =
   return [
     `${keep.sent} of ${keep.scans} scans are sent as they are now.`,
     keep.incomplete > 0 ? `${keep.incomplete} went without all ${keep.incomplete === 1 ? 'its' : 'their'} 3D files.` : '',
+    keep.retrying ? `Scan will retry missing files for ${keep.retrying} ${keep.retrying === 1 ? 'scan' : 'scans'}.` : '',
     keep.others > 0 ? `${keep.others} from other accounts ${keep.others === 1 ? 'doesn\'t' : 'don\'t'} go.` : '',
   ].filter(Boolean).join(' ')
 }
@@ -97,7 +100,7 @@ export async function readMemoryKeep(host: Host, token: string): Promise<MemoryK
   if (!response?.ok) return null
   const answer = await response.json().catch(() => null) as Partial<MemoryKeepState> | null
   return answer && typeof answer.on === 'boolean' && typeof answer.sent === 'number' && typeof answer.scans === 'number'
-    ? { on: answer.on, again: answer.again ?? null, sent: answer.sent, incomplete: answer.incomplete ?? 0, others: answer.others ?? null, scans: answer.scans }
+    ? { on: answer.on, again: answer.again ?? null, sent: answer.sent, incomplete: answer.incomplete ?? 0, ...(answer.retrying ? { retrying: answer.retrying } : {}), others: answer.others ?? null, scans: answer.scans }
     : null
 }
 
