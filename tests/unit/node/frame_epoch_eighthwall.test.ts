@@ -432,6 +432,40 @@ test('a return to view reopens a camera that Android closed while the page was h
   assert.deepEqual(calls, ['pause', 'resume'])
 })
 
+test('stop() while a reopened camera is still coming back pauses the engine before stopping it', async (t) => {
+  const engine = globalThis as unknown as { XR8: { pause(): void; resume(): void; stop(): void } }
+  const calls: string[] = []
+  t.mock.method(engine.XR8, 'pause', () => { calls.push('pause') })
+  t.mock.method(engine.XR8, 'resume', () => { calls.push('resume') })
+  t.mock.method(engine.XR8, 'stop', () => { calls.push('stop') })
+  const video = { srcObject: { getVideoTracks: () => [{ readyState: 'ended' }] } }
+  t.mock.method(doc, 'querySelector', (selector: string) => selector === 'video' ? video : null)
+  t.after(() => { doc.visibilityState = 'visible' })
+  const lockAndUnlock = (): void => {
+    const [{ listener }] = documentListeners.filter((l) => l.type === 'visibilitychange')
+    doc.visibilityState = 'hidden'
+    listener()
+    doc.visibilityState = 'visible'
+    listener()
+  }
+
+  // The walk ends before the engine's onResume says the camera is back.
+  const a = await session(t)
+  a.play({ tMs: 0, status: 'NORMAL' })
+  lockAndUnlock()
+  a.provider.stop()
+  assert.deepEqual(calls, ['pause', 'resume', 'pause', 'stop'])
+
+  // The camera came back first: the stop is only a stop.
+  calls.length = 0
+  const b = await session(t)
+  b.play({ tMs: 0, status: 'NORMAL' })
+  lockAndUnlock()
+  b.module.onResume?.()
+  b.provider.stop()
+  assert.deepEqual(calls, ['pause', 'resume', 'stop'])
+})
+
 test('a return to view before the camera streamed asks nothing of the engine', async (t) => {
   const s = await session(t)
   s.play({ tMs: 0, status: 'NORMAL' })

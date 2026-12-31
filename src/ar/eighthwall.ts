@@ -477,6 +477,8 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
   private _pageVisibility = new HiddenSpell()
   /** The page-visibility listener, held so `stop()` can remove it. */
   private _onVisibility: (() => void) | null = null
+  /** True from the XR8.resume() of `_reopenEndedCamera()` until the engine's onResume. See `stop()`. */
+  private _reopenPending = false
   private _diagLogged = false
   /**
    * Preflight subscriber and the state its verdict is made from.
@@ -1156,6 +1158,7 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
         // pause, and the next pose does not say either, so this starts an epoch (see
         // _noteResumed).
         onResume() {
+          self._reopenPending = false
           self._noteResumed()
         },
       },
@@ -1356,6 +1359,7 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
     const track = typeof stream?.getVideoTracks === 'function' ? stream.getVideoTracks()[0] : undefined
     if (track?.readyState !== 'ended') return
     console.warn('[8thwall] The camera was closed while the page was hidden. Opening it again.')
+    this._reopenPending = true
     XR8.pause()
     XR8.resume()
   }
@@ -1365,6 +1369,13 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
     if (this._aspectTimer !== null) {
       clearTimeout(this._aspectTimer)
       this._aspectTimer = null
+    }
+    // The engine marks a resume as under way until the camera is back (public/xr.js). XR8.stop() does not clear that
+    // mark. A resume it cuts short never finishes either. The next session on this page would then skip replaying a
+    // video the browser paused while hidden. It would refuse resume() too. A pause during a resume clears the mark.
+    if (this._reopenPending) {
+      this._reopenPending = false
+      XR8.pause()
     }
     XR8.stop()
     this._scene = null
