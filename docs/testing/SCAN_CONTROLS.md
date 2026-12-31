@@ -1,5 +1,9 @@
 # Check the scanner controls
 
+[Device comparison](../product/DEVICE_PARITY.md) · [Touch layouts](../ui-flow/README.md#phone-and-tablet) · [Headset states](../images/screens/xr/README.md) · [Editor sizes](../images/screens/editor/README.md)
+
+Repeat [the editor checks](../../tests/mock-guide-layout.spec.ts) at 320 × 568 and 568 × 320. Select a visit, switch views, ask about a draft and return by keyboard. Verify that the time stays visible during review, the plan stays clear of its instructions and ending access removes the room name.
+
 Use this checklist with [Scan a room](../product/SCAN_A_ROOM.md). It covers the [mobile and desktop layout](https://github.com/companionintelligence/Companion-Scan/pull/535) and [XR panels](https://github.com/companionintelligence/Companion-Scan/pull/536). Each unchecked box is a test to run on the candidate build.
 
 ## Repeatable checks

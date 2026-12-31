@@ -1,5 +1,7 @@
 # From a room scan to a usable scene
 
+For the current interface, see [device parity and evidence](../product/DEVICE_PARITY.md) and [What if in the editor](../images/screens/editor/README.md). The dated comparison below retains its original scope.
+
 Companion Scan at e67a2db9 with local indoor review changes, 19 December 2026. Vendor features below come from their documentation. We did not send them captures, time their services or independently measure their accuracy. See the [roadmap](../roadmap.md#scene-review-and-delivery) and [indoor mapping comparison](INDOOR_MAPPING_MATRIX.md).
 
 ## Choose the output before capture

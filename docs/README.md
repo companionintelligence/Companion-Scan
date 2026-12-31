@@ -4,6 +4,12 @@
 
 [Project setup](../README.md) · [Current screenshots](images/screens/current/README.md) · [Architecture](architecture.md) · [Release gates](roadmap.md#release-gates)
 
+## Find a screen
+
+[Compare devices](product/DEVICE_PARITY.md) · [Phone and tablet workflow](ui-flow/README.md) · [Native apps and WebKit](images/screens/devices/README.md) · [Browser tools](images/screens/browser/README.md) · [Editor and guides](images/screens/editor/README.md) · [Headsets](images/screens/xr/README.md)
+
+[![Proposed kitchen viewed from above in the Scan editor](images/screens/editor/top.png)](images/screens/editor/README.md)
+
 ## Choose a starting point
 
 | I want to… | Start here | Check the result |

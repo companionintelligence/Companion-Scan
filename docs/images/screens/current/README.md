@@ -2,7 +2,9 @@
 
 Start with a room, check the floor and follow one object into the editor. These are captures of the running app with simulated inputs. The rooms and answers come from separate fixtures. No household photos, real pairing invitations or user accounts are needed.
 
-[Scan a room](../../../product/SCAN_A_ROOM.md) · [All 30 workflow screens](../../../ui-flow/README.md) · [Menu audit](#menu-and-layout-audit) · [Architecture](../../../architecture.md) · [Release gates](../../../roadmap.md#release-gates)
+[Scan a room](../../../product/SCAN_A_ROOM.md) · [Phone, tablet and desktop workflows](../../../ui-flow/README.md) · [Menu audit](#menu-and-layout-audit) · [Architecture](../../../architecture.md) · [Release gates](../../../roadmap.md#release-gates)
+
+[Compare devices](../../../product/DEVICE_PARITY.md) · [Android, WebKit and Linux](../devices/README.md) · [Browser tools](../browser/README.md) · [Headsets](../xr/README.md) · [Memory and What if](../editor/README.md)
 
 ## Choose a Place
 
@@ -91,15 +93,18 @@ The main usability risk was losing the current task while changing views. The hi
 
 ## Refresh the images
 
-For the library permission screen, use an isolated copy of the [loopback browser test](../../../../tests/mock-scan-library-consent.spec.ts) with its synthetic owner, `enablePhotos` enabled and the terminal callback intercepted. Check that the checkbox starts unchecked. Capture the page at 680 × 700 before choosing **Connect library**. Keep real accounts, invitation links and scan files out of the capture.
+The [library consent test](../../../../tests/mock-scan-library-consent.spec.ts) supplies a synthetic owner. Check that the photo option starts unchecked. Keep real accounts, invitations and scan files out of these examples.
 
 Use [repository setup](../../../../README.md#quick-setup) with Node 26 and Playwright Chromium installed. Run from the repository root.
 
 ```sh
 npm run docs:screens
-git diff --stat -- docs/ui-flow docs/images/screens/current
+npm run docs:editor
+node tests/support/refresh-browser-gallery.ts
+npm run docs:gallery
+git diff --stat -- docs/ui-flow docs/images/screens
 ```
 
-The [runner](../../../../tests/support/refresh-gallery.ts) starts its own loopback API and Vite, generates test homes if missing, and runs Chromium with one worker. Set `SCAN_GALLERY_PORT` to change the default port of 5475. The script checks for all 20 named captures, 21 mobile screens, nine desktop screens and the viewport measurements before copying them. A failed run leaves its staging directory under `.test-run` for inspection.
+The [runner](../../../../tests/support/refresh-gallery.ts) starts its own loopback API and Vite, generates test homes if missing, and runs Chromium with one worker. Set `SCAN_GALLERY_PORT` to change the default port of 5475. The script checks for the named captures, all three workflow series, matched phone and tablet views and the viewport measurements before copying them. A failed run leaves its staging directory under `.test-run` for inspection.
 
 Review the images side by side before committing. The [splat](../../../pipelines/splat-train.md) and [LingBot-Map](../../../pipelines/lingbot-map.md) walkthroughs, [historical mobile gallery](../../../product/ui-flow/README.md) and device evidence have separate sources. Keep their provenance intact.

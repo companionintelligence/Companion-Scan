@@ -1,5 +1,11 @@
 # Review two visits in Companion Scan
 
+[Follow the editor tour](images/screens/editor/README.md) · [Compare devices](product/DEVICE_PARITY.md) · [Check placement in XR](images/screens/xr/README.md)
+
+[![Six proposed items and three floor points in a synthetic kitchen, seen from above](images/screens/editor/top.png)](images/screens/editor/top.png)
+
+In **What if**, **Top view** looks down on a draft. **Fit room** returns to perspective. Use **Face guide** to see the selected guide, **Ask guide** to jump to the text field and **Back to design** to return. Questions about the draft stay in the tab. Saving a proposal is a separate step. [Keyboard and privacy checks](../tests/mock-guide-layout.spec.ts) · [Draft and save checks](../tests/mock-guide-design.spec.ts)
+
 ## From Memory
 
 Open **Compare visits** and **Open visit workspace** in Memory. For the saved plans and conversation, choose **Save conversations with my guides in Memory** and a guide. Open the Scan editor, check the displayed Memory origin and choose **Open in Scan**. Keep Memory open. The URL by itself cannot reopen a private review. See [the end-to-end review test](../tests/mock-guide-handoff.spec.ts).
