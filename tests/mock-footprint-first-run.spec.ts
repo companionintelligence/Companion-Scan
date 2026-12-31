@@ -13,7 +13,7 @@
  * Run: npx playwright test --project=chromium-mock mock-footprint-first-run
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
-import { KEYFRAME_CONSENT_KEY, ONBOARDING_KEY, PORTAL_SESSION_KEY, SCAN_SERVER_KEY, SHELL_SIGN_IN_PENDING_KEY, SHELL_SESSION_KEY } from '../src/shared/storage-keys'
+import { ANDROID_SCAN_MODE_KEY, KEYFRAME_CONSENT_KEY, ONBOARDING_KEY, PORTAL_SESSION_KEY, SCAN_SERVER_KEY, SHELL_SIGN_IN_PENDING_KEY, SHELL_SESSION_KEY } from '../src/shared/storage-keys'
 import { SERVER_PROBLEM_COPY, serverProblemText } from '../src/ui/fp/problem-copy'
 import { CHECK_TEXT } from '../src/ui/server-setting'
 
@@ -298,6 +298,8 @@ test.describe('the first run', () => {
   })
 
   test('Android private models survive relaunch, share only by request and delete only after confirmation', async ({ page, baseURL }) => {
+    // A new Android app opens in Local mode, which has no Welcome page.
+    await page.addInitScript((key) => localStorage.setItem(key, 'hybrid'), ANDROID_SCAN_MODE_KEY)
     await page.addInitScript(() => {
       let files = [
         { name: 'walk.glb', bytes: 1024, createdAt: '2026-12-16T08:00:00Z' },
