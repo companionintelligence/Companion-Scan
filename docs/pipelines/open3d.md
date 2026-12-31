@@ -233,6 +233,19 @@ at least 45° from horizontal for patches under 2.25 m. It limits the
 patch pass to 30 views, with at most 5 × 1,024² additional pixels.
 See the [edge, sweep and range tests](../../tests/unit/python/test_open3d_detail.py).
 
+When foreground patches exceed the triangle limit, the worker can
+[retriangulate flat interiors](../../scripts/open3d_budget.py). A closed
+six-triangle fan can become four triangles if its boundary, orientation
+and edge constraints hold. This leaves room for pairs of measured patch
+triangles within the same limit. See the [mesh tests](../../tests/unit/python/test_open3d_budget.py).
+
+On these dense meshes, the worker can also move vertices toward local
+planes fitted to eight nearby measurements. For clipped overhead views
+that fit the budget it restricts the correction to near-vertical sides
+away from open edges. Both paths check winding, distance to measured
+samples, and whether the correction improves on the accepted fallback.
+See the [support and fallback checks](../../tests/unit/python/test_open3d_detail.py).
+
 The worker checks proposed changes against at most 524,288 sampled rays
 from the input. It requires at least as many hits, more hits within 5 cm
 and no increase in errors over 10 cm compared with the original mesh.
@@ -261,6 +274,21 @@ keeps every previous valid depth exactly. The 48-view limit applies to fusion. I
 excludes candidate exposures. See the [selection tests](../../tests/unit/node/rebalance_floor_views.test.ts)
 and [capture pair checks](../../tests/unit/node/rebalance_masking.test.ts).
 
+For a close obstruction, add `--rebalance --near-overhead` to the
+[recovery pass](../../tests/support/recover-floor-returns.mjs). If an
+upward tilt mostly measures surfaces closer than 25 cm and a ceiling
+return also sees a nearby obstruction, the [simulator](../../tests/support/near-overhead.mjs)
+can try three positions farther back. It keeps every existing upward view.
+It can trade one downward tilt only when other cameras at least 12 cm
+away already see 98% of its sampled cells. The swap must increase distinct
+coverage, keep at least 99% of the original overhead cells and preserve
+at least 99% of the count of cells seen from multiple views. The sparsest
+remaining downward tilt gets one wider source-photo search at its original
+pose. Any change to an existing valid depth rejects that retry.
+[Selection tests](../../tests/unit/node/near_overhead.test.ts) check
+the fixed budget, image and depth pairing and rejection cases. A new
+capture choice still requires a separate evaluation for lost coverage.
+
 Starting with the selected views above, compare a baseline and candidate
 in separate directories. Run the original build on the original inputs
 and the candidate on the recovered inputs. Keep the simulator rooms and
@@ -276,7 +304,9 @@ python3 tests/support/replay-fused-depth.py "$work/views" "$work/models"
 node tests/support/score-vertical-depth.mjs "$ROOMS" "$work/views" "$work/models" "$work/vertical"
 node tests/support/score-vertical-depth.mjs "$ROOMS" "$work/views" "$work/models" "$work/offsets" --offsets
 node tests/support/score-vertical-depth.mjs "$ROOMS" "$WORK/selected/views" "$WORK/selected/models" "$WORK/selected/offsets" --offsets
-for group in vertical offsets; do
+node tests/support/score-vertical-depth.mjs "$ROOMS" "$work/views" "$work/models" "$work/extra" --extra
+node tests/support/score-vertical-depth.mjs "$ROOMS" "$WORK/selected/views" "$WORK/selected/models" "$WORK/selected/extra" --extra
+for group in vertical offsets extra; do
   node tests/support/compare-depth-coverage.mjs "$WORK/selected/$group/$group.json" "$work/$group/$group.json"
 done
 ~~~
@@ -291,3 +321,13 @@ comparison command to also fail when any individual view loses coverage.
 Verify that the first 18 poses and check paths match between runs. Equal
 counts alone cannot establish identical camera poses. Coverage includes wrong hits. Report missing
 depth separately from wrong depth.
+
+The [additional probes](../../tests/unit/node/offset_probes.test.ts)
+use the midpoints of four different ring segments. Each camera is 65%
+of the way from the centre to its midpoint with a 7° turn and a 65°
+tilt above or below horizontal. The scorer rejects positions that
+coincide with a capture or another probe. Across nine rooms the three
+sets contain 18 centre, 72 offset and 72 additional views. Use
+`--require-view-coverage` on each group and inspect the two horizontal
+passes separately. These are repeatable regression views. Use fresh,
+unseen camera paths before generalizing the measured improvements.
