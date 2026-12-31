@@ -97,6 +97,11 @@ class PassthroughCamera(private val context: Context, private val listener: List
     private var reader: ImageReader? = null
     private var opening = false
 
+    /** The last attempt to open was refused for a missing permission, although HEADSET_CAMERA was granted. */
+    @Volatile
+    var openRefused = false
+        private set
+
     /** Opens the camera once the HEADSET_CAMERA permission is granted. Does nothing if it is open or opening. */
     @SuppressLint("MissingPermission")
     fun open() {
@@ -158,6 +163,7 @@ class PassthroughCamera(private val context: Context, private val listener: List
                             return
                         }
                         opening = false
+                        openRefused = false
                         device = camera
                         startSession(camera, imageReader, generation)
                     }
@@ -175,6 +181,7 @@ class PassthroughCamera(private val context: Context, private val listener: List
                     }
                 }, handler)
             } catch (e: SecurityException) {
+                openRefused = true
                 fail(generation, "Camera permission missing: ${e.message}")
             } catch (e: CameraAccessException) {
                 fail(generation, "Camera not available: ${e.message}")

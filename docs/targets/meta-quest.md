@@ -16,9 +16,10 @@ Plan: [wave 13](../factory/13-device-targets/README.md), tickets 0005 and 0006.
   - It switches locomotion off, so the viewer pose is a physical head pose.
   - Its hand panel holds sign-in, capture controls, [Scene](#use-scene-on-quest) and the splat viewer.
 - **Frames** come from the left passthrough camera through Camera2. **Scan QR** and **Enable camera**
-  request missing camera permissions. The app checks `horizonos.permission.HEADSET_CAMERA` before
-  opening the camera and requests `android.permission.CAMERA` alongside it. See
-  [the permission flow](../../meta/app/src/main/java/com/companionintelligence/scan/quest/ImmersiveActivity.kt)
+  ask for `horizonos.permission.HEADSET_CAMERA` alone. Asked together with `android.permission.CAMERA`,
+  Horizon OS ticks only its virtual cameras, so **Allow** would not open the headset camera. The app asks for
+  `android.permission.CAMERA` only if the headset camera is allowed and still refuses to open. See
+  [the permission rule](../../meta/app/src/main/java/com/companionintelligence/scan/quest/CameraAccess.kt)
   and [panel tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt).
   - The stream is YUV_420_888. The app asks for 1280×960; when the camera does not offer that
     size, it takes the offered size closest to it in area and says so on the panel

@@ -57,7 +57,8 @@ adb logcat -c
    on the Scan server and keep the QR page open. On the headset follow [Sign in and scan](../targets/meta-quest.md#sign-in-and-scan).
    With camera access unset, check **Scan QR** requests it. Try **Enter code** or **Use phone** without camera
    access. Confirm these sign-in paths leave permission requests to **Enable camera**.
-2. Choose **Enable camera** if needed. Verify granting access leaves recording off. With the camera ready, try
+2. Choose **Enable camera** if needed. On a fresh install, check the question names the headset camera and press
+   **Allow** without changing a box. The camera should open. Verify granting access leaves recording off. With the camera ready, try
    **Allow room**. Decline and confirm **Photos only** still works. On a separate run, grant spatial access.
    With tracking, verify the idle scanner [automatically reads the saved Quest map](../../meta/app/src/test/java/com/companionintelligence/scan/quest/RoomSetupTest.kt).
    Try a missing map and choose [**Space Setup**](../targets/meta-quest.md#use-scene-on-quest) explicitly.
