@@ -8,6 +8,7 @@ import type { LidarCloud } from '../scene/lidar-cloud.ts'
 import type { PointCloud } from '../scene/pointcloud.ts'
 import type { WalkKind } from './fp/room-name.ts'
 import type { RoomPlanRoom } from '../world/types.ts'
+import { KEPT_MODEL_NAMES_KEY } from '../shared/storage-keys.ts'
 import { askSheet } from './ask-sheet.ts'
 import { openShellDialog } from './shell-dialog.ts'
 
@@ -25,11 +26,43 @@ export function canKeepModels(): boolean {
 /** The room's file name beside a model's. */
 export const roomFileName = (model: string): string => model.replace(/\.glb$/, '.roomplan.json')
 
-/** Writes the model, and the room beside it when there is one. Rejects when either could not be written. */
-export async function keepModel(glb: ArrayBuffer, name: string, room: RoomPlanRoom | null): Promise<void> {
+/** What the person called each kept model, by its file name. Only text for the list: a model is kept with or without it. */
+function keptTitles(): Record<string, string> {
+  try {
+    const kept: unknown = JSON.parse(globalThis.localStorage?.getItem(KEPT_MODEL_NAMES_KEY) ?? '{}')
+    return Object.fromEntries(Object.entries(kept ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+  } catch {
+    return {}
+  }
+}
+
+function saveKeptTitle(name: string, title: string | null): void {
+  const titles = keptTitles()
+  if (title) titles[name] = title
+  else if (name in titles) delete titles[name]
+  else return
+  try {
+    globalThis.localStorage?.setItem(KEPT_MODEL_NAMES_KEY, JSON.stringify(titles))
+  } catch {
+    // Storage is blocked or full: the list shows the model by its date.
+  }
+}
+
+/** The name a kept model was saved under, or null with none. */
+export const keptModelTitle = (name: string): string | null => {
+  const titles = keptTitles()
+  return Object.hasOwn(titles, name) ? titles[name]! : null
+}
+
+/**
+ * Writes the model, and the room beside it when there is one, with what the person called it for the list. Rejects when
+ * either file could not be written.
+ */
+export async function keepModel(glb: ArrayBuffer, name: string, room: RoomPlanRoom | null, title: string | null = null): Promise<void> {
   // A GLB is a visible scan. Send it only after the room, even on an older bridge that commits each file.
   if (room) await keepFile(roomFileName(name), new TextEncoder().encode(JSON.stringify(room)), true)
   await keepFile(name, new Uint8Array(glb), room !== null)
+  saveKeptTitle(name, title)
 }
 
 async function keepFile(name: string, bytes: Uint8Array, paired: boolean): Promise<void> {
@@ -64,6 +97,7 @@ export async function shareKeptModel(name: string): Promise<void> {
 /** Deletes a model, and its room when it has one. */
 export async function deleteKeptModel(name: string): Promise<void> {
   await scanARPlugin()?.deleteKeptFiles?.({ names: [name, roomFileName(name)] })
+  saveKeptTitle(name, null)
 }
 
 // Match the room-collapse check in scripts/audit-scan-glb.mjs. Only observed geometry
@@ -120,7 +154,8 @@ async function openKeptModels(changed: () => void, doc: Document): Promise<void>
     const row = doc.createElement('div')
     row.className = 'cs-notice kept-model'
     const label = doc.createElement('p')
-    label.textContent = `${isPartial(model) ? 'Partial scan · ' : ''}${savedOn(model.createdAt)} · ${formatKeptBytes(model.bytes)}`
+    const title = keptModelTitle(model.name)
+    label.textContent = `${title ? `${title} · ` : ''}${isPartial(model) ? 'Partial scan · ' : ''}${savedOn(model.createdAt)} · ${formatKeptBytes(model.bytes)}`
     const actions = doc.createElement('div')
     actions.className = 'cs-actions'
     const share = doc.createElement('button')

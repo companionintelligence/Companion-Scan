@@ -13,7 +13,7 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import type { FloorMark } from '../src/ar/floor-mark.ts'
-import { AUTO_CAPTURE_KEY, ROOM_MODEL_KEY, SCAN_OUTBOX_DB_NAME, SCAN_SERVER_KEY, SHELL_SESSION_KEY } from '../src/shared/storage-keys'
+import { AUTO_CAPTURE_KEY, KEPT_MODEL_NAMES_KEY, ROOM_MODEL_KEY, SCAN_OUTBOX_DB_NAME, SCAN_SERVER_KEY, SHELL_SESSION_KEY } from '../src/shared/storage-keys'
 import { FINISH_COPY } from '../src/ui/fp/finish-copy'
 import { WALK_COPY } from '../src/ui/fp/walk-copy'
 import { openScanHistory, openScanMore } from './support/scan-more'
@@ -775,7 +775,7 @@ test.describe('native AR runtime', () => {
       await route.fulfill({ response: await route.fetch({ url: `${new URL(baseURL!).origin}${url.pathname}${url.search}` }) })
     })
     await startArScan(page, { url: 'https://localhost/?ar=native&mock=xr8' })
-    const sheet = await saveWalk(page)
+    const sheet = await saveWalk(page, { name: 'Office' })
     await expect(sheet.locator('.fp-sheet-title')).toContainText('Saved on this phone', { timeout: 30_000 })
     const { roomCaptures, modelsAtRoom, models } = await scanAR(page)
     expect(roomCaptures).toBe(1)
@@ -783,6 +783,9 @@ test.describe('native AR runtime', () => {
     const saved = models.find((name) => name.endsWith('.glb'))!
     expect(models).toEqual([saved.replace(/\.glb$/, '.roomplan.json'), saved])
     expect(modelsAtRoom).not.toContain(saved)
+    // What the person called it is kept for the list on Home, under the one file that stayed.
+    const names = await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, string>, KEPT_MODEL_NAMES_KEY)
+    expect(names).toEqual({ [saved]: 'Office' })
   })
 
   test('Finish saves the walk, with no photo taken, then stops the session and starts fresh', async ({ page }) => {

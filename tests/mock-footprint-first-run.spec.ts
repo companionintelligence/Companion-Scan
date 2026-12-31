@@ -13,7 +13,7 @@
  * Run: npx playwright test --project=chromium-mock mock-footprint-first-run
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
-import { ANDROID_SCAN_MODE_KEY, KEYFRAME_CONSENT_KEY, ONBOARDING_KEY, PORTAL_SESSION_KEY, SCAN_SERVER_KEY, SHELL_SIGN_IN_PENDING_KEY, SHELL_SESSION_KEY } from '../src/shared/storage-keys'
+import { ANDROID_SCAN_MODE_KEY, KEPT_MODEL_NAMES_KEY, KEYFRAME_CONSENT_KEY, ONBOARDING_KEY, PORTAL_SESSION_KEY, SCAN_SERVER_KEY, SHELL_SIGN_IN_PENDING_KEY, SHELL_SESSION_KEY } from '../src/shared/storage-keys'
 import { SERVER_PROBLEM_COPY, serverProblemText } from '../src/ui/fp/problem-copy'
 import { CHECK_TEXT } from '../src/ui/server-setting'
 
@@ -300,6 +300,7 @@ test.describe('the first run', () => {
   test('Android private models survive relaunch, share only by request and delete only after confirmation', async ({ page, baseURL }) => {
     // A new Android app opens in Local mode, which has no Welcome page.
     await page.addInitScript((key) => localStorage.setItem(key, 'hybrid'), ANDROID_SCAN_MODE_KEY)
+    await page.addInitScript((key) => localStorage.setItem(key, JSON.stringify({ 'walk.glb': 'Office' })), KEPT_MODEL_NAMES_KEY)
     await page.addInitScript(() => {
       let files = [
         { name: 'walk.glb', bytes: 1024, createdAt: '2026-12-16T08:00:00Z' },
@@ -312,6 +313,7 @@ test.describe('the first run', () => {
           addListener: (name: string, listener: (event: { canGoBack: boolean }) => void) => {
             if (name === 'backButton') Object.assign(window, { androidBack: () => listener({ canGoBack: false }) })
           },
+          minimizeApp: async () => { calls.push(['minimize']) },
         }, ScanAR: {
           writeKeptFile: async () => { throw new Error('No new scan in this test') },
           listKeptFiles: async () => ({ files: [...files] }),
@@ -347,6 +349,8 @@ test.describe('the first run', () => {
     await expect(row.first()).toContainText('6.2 KiB')
     await expect(row.last()).not.toContainText('Partial scan')
     await expect(row.last()).toContainText('1.0 KiB')
+    await expect(row.last()).toContainText('Office · ')
+    await expect(row.first()).not.toContainText('Office')
     const legacy = row.last()
     const back = () => page.evaluate(() => (window as unknown as { androidBack: () => void }).androidBack())
     await legacy.getByRole('button', { name: 'Delete' }).click()
@@ -357,6 +361,11 @@ test.describe('the first run', () => {
     await back()
     await expect(row).toHaveCount(0)
     await expect(models).toBeVisible()
+    // On Home there is nothing left to go back to: the app goes to the background.
+    expect(await actions()).toEqual([])
+    await back()
+    expect((await actions()).splice(0)).toEqual([['minimize']])
+    await page.evaluate(() => { (window as unknown as { modelActions: string[][] }).modelActions.length = 0 })
     await models.click()
     await expect(row).toHaveCount(2)
     expect(await actions()).toEqual([])

@@ -7,7 +7,7 @@
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
-import { PART_BYTES, canKeepModels, deleteKeptModel, keepModel, listKeptModels, roomFileName, shareKeptModel } from '../../../src/ui/kept-models.ts'
+import { PART_BYTES, canKeepModels, deleteKeptModel, keepModel, keptModelTitle, listKeptModels, roomFileName, shareKeptModel } from '../../../src/ui/kept-models.ts'
 import type { RoomPlanRoom } from '../../../src/world/types.ts'
 
 interface Part { name: string, data: string, index: number, last: boolean, paired?: boolean }
@@ -117,6 +117,30 @@ test('deleteKeptModel: a model goes with its room, and no other does', async () 
   const deleted: string[][] = []
   await inApp({ deleteKeptFiles: async ({ names }: { names: string[] }) => { deleted.push(names) } }, () => deleteKeptModel('a.glb'))
   assert.deepEqual(deleted, [['a.glb', 'a.roomplan.json']])
+})
+
+test('a kept model has the name its scan was saved under, until it is deleted', async (t) => {
+  const kept = new Map<string, string>()
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value) } },
+    configurable: true, writable: true,
+  })
+  t.after(() => { if (previous) Object.defineProperty(globalThis, 'localStorage', previous); else delete (globalThis as { localStorage?: unknown }).localStorage })
+  await inApp({ writeKeptFile: async () => {}, deleteKeptFiles: async () => {} }, async () => {
+    await keepModel(new ArrayBuffer(3), 'a.glb', null, 'Office · Home')
+    await keepModel(new ArrayBuffer(3), 'b.glb', null, 'Bedroom')
+    await keepModel(new ArrayBuffer(3), 'c.glb', null)
+    assert.deepEqual(['a.glb', 'b.glb', 'c.glb', 'toString'].map(keptModelTitle), ['Office · Home', 'Bedroom', null, null])
+    await deleteKeptModel('a.glb')
+    assert.deepEqual(['a.glb', 'b.glb'].map(keptModelTitle), [null, 'Bedroom'])
+  })
+  await inApp({ writeKeptFile: async () => { throw new Error('no space') } }, async () => {
+    await assert.rejects(keepModel(new ArrayBuffer(3), 'd.glb', null, 'Kitchen'), /no space/)
+    assert.equal(keptModelTitle('d.glb'), null)
+  })
+  kept.set([...kept.keys()][0]!, 'not json')
+  assert.equal(keptModelTitle('b.glb'), null)
 })
 
 test('the Android ScanAR plugin implements the complete kept-model bridge with read-only sharing', () => {

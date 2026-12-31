@@ -623,7 +623,7 @@ test('the whole walk is on this phone before Apple\'s room screen opens, and the
     lidarCloud: undefined, finishUploadProgress: undefined, resetScanner: () => {}, captureInFlight: false, unread: 0, endingScan: true, nativeActive: true,
     NativeARProvider, provider: new NativeARProvider(), canOutlineRoom: () => true, roomModelWanted: () => true, roomPlanSurfaceCount: () => 0, followRoomScene: () => {}, sceneObjects: null,
     overlay: { setStatus: () => {} }, locationWatch: { end: () => {} }, autoCapture: { paused: false }, clipRecorder: null, setPersonCaptureUI: () => {}, END_SCAN_CAPTURE_WAIT_MS: 0,
-    markScanEnded: () => { ended++ }, arStopped: false, keptBeforeRoom: null, savedScanNeedsSignIn: false, roomForUpload: null, roomOutline: undefined as { outcome: string } | undefined,
+    markScanEnded: () => { ended++ }, arStopped: false, keptBeforeRoom: null, keptTitle: null, savedScanNeedsSignIn: false, roomForUpload: null, roomOutline: undefined as { outcome: string } | undefined,
   }
   const { makeScanHost, captureRoomForScan } = saveRoomOver(page)
   await captureRoomForScan()
@@ -646,7 +646,7 @@ test('the whole walk is on this phone before Apple\'s room screen opens, and the
     appHasNoServer: () => true, canKeepModels: () => true, localRoomIsPartial: () => false, keptModelPrefix: () => 'room-scan', savedPartialRoom: false,
     keepModel: async (_: ArrayBuffer, name: string, room: unknown) => { models.push(room ? 'with the room' : name) },
     deleteKeptModel: async (name: string) => { models.splice(models.indexOf(name), 1) },
-    keptBeforeRoom: null, roomForUpload: null, provider: { __proto__: NativeARProvider.prototype, captureRoom: async () => { atRoom.push([...models]); return { outcome: 'cancelled' } } },
+    keptBeforeRoom: null, keptTitle: null, roomForUpload: null, provider: { __proto__: NativeARProvider.prototype, captureRoom: async () => { atRoom.push([...models]); return { outcome: 'cancelled' } } },
   }))
   await offline.captureRoomForScan()
   assert.deepEqual(atRoom[1], models)

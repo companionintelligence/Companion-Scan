@@ -1448,6 +1448,8 @@ async function main() {
   // The file name of the whole scan as captureRoomForScan kept it before Apple's room screen opened. The save after it takes
   // its place. A save that fails leaves it, and then it is the scan that was saved (showOutcome).
   let keptBeforeRoom: string | null = null
+  // What the walk being saved is called, for the list of the models this phone keeps.
+  let keptTitle: string | null = null
 
   // Camera samples continue under Finish. Honor an explicit partial save unless RoomPlan added real surfaces.
   function localRoomIsPartial(partialAtReview = false): boolean {
@@ -1535,12 +1537,12 @@ async function main() {
       if (review && result.upload === 'uploaded') review.receipt = result.syncPointStatus ?? 'unconfirmed'
       savedScanNeedsSignIn = result.heldForSignIn === true
       if (androidMode() === 'hybrid' && canKeepModels()) {
-        await keepModel(result.glb, result.filename, roomForUpload).catch(() => {
+        await keepModel(result.glb, result.filename, roomForUpload, keptTitle).catch(() => {
           showToast(document, { message: 'Could not keep the local copy. Check phone storage.', kind: 'warn' })
         })
       }
       if (!noServer || !canKeepModels()) return result
-      await keepModel(result.glb, result.filename, roomForUpload)
+      await keepModel(result.glb, result.filename, roomForUpload, keptTitle)
       savedPartialRoom = partial
       const before = keptBeforeRoom
       keptBeforeRoom = hold ? result.filename : null
@@ -3427,6 +3429,7 @@ async function main() {
       }
       if (!sameWalk() || (review && !review.current())) return recheck()
       const place = await placeForSave(placeOf(), setPlace)
+      keptTitle = [name, place?.name].filter(Boolean).join(' · ') || null
       const room = await roomForWalk(place, name)
       if (!sameWalk() || (review && !review.current())) return recheck()
       ended.areaId = room?.areaId ?? null

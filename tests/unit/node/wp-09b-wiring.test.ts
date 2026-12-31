@@ -121,7 +121,7 @@ test('a scan is ended through the export the autosave uses, uploaded (kept on th
   assert.match(body, /const partial = noServer && localRoomIsPartial\(partialAtReview\)/, 'server uploads keep their original names')
   assert.match(body, /\{ download: false, upload: !noServer, filenamePrefix: noServer \? keptModelPrefix\(partial\) : 'room-scan', autoSaved: false, hold \}/)
   // A phone app with no Scan server keeps the model, and the room RoomPlan took, instead of losing them.
-  assert.match(body, /await keepModel\(result\.glb, result\.filename, roomForUpload\)\n\s+savedPartialRoom = partial\n[\s\S]*?\n\s+return \{ upload: 'kept' \}/)
+  assert.match(body, /await keepModel\(result\.glb, result\.filename, roomForUpload, keptTitle\)\n\s+savedPartialRoom = partial\n[\s\S]*?\n\s+return \{ upload: 'kept' \}/)
   assert.match(body, /hasContent: \(\) => pointCloud\.count > 0 \|\| store\.currentRunDetections\(\)\.size > 0 \|\| poseHistory\.length > 0,/, 'the same emptiness the autosave tests')
 })
 

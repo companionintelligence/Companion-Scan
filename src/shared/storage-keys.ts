@@ -431,6 +431,10 @@ export const WALK_ACCOUNT_BOUNDARY_KEY = 'companion-scan-walk-account-boundary'
 /** Quick capture. Private drafts and their upload state are partitioned by owner and server. */
 export const FIELD_OBSERVATIONS_DB_NAME = 'companion-scan-field-observations'
 
+/** localStorage: the names of the 3D models this phone keeps itself (src/ui/kept-models.ts), as a JSON object from file name
+ * to name. A model's entry goes with it. Renaming the key shows the models by date alone. */
+export const KEPT_MODEL_NAMES_KEY = 'companion-scan-kept-model-names'
+
 /** localStorage: the places this phone has been asked about sending to Companion Memory (src/ui/fp/memory-keep.ts), as a JSON
  * list of their ids. One asked once more has the time of the yes that no longer held after its id. Renaming the key asks
  * again. */
