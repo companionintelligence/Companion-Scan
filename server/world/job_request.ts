@@ -93,8 +93,9 @@ export const WORLD_JOB_RULES: Record<WorldJobType, JobRule> = {
   'person-4d-reconstruct': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },
   // Sends a keyframe to the PhysAg3D agent service. Request-only, and needs a credential on an open install.
   'thing-interactive-asset': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },
-  // Sends the scan to Companion Memory. Request-only, and needs a credential on an open install.
-  'memory-push': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: false },
+  // Sends the scan to Companion Memory. It needs a credential on an open install. The server queues it unasked only in a
+  // Place where a person with that credential said yes to it (server/memory_keep.ts), once other work on the scan has ended.
+  'memory-push': { needsScan: true, startedBy: ['jobs-api', 'chain'], dedupe: 'target', readsSession: false },
   'place-register': { needsScan: true, startedBy: ['jobs-api', 'upload'], dedupe: 'target', readsSession: true },
   // An upload from a phone that said yes to address lookups queues it. The jobs API queues it again after a failed
   // lookup. It can send the scan's 11 m square off this server, so it needs a credential on an open install.
@@ -417,6 +418,8 @@ export function parseJobRequest(body: unknown): ParsedJobRequest {
   }
   // A reviewed pair is created only by the comparison endpoint, never this generic jobs API.
   if (type === 'memory-push' && 'roomReview' in payload) return refuse('Review both visits in the editor first.')
+  // The server's own mark on a push it queued by itself (server/memory_keep.ts).
+  if (type === 'memory-push' && 'keepVersion' in payload) return refuse('keepVersion is set by the server.')
   if (type === 'memory-push' && payload['memoryMode'] !== undefined && payload['memoryMode'] !== 'summary') {
     return refuse('Use payload.memoryMode = "summary" for label counts or omit it for a full push.')
   }

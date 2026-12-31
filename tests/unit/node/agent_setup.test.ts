@@ -157,9 +157,10 @@ test('source shape: the page reads the Scan server through apiUrl() signed in as
   assert.match(page, /^import '\.\.\/shared\/shell-sign-in\.ts'$/m, 'the app\'s Bearer token rides on the reads')
   assert.match(page, /withToken\(editorPath\(/, 'Back opens viewer.html in the app, where /editor is not rewritten')
   assert.match(page, /^back\.href = pageWorld \? .+ : editorPath\(\)$/m, 'with no Place too, not left at agents.html\'s /editor')
-  // Reading and issuing grants use a Place token. Filing sends only the app session. MCP uses the selected endpoint.
+  // Reading and issuing grants use a Place token. Filing sends only the app session. Sending to Memory carries the Place
+  // token in the path it is given (src/ui/fp/memory-keep.ts). MCP uses the selected endpoint.
   const fetches = [...page.matchAll(/\bfetch\(([^,)]+)/g)].map((m) => m[1])
-  assert.deepEqual(fetches, ['apiUrl(withToken(path', 'apiUrl(withToken(path', 'apiUrl(path'])
+  assert.deepEqual(fetches, ['apiUrl(withToken(path', 'apiUrl(withToken(path', 'apiUrl(path', 'apiUrl(path'])
   for (const call of page.matchAll(/\b(?:probeAgentAccess|mcpCall)\(([^,)]*)/g)) assert.equal(call[1], 'endpoint')
   const check = ['agent-check.ts', 'mcp-call.ts'].map(file => readFileSync(join(ROOT, 'src/agents', file), 'utf8')).join('\n')
   assert.deepEqual([...check.matchAll(/\bfetchFn\(([^,)]+)/g)].map((m) => m[1]), ['endpoint', 'endpoint'])
@@ -228,6 +229,8 @@ async function agentsPage(t: TestContext, copy: string, signIn?: boolean, option
   }
   for (const id of ['places', 'client-tabs', 'client-where', 'client-steps', 'client-notes', 'test-result', 'server-status', 'endpoint', 'questions']) add(id)
   for (const name of ['grant-result','grant-list','place-preview','scan-preview','grant-hint','test-hint']) add(name)
+  for (const name of ['agent-part','setup-part','ask-part','memory-way','memory-heading','memory-line','memory-goes','memory-result']) add(name)
+  add('memory-turn-on','button')
   add('grant-days','select').value = '7'
   add('grant-scope','select').value = 'facts'
   add('grant-create','button').disabled = true
@@ -335,7 +338,7 @@ test('the note on AGENT_MCP_PRIVATE=1 goes only when the server says it runs wit
   // With AGENT_MCP=1 alone a view-only link still opens /api/mcp, so the note still applies.
   const previewed = (byId: (id: string) => FakeElement) => byId('server-status').children.length > 0 && byId('place-preview').textContent.length > 0
   for (const [copy, options, title, hidden] of [
-    ['note-off', { mcp: 'off', agentPrivate: false }, 'Agent access is off', false],
+    ['note-off', { mcp: 'off', agentPrivate: false }, 'Other assistants are off on this server', false],
     ['note-agent-mcp', { mcp: 'on', agentPrivate: false }, 'Agent access is on', false],
     ['note-private', { mcp: 'on', agentPrivate: true }, 'Agent access is on', true],
     // The check can't see past a sign-in. The Place's members answer, read with the page's own sign-in, still says.
