@@ -400,6 +400,7 @@ const summary = {
   points: (points?.cloud.length ?? 0) / 3,
   ...(fused ? { fusedDepth: { frames: fused.frames, ...(fused.followupFrames ? { followupFrames: fused.followupFrames } : {}),
     ...(fused.floorFrames ? { floorFrames: fused.floorFrames } : {}),
+    ...(fused.parallaxFrames ? { parallaxFrames: fused.parallaxFrames } : {}),
     ...(fused.sweepFrames ? { sweepFrames: fused.sweepFrames } : {}),
     ...(fused.floorFrames || fused.sweepFrames ? { uncolored: fused.uncolored } : {}), triangles: fused.faces.length / 3, voxelM: fused.voxelM, truncationM: fused.truncationM } } : {}),
   pointSource: solved.length ? kind + ' (relative scale)' : kind,

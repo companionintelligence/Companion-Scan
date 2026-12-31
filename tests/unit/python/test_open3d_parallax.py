@@ -1,0 +1,138 @@
+"""Synthetic depth consistency checks for the oblique return pass."""
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
+try:
+    import open3d_geometry as geometry
+    import open3d_parallax as parallax
+except ModuleNotFoundError as exc:
+    if exc.name not in {'numpy', 'scipy', 'open3d'}:
+        raise
+    parallax = None
+
+
+@unittest.skipIf(parallax is None, 'Run with scripts/requirements-open3d.txt')
+class ParallaxTests(unittest.TestCase):
+    def setUp(self):
+        self.pose = np.eye(4)
+        self.frame = (8, 6, 6, 6, 4, 3)
+        self.tile = np.array([[[-.005, -.005, -1], [.005, -.005, -1],
+                               [-.005, .005, -1], [.005, .005, -1]]], dtype='f4')
+        self.origin = np.zeros(3)
+
+    def views(self, *depths):
+        observations = []
+        for i, depth in enumerate(depths):
+            pose = self.pose.copy()
+            pose[0, 3] = i * .02
+            observations.append((np.full((6, 8), depth), pose, *self.frame[2:]))
+        return observations
+
+    def test_quorum_and_conflict(self):
+        def accepted(distance, *depths):
+            views = self.views(*depths)
+            return len(parallax._accepted(self.tile, self.origin, np.array([distance]), views))
+        self.assertFalse(accepted(np.inf, *([1.] * 5)))
+        self.assertTrue(accepted(np.inf, *([1.] * 6)))
+        self.assertFalse(accepted(np.inf, *([1.] * 6), 2.))
+        self.assertFalse(accepted(1.04, *([1.] * 8)))
+        self.assertFalse(accepted(2., *([1.] * 8), *([2.] * 4)))
+        self.assertTrue(accepted(2., *([1.] * 8)))
+        self.assertFalse(accepted(2., 2., 2., 2.))
+        self.assertFalse(len(parallax._accepted(self.tile, self.origin, np.array([np.inf]), self.views(1.) * 9)))
+
+    def test_no_depth_or_outside_lens_is_not_a_vote(self):
+        pts = np.array([[0., 0., -1.], [0., 0., 1.], [2., 1., -1.]])
+        a, b = parallax._votes(pts, self.views(0., 2., 1., .5))
+        np.testing.assert_array_equal(a, [1, 0, 0])
+        np.testing.assert_array_equal(b, [1, 0, 0])
+
+    def test_coincident_measurements_are_not_additive(self):
+        large = np.array([[[-1, -1, -1], [1, -1, -1], [0, 1, -1]]], dtype='f4')
+        self.assertFalse(len(parallax.independent_tiles(self.tile, self.origin, large)))
+        self.assertTrue(len(parallax.independent_tiles(self.tile, self.origin, large * 2)))
+
+    def test_supplemental_validation_preserves_the_original_pass(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / 'parallax'
+            path.mkdir()
+            for i in range(2):
+                np.full((6, 8), 1000, dtype='<u2').tofile(path / f'{i}.u16')
+            for angle, count in [(55, 2), (0, 0), (80, 0), (-55, 0)]:
+                s, c = np.sin(np.deg2rad(angle)), np.cos(np.deg2rad(angle))
+                pose = self.pose.copy()
+                pose[1:3, 1:3] = [[c, -s], [s, c]]
+                views = [[*self.frame, pose.tolist()]] * 2
+                (path / 'frames.json').write_text(json.dumps(views))
+                self.assertEqual(len(geometry.optional_depth(root, parallax=True)), count)
+            (path / '1.u16').unlink()
+            self.assertEqual(geometry.optional_depth(root, parallax=True), [])
+
+    def test_subdivision_preserves_winding_and_area(self):
+        facet = self.tile[:, [0, 2, 3]]
+        def normals(t):
+            return np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+        cut = parallax._quarter(parallax._quarter(facet))
+        self.assertEqual(cut.shape, (16, 3, 3))
+        self.assertTrue((normals(cut) @ normals(facet).T > 0).all())
+        np.testing.assert_allclose(normals(cut).sum(axis=0), normals(facet)[0], rtol=1e-6)
+
+    def test_occlusion_guard_requires_alternate_returns_for_every_probe(self):
+        v = np.array([[-2, -2, 2], [2, -2, 2], [0, 2, 2]], dtype='f4')
+        f = np.array([[0, 1, 2]], dtype='u4')
+        p = np.array([[[-.1, -.1, 1], [.1, -.1, 1], [0, .1, 1]],
+                      [[1.2, 0., 1], [1.3, 0., 1], [1.25, .1, 1]]], dtype='f4')
+        org = np.array([[-.1, 0., 0.], [.1, 0., 0.]])
+        keep = parallax.protected_edges
+        self.assertEqual(keep(v, f, p, p[:0], org).tolist(), [False, True])
+        self.assertTrue(keep(v, f[:0], p, p[:0], org).all())
+        self.assertTrue(keep(v, f, p, p[:0], org[:1]).all())
+        self.assertTrue(keep(v, f, p, p[:0], org * 0).all())
+        # A neighbouring disputed edge is protected even when its own probes hit.
+        seam = np.array([[[.2, 0, 1], [.21, 0, 1], [.2, .1, 1]],
+                         [[.213, 0, 1], [1.2, 0, 1], [1.25, .1, 1]]], dtype='f4')
+        self.assertTrue(keep(v, f, seam, p[:0], org).all())
+        self.assertFalse(keep(v, f, seam[:1], p[:0], org).any())
+
+    def test_budget_and_empty_sweep_fall_back(self):
+        v = self.tile[0]
+        f = np.array([[0, 1, 2]], dtype='u4')
+        self.assertIsNone(parallax.refine([], (v, f), (v, f), 500000, None))
+        self.assertIsNone(parallax.refine([], (v, f[:0]), (v, f), 1, None))
+        self.assertIsNone(parallax.refine([], (v, f[:0]), (v, f), 500000, None))
+
+    def test_registered_return_must_support_every_new_uncoloured_corner(self):
+        from scipy.spatial import cKDTree
+        near = np.array([[[-.25, -.25, -1.], [-.25, .25, -1.], [.25, -.25, -1.]]])
+        far = near.copy()
+        far[0, 2, 2] = -1.08
+        extra = np.vstack((near, far))
+        with TemporaryDirectory() as temp:
+            path = Path(temp)
+            depth = np.full((4, 4), 1000, dtype='<u2')
+            depth.tofile(path / '0.u16')
+            group = [(path, [(4, 4, 2, 2, 2, 2, np.eye(4))])]
+            rgb = cKDTree([[0., 0., -2.]])
+            np.testing.assert_array_equal(parallax.supported_tiles(extra, rgb, group), near)
+            rgb = cKDTree([far[0, 2]])
+            np.testing.assert_array_equal(parallax.supported_tiles(extra, rgb, group), extra)
+            depth[1, 1] = 0
+            depth.tofile(path / '0.u16')
+            self.assertFalse(len(parallax.supported_tiles(extra, rgb, group)))
+
+    def test_equal_hit_counts_cannot_hide_a_new_hole(self):
+        from unittest.mock import patch
+        import open3d_completion as completion
+        def hits(_folder, _frames, which, _faces, *, coverage, masks):
+            coverage.append(2)
+            masks.append(np.array([True, True, False] if which == 0 else [True, False, True]))
+            return (2, 1, 1) if which == 0 else (2, 2, 0)
+        with patch.object(completion.detail, 'first_hits', side_effect=hits):
+            self.assertFalse(completion.valid_gain(None, [0], 0, None, 1, None, preserve_samples=True))

@@ -1,0 +1,272 @@
+"""Use oblique depth to recover returns beyond occlusion boundaries."""
+
+import numpy as np
+import open3d as o3d
+import open3d_detail as detail
+from scipy.spatial import cKDTree
+
+
+def independent_tiles(tiles, origin, earlier):
+    """Avoid meshing an already observed layer from every camera."""
+    if not len(tiles) or not len(earlier):
+        return tiles
+    probes = np.concatenate((tiles, tiles.mean(1, keepdims=True)), axis=1).reshape(-1, 3)
+    rays = np.column_stack((np.broadcast_to(origin, probes.shape), probes - origin))
+    mesh = detail.scene(earlier.reshape(-1, 3), np.arange(earlier.size // 3).reshape(-1, 3))
+    hits = mesh.cast_rays(o3d.core.Tensor(rays.astype('f4')), nthreads=1)['t_hit'].numpy()
+    return tiles[(hits.reshape(-1, 5) > 1.01).any(1)]
+
+
+def _votes(centres, observations):
+    """Count agreeing depth observations and lines of sight through a tile."""
+    support = np.zeros(len(centres), dtype=np.int32)
+    through = np.zeros(len(centres), dtype=np.int32)
+    # Adjacent frames at the same camera position are not independent
+    # evidence of parallax. Count a centimetre cell once per tile.
+    groups = {}
+    for row in observations:
+        origin = tuple(np.rint(row[1][:3, 3] * 100))
+        groups.setdefault(origin, []).append(row)
+    for group in groups.values():
+        agreements = np.zeros(len(centres), bool)
+        contradictions = np.zeros(len(centres), bool)
+        for z, mat, fx, fy, cx, cy in group:
+            h, w = z.shape
+            local = (centres - mat[:3, 3]) @ mat[:3, :3]
+            depth = -local[:, 2]
+            x = cx + fx * local[:, 0] / np.maximum(depth, 0.1)
+            y = cy - fy * local[:, 1] / np.maximum(depth, 0.1)
+            inside = np.flatnonzero((depth > 0.1) & (x >= 0) & (x < w) & (y >= 0) & (y < h))
+            if not len(inside):
+                continue
+            measured = z[y[inside].astype(int), x[inside].astype(int)]
+            delta = measured - depth[inside]
+            valid = measured > 0.1
+            agreements[inside] |= valid & (np.abs(delta) < 0.015)
+            contradictions[inside] |= valid & (delta > 0.055)
+        through += contradictions
+        support += agreements & ~contradictions
+    return support, through
+
+
+def _accepted(tiles, origin, front, observations):
+    """Require more views to fill a hole than to refine a measured return."""
+    direction = tiles.mean(1) - origin
+    distance = np.linalg.norm(direction, axis=1)
+    edges = tiles[:, 1:3] - tiles[:, :1]
+    normal = np.cross(edges[:, 0], edges[:, 1])
+    area = np.linalg.norm(normal, axis=1)
+    length = np.linalg.norm(edges, axis=2).max(1)
+    # Limit uncertain silhouettes to a 25 mm span and reject depth differences
+    # smaller than the original free-space margin.
+    eligible = (length <= 0.025) & (area > 1e-10) & ((front - 1) * distance > 0.055)
+    if not eligible.any():
+        return tiles[:0]
+    idx = np.flatnonzero(eligible)
+    support, through = _votes(tiles[idx].mean(1), observations)
+    # Rays at grazing incidence need an additional witness. Where there is no
+    # existing backstop, only tolerate disagreements under a stronger quorum.
+    facing = np.abs((normal[idx] * direction[idx]).sum(axis=1))
+    grazing = facing < 0.4 * area[idx] * distance[idx]
+    quorum = (support >= 6 + grazing) & ((through == 0) | (support >= 10))
+    accept = (through <= 3) & ((np.isfinite(front[idx]) & (support >= 1)) | quorum)
+    return tiles[idx[accept]]
+
+
+def depth_tiles(groups, mesh, prefix, pieces, budget):
+    """Use measured depth from the unresolved neighbourhood."""
+    import open3d_sweep as sweep
+
+    tree = cKDTree(pieces.mean(axis=1))
+    extra = np.empty((0, 3, 3), dtype="f4")
+    conflict = np.zeros(len(pieces), bool)
+    through_rays = []
+    ray_count = 0
+    observations = []
+    for path, frames in groups:
+        for i, (w, h, fx, fy, cx, cy, transform) in enumerate(frames):
+            mat = np.asarray(transform)
+            if mat[1, 2] > -0.35:
+                continue
+            z = np.fromfile(path / f"{i}.u16", "<u2").reshape(h, w) * 0.001
+            observations.append((z, mat, fx, fy, cx, cy))
+    for z, mat, fx, fy, cx, cy in observations:
+        h, w = z.shape
+        origin = mat[:3, 3]
+        y, x = np.mgrid[:h, :w]
+        direction = np.stack(((x + 0.5 - cx) / fx, (cy - y - 0.5) / fy, -np.ones_like(x)), axis=2) @ mat[:3, :3].T
+        rays = np.concatenate((np.broadcast_to(origin, direction.shape), direction), axis=2)
+        depth, ids = sweep.cast(mesh, rays)
+        through = (ids >= prefix) & (z - depth > 0.055)
+        if through.any():
+            ray_count += int(through.sum())
+            if ray_count > 65536:
+                return None
+            conflict[ids[through] - prefix] = True
+            through_rays.append(np.column_stack((rays[through], depth[through])))
+        pts = origin + direction * z[:, :, None]
+        residual = (z > 0.1) & (z < 3.8) & (depth - z > 0.055) & (pts[:, :, 1] > origin[1] + 0.1)
+        if not residual.any():
+            continue
+        if residual.sum() > 150000:
+            return None
+        residual[residual] = np.isfinite(tree.query(pts[residual], distance_upper_bound=0.35)[0])
+        if not residual.any():
+            continue
+        tiles = sweep.quad(z, pts, residual, 16, border=0.003).astype("f4")
+        if not len(tiles):
+            continue
+        if len(tiles) > 65536:
+            return None
+        centres = tiles.mean(1)
+        check = np.column_stack((np.broadcast_to(origin, centres.shape), centres - origin))
+        front, _ = sweep.cast(mesh, check)
+        local = np.isfinite(tree.query(centres, distance_upper_bound=0.35)[0]) & (front > 1.01)
+        candidates = _accepted(tiles[local], origin, front[local], observations)
+        additions = independent_tiles(candidates, origin, extra)
+        if not len(additions):
+            continue
+        new = sweep.triangles(additions)
+        norm = np.cross(new[:, 1] - new[:, 0], new[:, 2] - new[:, 0])
+        new = new[np.linalg.norm(norm, axis=1) > 1e-10]
+        if len(extra) + len(new) > budget:
+            return None
+        extra = np.vstack((extra, new))
+    return extra, conflict, through_rays
+
+
+def protected_edges(v, f, disputed, fixed, origins):
+    """Return a keep mask. Only directly contradicted facets may be retired.
+
+    Test the proposed replacement as a whole, excluding all disputed facets
+    so they cannot act as one another's backstop. Preserve a 5 mm band at
+    unsupported edges. These samples bound the check to the measured walk,
+    so independent views are still needed to verify coverage.
+    """
+    origins = np.unique(np.asarray(origins, dtype=float), axis=0)
+    keep = np.ones(len(disputed), bool)
+    if len(origins) < 2 or not np.isfinite(origins).all():
+        return keep
+    fixed = fixed.reshape(-1, 3)
+    if not len(f) and not len(fixed):
+        return keep
+    faces = np.arange(fixed.size // 3, dtype="u4").reshape(-1, 3) + len(v)
+    mesh = detail.scene(np.vstack((v, fixed)), np.vstack((f, faces)))
+    middle = (disputed + np.roll(disputed, 1, axis=1)) * 0.5
+    probes = np.concatenate((disputed, middle, disputed.mean(1, keepdims=True)), axis=1)
+    protected = np.zeros(len(disputed), bool)
+    for origin in np.vstack((origins, origins.mean(0))):
+        active = np.flatnonzero(~protected)
+        if not len(active):
+            return keep
+        points = probes[active].reshape(-1, 3)
+        rays = np.empty((len(points), 6), dtype="f4")
+        rays[:, :3] = origin
+        rays[:, 3:] = points - origin
+        hit = mesh.cast_rays(o3d.core.Tensor(rays), nthreads=1)["t_hit"].numpy()
+        backed = np.isfinite(hit) & (hit > 0)
+        protected[active] |= ~backed.reshape(-1, 7).all(axis=1)
+    if protected.any():
+        tree = cKDTree(disputed[protected].reshape(-1, 3))
+        distance = tree.query(disputed.reshape(-1, 3), distance_upper_bound=0.005)[0]
+        protected |= np.isfinite(distance.reshape(-1, 3)).any(axis=1)
+    return protected
+
+
+def _quarter(triangles):
+    mid = (triangles + np.roll(triangles, -1, axis=1)) * 0.5
+    corners = np.stack((triangles, mid, np.roll(mid, 1, axis=1)), axis=2)
+    return np.concatenate((corners, mid[:, None]), axis=1).reshape(-1, 3, 3)
+
+
+def retire(v, f, pieces, extra, conflict, origins, parallax, through_rays, budget):
+    """Partition only directly contradicted faces, then require subpixel agreement."""
+    from open3d_sweep import _measurement_clearance, cast
+
+    size = len(pieces) + 15 * int(conflict.sum())
+    if not conflict.any() or size > 65536 or size + len(extra) > budget or not len(through_rays):
+        return pieces
+    # A conflict elsewhere on the same face does not justify retiring it all.
+    cells = _quarter(_quarter(pieces[conflict]))
+    mesh = detail.scene(cells.reshape(-1, 3), np.arange(cells.size // 3).reshape(-1, 3))
+    packed = np.vstack(through_rays)
+    hit, ids = cast(mesh, packed[:, :6])
+    direct = np.zeros(len(cells), bool)
+    direct[ids[np.abs(hit - packed[:, 6]) < 0.001]] = True
+    if not direct.any():
+        return pieces
+    fixed = np.vstack((pieces[~conflict], cells[~direct]))
+    pending = cells[direct]
+    keep = protected_edges(v, f, pending, np.vstack((fixed, extra)), origins)
+    # Cut only where a measured line crosses near a subfacet probe. Wider
+    # disagreement is ambiguous at a discontinuity in the depth image.
+    probes = np.concatenate((pending, pending.mean(axis=1, keepdims=True)), axis=1)
+    clearance, _ = _measurement_clearance(probes.reshape(-1, 3), [parallax])
+    keep |= clearance.reshape(-1, 4).min(axis=1) >= 0.15
+    if keep.all():
+        return pieces
+    # Keep untouched parents intact rather than tessellating the entire edge.
+    drop = np.zeros(len(cells), bool)
+    drop[direct] = ~keep
+    touched = drop.reshape(-1, 16).any(1)
+    affected = conflict.copy()
+    affected[conflict] = touched
+    return np.vstack((pieces[~affected], cells[np.repeat(touched, 16) & ~drop]))
+
+
+def supported_tiles(extra, support, returns):
+    """Require new corners to lie near RGB samples or registered return depth.
+
+    A primary or steep follow-up view can suggest a tile with no registered
+    colour. Keep it only when each uncoloured vertex is actually measured
+    again in a sweep. Project to one depth pixel rather than materializing a
+    second point cloud. A missed projection rejects the tile conservatively.
+    """
+    from open3d_sweep import fit
+
+    points, faces = fit(extra)
+    seen = support.query(points, distance_upper_bound=.055)[0] < .055
+    for path, frames in returns:
+        for i, (w, h, fx, fy, cx, cy, transform) in enumerate(frames):
+            pending = np.flatnonzero(~seen)
+            if not len(pending):
+                return extra
+            pose = np.asarray(transform)
+            local = (points[pending] - pose[:3, 3]) @ pose[:3, :3]
+            d = -local[:, 2]
+            u = cx + fx * local[:, 0] / np.maximum(d, .1)
+            v = cy - fy * local[:, 1] / np.maximum(d, .1)
+            valid = (d > .1) & (u >= 0) & (u < w) & (v >= 0) & (v < h)
+            if not valid.any():
+                continue
+            x, y = u[valid].astype(int), v[valid].astype(int)
+            z = np.fromfile(path / f"{i}.u16", "<u2").reshape(h, w)[y, x] * .001
+            camera = np.column_stack(((x + .5 - cx) * z / fx, (cy - y - .5) * z / fy, -z))
+            seen[pending[valid]] = (z > .1) & (np.linalg.norm(camera - local[valid], axis=1) < .055)
+    return extra[seen[faces].all(1)]
+
+
+def refine(groups, original, proposal, max_faces, support):
+    """Keep the pre-sweep model intact and clip only provisional additions."""
+    from open3d_sweep import extend
+
+    v, f = original
+    av, af = proposal
+    pieces = av[af[len(f):]]
+    budget = min(160000, max_faces - len(af))
+    if (not 0 < len(pieces) <= 65536 or budget <= 0
+            or sum(a * b for _, rows in groups for a, b, *_, m in rows if m[1][2] <= -.35) > 21000000):
+        return None
+    candidate = depth_tiles(groups, detail.scene(av, af), len(f), pieces, budget)
+    if candidate is None:
+        return None
+    extra, conflict, through_rays = candidate
+    if not len(extra):
+        return None
+    extra = supported_tiles(extra, support, groups[:2])
+    if not len(extra):
+        return None
+    origins = [np.array(row[6])[:3, 3] for _, rows in groups[:2] for row in rows]
+    revised = retire(v, f, pieces, extra, conflict, origins, groups[0], through_rays, max_faces - len(f))
+    points, faces = extend(v, f, np.vstack((revised, extra)))
+    return (points, faces) if len(points) <= 750000 else None
