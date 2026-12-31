@@ -2140,6 +2140,12 @@ export interface WorldProject {
    */
   georeference?: ProjectGeoreference
   georefVersion?: number
+  /**
+   * What the server knows about standing the scans it could not place clear of each other (server/world/grid_clear.ts). `spans`
+   * is each scan's floor in its own frame, `[minX, maxX, minZ, maxZ]` in metres, or null for a file with no points, by filename.
+   * `settled` names the scans on the grid whose spot is decided: they are not moved again. Absent until a scan stands on the grid.
+   */
+  gridLayout?: { spans: Record<string, [number, number, number, number] | null>; settled: string[] }
   scans: ScanManifest[]
   things: Thing[]
   thingObservations: ThingObservation[]

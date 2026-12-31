@@ -51,7 +51,7 @@ test('a scan placed by GPS and compass is approximate and not in the Place frame
   const grid = placementNote(scan({ placementSource: 'grid', placementUncertaintyM: null }))!
   assert.equal(grid.text, 'Not placed: on the grid')
   assert.equal(grid.note, 'Not in the Place frame')
-  assert.match(grid.title, /grid/)
+  assert.match(grid.title, /clear of the other rooms until it is moved/)
 })
 
 test('a scan in the Place frame has a place in the Place and none on Earth: its chip says the rest, and this says nothing', () => {
