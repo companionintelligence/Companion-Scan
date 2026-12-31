@@ -116,8 +116,10 @@ export function sendingStopped(server: string): string {
 }
 
 /**
- * A14c2's body. `photosSent` is the walk's count of photos for 3D, the one the Finish sheet reads: the photo sentence
- * shows only when this walk sent some, to a server it can name. A walk that found nothing doesn't count its 0 things.
+ * A14c2's body. `photosSent` is how many photos for 3D of the walk reach the server: the ones it took, over every
+ * keyframe session the walk opened (an autosave starts a new one), and the ones kept on this phone until it answers.
+ * The photo sentence shows only when there are some, for a server it can name. A walk that found nothing doesn't count
+ * its 0 things.
  */
 export function discardBody(count: number, server: string, photosSent: number, device: 'phone' | 'headset' = 'phone'): string {
   const here = count > 0 ? `The walk and its ${things(count)} are deleted from this ${device}.` : `The walk is deleted from this ${device}.`

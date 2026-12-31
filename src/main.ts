@@ -1365,6 +1365,15 @@ async function main() {
   // late status (uploads still draining) must not write the count back; an open
   // stream clears it again.
   let keyframeCountClosed = false
+  // What the server took of each keyframe session this page opened. latestKeyframeCount is the open session's count
+  // only. It starts again at 0 whenever a session opens, after every autosave that rotates the stream or when Photos for
+  // 3D is turned back on. What the sessions before it sent stays on the server all the same, so Discard reads the sum.
+  const photosSentBySession = new Map<string, number>()
+  let photosSession: string | null = null
+  const walkPhotosSent = (): number => [...photosSentBySession.values()].reduce((sum, sent) => sum + sent, 0)
+  // Discard this scan? is open: photos for 3D wait, as under Finish, so none reach the server after the sheet has said
+  // what stays there.
+  let discardAsking = false
 
   // The geo indicator and the walk record follow fixes from this walk only.
   geoTracker.onUpdate = (fix) => updateGeoIndicator(fix)
@@ -1931,7 +1940,8 @@ async function main() {
   const cameraRetry = 'Camera timed out. Restart the scan to retry.'
   keyframes = new KeyframeStreamer(provider, {
     objectWalk: () => walkKind === 'object',
-    hold: () => appHasNoServer() || reanchor.recordingHeld || photosPaused || endingScan || finishSheet !== null || cameraTimedOut(),
+    hold: () => appHasNoServer() || reanchor.recordingHeld || photosPaused || endingScan || finishSheet !== null || discardAsking ||
+      cameraTimedOut(),
     runId: () => store.arRunId,
   })
   const arOverlay = new AROverlay(store, use8thWall, provider)
@@ -2962,6 +2972,9 @@ async function main() {
     if (refused) overlay.setStatus(refused, 'sticky')
     if (s.active) keyframeCountClosed = false
     if (!keyframeCountClosed) latestKeyframeCount = s.sent
+    // A closed session's status names none, and its count (held frames sent late included) is still that session's.
+    photosSession = s.sessionId ?? photosSession
+    if (photosSession) photosSentBySession.set(photosSession, Math.max(photosSentBySession.get(photosSession) ?? 0, s.sent))
     // More's Photos for 3D switch (#stream-btn) and the count beside it, which the headset panel reads, and the Sending sheet.
     walkMore?.refresh()
     const countEl = document.getElementById('stream-count')
@@ -3963,12 +3976,20 @@ async function main() {
   /** A14c2: Discard scan always asks, and the safe answer has the focus. */
   async function askDiscard(): Promise<void> {
     if (endingScan) return
-    const discard = await confirmSheet(document, {
-      title: WALK_COPY.discardTitle,
-      body: discardBody(walkDetections().size, walkServerName(), latestKeyframeCount, headsetGuidance() ? 'headset' : 'phone'),
-      action: WALK_COPY.discard,
-      keep: xrEnded ? 'Back to review' : WALK_COPY.keepScanning,
-    })
+    // Photos kept on this phone go to the server once it answers, Discard or not (src/capture/held-frames.ts).
+    const photos = walkPhotosSent() + kfStreamer.waiting
+    discardAsking = true
+    let discard: boolean
+    try {
+      discard = await confirmSheet(document, {
+        title: WALK_COPY.discardTitle,
+        body: discardBody(walkDetections().size, walkServerName(), photos, headsetGuidance() ? 'headset' : 'phone'),
+        action: WALK_COPY.discard,
+        keep: xrEnded ? 'Back to review' : WALK_COPY.keepScanning,
+      })
+    } finally {
+      discardAsking = false
+    }
     if (discard) await discardScan()
   }
 
@@ -4205,6 +4226,8 @@ async function main() {
   roomSweep.reset()
   roomPhotoViews.reset()
   noServerPhotoLines.reset()
+  photosSentBySession.clear()
+  photosSession = null
   walkStartedAt = performance.now()
   cameraHud?.show()
   const cameraBar = cameraHud?.element.querySelector('.fp-cam-top')

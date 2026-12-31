@@ -82,7 +82,26 @@ test('the walk\'s words are the design\'s, its counts in the singular too', () =
 test('Discard scan names the headset on any headset Scan knows, not only on a PICO', () => {
   const main = readFileSync(join(resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), 'src/main.ts'), 'utf8')
   const ask = main.slice(main.indexOf('async function askDiscard(): Promise<void> {'), main.indexOf('async function discardScan('))
-  assert.match(ask, /body: discardBody\(walkDetections\(\)\.size, walkServerName\(\), latestKeyframeCount, headsetGuidance\(\) \? 'headset' : 'phone'\)/)
+  assert.match(ask, /body: discardBody\(walkDetections\(\)\.size, walkServerName\(\), photos, headsetGuidance\(\) \? 'headset' : 'phone'\)/)
+})
+
+test('Discard counts the photos of every keyframe session of the walk, not only the open one', () => {
+  const main = readFileSync(join(resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), 'src/main.ts'), 'utf8')
+  // An autosave rotates the stream and the streamer's sent count starts again at 0 in the new session.
+  assert.match(main, /photosSession = s\.sessionId \?\? photosSession\n\s+if \(photosSession\) photosSentBySession\.set\(photosSession, Math\.max\(photosSentBySession\.get\(photosSession\) \?\? 0, s\.sent\)\)/)
+  assert.match(main, /const walkPhotosSent = \(\): number => \[\.\.\.photosSentBySession\.values\(\)\]\.reduce\(\(sum, sent\) => sum \+ sent, 0\)/)
+})
+
+test('Discard counts the photos kept on the phone and holds photos for 3D while it asks', () => {
+  const main = readFileSync(join(resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), 'src/main.ts'), 'utf8')
+  const ask = main.slice(main.indexOf('async function askDiscard(): Promise<void> {'), main.indexOf('async function discardScan('))
+  // Kept frames go to the server once it answers, so the sheet counts them with the ones it took.
+  assert.match(ask, /const photos = walkPhotosSent\(\) \+ kfStreamer\.waiting\n/)
+  // No frame goes while the sheet is open, so what it said stays true until the tap.
+  assert.match(ask, /discardAsking = true\n[\s\S]*confirmSheet\(document,[\s\S]*\} finally \{\n\s+discardAsking = false\n/)
+  assert.match(main, /hold: \(\) => [^\n]*finishSheet !== null \|\| discardAsking \|\|/)
+  // Each walk counts its own sessions: the tally starts again where the walk's other counts do.
+  assert.match(main, /noServerPhotoLines\.reset\(\)\n\s+photosSentBySession\.clear\(\)\n\s+photosSession = null\n\s+walkStartedAt = performance\.now\(\)/)
 })
 
 test('the question on an unsure find takes a or an, and a name in capitals keeps them', () => {
