@@ -164,7 +164,7 @@ test('webxr.html offers a PICO without WebXR AR no 8th Wall scanner', async ({ p
   await page.goto('/webxr.html?world=studio')
   await expect(page.getByRole('status')).toContainText('did not report WebXR AR')
   await expect(page.locator('#btn-browser-scan')).toHaveCount(0)
-  await expect(page.getByRole('link', { name: 'Try WebXR anyway' })).toHaveAttribute('href', '/?world=studio&ar=webxr')
+  await expect(page.getByRole('link', { name: 'Try anyway', exact: true })).toHaveAttribute('href', '/?world=studio&ar=webxr')
 })
 
 test('an explicit browser attempt uses only the configured origin and the headset entry point', async ({ page }) => {
@@ -377,6 +377,8 @@ test('PICO preview shows room planes while keeping photo acquisition disabled', 
 })
 
 test('AR that ends while the scan is being saved leaves the save alone, and one that cannot be sent is kept', async ({ page }) => {
+  // An unknown account is saved locally without ever attempting the upload under test.
+  await page.route('**/authenticate/whoami*', route => route.fulfill({ json: { sub: 'pico-save-fixture' } }))
   let release = () => {}
   const held = new Promise<void>(resolve => { release = resolve })
   await page.route('**/upload-scan', async route => { await held; await route.abort() })
