@@ -144,7 +144,8 @@ def seam_faces(points, normals, views, origins, support, mesh, folder, frames, *
             out.append((a, b, c))
         if len(out) == 1024:
             break
-    return np.asarray(out, dtype=int).reshape(-1, 3)
+    out = np.asarray(out, dtype=int).reshape(-1, 3)
+    return visible_seams(mesh, points, out, views, origins) if detail_pass else out
 
 
 def repair_ceiling(folder, frames, support, v, faces, *, detail_pass=False):
@@ -187,3 +188,29 @@ def corroborated_tiles(folder, frames, index, tiles, trees):
         clear = clear_sightlines(folder, frames, test.reshape(-1, 3))
         confirmed[ids] &= clear.reshape(-1, 9).all(axis=1)
     return confirmed
+
+
+def visible_seams(mesh, points, faces, views, origins):
+    """A long isolated chord on a curved surface can appear well in front of it at a grazing angle.
+    Decline that extra facet when all source cameras already see a surface just behind it.
+    """
+    if not len(faces):
+        return faces
+    p = points[faces]
+    span = np.linalg.norm(p - np.roll(p, 1, axis=1), axis=2).max(axis=1)
+    isolated = (np.bincount(faces.ravel())[faces] == 1).all(axis=1)
+    ids = np.flatnonzero(isolated & (span > .055))
+    if not len(ids):
+        return faces
+    p = p[ids]
+    # Sample centre and edge midpoints. Preserve the chord if any sample
+    # would see empty space, a distinct layer or a closer occluder.
+    probes = np.concatenate([p.mean(axis=1, keepdims=True), (p + np.roll(p, 1, axis=1)) / 2], axis=1)
+    cams = origins[views[faces[ids]], None, :]
+    delta = probes[:, None] - cams
+    length = np.linalg.norm(delta, axis=-1)
+    rays = np.concatenate([np.broadcast_to(cams, delta.shape), delta], axis=-1)
+    hit = mesh.cast_rays(o3d.core.Tensor(rays.astype('f4')), nthreads=1)['t_hit'].numpy()
+    difference = (hit - 1) * length
+    redundant = ((difference >= 0) & (difference <= .055)).all(axis=(1, 2))
+    return np.delete(faces, ids[redundant], axis=0)
