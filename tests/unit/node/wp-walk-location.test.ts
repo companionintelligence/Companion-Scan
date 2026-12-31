@@ -256,7 +256,9 @@ test('the scanner wires first pose, review, exit and fail-closed native authoriz
   assert.match(main, /firstPose && geoSession.startedAt !== null && !readOnlyScanner && !endingScan && !arStopped\) locationWatch.begin/)
   assert.match(main, /async function stopScan\(\)[^}]*locationWatch.review\(true\)/)
   assert.match(main, /\['location', \(\) => locationWatch.end\(\)\]/)
-  assert.match(main, /async function locationAllowed\(\)[\s\S]*?state\?\.state === 'granted'/)
+  assert.match(main, /async function locationAllowed\(\)[^}]*locationPermitted\(\{ android: isAndroidShell\(\), bridge: scanARPlugin\(\), permissions: navigator\.permissions \}\)/)
+  // On Android the page's own copy of the grant follows the app's, never the WebView's permission state (#967).
+  assert.match(main, /if \(isAndroidShell\(\)\) \{[^}]*?const refresh = \(\): void => \{/)
   const swift = read('mobile/ios/App/App/ScanARPlugin.swift')
   assert.match(swift, /#selector\(suspendLocation\),\s+name: UIApplication.willResignActiveNotification/)
   assert.match(swift, /func suspendLocation\(\) \{\s+stopLocationFeed\(\)\s+headingStream\?\.stop\(\)/)
@@ -276,4 +278,28 @@ test('the Android grant check is read-only and fails closed on unknown or revoke
   assert.equal(await androidLocationGranted(bridge), true)
   bridge.granted = false
   assert.equal(await androidLocationGranted(bridge), false)
+})
+
+test('the Android app trusts its own grant, whatever the WebView\'s Permissions API says (#967)', async () => {
+  const { locationPermitted } = await import('../../../src/geo/walk-location.ts')
+  const answering = (state: PermissionState) => ({ query: async () => ({ state }) as PermissionStatus })
+  const granted = { locationGrant: async () => ({ granted: true }) }
+  const refused = { locationGrant: async () => ({ granted: false }) }
+  // WebView 145 keeps answering `prompt` because the app never lets it keep the answer.
+  assert.equal(await locationPermitted({ android: true, bridge: granted, permissions: answering('prompt') }), true)
+  assert.equal(await locationPermitted({ android: true, bridge: refused, permissions: answering('granted') }), false)
+  // WebView 124 has no Permissions API.
+  assert.equal(await locationPermitted({ android: true, bridge: granted }), true)
+  assert.equal(await locationPermitted({ android: true, bridge: null, permissions: answering('granted') }), false)
+})
+
+test('outside the Android app the browser\'s permission state decides and unknown counts as no', async () => {
+  const { locationPermitted } = await import('../../../src/geo/walk-location.ts')
+  const granted = { locationGrant: async () => ({ granted: true }) }
+  const answering = (state: PermissionState) => ({ query: async () => ({ state }) as PermissionStatus })
+  assert.equal(await locationPermitted({ android: false, bridge: null, permissions: answering('granted') }), true)
+  assert.equal(await locationPermitted({ android: false, bridge: granted, permissions: answering('prompt') }), false)
+  assert.equal(await locationPermitted({ android: false, bridge: granted, permissions: answering('denied') }), false)
+  assert.equal(await locationPermitted({ android: false, bridge: granted }), false)
+  assert.equal(await locationPermitted({ android: false, bridge: null, permissions: { query: async () => { throw Error('no geolocation') } } }), false)
 })

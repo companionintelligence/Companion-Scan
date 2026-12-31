@@ -198,7 +198,7 @@ import { acquireScannerRole } from './shared/scanner-lock.ts'
 import { captureCountFor, highestCaptureIndex, isSameCapture, isSameRecord } from './shared/capture-index.ts'
 import { exportSessionSummary } from './export/summary'
 import { addressAnswer, GeoTracker, inFixNorth, type GeoFix } from './geo/geo-tracker'
-import { androidLocationGranted, walkLocation, type LocationAppState } from './geo/walk-location.ts'
+import { locationPermitted, walkLocation, type LocationAppState } from './geo/walk-location.ts'
 import { osmCreditElement } from './geo/osm-credit.ts'
 import { GeoSessionSampler } from './geo/session-seed.ts'
 import { compassRuleFromSearch } from './geo/compass-heading'
@@ -1107,6 +1107,8 @@ async function main() {
   // the last walk kept is not used once the person has taken location away. Unknown counts as no.
   let locationGranted = false
   if (isAndroidShell()) {
+    // The app's own grant (locationPermitted), read again whenever the page shows: Android's settings change while the
+    // app is away, and the WebView's permission state never follows them.
     let check = 0
     const refresh = (): void => {
       const current = ++check
@@ -5897,13 +5899,7 @@ function rememberPlaceSelection(projectId: string | null): void {
  * question (ScanWebChromeClient).
  */
 async function locationAllowed(): Promise<boolean> {
-  try {
-    if (isAndroidShell()) return androidLocationGranted(scanARPlugin())
-    const state = await navigator.permissions?.query({ name: 'geolocation' })
-    return state?.state === 'granted'
-  } catch {
-    return false
-  }
+  return locationPermitted({ android: isAndroidShell(), bridge: scanARPlugin(), permissions: navigator.permissions })
 }
 
 /**
