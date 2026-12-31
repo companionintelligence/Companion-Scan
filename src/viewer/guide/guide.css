@@ -507,3 +507,76 @@ body:has(> .sg-overlay:not([hidden])) > :is(#app, .sg-live) {
     flex-basis: clamp(140px, 100%, 300px);
   }
 }
+
+/* What if overlays only the source floor plan. */
+.sg-design,
+.sg-design-reply {
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
+}
+.sg-design fieldset {
+  padding: 0;
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+}
+.sg-design-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+.sg-design-grid .sg-wide {
+  grid-column: 1/-1;
+}
+.sg-design-grid label {
+  display: grid;
+  gap: 3px;
+  font-size: 13px;
+  color: var(--sg-muted);
+}
+.sg-design-grid input,
+.sg-design select {
+  background: #071d28;
+  color: #f3fcff;
+  border: 1px solid var(--sg-line);
+  padding: 9px;
+  border-radius: 9px;
+  min-height: 42px;
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 16px;
+  min-width: 0;
+}
+.sg-design .sg-row select {
+  width: auto;
+  max-width: 64%;
+}
+.sg-design-compare,
+.sg-design-alert,
+.sg-design-reply {
+  font-size: 14px;
+  background: #061b26;
+  border-radius: 12px;
+  padding: 9px 12px;
+}
+.sg-design-alert strong,
+.sg-design-reply strong {
+  color: var(--sg-mint);
+}
+.sg-design-alert p {
+  color: #ffca91;
+}
+.sg-design details summary {
+  cursor: pointer;
+  padding: 8px 0;
+}
+.sg-design button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.sg-panel [hidden] {
+  display: none !important;
+}

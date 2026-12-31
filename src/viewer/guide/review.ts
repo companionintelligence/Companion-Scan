@@ -1,3 +1,4 @@
+import { designPanel } from './designPanel.ts'
 import { Group } from 'three'
 import { button, el } from './dom.ts'
 import { receiveSelection, reviewOrigin, type VisitSelection } from './visitSelection.ts'
@@ -12,6 +13,7 @@ import { stage } from './stage.ts'
 export function openReview() {
   const source = reviewOrigin(location.hash)
   const saved = new URLSearchParams(location.search).get('voiceReview') === '1'
+  const withDesign = saved && new URLSearchParams(location.search).get('designReview') === '1'
   const withRoom = saved && new URLSearchParams(location.search).get('roomReview') === '1'
   const app = document.getElementById('app')!
   const canvas = document.getElementById('viewer-canvas') as HTMLCanvasElement
@@ -22,7 +24,10 @@ export function openReview() {
   document.documentElement.removeAttribute('data-left')
   document.title = 'Memory · Companion Scan Editor'
   const message = el('section', 'sg-prompt')
-  const done = button('End review', () => channel?.close())
+  let canEnd = () => true
+  const done = button('End review', () => {
+    if (canEnd()) channel?.close()
+  })
   toolbar.replaceChildren(logo, el('strong', '', 'Companion Scan'), el('span', '', 'Editor'), done)
   document.body.replaceChildren(app)
   app.replaceChildren(toolbar, message)
@@ -33,7 +38,11 @@ export function openReview() {
     done.remove()
     message.replaceChildren(
       el('h1', '', 'This review has ended.'),
-      el('p', '', 'Return to Memory and choose the visits again. Check the last saved message before resending.'),
+      el(
+        'p',
+        '',
+        'Return to Memory and choose the visits again. Check the last saved message before resending.',
+      ),
     )
     app.replaceChildren(toolbar, message)
   }
@@ -49,6 +58,7 @@ export function openReview() {
     ended,
     saved,
     withRoom,
+    withDesign,
   )
   const open = button('Open in Scan', () => {
     if (channel.confirm()) message.replaceChildren(el('p', '', 'Opening the selected visits…'))
@@ -66,6 +76,15 @@ export function openReview() {
         ? 'Your plans and guide conversation stay in Memory. Sending a message saves it and the reply there.'
         : 'The guide conversation stays in this tab.',
     ),
+    ...(withDesign
+      ? [
+          el(
+            'p',
+            '',
+            'What if is on. You can save private layouts for each plan. Design questions and answers stay in this tab.',
+          ),
+        ]
+      : []),
     ...(withRoom
       ? [
           el(
@@ -87,13 +106,18 @@ export function openReview() {
     let view: 'plan' | 'model' | 'points' = 'plan'
     let moving = false
     let tip = ''
+    let design: ReturnType<typeof designPanel> | undefined
     let setup: ReturnType<typeof roomTools> | undefined
     const selectedPlan = () => plans?.[record === 'a' ? 0 : 1]
     let previous = ''
     const header = el('div', 'sg-title')
     header.append(
       el('strong', '', roomLabel(pair.before)),
-      el('span', '', selection.dialogue?.room ? 'Memory · Private' : 'Memory · Review only'),
+      el(
+        'span',
+        '',
+        selection.dialogue?.room || selection.dialogue?.design ? 'Memory · Private' : 'Memory · Review only',
+      ),
     )
     toolbar.replaceChildren(logo, el('strong', '', 'Scan Editor'), header, done)
     const actions = el('div', 'sg-toolbar')
@@ -101,16 +125,39 @@ export function openReview() {
     const buttons = el('div', 'sg-row')
     const a = button('Record A', () => pick('a')),
       b = button('Record B', () => pick('b'))
+    const whatIf = button('What if', () => {
+      if (!design || !plans || setup?.locked() || guide.arPending()) return
+      if (design.active()) {
+        if (!leaveDesign()) return
+      } else {
+        view = 'plan'
+        guide.designing(true)
+        design.start()
+      }
+      paint()
+      panel.scrollTop = 0
+    })
+    whatIf.hidden = true
+    function leaveDesign(force = false) {
+      if (!design?.active()) return true
+      if (!force && !design.abandon()) return false
+      design.close()
+      guide.designing(false)
+      return true
+    }
     const plan = button('Scan plan', () => {
+      if (!leaveDesign()) return
       view = 'plan'
       paint()
     })
     const model = button('3D room', () => {
+      if (!leaveDesign()) return
       view = 'model'
       paint()
     })
     model.hidden = true
     const marks = button('Reviewed points', () => {
+      if (!leaveDesign()) return
       view = 'points'
       paint()
     })
@@ -121,7 +168,7 @@ export function openReview() {
     const remount = el('div', 'sg-work')
     canvas.setAttribute('aria-label', 'Scan editor. Drag to orbit, scroll or pinch to zoom.')
     viewport.replaceChildren(canvas, help, objects)
-    buttons.append(a, b, model, plan, marks)
+    buttons.append(a, b, whatIf, model, plan, marks)
     actions.append(buttons, info)
     remount.append(viewport, panel)
     app.replaceChildren(toolbar, actions, remount)
@@ -162,6 +209,10 @@ export function openReview() {
       const down = press
       press = undefined
       if (!down || down.id !== e.pointerId || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) return
+      if (design?.placing() && stage3d) {
+        design.pick(stage3d.groundPoint(e))
+        return
+      }
       if (setup?.picking() && stage3d) {
         setup.pick(stage3d.groundPoint(e))
         drawPins()
@@ -175,12 +226,24 @@ export function openReview() {
     }
     function pick(next: Turn['record']) {
       if (next === record || setup?.locked() || guide.arPending()) return
+      const resume = !!design?.active()
+      if (!leaveDesign()) return
       record = next
+      if (resume) {
+        guide.designing(true)
+        design?.start()
+      }
       view = 'plan'
       setup?.change()
       paint()
     }
     function advice() {
+      if (design?.active()) {
+        help.textContent = design.placing()
+          ? 'Tap the plan to move the selected item.'
+          : 'What if · Proposed only. Orange highlights possible conflicts.'
+        return
+      }
       help.textContent =
         tip ||
         (view === 'model'
@@ -202,10 +265,15 @@ export function openReview() {
     }
     function block() {
       const locked = !!setup?.locked()
+      const editing = !!design?.active()
+      whatIf.hidden = !plans || !design
+      whatIf.disabled = locked
+      whatIf.setAttribute('aria-pressed', String(editing))
+      if (setup) setup.box.hidden = editing
       a.disabled = b.disabled = locked
       model.disabled = marks.disabled = locked
       plan.disabled = locked || !plans
-      move.disabled = locked
+      move.disabled = locked || editing
       move.textContent = setup?.savedSpot() ? 'Move saved guide' : 'Move guide'
       controls.hidden = !!setup?.editing()
       viewport.classList.toggle('sg-editing', controls.hidden)
@@ -226,7 +294,7 @@ export function openReview() {
       for (const [btn, on] of [
         [a, record === 'a'],
         [b, record === 'b'],
-        [plan, !!planHere],
+        [plan, !!planHere && !design?.active()],
         [marks, !planHere && !mesh],
         [model, !!mesh],
       ] as const)
@@ -246,6 +314,15 @@ export function openReview() {
       flat?.show(visit, planHere, point)
       stage3d?.show(visit, planHere, point, mesh ?? undefined)
       drawPins()
+      drawProposal()
+    }
+    function drawProposal() {
+      const snapshot = view === 'plan' ? design?.snapshot() : undefined
+      stage3d?.propose(snapshot)
+      if (flat && view === 'plan' && plans)
+        flat.show(record === 'a' ? pair.before : pair.after, selectedPlan(), point, snapshot)
+      block()
+      advice()
     }
     paint()
     let planStamp = ''
@@ -267,7 +344,7 @@ export function openReview() {
           advice()
         },
         draw: (mode) => {
-          if (mode) view = mode
+          if (mode && !design?.active()) view = mode
           paint()
         },
         capture: (c, end) => guide.capture(c, end),
@@ -286,15 +363,18 @@ export function openReview() {
       exit,
       current: selection.current,
       portrait: flat?.frame,
+      designAnswer: (guide, q) => (design?.active() ? design.answer(guide, q) : undefined),
       focus: () => ({ record, objectId: point }),
       saved(next, last, ready) {
         if (!ready) return
         const stamp = JSON.stringify(next ?? null)
         const changed = stamp !== planStamp
+        if (changed && design?.active()) leaveDesign(true)
         planStamp = stamp
         plans = next
         const followTurn = last && last.id !== previous
         if (followTurn) previous = last.id
+        if (design?.active()) return
         if (last && followTurn && !setup?.locked() && !inAR()) {
           if (record !== last.record) view = 'plan'
           record = last.record
@@ -311,8 +391,27 @@ export function openReview() {
       panel.querySelector('.sg-head')?.after(setup.box)
     } else if (selection.dialogue?.room) {
       panel.prepend(
-        el('p', 'sg-helper', 'Room models and anchoring need WebGL. You can still review plans and use voice.'),
+        el(
+          'p',
+          'sg-helper',
+          'Room models and anchoring need WebGL. You can still review plans and use voice.',
+        ),
       )
+    }
+    if (selection.dialogue?.design) {
+      design = designPanel({
+        api: selection.dialogue.design,
+        current: selection.current,
+        plan: selectedPlan,
+        record: () => record,
+        update: drawProposal,
+      })
+      panel.querySelector('[role=group]')?.after(design.box)
+      if (!design.box.parentNode) panel.prepend(design.box)
+      canEnd = () => !design?.active() || design.abandon()
+      flat?.onPick((p) => {
+        if (design?.placing()) design.pick(p)
+      })
     }
     let before = performance.now(),
       frame = 0
@@ -328,6 +427,7 @@ export function openReview() {
     frame = requestAnimationFrame(tick)
     return () => {
       cancelAnimationFrame(frame)
+      design?.close()
       setup?.dispose()
       guide.dispose()
       stage3d?.dispose()

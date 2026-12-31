@@ -52,6 +52,7 @@ export function receiveSelection(
   ended: () => void,
   saved: boolean,
   withRoom = false,
+  withDesign = false,
 ) {
   let port: MessagePort | undefined
   let timer: number | undefined
@@ -113,7 +114,7 @@ export function receiveSelection(
       if (Object.keys(data).length !== (focused ? 3 : 2) + Number(optedIn)) return close()
       const pair = parseVisitSelection(data.pair)
       const focus = focused ? selectedPoint(pair, data.selection) : undefined
-      if (optedIn && port) dialogue = createDialogue(data.dialogue, pair, port, current, withRoom)
+      if (optedIn && port) dialogue = createDialogue(data.dialogue, pair, port, current, withRoom, withDesign)
       if (!current()) return
       open = true
       renew()
@@ -144,7 +145,8 @@ export function receiveSelection(
   function ready() {
     if (!current() || port || document.hidden) return
     const opener = window.opener
-    if (!opener || opener.closed || window.top !== window || source !== reviewOrigin(location.hash)) return close()
+    if (!opener || opener.closed || window.top !== window || source !== reviewOrigin(location.hash))
+      return close()
     try {
       history.replaceState(null, '', location.pathname + location.search + '#spatial-review')
       const { port1, port2 } = new MessageChannel()
