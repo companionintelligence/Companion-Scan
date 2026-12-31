@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Vector3 } from 'three'
-import { extraProbes, offsetProbes } from '../../support/offset-probes.mjs'
+import { extraProbes, offsetProbes, tiltedFloorProbes } from '../../support/offset-probes.mjs'
 import { compareViews, regressed } from '../../support/compare-depth-coverage.mjs'
 
 function cameraRing() {
@@ -81,4 +81,19 @@ test('compare the same rays and expose a loss on one side despite overall gains'
   assert.throws(() => compareViews(before, { ...after, centre: [1, 1.6, 0] }))
   assert.throws(() => compareViews(before, { centre, up: view(1, 1) }))
   assert.throws(() => compareViews(before, { ...after, down: { ...view(2, 1), measured: 90, between: -10 } }))
+})
+
+test('tilted floor probes cover every sector once and reject a capture at a test pose', () => {
+  const { ring, centre } = cameraRing()
+  const probes = tiltedFloorProbes(ring, centre)
+  assert.equal(probes.length, 18)
+  assert.equal(new Set(probes.map(([name]) => name)).size, 18)
+  for (const [i, [, origin, rotation]] of probes.entries()) {
+    const expected = ring[i]!.pose.position.clone().lerp(ring[(i + 1) % 18]!.pose.position, .56)
+    assert(origin.distanceTo(centre.clone().lerp(expected, .65)) < 1e-8)
+    const forward = new Vector3(0, 0, -1).applyMatrix4(rotation)
+    assert(Math.abs(forward.y + Math.sin(77 * Math.PI / 180)) < 1e-8)
+    assert(forward.dot(centre.clone().sub(origin)) > 0)
+  }
+  assert.throws(() => tiltedFloorProbes([...ring, { pose: { position: probes[17]![1] } }], centre), /coincides/)
 })

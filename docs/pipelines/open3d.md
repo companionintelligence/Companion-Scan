@@ -355,7 +355,9 @@ node tests/support/score-vertical-depth.mjs "$ROOMS" "$work/views" "$work/models
 node tests/support/score-vertical-depth.mjs "$ROOMS" "$WORK/selected/views" "$WORK/selected/models" "$WORK/selected/offsets" --offsets
 node tests/support/score-vertical-depth.mjs "$ROOMS" "$work/views" "$work/models" "$work/extra" --extra
 node tests/support/score-vertical-depth.mjs "$ROOMS" "$WORK/selected/views" "$WORK/selected/models" "$WORK/selected/extra" --extra
-for group in vertical offsets extra; do
+node tests/support/score-vertical-depth.mjs "$ROOMS" "$work/views" "$work/models" "$work/tilted" --tilted
+node tests/support/score-vertical-depth.mjs "$ROOMS" "$WORK/selected/views" "$WORK/selected/models" "$WORK/selected/tilted" --tilted
+for group in vertical offsets extra tilted; do
   node tests/support/compare-depth-coverage.mjs "$WORK/selected/$group/$group.json" "$work/$group/$group.json" --require-view-coverage
 done
 ~~~
@@ -376,7 +378,14 @@ use the midpoints of four different ring segments. Each camera is 65%
 of the way from the centre to its midpoint with a 7° turn and a 65°
 tilt above or below horizontal. The scorer rejects positions that
 coincide with a capture or another probe. Across nine rooms the three
-sets contain 18 centre, 72 offset and 72 additional views. Use
+sets contain 18 centre, 72 offset and 72 additional views.
+
+The [tilted floor check](../../tests/unit/node/offset_probes.test.ts)
+adds a 77° downward view in every sector of the original camera ring.
+Each camera sits 65% of the way out from the centre toward a point 56%
+along its ring segment and turns 3° inward from the radial direction.
+The last segment closes the ring. Across nine rooms these 162 extra
+views test whether removing an occluder exposes an unfilled gap. Use
 `--require-view-coverage` on each group and inspect the two horizontal
 passes separately. These are repeatable regression views. Use fresh,
 unseen camera paths before generalizing the measured improvements.
