@@ -53,7 +53,7 @@ where the owner picks what to finish first.
   | Quest 3 / 3S | The Unity app (`companion-unity`, Scan) | The Spatial SDK app (`meta/`); WebXR scene mode | The Unity app is the only client that has captured on the headset (the owner's scans of 2026-11-29, and the depth build of 2026-11-30). `meta/` builds but has never run on a headset. Scene mode has run only in the emulator |
   | iPhone | The iOS app (Capacitor and ScanAR, ARKit) | Safari with 8th Wall | It records metric poses, lens and exposure, and RoomPlan can join it (main's wave 23, `23-roomplan-capture`). Niantic can end the 8th Wall licence at five days' notice, and its hosted services stop on 2027-02-28 (ADR 0017) |
   | Android phone or tablet | The Android app (Capacitor and ScanAR, ARCore) | Chrome with 8th Wall | ARCore gives metric poses, planes and depth. Chrome WebXR stays as the fallback it already is |
-  | iPad | None yet | Safari with 8th Wall | The iOS app is iPhone-only. An open question for the owner |
+  | iPad | The iOS app | Safari with 8th Wall | Universal since 2026-12-30, by the owner's decision |
   | XREAL Aura | None yet | The WebXR-only APK; the Android XR probe | No capture has worked: the app's web view has no WebXR, and camera access is not established |
   | PICO 4 Pro | Not a capture target | The WebXR-only APK | Consumer PICO gives apps no camera frames |
   | Desktop (macOS, Windows, Linux) | The web editor and its Tauri shell, plus the Mac splat solve | — | Desktops do not capture |

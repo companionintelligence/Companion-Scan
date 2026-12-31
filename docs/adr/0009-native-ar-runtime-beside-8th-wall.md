@@ -20,7 +20,7 @@ We will add a third `ARProvider`, `NativeARProvider` (`src/ar/native.ts`). It is
 - The native layer fits the whole camera image inside the WebView ("contain"), as the 8th Wall provider does, so a keyframe is the full, uncropped frame and its lens matches the overlay. Pose and projection come from the native layer; the overlay renders the scanner's Three.js scene from them.
 - Pose, points, and a grid of hit samples arrive as events. The synchronous `ARProvider` methods read the latest copy. Captures and exact hit tests are requested on demand. Depth is optional and requested per call.
 - The SLAM point-distance rule moves to `src/ar/point-filter.ts`, so both providers apply one rule.
-- The shell is portrait-only, on both platforms, because the native camera is fitted to a portrait overlay rect.
+- The shell is portrait-only, on both platforms, because the native camera is fitted to a portrait overlay rect. (Since 2026-12-30 an iPad can be any way up: the camera is refitted and its pose and pictures turn with the screen.)
 
 Constraints this satisfies:
 

@@ -232,10 +232,13 @@ test('both plugins send the display-oriented pose in every pose event and captur
   const sent = [...swift.matchAll(/"transform": ([^\n]+),\n/g)].map((m) => m[1]!.trim())
   assert.equal(sent.length, 2, 'the pose event and the captured frame')
   for (const value of sent) assert.match(value, /^(?:self\.)?matrixArray\((?:self\.)?displayOrientedTransform\(of: frame\.camera\)\)$/)
-  assert.match(swift, /func displayOrientedTransform\(of camera: ARCamera\) -> simd_float4x4 \{\s*return simd_inverse\(camera\.viewMatrix\(for: \.portrait\)\)\s*\}/)
-  assert.match(swift, /camera\.projectionMatrix\(for: \.portrait,/, 'in the orientation the projection is made for')
-  // camera.transform is read for a position only (a hit's distance), which the turn does not change.
-  for (const use of swift.matchAll(/camera\.transform[^\n]*/g)) assert.match(use[0], /^camera\.transform\.columns\.3/)
+  assert.match(swift, /func displayOrientedTransform\(of camera: ARCamera\) -> simd_float4x4 \{\s*return simd_inverse\(camera\.viewMatrix\(for: frameTurn\.screen\)\)\s*\}/)
+  assert.match(swift, /camera\.projectionMatrix\(for: frameTurn\.screen,/, 'in the orientation the projection is made for')
+  // camera.transform is read for a position (a hit's distance), which the turn does not change, and once for the rotation that
+  // tells a turned iPad screen from a tracking jump. That one is sent under its own name, never as the pose.
+  const sensorRotation = /"sensorRotation": ScanARPlugin\.quaternion\(of: frame\.camera\.transform\),/g
+  assert.equal([...swift.matchAll(sensorRotation)].length, 1)
+  for (const use of swift.replace(sensorRotation, '').matchAll(/camera\.transform[^\n]*/g)) assert.match(use[0], /^camera\.transform\.columns\.3/)
 })
 
 // ── decodeLidarEvent: the LiDAR layer's points, as the iOS plugin writes them ────────────────────────────────────────────────────
