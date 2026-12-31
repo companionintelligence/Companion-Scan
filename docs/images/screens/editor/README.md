@@ -85,3 +85,11 @@ On the shortest screen, scroll down to the design. The [layout checks](../../../
 ## Refresh
 
 Use the [repository setup](../../../../README.md#quick-setup), Node 26 and Playwright Chromium. Run `npm run docs:editor` from the repository root. Set `SCAN_EDITOR_PORT` to change the Vite port. The [runner](../../../../tests/support/refresh-editor.ts) uses an isolated API, stages the screenshots and copies only the expected filenames after the tests pass. Inspect the images before committing. Keep traces, personal rooms and credentials out of the gallery.
+
+## Room proposals
+
+The [local editor](../../../product/ROOM_PROPOSALS.md) shows an estimated reconstruction from a synthetic kitchen sequence. Gaps and fragmented edges are visible in the generated mesh. These two Chromium captures use a separate generated model and are outside the standard screenshot refresh.
+
+| Phone · 390 × 844 | Desktop · 1440 × 900 |
+| --- | --- |
+| [![Component picker and offsets under the kitchen](room-proposal-390.png)](room-proposal-390.png) | [![Kitchen reconstruction and movement controls side by side](room-proposal-1440.png)](room-proposal-1440.png) |

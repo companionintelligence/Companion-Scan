@@ -1,0 +1,250 @@
+import { registerPWA } from '../../pwa.ts'
+import { isCapacitorShell } from '../../shared/api-base.ts'
+import { saveFile } from '../../shared/save-file.ts'
+import { MAX_ROOM_BYTES, readProposal, type Offset, type Proposal } from './model.ts'
+import { makeStage } from './stage.ts'
+
+// Cache only the public app shell. This standalone viewer must never resume Scan uploads.
+registerPWA({ flushQueue: false })
+
+const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
+const button = (id: string) => el<HTMLButtonElement>(id)
+const source = el<HTMLSelectElement>('source')
+const command = el('command')
+source.disabled = button('open').disabled = button('copy').disabled = false
+source.onchange = () => {
+  command.textContent =
+    source.value === 'photos'
+      ? 'python3 scripts/video-room.py --frames DIRECTORY OUTPUTDIR'
+      : 'python3 scripts/video-room.py VIDEO OUTPUTDIR'
+}
+let timer = 0
+function message(text: string) {
+  el('status').textContent = text
+  clearTimeout(timer)
+  timer = window.setTimeout(() => {
+    el('status').textContent = ''
+  }, 6000)
+}
+button('copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(command.textContent ?? '')
+    message('Command copied. Run it in a terminal on your computer.')
+  } catch {
+    message('Select the example command and copy it manually.')
+  }
+}
+
+const file = el<HTMLInputElement>('file')
+const piece = el<HTMLSelectElement>('piece')
+const outline = el<HTMLInputElement>('outline')
+outline.onchange = () => review?.stage.outline(outline.checked)
+const axes = ['x', 'y', 'z'].map((key) => el<HTMLInputElement>(key))
+const save = button('export')
+const another = button('another')
+const discard = el<HTMLDialogElement>('discard')
+const mobile = isCapacitorShell()
+save.textContent = mobile ? 'Share copy' : 'Export copy'
+const zero = (): Offset => [0, 0, 0]
+const moved = (offset: Offset) => offset.some((x) => x !== 0)
+interface Review {
+  proposal: Proposal
+  stage: ReturnType<typeof makeStage>
+  offsets: Offset[]
+  selected: number
+  exported: string
+}
+let review: Review | undefined
+let pending: AbortController | undefined
+const dirty = () => review && review.exported !== JSON.stringify(review.offsets)
+
+function refresh() {
+  if (!review) return
+  const { selected, stage, offsets } = review
+  stage.update(selected, offsets)
+  if (selected === -1) return
+  piece.value = String(selected)
+  const delta = offsets[selected]
+  axes.forEach((axis, i) => {
+    axis.value = String(delta[i])
+    el('d' + axis.id).textContent = String(Number(delta[i].toPrecision(4)))
+  })
+  button('reset').disabled = !moved(delta)
+  button('reset-all').disabled = !offsets.some(moved)
+}
+
+function select(index: number) {
+  if (!review || !review.proposal.parts[index]?.editable) return
+  review.selected = index
+  outline.checked = true
+  review.stage.outline(true)
+  refresh()
+}
+piece.onchange = () => select(Number(piece.value))
+axes.forEach((axis, i) => {
+  axis.oninput = () => {
+    if (!review || review.selected < 0 || pending) return
+    review.offsets[review.selected][i] = axis.valueAsNumber
+    refresh()
+  }
+})
+button('reset').onclick = () => {
+  if (!review || review.selected < 0) return
+  review.offsets[review.selected] = zero()
+  refresh()
+}
+button('reset-all').onclick = () => {
+  if (!review) return
+  review.offsets = review.proposal.parts.map(zero)
+  refresh()
+}
+button('camera').onclick = () => review?.stage.fit('camera')
+button('fit').onclick = () => review?.stage.fit('fit')
+button('top').onclick = () => review?.stage.fit('top')
+const vr = button('vr')
+vr.onclick = async () => {
+  vr.disabled = true
+  try {
+    await review?.stage.enter()
+  } catch {
+    message('VR could not start. The room is still available here.')
+  } finally {
+    vr.disabled = false
+  }
+}
+
+function busy(job?: AbortController) {
+  pending = job
+  save.disabled = another.disabled = button('open').disabled = Boolean(job)
+  el<HTMLFieldSetElement>('movement').disabled = Boolean(job)
+}
+
+async function openRoom(input: File) {
+  if (pending) return
+  const job = new AbortController()
+  busy(job)
+  message('Checking the local model…')
+  let url: string | undefined
+  try {
+    if (input.size > MAX_ROOM_BYTES) {
+      message('Room files must be 18 MB or smaller.')
+      return
+    }
+    const proposal = readProposal(await input.arrayBuffer())
+    if (job.signal.aborted) return
+    const image = new Image()
+    url = URL.createObjectURL(proposal.texture)
+    image.src = url
+    await image.decode()
+    if (job.signal.aborted) return
+    let stage
+    try {
+      stage = makeStage(el('canvas'), proposal, image, select, message)
+    } catch {
+      message('Could not draw the room. Check the model and WebGL support.')
+      return
+    }
+    const offsets = proposal.parts.map(zero)
+    const selected = proposal.parts.findIndex((part) => part.editable)
+    review?.stage.dispose()
+    review = { proposal, stage, selected, offsets, exported: JSON.stringify(offsets) }
+    piece.replaceChildren()
+    proposal.parts.forEach((part, i) => {
+      if (part.editable) piece.add(new Option(part.name, String(i)))
+    })
+    const limit = Math.min(1000, 10 ** Math.floor(Math.log10(stage.span)) * 2)
+    for (const axis of axes) {
+      axis.min = String(-limit)
+      axis.max = String(limit)
+      axis.step = String(limit / 200)
+    }
+    outline.checked = !proposal.view
+    button('camera').hidden = !proposal.view
+    const count = piece.length
+    el('counts').textContent = count + ' movable · ' + (proposal.parts.length - count) + ' fixed'
+    el('movement').hidden = selected === -1
+    el('fixed').hidden = selected !== -1
+    el('intro').hidden = true
+    el('workspace').hidden = another.hidden = save.hidden = false
+    stage.attach()
+    refresh()
+    message('')
+    el('workspace').focus({ preventScroll: true })
+    vr.hidden = true
+    void navigator.xr
+      ?.isSessionSupported('immersive-vr')
+      .then((supported) => {
+        if (review?.stage === stage) vr.hidden = !supported
+      })
+      .catch(() => {})
+  } catch {
+    message('Could not open this file. Use room.glb from the Scan video or photo command.')
+  } finally {
+    if (url) URL.revokeObjectURL(url)
+    if (pending === job) busy()
+    file.value = ''
+  }
+}
+
+save.onclick = async () => {
+  if (pending || !review) return
+  const current = review
+  const job = new AbortController()
+  busy(job)
+  try {
+    const snapshot = JSON.stringify(current.offsets)
+    const blob = current.proposal.copy(current.offsets)
+    const result = await saveFile(document, 'room-design.glb', blob, job.signal)
+    if (!job.signal.aborted && result !== 'left') {
+      current.exported = snapshot
+      message(result === 'saving' ? 'Download started. Check room-design.glb before closing.' : 'Copy shared.')
+    }
+  } catch {
+    if (!job.signal.aborted) message('Could not export the copy. Your changes are still here.')
+  } finally {
+    if (pending === job) busy()
+  }
+}
+
+function confirmDiscard(next: () => void) {
+  if (!dirty()) return next()
+  discard.returnValue = 'stay'
+  discard.onclose = () => {
+    if (discard.returnValue === 'leave') next()
+  }
+  discard.showModal()
+}
+button('open').onclick = () => file.click()
+another.onclick = () => file.click()
+file.onchange = () => {
+  const input = file.files?.[0]
+  file.value = ''
+  if (input) confirmDiscard(() => void openRoom(input))
+}
+el('back').onclick = (event) => {
+  if (!dirty()) return
+  event.preventDefault()
+  confirmDiscard(() => {
+    if (review) review.exported = JSON.stringify(review.offsets)
+    location.assign('/viewer.html')
+  })
+}
+window.addEventListener('beforeunload', (event) => {
+  if (dirty()) {
+    event.preventDefault()
+    event.returnValue = true
+  }
+})
+window.addEventListener('pagehide', () => {
+  pending?.abort()
+  busy()
+  review?.stage.dispose()
+  review = undefined
+  file.value = ''
+  piece.replaceChildren()
+  el('workspace').hidden = another.hidden = save.hidden = true
+  el('intro').hidden = false
+  discard.onclose = null
+  discard.close()
+  message('')
+})

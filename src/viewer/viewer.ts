@@ -481,6 +481,9 @@ const accessToken = accessTokenFrom(location.search)
 const openRoomFile = document.getElementById('open-room-file')
 if (accessToken) openRoomFile?.remove()
 else if (openRoomFile) openRoomFile.hidden = false
+const openProposal = document.querySelector<HTMLAnchorElement>('#open-proposal')
+if (accessToken) openProposal?.remove()
+else if (openProposal) openProposal.hidden = false
 /** A /scans request of this page answered 401: it has no session. With a link token, scans load through the Place. */
 let scansRefused = false
 let activeProjectId = query.get('project') || null
@@ -2480,7 +2483,14 @@ function offerRoomFile(): void {
   button.className = 'placeholder-action ed-btn is-line'
   button.textContent = openRoomFile.textContent
   button.addEventListener('click', () => openRoomFile.click())
-  placeholderActions(placeholder).append(button)
+  const actions = placeholderActions(placeholder)
+  actions.append(button)
+  if (openProposal?.isConnected) {
+    const review = openProposal.cloneNode(true) as HTMLAnchorElement
+    review.removeAttribute('id')
+    review.className = 'placeholder-action ed-btn is-line'
+    actions.append(review)
+  }
 }
 
 /** A Sign in button under the message, where the server has sign-in on. */
