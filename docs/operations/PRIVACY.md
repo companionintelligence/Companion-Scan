@@ -317,7 +317,7 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
   is kept in a database
   of its own (`companion-scan-held-frames`, `src/capture/held-frames.ts`), at most 600 with their depth maps, with the
   finalize of their session. It is sent only by an open page of the app (the scanner or the editor), only to the server it
-  was taken for and only while the yes for that server holds: when the page starts, when the network or the person is back,
+  was taken for, only under the account its walk was taken for and only while the yes for that server holds: when the page starts, when the network or the person is back,
   when the server takes a frame again, and every minute. When Stop or End scan ends a walk, every frame that has not arrived is kept, the one
   being sent included, and let go of if it arrives after all. **A page that is left, hidden or closed hands every frame
   still waiting in it, the one being sent included, to that store in the turn it is left in**, with the finalize of their session,
@@ -368,6 +368,14 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
   opened and no frame is taken: the row says to sign in
   (`tests/unit/node/wp-held-frames.test.ts`, `wp-held-frames-mount.test.ts`, `wp-app-launch.test.ts`,
   `tests/mock-held-frames.spec.ts`).
+- **Kept frames belong to an account.** The page asks the server who is signed in before it sends any. While somebody else is
+  signed in, a frame stays on the phone, unsent and not counted on screen, and goes when the account that took it is signed in
+  again. One with no account to its name, because the server gave no answer as the walk began or an earlier build kept it, goes
+  only where the server has no accounts, or already has the walk as the signed-in account's own. Any other such frame is never
+  sent, and the status line says that it might not be. Behind a Hub whose Scan server names no account, a new sign-in counts as
+  somebody else, the same person's too: frames from before it are not sent, and the status line says the same of them. All of them are deleted, unsent, when the app is next opened, as above
+  (`src/capture/held-frames.ts`, `tests/unit/node/held_frames_account.test.ts`). An answer that may be about one walk
+  alone (403, 500 or 503) holds up the kept frames of that walk and no others (`tests/unit/node/wp-held-frames.test.ts`).
 - **Photos kept for a later try, kind by kind.** The owner's decision is that no photo captured before the app is opened is
   kept to be sent later, so each kind that a refusal can hold is decided on its own, and none is held by deleting a scan or
   work that may be the only copy:
@@ -398,12 +406,14 @@ A camera frame is a photograph of the inside of a home. It can show people, scre
 - **Withdrawing.** Turning the switch off, from this phone or from another tab on it, stops sending at once: nothing waiting
   in the streamer is sent, the upload in flight is cancelled (`KeyframeStreamer.abandon`, and in the editor the upload of a
   kept frame), and the frames kept to send later are deleted, as are any an earlier build left in the offline queue
-  (`dropQueuedKeyframes` in `public/sw.js`). The row says how many were deleted unsent. A finalize, which holds no picture,
-  is still sent.
+  (`dropQueuedKeyframes` in `public/sw.js`). The row says how many were deleted unsent. Frames kept for another account on the
+  server in use than the one signed in are not deleted by it, nor by "Delete frames this phone sent" below: they stay unsent, and are deleted when the
+  app is next opened. Where nobody is known to be signed in, all are deleted. A finalize, which holds no picture, is still sent.
   The recommended and implemented choice for what is already on the server: **it stays until deleted, and the person can
   delete it with one more tap.** The same row then offers "Delete frames this phone sent", which asks to confirm and
   names each session this phone remembers sending to the server in use (kept on the phone,
-  `companion-scan-keyframe-sessions`, with the server each was sent to) to `DELETE /sessions/:id`. Deleting is
+  `companion-scan-keyframe-sessions`, with the server each was sent to) to `DELETE /sessions/:id`. A server from before phones
+  could name a walk files one that began offline under an id of its own: the phone keeps that id too, and asks for both. Deleting is
   never a side effect of turning the switch off: the frames a scan was built from are that scan's data, and a person
   who only wants sending to stop should not lose the model of a room they still want. "Delete frames this phone sent"
   also deletes the frames still waiting on this phone, unsent, and the question and the answer say how many. When the scans
@@ -578,7 +588,10 @@ same walk. One that can be read and is damaged names no session. The sessions an
 made from the scan go **before** the scan's own GLB and sidecar (which go last, and only when nothing else failed), and inside a session
 `session.json` goes with the folder, after the frames, so a deletion that stops half way leaves a scan that can be deleted again and a
 session that can still be found; a file a job writes while the session is being
-removed is taken with the folder. A failure is reported (500, with counts, no path) and the scan is kept: a file that cannot be
+removed is taken with the folder. Frames of these sessions that still wait on a phone of the same account are not taken any more:
+the server answers that the session is gone, and the phone deletes them, unsent. Deleting a copy saved in the middle of a walk
+does not do that: the finished scan may still be on the phone, and its frames are still taken. For that it keeps a digest of the account and
+the session's id (`.withdrawn-sessions` in the scans folder, `tests/unit/server/offline_walk_sessions.test.ts`). A failure is reported (500, with counts, no path) and the scan is kept: a file that cannot be
 removed is never answered with a 200. A world file that cannot be read or written is a failure too: the answer is a 500 with a fixed message (the scan's
 own files are gone by then, and a second try takes it out of the world). Deleting twice is a success. A job running on a scan would write its outputs after the delete,
 which is why the delete asks it to stop and runs only once it has ended (a 202 when that takes longer than the short wait,

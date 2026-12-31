@@ -12,6 +12,7 @@
 import { apiUrl, SCAN_SERVER_CHANGE_EVENT } from '../shared/api-base.ts'
 import { appLaunch, appLaunchNow } from '../shared/app-launch.ts'
 import { KEYFRAME_CONSENT_KEY } from '../shared/storage-keys.ts'
+import { captureDestination, primeDestination, type ScanDestination } from '../shared/scan-destination.ts'
 import { forgetFramesFromBeforeLaunch, HELD_FRAMES_RETRY_MS, HeldFrames, indexedDbHeldStore } from '../capture/held-frames.ts'
 import { RETRY_HELD_EVENT } from '../page-upload-queue.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
@@ -223,14 +224,16 @@ export function mountConsentRow(opts: ConsentRowOptions, doc: Document = documen
 
 /**
  * The frames kept on this device (../capture/held-frames.ts), with what is said of them. `row` and `streamer` where the
- * page has them. Null where the device can keep nothing.
+ * page has them, and `walkAccount` where it takes a walk. Null where the device can keep nothing.
  */
-function keptFrames(consent: KeyframeConsent, page: { row?: () => ConsentRow | null, streamer?: StreamerPort }): HeldFrames | null {
+function keptFrames(consent: KeyframeConsent, page: { row?: () => ConsentRow | null, streamer?: StreamerPort, walkAccount?: () => Promise<ScanDestination | null> }): HeldFrames | null {
   if (typeof indexedDB === 'undefined') return null
   return new HeldFrames({
     store: indexedDbHeldStore(),
     consent: () => consent.state,
     server: scanServerOrigin,
+    account: { walk: page.walkAccount ?? (() => Promise.resolve(null)), now: primeDestination, last: captureDestination },
+    ledger: new KeyframeSessionLedger(),
     // What an earlier run kept is deleted first, in one place, so that it is counted and said once.
     run: () => forgetFramesFromBeforeLaunch().then(appLaunch).then((launch) => launch.run()),
     // For frames kept as the page is left, which cannot wait for the line above.
@@ -315,6 +318,8 @@ export interface KeyframeFramesOptions {
   finalizePayload: () => FinalizePayload
   /** Whether the scanner is running. */
   canStreamNow: () => boolean
+  /** The account the walk is taken for, as its scan is bound to it: its photos are sent for no other (../capture/held-frames.ts). */
+  walkAccount?: () => Promise<ScanDestination | null>
   /** Asks before photos are sent the first time: `askKeyframeConsent`, unless a test answers. */
   ask?: () => Promise<boolean>
   /** Deletes the scans of these walks that wait on this phone to be sent. */
@@ -372,7 +377,7 @@ export function mountKeyframeFrames(opts: KeyframeFramesOptions): KeyframeFrames
   const ledger = new KeyframeSessionLedger()
   let row: ConsentRow | null = null
   // Frames that cannot be sent are kept on this device, and sent once the server takes them.
-  const held = keptFrames(consent, { row: () => row, streamer: opts.streamer })
+  const held = keptFrames(consent, { row: () => row, streamer: opts.streamer, walkAccount: opts.walkAccount })
   const controller = new KeyframeConsentController({
     consent,
     ledger,
@@ -461,7 +466,10 @@ export function settingsPhotos(): SettingsPhotos {
     walks: ledger.count,
     set: async (on) => {
       if (frames) await frames.setPhotos(on)
-      else recordFirstRunAnswer(on)
+      else {
+        recordFirstRunAnswer(on)
+        if (!on) await forgetKeptFrames(consent)
+      }
     },
     deleteSent: async (dropScans) => {
       if (frames) return frames.deletePhotos()

@@ -14,18 +14,23 @@
  *  - sent only by an open page of the app;
  *  - at most MAX_HELD_FRAMES of them, and nothing for longer than MAX_HELD_AGE_MS;
  *  - sent only to the Scan server they were taken for, and only while this device still agrees to send frames to it;
- *  - deleted, not sent, when that agreement is withdrawn, and by "Delete frames this phone sent"; and so is any an
- *    earlier build put in the offline queue, as a page of the app starts.
+ *  - sent only for the account their walk was taken for, as its scan is (./scan-outbox.ts). Kept with no account named (the
+ *    server gave no answer as the walk began, or an earlier build kept them), only where the server has no accounts or has
+ *    the walk as this account's own: a later sign-in never says whose they are;
+ *  - deleted, not sent, when that agreement is withdrawn, and by "Delete frames this phone sent", but for another account's;
+ *    and so is any an earlier build put in the offline queue, as a page of the app starts.
  * They have a database of their own. A walk's frames would push everything else out of the queue's few places, and
  * the queue reads every row it holds at once, which is too much memory for hundreds of photographs. Here an id says
- * when a row was kept, what it is, which frame or session it is of, in which run of the app and for which server, so
- * counting and choosing read no picture. A finalize holds no picture, so it is neither deleted with the frames nor
+ * when a row was kept, what it is, which frame or session it is of, in which run of the app and for which server and
+ * account, so counting and choosing read no picture. A finalize holds no picture, so it is neither deleted with the frames nor
  * held back for want of the agreement: it closes its session with the count of those the server has, and names the
  * session's scan, so that deleting the scan takes its frames.
  */
 import { MAX_HELD_AGE_MS, SIGN_IN_STATUSES, dropQueuedFrames, forgetQueuedPictures } from '../page-upload-queue.ts'
+import { isNativeShell } from '../shared/api-base.ts'
 import { appLaunch } from '../shared/app-launch.ts'
 import { isQueuedOffline } from '../shared/offline-queue.ts'
+import { placeOwnerHeaders, sameDestination, type ScanDestination } from '../shared/scan-destination.ts'
 import { HELD_FRAMES_DB_NAME } from '../shared/storage-keys.ts'
 
 /**
@@ -38,8 +43,8 @@ export const HELD_FRAMES_RETRY_MS = 60_000
 const SEND_TIMEOUT_MS = 20_000
 const STORE_NAME = 'records'
 
-/** Why frames wait: a sign-in, a server that gave no answer, or one that answered with something else. */
-export type WaitReason = 'sign-in' | 'offline' | 'server'
+/** Why frames wait: a sign-in, a server that gave no answer, one that answered with something else, or no account to send them for. */
+export type WaitReason = 'sign-in' | 'offline' | 'server' | 'account'
 
 /** A frame as the streamer hands it over. */
 export interface FrameToHold {
@@ -52,7 +57,7 @@ export interface FrameToHold {
   depth?: { blob: Blob, meta: unknown, bytes?: ArrayBuffer }
   /** What stopped it going now. A sign-in, where none is named. */
   why?: WaitReason
-  /** The Scan server its session is on. The one in use, where none is named. */
+  /** The Scan server its session is on, with its account (`serverNow`). The one in use and no account, where none is named. */
   server?: string
   /** When it was kept, where the caller writes it more than once (`holdFrameNow`): the same record each time. */
   at?: number
@@ -84,7 +89,10 @@ export interface HeldStore {
   warm?(): void
 }
 
-/** What waits: how many frames, how many of them for the server in use, and the other servers' names. */
+/**
+ * What waits: how many frames, how many of them for the server in use, and the other servers' names. Frames that wait on the
+ * server in use for another account than the one signed in are left out, as another account's scans are.
+ */
 export interface HeldSummary {
   count: number
   here: number
@@ -103,6 +111,17 @@ export interface HeldFramesOptions {
   consent: () => 'granted' | 'withdrawn' | 'unset'
   /** The origin of the Scan server in use. */
   server: () => string
+  /** Whose photos these are (../shared/scan-destination.ts). Null where nobody can say. */
+  account: {
+    /** The account the walk is taken for: the one its scan is bound to. */
+    walk: () => Promise<ScanDestination | null>
+    /** The account signed in now, asked of the server. */
+    now: () => Promise<ScanDestination | null>
+    /** What it last answered, while nothing on this page has changed since. */
+    last: () => ScanDestination | null
+  }
+  /** What this phone sent, by its walks' ids: where the id a server chose for one is kept, past this page. */
+  ledger?: { add(sessionId: string, of: string): void, filedAs(sessionId: string): string | undefined }
   /** The run of the app there is now (`appLaunch().run()`). A frame kept in another was captured before it. */
   run: () => Promise<string>
   /** The same, at once, or null when it is not known yet: for a page that is being left (`appLaunchNow()`). */
@@ -135,24 +154,35 @@ interface Answered { answer: Answer, why?: WaitReason, walkOnly?: boolean }
 const WALK_ONLY_STATUSES = [403, 500, 503]
 
 /**
- * What a record's id says: `<when>|<frame or end>|<tag>|<run>|<server>`. The tag of a frame is `<session>.<index>`, and
- * of a finalize its session.
+ * What a record's id says: `<when>|<frame or end>|<tag>|<run>|<server>|<account>`. The tag of a frame is `<session>.<index>`,
+ * and of a finalize its session. The account and its bar are left out where the server has none, and by earlier builds. Such a
+ * build takes an account for a part of the server's name, so it sends none that has one.
  */
-interface KeyParts { id: string, at: number, kind: 'frame' | 'end', tag: string, run: string, server: string }
+interface KeyParts { id: string, at: number, kind: 'frame' | 'end', tag: string, run: string, server: string, owner: string }
 
 function partsOf(id: string): KeyParts {
-  const [at, kind, tag = '', run = '', ...server] = id.split('|')
-  return { id, at: Number(at), kind: kind === 'end' ? 'end' : 'frame', tag, run, server: server.join('|') }
+  const [at, kind, tag = '', run = '', server = '', owner = ''] = id.split('|')
+  return { id, at: Number(at), kind: kind === 'end' ? 'end' : 'frame', tag, run, server, owner }
 }
+
+/** An account in an id: its subject and, behind a Hub, its login on this device. Empty on a server with no accounts. */
+function ownerTag({ subject, hubScope }: ScanDestination): string {
+  return subject === null && !hubScope ? '' : encodeURIComponent(JSON.stringify([subject, hubScope]))
+}
+
+/** In an account's place in an id, where nobody could say whose the walk is. */
+const UNKNOWN = '?'
+
+const isUnnamed = (key: KeyParts): boolean => key.owner === '' || key.owner === UNKNOWN
 
 const frameTag = (sessionId: string, index: number): string => `${sessionId}.${index}`
 
-const sessionOfFrame = (key: KeyParts): string => key.tag.slice(0, key.tag.lastIndexOf('.'))
+const sessionOf = (key: KeyParts): string => key.kind === 'end' ? key.tag : key.tag.slice(0, key.tag.lastIndexOf('.'))
 
 function bySession(frames: readonly KeyParts[]): Record<string, number> {
   const sessions: Record<string, number> = {}
   for (const key of frames) {
-    const sessionId = sessionOfFrame(key)
+    const sessionId = sessionOf(key)
     sessions[sessionId] = (sessions[sessionId] ?? 0) + 1
   }
   return sessions
@@ -182,6 +212,10 @@ export class HeldFrames {
   private toldCount = 0
   private progressed = false
   private why: WaitReason = 'offline'
+  /** The account the last pass was for. */
+  private sender: ScanDestination | null = null
+  /** How many calls of `clear` are under way. Nothing is sent meanwhile. */
+  private clearing = 0
   private toldWhy: HeldSummary['why'] | null = null
   /** Finalizes sent while frames of their session still waited here, and so kept: not sent again until those have gone. */
   private readonly finalizedBeforeFrames = new Set<string>()
@@ -195,14 +229,22 @@ export class HeldFrames {
     options.store.warm?.()
   }
 
-  /** The Scan server in use, for a session that is being opened on it. */
-  serverNow(): string {
-    return this.options.server()
+  /**
+   * The Scan server in use and the account the walk is taken for, for a session that is being opened: what is kept of it is
+   * for both, whatever server is set or whoever signs in later.
+   */
+  async serverNow(): Promise<string> {
+    const server = this.options.server()
+    const walk = await this.options.account.walk()
+    const last = this.options.account.last()
+    // Somebody else has signed in since the walk began, or another server is set: a session opened now is not the walk's account's.
+    const owner = walk && (last ? sameDestination(walk, last) : walk.server === server) ? ownerTag(walk) : UNKNOWN
+    return owner ? `${server}|${owner}` : server
   }
 
   /** Where the server has a session that began without it, or undefined while it does not (see `HeldFramePort`). */
   openedAs(sessionId: string): string | undefined {
-    return this.opened.get(sessionId)
+    return this.opened.get(sessionId) ?? this.options.ledger?.filedAs(sessionId)
   }
 
   /** Keeps a frame. 'full' when no more are taken, 'failed' when the device would not store it. */
@@ -324,19 +366,43 @@ export class HeldFrames {
   }
 
   /**
-   * Deletes every frame kept, cancels what is being sent, and says how many frames went: a withdrawal, or "Delete
-   * frames this phone sent".
+   * Deletes the frames kept, cancels what is being sent, and says how many frames went: a withdrawal, or "Delete frames this
+   * phone sent". Those of another account than the one signed in are not its to delete, and stay.
    */
   async clear(): Promise<number> {
+    this.halt()
+    this.clearing++
+    try {
+      const { now, last } = this.options.account
+      // What waits now. A frame kept after a new yes, while the server is still being asked, is not part of this.
+      const waiting = new Set(await this.options.store.keys())
+      const drop = (account: ScanDestination | null): Promise<number> => this.drop((key) => waiting.has(key.id) && !this.isAnothers(key, account))
+      // An app's sign-in changes on this page alone, so its last answer holds, and nothing is waited for: a page that is left
+      // while a server gives no answer would leave the frames here, to be sent after a later yes.
+      const known = last()
+      const deleted = known && isNativeShell() ? await drop(known) : 0
+      const named = (await this.options.store.keys()).some((id) => waiting.has(id) && !isUnnamed(partsOf(id)))
+      // A browser's sign-in can have changed in another tab, so the server is asked. With no answer, its last one holds.
+      return deleted + await drop(named ? await now() ?? last() : null)
+    } finally {
+      this.clearing--
+    }
+  }
+
+  private halt(): void {
     this.generation++
     this.again = false
     this.said = false
     this.saidFull = false
     this.toldWhy = null
     this.inflight?.abort()
+  }
+
+  private async drop(which: (key: KeyParts) => boolean): Promise<number> {
     let deleted = 0
     for (const id of await this.options.store.keys()) {
-      if (partsOf(id).kind !== 'frame') continue
+      const key = partsOf(id)
+      if (key.kind !== 'frame' || !which(key)) continue
       await this.options.store.delete(id)
       deleted++
     }
@@ -344,13 +410,38 @@ export class HeldFrames {
     return deleted
   }
 
-  /** How many frames of this run wait on this device, for whichever server. */
+  /** How many frames of this run `clear` would delete, for whichever server. */
   async waitingCount(): Promise<number> {
     try {
-      return (await this.frameKeys()).length
+      return (await this.frameKeys()).filter((key) => !this.isAnothers(key, this.known())).length
     } catch {
       return 0
     }
+  }
+
+  /** Who is signed in, for what is said: while the server is being asked, whoever the last pass was for. */
+  private known(): ScanDestination | null {
+    return this.options.account.last() ?? this.sender
+  }
+
+  /** The frames that are spoken of: another account's on the server in use are not. */
+  private async shownKeys(): Promise<KeyParts[]> {
+    return (await this.frameKeys()).filter((key) => !this.isAnothers(key, this.known()))
+  }
+
+  /**
+   * Whether a record is known to have been kept for somebody other than `account`, the one signed in: another account on the
+   * server in use. Null where nobody is known to be. On another server, and after a new sign-in behind a Hub, which names no
+   * account, it may be the same person's: it is spoken of and can be deleted, and is not sent.
+   */
+  private isAnothers(key: KeyParts, account: ScanDestination | null): boolean {
+    return account !== null && account.subject !== null && !isUnnamed(key) && key.server === this.options.server() && key.owner !== ownerTag(account)
+  }
+
+  /** Whether nobody can say whose a frame for the server in use is: none was named, or an earlier sign-in behind a Hub was. */
+  private isUnknown(key: KeyParts): boolean {
+    const known = this.known()
+    return key.owner === UNKNOWN || (!isUnnamed(key) && known?.subject === null && key.owner !== ownerTag(known))
   }
 
   /** The frames of this run of the app, by their ids: any from an earlier one are only waiting to be deleted. */
@@ -377,14 +468,16 @@ export class HeldFrames {
   private async report(added: boolean): Promise<void> {
     try {
       const server = this.options.server()
-      const frames = await this.frameKeys()
+      const frames = await this.shownKeys()
       const elsewhere = frames.filter((key) => key.server !== server)
       // Nothing waited and nothing waits: there is nothing to say, a minute after a minute.
       if (frames.length === 0 && this.toldCount === 0 && !this.progressed) return
       this.progressed = false
       this.toldCount = frames.length
-      const why = this.options.consent() === 'granted' ? this.why : 'consent'
-      const turned = why === 'sign-in' && this.toldWhy !== 'sign-in' && frames.length > 0
+      // Neither a network nor a sign-in says whose they are.
+      const unknown = frames.length > elsewhere.length && frames.every((key) => key.server !== server || this.isUnknown(key))
+      const why = this.options.consent() === 'granted' ? unknown ? 'account' : this.why : 'consent'
+      const turned = (why === 'sign-in' || why === 'account') && this.toldWhy !== why && frames.length > 0
       this.toldWhy = why
       this.options.onChange?.({
         count: frames.length,
@@ -401,7 +494,7 @@ export class HeldFrames {
 
   private async progress(accepted: number): Promise<void> {
     try {
-      const frames = await this.frameKeys()
+      const frames = await this.shownKeys()
       const server = this.options.server()
       this.progressed = true
       this.options.onProgress?.({ here: frames.filter((key) => key.server === server).length, sessions: bySession(frames), accepted })
@@ -413,9 +506,13 @@ export class HeldFrames {
   private async pass(): Promise<void> {
     const { store, consent, server } = this.options
     if (consent() === 'withdrawn') {
-      if ((await store.keys()).some((id) => partsOf(id).kind === 'frame')) await this.clear()
-      // The page where it was withdrawn has deleted them: what was said of them here is out of date.
-      else await this.report(false)
+      // The page where it was withdrawn has deleted that account's, and another's are not that answer's to delete. Those with
+      // no account named go here, if they are still there. If not, what was said of them on this page is out of date.
+      const unnamed = (key: KeyParts): boolean => key.kind === 'frame' && isUnnamed(key)
+      if ((await store.keys()).map(partsOf).some(unnamed)) {
+        this.halt()
+        await this.drop(unnamed)
+      } else await this.report(false)
     }
     const now = (this.options.now ?? (() => Date.now()))()
     const run = await this.options.run()
@@ -436,17 +533,14 @@ export class HeldFrames {
     }
     if (closed > 0) this.options.onDropped?.(closed, 'closed')
     if (expired > 0) this.options.onDropped?.(expired, 'expired')
-    // Without this device's yes only a finalize goes, which holds no picture.
-    const mine = kept.filter((id) => {
-      const key = partsOf(id)
-      return key.server === server() && (key.kind === 'end' || consent() === 'granted')
-    })
-
     const generation = this.generation
+    // Without this device's yes only a finalize goes, which holds no picture.
+    const mine = await this.ownedNow(kept.map(partsOf).filter((key) => key.server === server() && (key.kind === 'end' || consent() === 'granted')))
+
     const sent: Record<string, number> = {}
     let rejected = 0
     // Every frame before any finalize, so that each finalize counts its session's frames.
-    const frames = mine.filter((id) => partsOf(id).kind === 'frame')
+    const frames = mine.filter((key) => key.kind === 'frame').map((key) => key.id)
     let accepted = 0
     if (frames.length > 0) await this.progress(accepted)
     // Frames that stay behind this pass, for want of a yes to send them under.
@@ -454,15 +548,15 @@ export class HeldFrames {
     /** The walks the server takes nothing of for now (`WALK_ONLY_STATUSES`). */
     const stuck = new Set<string>()
     try {
-      for (const id of [...frames, ...mine.filter((id) => partsOf(id).kind === 'end')]) {
+      for (const id of [...frames, ...mine.filter((key) => key.kind === 'end').map((key) => key.id)]) {
         const record = await store.get(id)
         if (!record || stuck.has(record.sessionId)) continue
         // A finalize goes without the yes, but it is what the server counts a session's frames at: one sent ahead of frames
         // that are still here is sent, once, and kept, to go again after them.
-        const ahead = 'finalize' in record ? staying.find((key) => key.server === partsOf(id).server && sessionOfFrame(key) === record.sessionId) : undefined
+        const ahead = 'finalize' in record ? staying.find((key) => key.server === partsOf(id).server && sessionOf(key) === record.sessionId) : undefined
         const behindFrames = ahead !== undefined
         // The server has not been asked for this session yet, so it would answer that it is gone.
-        if (ahead && !this.opened.has(record.sessionId)) {
+        if (ahead && !this.openedAs(record.sessionId)) {
           const waiting = await store.get(ahead.id)
           if (waiting && 'unopened' in waiting && waiting.unopened) continue
         }
@@ -472,6 +566,8 @@ export class HeldFrames {
           if (why) this.why = why
           if (!walkOnly) break
           stuck.add(record.sessionId)
+          // One that began with no server is opened again at the next pass, which has the server put a damaged record right.
+          this.opened.delete(record.sessionId)
           continue
         }
         if (behindFrames && answer === 'sent') {
@@ -499,12 +595,58 @@ export class HeldFrames {
     }
   }
 
-  private async sendRecord(record: HeldRecord, server: string, generation: number): Promise<Answered> {
-    if ('unopened' in record && record.unopened && !this.opened.has(record.sessionId)) {
-      const { answer, why } = await this.open(record.sessionId, server, generation)
-      if (answer !== 'sent') return { answer, why }
+  /**
+   * What may go under the sign-in there is now: what was kept for that account and, of what was kept with none named, the walks
+   * the server has as its own. The rest waits for whoever took it. Also says who the pass sends for (`sender`).
+   */
+  private async ownedNow(keys: KeyParts[]): Promise<KeyParts[]> {
+    const [first] = keys
+    if (!first) return []
+    this.sender = await this.options.account.now()
+    const { sender } = this
+    if (!sender) {
+      // Nobody it could name. A look at the walk tells a sign-in that is wanted from a server out of reach.
+      this.why = (await this.ownerOf(sessionOf(first))).why ?? 'server'
+      return []
     }
-    const path = `/sessions/${this.opened.get(record.sessionId) ?? record.sessionId}`
+    const tag = ownerTag(sender)
+    const owned = new Map<string, boolean>()
+    const mine: KeyParts[] = []
+    for (const key of keys) {
+      const session = sessionOf(key)
+      if (isUnnamed(key) && tag !== '' && !owned.has(session)) {
+        const { subject, why, missing } = sender.subject === null ? {} : await this.ownerOf(session)
+        owned.set(session, subject !== undefined && subject === sender.subject)
+        if (!owned.get(session)) this.why = why ?? 'account'
+        // The server never had the walk and its photos went, unsent, as the app was opened: nothing is left to close.
+        if (missing && !(await this.frameKeys()).some((frame) => sessionOf(frame) === session)) await this.options.store.delete(key.id)
+      }
+      if (isUnnamed(key) ? tag === '' || owned.get(session) : key.owner === tag) mine.push(key)
+    }
+    return mine
+  }
+
+  /** The account the server has a walk under: none for a walk made with no account, or one the server does not have (`missing`). */
+  private async ownerOf(sessionId: string): Promise<{ subject?: unknown, why?: WaitReason, missing?: boolean }> {
+    try {
+      const response = await this.request(`/sessions/${this.openedAs(sessionId) ?? sessionId}`, { headers: this.options.headers?.(), cache: 'no-store', signal: AbortSignal.timeout(SEND_TIMEOUT_MS) })
+      if (response.ok) return { subject: ((await response.json()) as { owner?: { sub?: unknown } }).owner?.sub }
+      return SIGN_IN_STATUSES.includes(response.status) ? { why: 'sign-in' } : { missing: await answerOf(response) === 'gone' }
+    } catch {
+      return { why: 'offline' }
+    }
+  }
+
+  private request(path: string, init: RequestInit): Promise<Response> {
+    return (this.options.fetch ?? ((input, options) => fetch(input, options)))(this.options.url(path), init)
+  }
+
+  private async sendRecord(record: HeldRecord, server: string, generation: number): Promise<Answered> {
+    if ('unopened' in record && record.unopened && !this.openedAs(record.sessionId)) {
+      const opened = await this.open(record.sessionId, server, generation)
+      if (opened.answer !== 'sent') return opened
+    }
+    const path = `/sessions/${this.openedAs(record.sessionId) ?? record.sessionId}`
     if ('finalize' in record) {
       return this.post(server, `${path}/finalize`, record.finalize, { 'Content-Type': 'application/json' }, generation)
     }
@@ -525,28 +667,32 @@ export class HeldFrames {
 
   /**
    * Opens a session that began with no server, under the id its frames carry. Asked for one it has, the server answers for
-   * that one, so asking twice is harmless. A server too old to take an id opens one of its own, and the frames go there.
+   * that one, so asking twice is harmless. A server too old to take an id opens one of its own, and the frames go there, after
+   * a reload too. Whoever opens a walk owns it, so a browser, whose sign-in another tab can change, says whose it is.
    */
   private async open(sessionId: string, server: string, generation: number): Promise<Answered> {
-    return this.post(server, '/sessions', JSON.stringify({ sessionId }), { 'Content-Type': 'application/json' }, generation, async (response) => {
+    const owner = this.sender?.subject && !isNativeShell() ? placeOwnerHeaders(this.sender) : {}
+    return this.post(server, '/sessions', JSON.stringify({ sessionId }), { 'Content-Type': 'application/json', ...owner }, generation, async (response) => {
       const body = await response.json().catch(() => null) as { sessionId?: unknown } | null
       if (typeof body?.sessionId !== 'string') return false
+      if (body.sessionId !== sessionId) this.options.ledger?.add(body.sessionId, sessionId)
       this.opened.set(sessionId, body.sessionId)
       return true
     })
   }
 
   private async post(server: string, path: string, body: BodyInit, headers: Record<string, string>, generation: number, read?: (response: Response) => Promise<boolean>): Promise<Answered> {
-    // Asked again before every request: while a pass runs, the answer can change, another server can be set, and the
-    // rows can be cleared. A finalize needs no yes to send camera frames.
+    // Asked again before every request: while a pass runs, the answer can change, another server can be set, somebody else can
+    // sign in, and the rows can be cleared. A finalize needs no yes to send camera frames.
     const picture = !path.endsWith('/finalize')
-    if (generation !== this.generation || (picture && this.options.consent() !== 'granted') || server !== this.options.server()) return { answer: 'wait' }
+    const account = this.options.account.last() ?? await this.options.account.now()
+    if (generation !== this.generation || this.clearing > 0 || (picture && this.options.consent() !== 'granted') || server !== this.options.server()
+      || !account || !this.sender || !sameDestination(account, this.sender)) return { answer: 'wait' }
     const control = new AbortController()
     const timeout = setTimeout(() => control.abort(), SEND_TIMEOUT_MS)
     this.inflight = control
     try {
-      const send = this.options.fetch ?? ((input: string, init: RequestInit) => fetch(input, init))
-      const response = await send(this.options.url(path), {
+      const response = await this.request(path, {
         method: 'POST',
         headers: { ...this.options.headers?.(), ...headers },
         body,

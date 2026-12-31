@@ -127,8 +127,8 @@ export interface HeldFramePort {
   holdFinalizeNow?(sessionId: string, body: object, server?: string, at?: number): boolean
   /** Lets go of a kept frame the server has after all. */
   release(sessionId: string, index: number): Promise<void>
-  /** The Scan server in use, for a session that is being opened on it. */
-  serverNow?(): string
+  /** The Scan server in use and the walk's account, for a session that is being opened: handed back as `server` with what is kept of it. */
+  serverNow?(): string | Promise<string>
   /**
    * The id the server files a session under that began with no server (`unopened`), or undefined until `send` has opened it
    * there. The same id, but for a server too old to be told one.
@@ -402,7 +402,7 @@ export class KeyframeStreamer {
   private _openOwed = false
   /** What reading and encoding a frame takes, in milliseconds, as a running average. */
   private _captureMs = 0
-  /** The Scan server the open session is on. */
+  /** The Scan server the open session is on, and the walk's account (`HeldFramePort.serverNow`). */
   private _sessionServer: string | undefined
   /** Sessions with a frame kept for later, whose finalize is sent again after it. */
   private _heldSessions = new Set<string>()
@@ -669,7 +669,8 @@ export class KeyframeStreamer {
     if (this._state !== 'idle') return
     this._state = 'starting'
     let sessionId: string
-    // The server the request below goes to: what is kept of this session is for it, whatever is set later.
+    // The server the request below goes to, and the account of this walk: what is kept of this session is for them, whatever is
+    // set and whoever signs in later.
     const server = this.held?.serverNow?.()
     // Named here, where frames can be kept, so that a walk can begin with no server and be opened on it later under the same
     // id. A server that did open it, and whose answer was lost, answers for the same session then.
@@ -690,12 +691,13 @@ export class KeyframeStreamer {
       }
       throw e
     }
+    const sessionServer = await server
 
     // Activation. This is outside the try on purpose: once the session is active,
     // a throw from a listener below must not roll the state back to idle while the
     // poll interval and the session id are live.
     this._sessionId = sessionId
-    this._sessionServer = server
+    this._sessionServer = sessionServer
     this._opened.add(sessionId)
     if (unopened) this._unopened.add(sessionId)
     this._index = 0

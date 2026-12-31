@@ -407,6 +407,8 @@ interface LedgerEntry {
   id: string
   /** The origin of the Scan server the session was opened on, or '' for one noted before servers were kept. */
   server: string
+  /** The id this phone gave the session, where a server too old to be told one filed it under `id` (./held-frames.ts). */
+  of?: string
 }
 
 interface LedgerRecord {
@@ -448,7 +450,8 @@ export class KeyframeSessionLedger {
         const entry = item as Partial<LedgerEntry> | null
         if (!entry || typeof entry.id !== 'string' || !SESSION_ID_RE.test(entry.id)) continue
         byId.delete(entry.id)
-        byId.set(entry.id, { id: entry.id, server: typeof entry.server === 'string' ? entry.server : '' })
+        const of = typeof entry.of === 'string' && SESSION_ID_RE.test(entry.of) ? { of: entry.of } : {}
+        byId.set(entry.id, { id: entry.id, server: typeof entry.server === 'string' ? entry.server : '', ...of })
       }
       const forgotten = typeof parsed?.forgotten === 'number' && Number.isFinite(parsed.forgotten) && parsed.forgotten > 0 ? Math.floor(parsed.forgotten) : 0
       return { entries: [...byId.values()], forgotten }
@@ -484,12 +487,15 @@ export class KeyframeSessionLedger {
     return this.read().forgotten
   }
 
-  /** Notes a session this device has opened on the Scan server in use. Not a session id: ignored. Beyond the limit the oldest are let go and counted. */
-  add(sessionId: string): void {
+  /**
+   * Notes a session this device has opened on the Scan server in use, with the walk it is `of` where that server gave it an id
+   * of its own. Not a session id: ignored. Beyond the limit the oldest are let go and counted.
+   */
+  add(sessionId: string, of?: string): void {
     if (!SESSION_ID_RE.test(sessionId)) return
     const record = this.read()
     const entries = record.entries.filter((entry) => entry.id !== sessionId)
-    entries.push({ id: sessionId, server: this.server() })
+    entries.push({ id: sessionId, server: this.server(), ...(of ? { of } : {}) })
     const letGo = Math.max(0, entries.length - this.limit)
     this.write({ entries: entries.slice(letGo), forgotten: record.forgotten + letGo })
   }
@@ -500,9 +506,14 @@ export class KeyframeSessionLedger {
     this.write({ entries: record.entries.filter((entry) => !gone.has(entry.id)), forgotten: record.forgotten })
   }
 
-  /** How many sessions on the Scan server in use this phone remembers. */
+  /** The id a server too old to be told one gave this phone's session `sessionId`, or undefined for one it has under that id. */
+  filedAs(sessionId: string): string | undefined {
+    return this.read().entries.find((entry) => entry.of === sessionId)?.id
+  }
+
+  /** How many sessions on the Scan server in use this phone remembers. One with two ids is one. */
   get count(): number {
-    return this.ids().length
+    return new Set(this.read().entries.filter((entry) => this.isHere(entry)).map((entry) => entry.of ?? entry.id)).size
   }
 }
 
@@ -590,6 +601,8 @@ export async function deleteSentFrames(
   const result: DeleteSentFramesResult = { deleted: 0, alreadyGone: 0, pending: 0, failed: 0, offline: false, elsewhere: ledger.elsewhere, forgotten: ledger.forgotten }
   const done: string[] = []
   for (const sessionId of ledger.ids()) {
+    // Counted under the id the server gave it. Asked for under the phone's own too, which its scan names.
+    const counted = ledger.filedAs(sessionId) === undefined ? 1 : 0
     // ?withScans=1 also removes every scan made from the session's frames, and their object crops (server/main.ts).
     const query = options.withScans ? '?withScans=1' : ''
     const silent = AbortSignal.timeout(DELETE_TIMEOUT_MS)
@@ -606,7 +619,7 @@ export async function deleteSentFrames(
       // Hidden on the server from now on, and deleted when the job reading it has ended: kept, to be asked about again.
       result.pending += 1
     } else if (response.ok) {
-      result.deleted += 1
+      result.deleted += counted
       done.push(sessionId)
       const scans = options.withScans ? (await replyObject(response))?.['scans'] : undefined
       // A server from before ?withScans ignores it: the frames go, the scans stay, and its reply lists no scans.
@@ -617,7 +630,7 @@ export async function deleteSentFrames(
         : 0
       if (others > 0) result.scansOfOthers = (result.scansOfOthers ?? 0) + others
     } else if (response.status === 404 && (await replyObject(response))?.['error'] === SESSION_NOT_FOUND) {
-      result.alreadyGone += 1
+      result.alreadyGone += counted
       done.push(sessionId)
     } else if (response.status === 409) {
       result.failed += 1

@@ -31,8 +31,8 @@ test('the atomic writer writes a temporary file beside the target and renames it
 
 test('every place that rewrites a scan sidecar goes through it', () => {
   // The six scan writers cover ingest, calibration, reassignment, merging, the consented Quest room and the street address.
-  assert.equal(main.split('writeJsonAtomic(').length - 1, 15,
-    'the definition, six scan writers, four Quest session or frame writers, one mask receipt, two walk records and the access upgrade')
+  assert.equal(main.split('writeJsonAtomic(').length - 1, 16,
+    'the definition, six scan writers, four Quest session or frame writers, one mask receipt, three walk records and the access upgrade')
   const prepare = main.slice(main.indexOf('async function prepareShareLinks('), main.indexOf('await prepareShareLinks()'))
   assert.match(prepare, /await withWorldLock\(slug,[^]*retireSharedLinks\(world\)[^]*await writeJsonAtomic\(path, world\)/,
     'the access upgrade saves the entire world under lock with the atomic writer')
@@ -43,6 +43,8 @@ test('every place that rewrites a scan sidecar goes through it', () => {
     'a station capture rewrites the walk record whole')
   assert.match(main, /record\['sync'\] = [^\n]+\n[^\n]+\n\s+\/\/ [^\n]+\n\s+await writeJsonAtomic\(`\$\{dir\}\/session\.json`, record\)/,
     'and so does a take\'s sync')
+  assert.match(main, /withSessionRecordLock\(sessionId, async \(\) => \{\s*if \(await isSessionOpen\(sessionId\)\) return false\n\s+await writeJsonAtomic\(`\$\{SESSIONS_DIR\}\/\$\{sessionId\}\/session\.json`, record\)/,
+    'a walk is opened with a whole record, and never over one that is there')
   assert.doesNotMatch(main, /fs\.writeFile\(`\$\{(opts\.sessionDir|dir)\}\/session\.json`/, 'no walk record is written in place there')
   assert.match(main,
     /writeJsonAtomic\(scanMetaPath\(scan\.filename\), \{\s*\.\.\.previous, sceneGraph: room, \.\.\.\(attach \? \{ roomMesh: mesh \} : \{\}\), \.\.\.boxes\?\.patch,\s*\}\)/,

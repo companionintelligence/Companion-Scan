@@ -183,6 +183,8 @@ import {
   deleteStreamedSession,
   holdSessionDeletion,
   releaseSessionDeletion,
+  scanSessionsToDelete,
+  scansMadeFromSession,
   type SessionDeletionJobs,
   type SessionDeleteReply,
   withSessionRecordLock,
@@ -941,6 +943,20 @@ const autoBuild = AUTO_BUILD_AFTER_MS === null ? null : new AutoBuild({
     return job !== null
   },
 })
+
+/**
+ * Has a scan wait for its build where its walk is closed with enough photos. Photos and scans can wait on a phone, so either
+ * may come last. A copy saved in the middle of a walk is left out: the finished walk comes as a scan of its own.
+ */
+async function buildClosedWalk(filename: string): Promise<void> {
+  try {
+    const scan = autoBuild && await readScanSidecar(filename)
+    const walk = typeof scan?.['sessionId'] === 'string' && scan['autoSaved'] !== true ? await sessionRecordOf(scan['sessionId']) : null
+    if (walk?.['finalizedAt'] && Number(walk['keyframeCount']) >= MIN_WALK_KEYFRAMES) autoBuild?.saved(filename)
+  } catch (error) {
+    console.warn(`[auto-build] could not look at the walk of ${escapeControlChars(filename)} (${errorKind(error)})`)
+  }
+}
 
 // Boot-time crash recovery (ADR 0003 "Crash recovery") runs at the bottom of
 // this file, right before `serve(...)` — NOT here. Recovery seeds the
@@ -1930,6 +1946,7 @@ app.post('/upload-scan', (c) => withdrawnSessions.whileArriving(c.req.header(UPL
       void queueFloorPlanOnUpload(filename, sanitised?.metadata ?? null)
       // A scan from a phone that said yes to address lookups, with a position and no address, gets named (wave 32).
       void queueScanAddressOnUpload(filename, sanitised?.metadata ?? null)
+      void buildClosedWalk(filename)
     }
     const addedTo = storedSidecar ? scanProjectIdOfText(storedSidecar) : null
     broadcast(
@@ -2728,6 +2745,9 @@ function sessionDeletionJobs(
   }
 }
 
+/** Whose mark it is when a scan is deleted by its own name: the walk's photos go with it, and another scan of the walk is still taken. */
+const photosOf = (account: string | null): string => JSON.stringify(['photos', account])
+
 // DELETE /scans/:filename answers 200, 202 (a job was still working on the scan: it was asked to stop, and the deletion
 // finishes as soon as it has ended), 404 (nothing of it is here), 500 or 503 (the scan is not found, and the scans folder
 // cannot tell that it is gone, or holds no scan and never has while a world still lists this one). Never 409 for a running
@@ -2789,7 +2809,15 @@ app.delete('/scans/:filename', async (c) => {
       }, 409)
     }
   }
+  // Its walks' photos go with it. Those a phone has yet to send would open the walk again: POST /sessions refuses them. Not
+  // where this is a copy saved in the middle of the walk: the finished scan may still be on the phone, and needs them.
+  const account = SESSION_GUARD_ON ? (await requestOwner(c))?.sub ?? null : null
+  const walks = (await readScanSidecar(filename))?.['autoSaved'] === true ? []
+    : await scanSessionsToDelete({ scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR, filename }).catch((): string[] => [])
+  const marks = walks.map((walk) => withdrawnSessions.mark(photosOf(account), walk))
   const reply = await deleteScanAndReplaced(filename)
+  if (reply.status === 200 || reply.status === 202) await Promise.all(marks.map((mark) => mark.keep()))
+  else for (const mark of marks) mark.undo()
   if (reply.status === 200) broadcast({ type: EVENT.SCAN_DELETED, filename })
   return c.json(reply.body, reply.status)
 })
@@ -2916,6 +2944,23 @@ const questEnrichment = process.env.SCAN_QUEST_ENRICH === '1' && engine.mode ===
     }, process.env.SCAN_QUEST_ENRICH_MAX_FRAMES)
   : null
 
+/**
+ * Whether a walk's folder holds a record, and so is open. One that is damaged (cut short by a full disk or a power cut, which
+ * an earlier version could leave as the walk was opened) counts only where there is anything beside it, but for a write that
+ * was cut short too: whose that is, nothing says. By itself it is written anew, or the walk could never take a photo.
+ */
+async function isSessionOpen(sessionId: string): Promise<boolean> {
+  const dir = `${SESSIONS_DIR}/${sessionId}`
+  let text: string
+  try {
+    text = await fs.readFile(`${dir}/session.json`, 'utf8')
+  } catch (error) {
+    if (isNotFound(error)) return false
+    throw error
+  }
+  return parseJsonObject(text) !== null || (await fs.readdir(dir)).some((name) => name !== 'session.json' && !name.endsWith('.tmp'))
+}
+
 app.post('/sessions', async (c) => {
   // Where a streamed capture's session id is minted and its directory made. The server names a session, except one that
   // began on a phone with no server to ask: that phone names it (a random UUID and nothing else, CLIENT_SESSION_ID_RE) and
@@ -2943,6 +2988,10 @@ app.post('/sessions', async (c) => {
   const takeId = isTakeId(body.takeId) ? body.takeId : null
   const clientId = takeId && isClientId(body.clientId) ? body.clientId : null
 
+  // Whoever opens a walk owns it. A phone that kept its photos says whose they are, and another account does not get them.
+  if (!destinationMatches(c, owner)) return c.json({ error: 'Only the owner of this walk can add to it.' }, 403)
+  // Its scan was deleted while its photos waited on the phone, which lets go of them at this answer (src/capture/held-frames.ts).
+  if (withdrawnSessions.has(photosOf(SESSION_GUARD_ON ? owner?.sub ?? null : null), sessionId)) return c.json({ error: 'Session not found' }, 404)
   await fs.mkdir(`${SESSIONS_DIR}/${sessionId}`, { recursive: true })
   const record = {
     sessionId,
@@ -2955,12 +3004,14 @@ app.post('/sessions', async (c) => {
     ...(owner && !takeId && automaticMasksEnabled() ? { maskAutoEligible: true } : {}),
     ...(questEnrichment && (owner || !SESSION_GUARD_ON) ? { questEnrichmentEligible: true } : {}),
   }
-  try {
-    await fs.writeFile(`${SESSIONS_DIR}/${sessionId}/session.json`, JSON.stringify(record, null, 2), { flag: 'wx' })
-  } catch (error) {
+  const made = await withSessionRecordLock(sessionId, async () => {
+    if (await isSessionOpen(sessionId)) return false
+    await writeJsonAtomic(`${SESSIONS_DIR}/${sessionId}/session.json`, record)
+    return true
+  })
+  if (!made) {
     // Opened already, by the same phone: its first request's answer was lost, or two of its senders asked. Nothing of the
     // record is said, and nothing is written over.
-    if ((error as { code?: unknown }).code !== 'EEXIST') throw error
     if (await madeByAnotherAccount(c, () => sessionRecordOf(sessionId))) return c.json({ error: 'Only the owner of this walk can add to it.' }, 403)
     return c.json({ sessionId }, 200)
   }
@@ -3740,6 +3791,10 @@ app.post('/sessions/:id/finalize', async (c) => {
         // A save from the middle of a walk holds a piece of it. The finished walk is the one to build.
         if (keyframeCount >= MIN_WALK_KEYFRAMES && !savedMidWalk(await readScanSidecar(glbFilename))) autoBuild?.saved(glbFilename)
       } catch { /* glb not uploaded yet — upload-scan enqueues on arrival */ }
+    } else if (!namesScan && !registeredScan && keyframeCount >= MIN_WALK_KEYFRAMES) {
+      // Closed by a phone that had not uploaded the scan yet, and so had no name for it. It may be here by now.
+      void scansMadeFromSession(SCANS_DIR, SESSIONS_DIR, id).then(({ filenames }) => Promise.all(filenames.map(buildClosedWalk)))
+        .catch((error: unknown) => console.warn(`[auto-build] could not look for the scan of a closed walk (${errorKind(error)})`))
     }
     // `record` is `Record<string, unknown>` (read back from session.json), but
     // `sessionId` is always the string minted by `POST /sessions` — narrowing

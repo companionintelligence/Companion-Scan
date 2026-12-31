@@ -55,6 +55,9 @@ put('setInterval', (fn: () => void, ms: number) => intervals.push([fn, ms]))
 
 const server = { status: 200, sent: [] as string[], signals: [] as AbortSignal[], gate: null as Promise<void> | null }
 put('fetch', async (url: string, init: RequestInit) => {
+  // Who is signed in is asked before anything is sent: nobody, on a server with no accounts.
+  if (url === '/authenticate/whoami?optional=1') return new Response(null, { status: 204 })
+  if (url === '/authenticate/status') return Response.json({ enabled: false })
   server.sent.push(url)
   server.signals.push(init.signal!)
   if (server.gate) await server.gate
@@ -412,6 +415,43 @@ test('a device that keeps no more says so', async (t) => {
   assert.equal(page.text('status-text'), 'This device keeps no more camera frames\n• New ones are not kept until these are sent')
 })
 
+test('photos turned off in Settings on Home are deleted there, whoever they were kept for: nobody is signed in', async () => {
+  await fresh()
+  // A second copy of the module: no scanner has mounted in it, as on Home.
+  const home = '../../../src/ui/keyframe-consent-ui.ts?home'
+  const { settingsPhotos } = await import(home) as typeof import('../../../src/ui/keyframe-consent-ui.ts')
+  await keep(0)
+  await store.put({ id: `${Date.now()}|frame|sess-b.0|${RUN}|${ORIGIN}|${encodeURIComponent('["anna",null]')}`, sessionId: 'sess-b', index: 0, image: new ArrayBuffer(4), meta: '{}' })
+  await settingsPhotos().set(true)
+  assert.equal((await store.keys()).length, 2)
+  // A server with accounts, and nobody signed in to it.
+  const { fetch } = globalThis
+  put('fetch', async (url: string) => url === '/authenticate/status' ? Response.json({ enabled: true }) : new Response(null, { status: 204 }))
+  try {
+    await settingsPhotos().set(false)
+  } finally {
+    put('fetch', fetch)
+  }
+  assert.deepEqual(await store.keys(), [])
+})
+
+test('"Delete photos this phone sent" in Settings on Home deletes those that still wait too, and says so', async (t) => {
+  await fresh()
+  const home = '../../../src/ui/keyframe-consent-ui.ts?home'
+  const { settingsPhotos } = await import(home) as typeof import('../../../src/ui/keyframe-consent-ui.ts')
+  const ledger = new KeyframeSessionLedger()
+  const walk = 'sess-11111111-1111-4111-8111-111111111111'
+  t.after(() => ledger.remove([walk]))
+  await keep(0)
+  await keep(1)
+  answer('granted')
+  ledger.add(walk)
+  const said = await settingsPhotos().deleteSent()
+  assert.deepEqual(await store.keys(), [])
+  assert.match(said, /^Deleted the frames .*from 1 scan session on your server\./)
+  assert.match(said, / 2 camera frames still waiting on this phone were deleted, unsent\.$/)
+})
+
 test('the sign-in link over the editor opens a tab that starts with this run', (t) => {
   const page = dom(t, 'editor')
   const tab = { opener: {} as unknown, location: { href: '' } }
@@ -499,6 +539,7 @@ test('while kept frames are sent, the row and the streamer hear after each one h
   const holds = [0, 1].map(() => new Promise<void>((resolve) => turns.push(resolve)))
   let asked = 0
   put('fetch', async (url: string, init: RequestInit) => {
+    if (url.startsWith('/authenticate/')) return real(url, init)
     server.sent.push(url)
     server.signals.push(init.signal!)
     await holds[asked++]

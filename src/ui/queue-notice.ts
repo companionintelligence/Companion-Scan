@@ -125,10 +125,11 @@ export function queueNoticeLines(message: QueueMessage): QueueNoticeLines | null
         priority: 'sticky',
       }
     case 'frames-held':
-      // Said as a wait begins, and as it turns into one for a sign-in. Frames kept for another server, or with no yes
-      // for this one, are no news: nothing that just happened put them there.
+      // Said as a wait begins, and as it turns into one for a sign-in or an account. Frames kept for another server, or with
+      // no yes for this one, are no news: nothing that just happened put them there.
       if (!message.added || !message.count) return null
       if (message.why === 'sign-in') return { status: 'The server asked you to sign in\n• Camera frames are kept while the app stays open', priority: 'sticky' }
+      if (message.why === 'account') return { status: 'Camera frames kept on this device\n• Original account unknown, so they might not be sent', priority: 'sticky' }
       if (message.why !== 'offline') return null
       return { status: 'Offline — camera frames kept on this device\n• Sent when you are back online, if the app is still open', priority: 'normal' }
     case 'frames-full':

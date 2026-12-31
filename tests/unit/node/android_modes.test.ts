@@ -40,6 +40,13 @@ test('Android routing is pinned to this page, preserves pairing and fails closed
     assert.equal(det.label, 'cup')
     assert.equal(det.description, 'Local suggestion · mug')
     assert.equal((await detectHere(blob, false))[0].description, '')
+    // What the plugin says of a photo it cannot read, a detector it cannot load, and one still at work.
+    for (const reason of ['On-device detection unavailable', 'Detector unavailable for this device', 'Photo too large or detector busy']) {
+      Object.assign(shell, { Plugins: { ScanLocal: { detect: async () => { throw new Error(reason) } } } })
+      await assert.rejects(detectHere(blob, true), { name: 'LocalDetectionError', message: reason })
+    }
+    Object.assign(shell, { Plugins: {} })
+    await assert.rejects(detectHere(blob, true), { name: 'LocalDetectionError' })
   } finally {
     for (const key of Object.keys(stubs)) {
       if (old[key]) Object.defineProperty(globalThis, key, old[key])

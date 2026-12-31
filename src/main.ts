@@ -186,7 +186,7 @@ import type { WaitingScan } from './project/home-model.ts'
 import { roomForSave, type NewRoom } from './project/new-room.ts'
 import { refreshAccountState, watchAccountState } from './ui/account-chip.ts'
 import { HEADSET_STEPS, openHelp } from './ui/help-page.ts'
-import { detectHere, nativeDetection, modeCopy } from './inference/android.ts'
+import { detectHere, LocalDetectionError, nativeDetection, modeCopy } from './inference/android.ts'
 import { androidMode, apiBase, apiUrl, appHasNoServer, staticScanSite, capturePlaceRequest, captureSession, editorPath, isAndroidShell, isCapacitorShell, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT, shellSessionReady } from './shared/api-base.ts'
 import { leavePage } from './shared/portal-session.ts'
 import { signedHref } from './shared/url-token.ts'
@@ -2290,7 +2290,7 @@ async function main() {
               // why instead, as nothing else on the camera says it (NoServerPhotoLines): once a walk for each reason
               // on auto, every time for a tap of the shutter.
               const quality = frameQuality ? await frameQuality.catch(() => null) : null
-              const said = photoEngine === 'nanodet' ? 'Photo kept · Local detection unavailable' : noServerPhotoLines.line(quality, photoTapped)
+              const said = noServerPhotoLines.line(quality, photoTapped)
               if (said) overlay.setStatus(said, 'sticky')
             } else if (awayServer) {
               const server = new URL(apiUrl('/'), location.href).href
@@ -2338,6 +2338,11 @@ async function main() {
           default:
             overlay.setStatus('✕ This device couldn\'t name things\n• Try again, or use your server in Settings', 'sticky')
         }
+      } else if (e instanceof LocalDetectionError) {
+        // The Android app's own detector gave no answer. The photo is kept, or it says why not, as with no Scan server.
+        const quality = frameQuality ? await frameQuality.catch(() => null) : null
+        const said = noServerPhotoLines.line(quality, photoTapped, 'Photo kept · Local detection unavailable')
+        if (said) overlay.setStatus(said, 'sticky')
       } else {
         const message = e instanceof Error ? e.message : String(e)
         const name = e instanceof Error ? e.name : ''
@@ -2964,6 +2969,7 @@ async function main() {
     streamer: kfStreamer,
     footer: androidMode() === 'local' ? null : document.getElementById('panel-footer'),
     readOnly: readOnlyScanner || androidMode() === 'local',
+    walkAccount: () => walkDestination,
     finalizePayload: () => ({
       glbFilename: currentSessionGlbFilename,
       pointCount: pointCloud.count,
