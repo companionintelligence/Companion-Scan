@@ -16,7 +16,7 @@ import { extraProbes, offsetProbes, tiltedFloorProbes } from './offset-probes.mj
 
 const [rooms, walks, models, output, option] = process.argv.slice(2)
 assert(process.argv.length <= 7 && [undefined, '--offsets', '--extra', '--tilted'].includes(option),
-  'Expected --offsets, --extra or no option')
+  'Expected --offsets, --extra, --tilted or no option')
 const group = option ? option.slice(2) : 'vertical'
 assert(rooms && walks && models && output, 'Expected ROOMS RGBD MODELS NEW_OUTPUT')
 await mkdir(output)
