@@ -2981,8 +2981,9 @@ async function main() {
   // A scan streams by default only once it has been given. It also owns the panel's "Camera frames" row.
   const cameraFrames = mountKeyframeFrames({
     streamer: kfStreamer,
-    footer: androidMode() === 'local' ? null : document.getElementById('panel-footer'),
-    readOnly: readOnlyScanner || androidMode() === 'local',
+    // Read as they are used: a fresh Android app is in Local mode until it connects its first server, on this same page.
+    get footer() { return androidMode() === 'local' ? null : document.getElementById('panel-footer') },
+    get readOnly() { return readOnlyScanner || androidMode() === 'local' },
     walkAccount: () => walkDestination,
     finalizePayload: () => ({
       glbFilename: currentSessionGlbFilename,

@@ -310,10 +310,13 @@ export function mountKeptFrames(): void {
 
 export interface KeyframeFramesOptions {
   streamer: StreamerPort
-  /** The side panel's footer. Without it there is no row, and the dialog and the rules still work. */
-  footer: HTMLElement | null
-  /** True when another tab is the scanner: this page starts nothing. */
-  readOnly: boolean
+  /**
+   * The side panel's footer. Without it there is no row, and the dialog and the rules still work. Read again, like
+   * `readOnly`, when a server is set: a phone app connects its first one without loading the page again.
+   */
+  readonly footer: HTMLElement | null
+  /** True when another tab is the scanner, or in Local mode: this page starts nothing. */
+  readonly readOnly: boolean
   /** The payload the finalize POST carries when a stream is abandoned. */
   finalizePayload: () => FinalizePayload
   /** Whether the scanner is running. */
@@ -389,28 +392,34 @@ export function mountKeyframeFrames(opts: KeyframeFramesOptions): KeyframeFrames
     waitingFrames: async () => await held?.waitingCount() ?? 0,
     confirmDeleteScans: () => confirm(CONFIRM_DELETE_SCANS_TEXT),
     dropScans: opts.dropScans,
-    readOnly: opts.readOnly,
+    get readOnly() { return opts.readOnly },
     canStreamNow: opts.canStreamNow,
   })
   followConsent(consent)
-  row = opts.footer
-    ? mountConsentRow({ container: opts.footer, consent, ledger, controller, streaming: () => opts.streamer.active })
-    : null
+  const drawRow = (): void => {
+    const container = row ? null : opts.footer
+    if (container) row = mountConsentRow({ container, consent, ledger, controller, streaming: () => opts.streamer.active })
+  }
+  drawRow()
   // A yes was given for a Scan server. When the device is pointed at another one the yes no longer counts: sending stops, and
   // the row asks again. The list of sessions is redrawn for the server now in use.
   globalThis.addEventListener?.(SCAN_SERVER_CHANGE_EVENT, () => {
     consent.refresh()
+    drawRow()
     row?.refresh()
+    keepFrames()
   })
   // The writer tab sends what is kept, as it sends the offline queue. After the listener above, so that a change of
-  // server is known before anything is sent.
-  if (held && !opts.readOnly) {
+  // server is known before anything is sent. Once: with the first server, where the page opened with none.
+  function keepFrames(): void {
+    if (!held || opts.readOnly || opts.streamer.held === held) return
     opts.streamer.held = held
     // The next frame goes at once to find out, when something has changed: the person may have signed in.
     for (const event of ['online', RETRY_HELD_EVENT]) globalThis.addEventListener?.(event, () => opts.streamer.retryNow?.())
     globalThis.addEventListener?.(SCAN_SERVER_CHANGE_EVENT, () => opts.streamer.retryNow?.(true))
     sendKeptFrames(held)
   }
+  keepFrames()
   const frames: KeyframeFrames = {
     consent,
     requestStart: (start) => controller.requestStart(start),

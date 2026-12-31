@@ -403,6 +403,31 @@ test.describe('the first run', () => {
     await expect.poll(outboxes, { message: 'the outbox is open' }).toBe(1)
   })
 
+  test('a fresh app sends the photos of its first walk, on the page that connected its first server', async ({ page, baseURL }) => {
+    // Served as the app's own bundle, as above: only there does the page open in Local mode and leave it by connecting.
+    await androidApp(page)
+    await page.route('https://localhost/**', async (route) => {
+      const url = new URL(route.request().url())
+      await route.fulfill({ response: await route.fetch({ url: `${new URL(baseURL!).origin}${url.pathname}${url.search}` }) })
+    })
+    await scanServer(page)
+    const opened = sessionsOpened(page)
+    await page.goto('https://localhost/?mock=xr8&firstrun=welcome')
+    await bootReady(page)
+    await page.getByRole('button', { name: 'Type the address' }).click()
+    const sheet = page.locator('.fp-sheet.fp-address')
+    await sheet.getByRole('textbox', { name: 'Address' }).fill(HOST)
+    await sheet.getByRole('button', { name: 'Connect' }).click()
+    await page.locator('.fp-page.fp-first-room').getByRole('button', { name: 'Start with photos for 3D' }).click()
+    await walking(page)
+    expect(await consentRecord(page)).toMatchObject({ state: 'granted', server: ORIGIN })
+    await expect.poll(() => opened.length, { timeout: 15_000, message: 'a keyframe session opened on the server' }).toBeGreaterThan(0)
+    // The panel has the row that turns them off and no longer says that nothing is uploaded.
+    await expect(page.locator('#panel-footer #keyframe-consent-switch')).toHaveAttribute('aria-checked', 'true')
+    await expect(page.locator('#panel-footer')).not.toContainText('No uploads')
+    await expect(page.locator('#panel-footer')).toContainText('Send photos to your server')
+  })
+
   test('A02b: a typed server with sign-in on asks which sign-in and Cancel leaves the welcome page', async ({ page }) => {
     await androidApp(page)
     await scanServer(page, { signIn: true })

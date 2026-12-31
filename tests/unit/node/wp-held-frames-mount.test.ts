@@ -274,6 +274,44 @@ test('a read-only page sends nothing, deletes nothing and gives the streamer now
   assert.equal(port.held, undefined)
 })
 
+test('a page that opened in Local mode starts sending and keeping once it connects its first server', async (t) => {
+  const page = dom(t)
+  await fresh()
+  await keep(0)
+  const { port } = streamer()
+  let local = true
+  let starts = 0
+  port.start = async () => { starts += 1 }
+  const frames = mountKeyframeFrames({
+    streamer: port,
+    get footer() { return local ? null : page.footer as unknown as HTMLElement },
+    get readOnly() { return local },
+    finalizePayload: () => ({}),
+    canStreamNow: () => true,
+  })
+  await settle()
+  assert.equal(frames.autoStart(), false, 'Local mode sends nothing, whatever was answered for a server')
+  assert.deepEqual([server.sent, port.held, page.byId('keyframe-consent-switch')], [[], undefined, null])
+
+  local = false
+  emit(SCAN_SERVER_CHANGE_EVENT)
+  await settle()
+  assert.ok(port.held, 'the streamer has somewhere to keep what it cannot send')
+  assert.deepEqual(server.sent, ['/sessions/sess-a/keyframes'])
+  assert.equal(page.byId('keyframe-consent-switch')!.getAttribute('aria-checked'), 'true')
+  assert.equal(frames.autoStart(), true)
+  assert.equal(starts, 1)
+
+  // A later change of server mounts nothing twice.
+  const { held } = port
+  const timers = intervals.length
+  emit(SCAN_SERVER_CHANGE_EVENT)
+  await settle()
+  assert.equal(port.held, held)
+  assert.equal(intervals.length, timers)
+  assert.equal(page.footer.children.length, 1)
+})
+
 test('the editor sends what is kept with the yes, and nothing without it', async () => {
   await fresh()
   answer('unset')
