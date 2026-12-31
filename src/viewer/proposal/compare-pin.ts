@@ -4,6 +4,9 @@ import {
   createWebXRAnchors,
   forgetPersistedAnchor,
   MAX_PERSISTENT_ANCHORS,
+  restoreAnchors,
+  type AnchorCapability,
+  type PersistedAnchor,
   type AnchorHandle,
   type PersistentAnchorStore,
   type WebXRAnchors,
@@ -48,19 +51,36 @@ export function savedPin(scope: PinScope | null, store = createPersistentAnchorS
     : undefined
 }
 
-type Runtime = Pick<
-  WebXRAnchors,
-  | 'onFrame'
-  | 'usable'
-  | 'supportsPersistence'
-  | 'createAnchor'
-  | 'release'
-  | 'anchorPose'
-  | 'restorePersistentAnchor'
-  | 'requestPersistentHandle'
-  | 'deletePersistentAnchor'
-  | 'dispose'
->
+// Refusal counters can change independently. A new record, even if it reuses
+// a runtime UUID, must never inherit this review's consent or bookkeeping.
+function selectedPin(
+  scope: PinScope,
+  store: PersistentAnchorStore,
+  row: PersistedAnchor,
+  active: () => boolean,
+) {
+  const owned = () => {
+    if (!active()) return false
+    const actual = savedPin(scope, store)
+    return (
+      actual?.uuid === row.uuid &&
+      actual.savedAtMs === row.savedAtMs &&
+      actual.role === row.role &&
+      actual.projectId === row.projectId &&
+      actual.frameId === row.frameId
+    )
+  }
+  // Limit the shared resolver to the selected row. It counts explicit refusals
+  // once per XR session and leaves recent, timed out and unrelated rows alone.
+  const selected: PersistentAnchorStore = {
+    list: () => (owned() ? [row] : []),
+    save: (next) => (owned() && next.uuid === row.uuid ? store.save(next) : { ok: false, reason: 'invalid' }),
+    remove: (uuid) => uuid === row.uuid && owned() && store.remove(uuid),
+  }
+  return { owned, selected }
+}
+
+type Runtime = AnchorCapability & Pick<WebXRAnchors, 'onFrame' | 'usable' | 'dispose'>
 export type PinController = ReturnType<typeof createPin>
 type Intent = 'place' | 'save' | 'restore'
 
@@ -97,7 +117,9 @@ export function createPin(
   let status = ''
   let closed = false
   let tracked = false
-  let saved = false
+  // Bind before requestSession opens the headset's permission UI.
+  const requested = intent === 'restore' ? savedPin(scope, store) : undefined
+  let saved: ReturnType<typeof selectedPin> | undefined
   let last = 0
   let began = 0
   const current = () => !closed && (!scope || scope.current())
@@ -113,18 +135,24 @@ export function createPin(
     tracked = false
     say(reason)
   }
-  async function restore(api: Runtime, uuid: string) {
-    const result = await api.restorePersistentAnchor(uuid)
-    if (result.status !== 'restored') {
-      fail('Pin unavailable. Exit AR and retry.')
+  async function restore(api: Runtime, target: ReturnType<typeof selectedPin>) {
+    const result = await restoreAnchors(api, target.selected)
+    const restored = result.restored[0]
+    if (!restored) {
+      fail(
+        result.forgotten.length
+          ? 'Old pin expired. Exit AR to place again.'
+          : 'Pin unavailable. Exit AR and retry.',
+      )
       return
     }
-    if (!current()) {
-      api.release(result.handle)
+    if (!target.owned()) {
+      api.release(restored.handle)
+      fail('Pin changed. Exit AR and reopen.')
       return
     }
-    handle = result.handle
-    saved = true
+    handle = restored.handle
+    saved = target
     phase = 'tracked'
   }
   function start(xr: XRSession) {
@@ -136,13 +164,13 @@ export function createPin(
       return
     }
     if (intent === 'restore') {
-      const row = savedPin(scope, store)
-      if (!api.supportsPersistence || !row) {
+      const target = scope && requested && selectedPin(scope, store, requested, current)
+      if (!api.supportsPersistence || !target?.owned()) {
         fail('Cannot restore this pin. Exit AR.')
         return
       }
       say('Looking for your saved pin…')
-      void restore(api, row.uuid).catch(() => fail('Restore failed. Exit AR and retry.'))
+      void restore(api, target).catch(() => fail('Restore failed. Exit AR and retry.'))
     } else phase = 'preview'
   }
   async function keep(api: Runtime, h: AnchorHandle, owner: PinScope) {
@@ -166,16 +194,21 @@ export function createPin(
       say(fallback)
       return
     }
+    const entry = { uuid, role, projectId: owner.projectId, savedAtMs: Date.now() }
+    const target = selectedPin(owner, store, entry, current)
     if (current() && tracked && api.anchorPose(h) && !savedPin(owner, store)) {
-      const result = store.save({ uuid, role, projectId: owner.projectId, savedAtMs: Date.now() })
-      if (result.ok && savedPin(owner, store)?.uuid === uuid) {
-        saved = true
+      if (store.save(entry).ok && target.owned()) {
+        saved = target
         say('Pin saved on this headset')
         return
       }
     }
+    if (store.list().some((r) => r.uuid === uuid) && !target.owned()) {
+      fail('Pin changed. Exit AR and reopen.')
+      return
+    }
     const removed = await api.deletePersistentAnchor(uuid)
-    if (removed) store.remove(uuid)
+    if (removed) target.selected.remove(uuid)
     fail(removed ? 'Pin could not be saved. Exit AR.' : 'Check saved anchors in headset settings.')
   }
   let saving = false
@@ -195,7 +228,7 @@ export function createPin(
   }
   function select() {
     if (!current() || session?.visibilityState !== 'visible') return false
-    if (phase === 'tracked') return tracked
+    if (phase === 'tracked') return tracked && (!saved || saved.owned())
     if (phase === 'preview' && sample && anchors && performance.now() - last < 350) {
       phase = 'busy'
       say('Pinning miniature…')
@@ -215,6 +248,12 @@ export function createPin(
       return null
     }
     if (!api || phase === 'failed') return null
+    if (saved && !saved.owned()) {
+      if (handle) api.release(handle)
+      handle = null
+      fail('Pin changed. Exit AR and reopen.')
+      return null
+    }
     if (session?.visibilityState !== 'visible') return null
     api.onFrame(frame, space, time)
     if (!api.usable) {
@@ -267,14 +306,20 @@ export function createPin(
   }
 }
 
-export async function forgetPin(scope: PinScope, store = createPersistentAnchorStore()) {
-  const row = savedPin(scope, store)
-  if (!row || !navigator.xr) return false
-  const session = await navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['anchors'] })
+export async function forgetPin(
+  scope: PinScope,
+  row: PersistedAnchor,
+  store = createPersistentAnchorStore(),
+  xr: Pick<XRSystem, 'requestSession'> | undefined = navigator.xr,
+) {
+  const target = selectedPin(scope, store, row, scope.current)
+  if (!xr || !target.owned()) return false
+  const session = await xr.requestSession('immersive-ar', { requiredFeatures: ['anchors'] })
   const api = createWebXRAnchors(session)
   try {
-    if (!api?.supportsPersistence || savedPin(scope, store)?.uuid !== row.uuid) return false
-    const removed = await forgetPersistedAnchor(api, store, row.uuid)
+    if (session.environmentBlendMode === 'opaque' || !api?.supportsPersistence || !target.owned())
+      return false
+    const removed = await forgetPersistedAnchor(api, target.selected, row.uuid)
     return removed.runtime && removed.store
   } finally {
     api?.dispose()
