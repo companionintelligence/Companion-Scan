@@ -360,7 +360,10 @@ test('ready, finished and not lined up', () => {
   const finished = svgOf(canonicalRoom('living'), { preset: 'hero', width: 379 })
   assert.equal(count(finished, '.fp-you'), 0)
   assert.equal(finished.getAttribute('aria-label'), 'Plan of Living room.')
-  assert.equal(svgOf({ ...canonicalRoom('living'), name: '' }, { preset: 'hero', width: 379 }).getAttribute('aria-label'), 'Plan of this room.', 'no name yet (#958)')
+  // A walk's room is drawn before it has a name: it is never read out as "Plan of ."
+  assert.equal(svgOf({ ...canonicalRoom('living'), name: '' }, { preset: 'hero', width: 379 }).getAttribute('aria-label'), 'Plan of this room.')
+  assert.equal(svgOf({ ...canonicalRoom('living'), name: '  ' }, { preset: 'hero', width: 379 }).getAttribute('aria-label'), 'Plan of this room.')
+  assert.equal(svgOf({ ...canonicalRoom('living'), name: ' Den ' }, { preset: 'hero', width: 379 }).getAttribute('aria-label'), 'Plan of Den.', 'a name typed with spaces round it is read without them')
   const notLinedUp = svgOf(canonicalRoom('bedroom'), { preset: 'thumb', state: 'notLinedUp' })
   assert.equal(count(notLinedUp, '.fp-dash'), 1)
   assert.equal(notLinedUp.querySelector('.fp-tiles')!.getAttribute('opacity'), '0.6')
