@@ -197,7 +197,7 @@ import { acquireScannerRole } from './shared/scanner-lock.ts'
 import { captureCountFor, highestCaptureIndex, isSameCapture, isSameRecord } from './shared/capture-index.ts'
 import { exportSessionSummary } from './export/summary'
 import { addressAnswer, GeoTracker, inFixNorth, type GeoFix } from './geo/geo-tracker'
-import { androidLocationGranted, walkLocation, type LocationAppState } from './geo/walk-location.ts'
+import { locationPermitted, walkLocation, type LocationAppState } from './geo/walk-location.ts'
 import { osmCreditElement } from './geo/osm-credit.ts'
 import { GeoSessionSampler } from './geo/session-seed.ts'
 import { compassRuleFromSearch } from './geo/compass-heading'
@@ -1094,7 +1094,9 @@ async function main() {
   // Whether location is allowed now, as locationAllowed reads it, kept current because New place asks without waiting. A fix
   // the last walk kept is not used once the person has taken location away. Unknown counts as no.
   let locationGranted = false
-  if (isAndroidShell() && !navigator.permissions?.query) {
+  if (isAndroidShell()) {
+    // The app's own grant (locationPermitted), read again whenever the page shows: Android's settings change while the
+    // app is away, and the WebView's permission state never follows them.
     let check = 0
     const refresh = (): void => {
       const current = ++check
@@ -1105,16 +1107,17 @@ async function main() {
     }
     document.addEventListener('visibilitychange', refresh)
     refresh()
+  } else {
+    void Promise.resolve()
+      .then(() => navigator.permissions?.query({ name: 'geolocation' }))
+      .then((status) => {
+        if (!status) return
+        const read = (): void => { locationGranted = status.state === 'granted' }
+        read()
+        status.addEventListener('change', read)
+      })
+      .catch(() => { locationGranted = false })
   }
-  void Promise.resolve()
-    .then(() => navigator.permissions?.query({ name: 'geolocation' }))
-    .then((status) => {
-      if (!status) return
-      const read = (): void => { locationGranted = status.state === 'granted' }
-      read()
-      status.addEventListener('change', read)
-    })
-    .catch(() => { locationGranted = false })
   // Counted from this tab's last walk: the kept fix is this tab's, while SCAN_ENDED_AT_KEY is written by every tab.
   newPlaceFix = () => (locationGranted ? geoTracker.placeFix(readWalkEndedHere()) : geoTracker.snapshot())
   /** Marks the walk ended. A fix this tab kept from before its last walk ended is an earlier walk's. It goes first. */
@@ -5757,13 +5760,7 @@ function rememberPlaceSelection(projectId: string | null): void {
 
 /** Whether location is already allowed, so starting it shows no prompt. Unknown counts as no. */
 async function locationAllowed(): Promise<boolean> {
-  try {
-    if (!navigator.permissions?.query && isAndroidShell()) return androidLocationGranted(scanARPlugin())
-    const state = await navigator.permissions?.query({ name: 'geolocation' })
-    return state?.state === 'granted'
-  } catch {
-    return false
-  }
+  return locationPermitted({ android: isAndroidShell(), bridge: scanARPlugin(), permissions: navigator.permissions })
 }
 
 /**
