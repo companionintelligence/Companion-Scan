@@ -47,12 +47,18 @@ def run(args):
         if not args.fast:
             from video_room.refine import refine_flow
             solution = refine_flow(solution, walk.frames)
-        if args.stereo:
+        if args.stereo or args.dense:
             from video_room.stereo import refine_stereo
             solution = refine_stereo(solution, walk.frames)
+        # Use the undisturbed stereo observations for independent pose checks
+        # so --dense and --stereo measure coverage from the same viewpoints.
+        tracking = solution
+        if args.dense:
+            from video_room.dense import refine_dense
+            solution = refine_dense(solution, walk.frames)
         glb = work/'room.glb'
         stats = build_scene(solution, walk.frames, glb)
-        checks = check_views(solution, walk, glb)
+        checks = check_views(tracking, walk, glb)
         report = dict(schema='companion.video-room.report.v1', measured=False,
                       input=walk.stats, tracking=solution['metrics'], geometry=stats,
                       withheld=checks, warnings=[
@@ -102,6 +108,8 @@ def main():
     density = parser.add_mutually_exclusive_group()
     density.add_argument('--fast', action='store_true', help='Skip the second, calibrated optical flow pass')
     density.add_argument('--stereo', action='store_true', help='Also test stereo matches across three adjacent views')
+    density.add_argument('--dense', action='store_true',
+                         help='Include stereo, distributed patch tracks and multi-view gap checks')
     parser.add_argument('--max-frames', type=int, default=32, help='Maximum training views (8–96)')
     parser.add_argument('--best-segment', action='store_true',
                         help='Use only the longest run of directly overlapping keyframes after a cut')

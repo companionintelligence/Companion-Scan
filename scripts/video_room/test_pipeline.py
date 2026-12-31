@@ -123,6 +123,20 @@ class PipelineTest(unittest.TestCase):
             self.assertTrue(.1 <= view['coverage'] <= 1)
             self.assertTrue(0 <= view['mean_rgb_error'] < 45)
 
+    def test_dense_includes_stereo_and_refuses_fast(self):
+        _sequence(self.source, 'walk')
+        output = self.home/'dense'
+        invalid = self.invoke('--frames', '--dense', '--fast', self.source, output)
+        self.assertIn(b'not allowed with argument', invalid.stderr)
+        self.assertFalse(output.exists())
+        result = self.invoke('--frames', '--focal-px', 250, '--dense', self.source, output)
+        self.assertEqual(result.returncode, 0, result.stderr[-600:])
+        report = json.loads((output/'review.json').read_text())
+        for name in ('refined_points', 'stereo_points', 'dense_points'):
+            self.assertIn(name, report['tracking'])
+        self.assertFalse(report['geometry']['measured'])
+        self.assertEqual(report['geometry']['bytes'], (output/'room.glb').stat().st_size)
+
     def test_reprojection_checks_depth_and_barycentric_interpolation(self):
         camera = dict(K=np.eye(3), R=np.eye(3), t=np.zeros(3))
         xy = np.array([[1,1,1],[7,1,1],[1,7,1]], float)

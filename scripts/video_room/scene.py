@@ -157,6 +157,13 @@ def _tracked(solution, count):
         anchor_ray[ids[fresh]] = ray[fresh]
         views.append(view)
     ids = np.flatnonzero(supported)
+    # Fit planes and classify components using the original tracks. Densifying
+    # a textured region must not displace the baseline at the editor vertex cap.
+    added = solution.get('metrics', {}).get('dense_points', 0)
+    require(type(added) is int and 0 <= added <= len(points), 'Invalid dense track count')
+    baseline = len(points) - added
+    extra = ids[ids >= baseline]
+    ids = ids[ids < baseline]
     require(len(ids) >= 12, 'Insufficient multiview tracks or camera baseline')
     lo, hi = np.percentile(points[ids], [2, 98], axis=0)
     scale = np.linalg.norm(hi - lo)
@@ -170,11 +177,19 @@ def _tracked(solution, count):
     if len(ids) > MAX_TRIANGLES//2:
         ids = np.random.default_rng(0).choice(ids, MAX_TRIANGLES//2, replace=False)
     require(len(ids) >= 12, 'Not enough distinct supported tracks')
+    split = len(ids)
+    if len(extra):
+        extra = extra[((points[extra] >= lo-scale*.25) & (points[extra] <= hi+scale*.25)).all(1)]
+        extra = extra[cKDTree(points[ids]).query(points[extra])[0] > scale*.003]
+        _, keep = np.unique(np.rint((points[extra] - lo) / (.004*scale)), axis=0, return_index=True)
+        # Reserve a bounded pool of additional observed vertices for infill.
+        keep = keep[np.linspace(0, len(keep)-1, min(10000, len(keep)), dtype=int)]
+        ids = np.concatenate((ids, extra[keep]))
     for view in views:
         view.observed = view.observed[ids]
     views = [v for v in views if v.observed.sum() >= 3]
     require(len(views) >= 2, 'Too few mutually supported cameras')
-    return points[ids], views, scale
+    return points[ids], views, scale, split
 
 
 @dataclass
@@ -459,24 +474,27 @@ def _charts(patches, scores, scale):
     return charts[:MAX_NODES]
 
 
-def _infill(points, scale, faces, charts, scores, textures):
+def _infill(points, scale, faces, charts, scores, textures, reference=None):
     """Recover small openings at chart boundaries using a second triangulation.
 
     This is a proposal in a calibrated image, never a screen-space patch. Keep
     the actual world vertices, preserve the parent pivot and check multiple views.
     """
-    view = textures[len(textures)//2][0]
+    dense = reference is not None
+    if not dense:
+        reference = len(textures)//2
+    view = textures[reference][0]
     uv, z = view.project(points)
     valid = (z > 0) & (uv >= 0).all(1) & (uv < np.array(view.size)-1).all(1)
     width, height = view.size
     occupied = np.zeros((height, width), np.uint8)
     owner = np.full(len(points), -1, int)
     for i, (patch, _) in enumerate(charts):
-        owner[patch.faces] = i
+        owner[patch.faces] = i if patch.parent is None else patch.parent
         draw = patch.faces[valid[patch.faces].all(1)]
         for poly in np.rint(uv[draw]*16).astype(np.int32):
             cv2.fillConvexPoly(occupied, poly, 1, shift=4)
-    indices = np.flatnonzero(valid)
+    indices = np.flatnonzero(valid & view.observed if dense else valid)
     if len(indices) < 6:
         return faces, scores
     try:
@@ -514,17 +532,27 @@ def _infill(points, scale, faces, charts, scores, textures):
         weights.append(weight)
         sample = _nearest(cv2.GaussianBlur(image, (5, 5), 1.2), xy).reshape(len(tri), -1)
         colors.append(sample)
-    diff = np.abs(np.asarray(colors, np.float32) - colors[len(textures)//2]).mean(-1)
+    diff = np.abs(np.asarray(colors, np.float32) - colors[reference]).mean(-1)
     confident = np.asarray(weights) & (diff < 22)
-    keep = (confident.sum(0) >= min(3, len(textures))) & confident[len(textures)//2]
+    keep = (confident.sum(0) >= min(3, len(textures))) & confident[reference]
     keep &= conflicts < 2
     offset = len(faces)
     for parent in np.unique(group[keep]):
         ids = np.flatnonzero((group == parent) & keep)
-        if len(ids) >= 2:
-            coords = uv[tri[ids]].copy()
+        if len(ids) < 2:
+            continue
+        # Distant gaps need separate texture crops so that a second camera
+        # does not consume most of the atlas with empty space.
+        if dense:
+            tiles = np.floor(uv[tri[ids]].mean(1)/160)
+            _, inverse = np.unique(tiles, axis=0, return_inverse=True)
+            groups = [ids[inverse == k] for k in np.unique(inverse)]
+        else:
+            groups = [ids]
+        for local in groups:
+            coords = uv[tri[local]].copy()
             coords -= coords.min(axis=(0, 1))
-            charts.append((_Patch(charts[parent][0].kind, tri[ids], coords, int(parent)), ids+offset))
+            charts.append((_Patch(charts[parent][0].kind, tri[local], coords, int(parent)), local+offset))
     return np.concatenate([faces, tri]), np.column_stack([scores, np.where(confident, 100-diff, 0)])
 
 
@@ -555,7 +583,7 @@ def _pack(charts):
     raise ValueError('Could not pack texture atlas')
 
 
-def _paint(textures, scores, order, face_ids, xyz):
+def _paint(textures, scores, order, face_ids, xyz, fuse=False):
     """Use the sharpest supported source, rejecting occlusion per texel."""
     out = np.zeros((len(order), len(xyz), 3), np.int16)
     trusted = np.zeros(out.shape[:2], bool)
@@ -579,12 +607,18 @@ def _paint(textures, scores, order, face_ids, xyz):
     for i in range(len(order)):
         for j in range(i+1, len(order)):
             support = trusted[i] & trusted[j] & (np.abs(out[i]-out[j]).mean(1) < 65)
-            rgb[support & ~covered] = out[i, support & ~covered]
+            use = support & ~covered
+            if fuse:
+                # The sharper view has twice the weight. Both samples must
+                # pass depth and color agreement before either contributes.
+                rgb[use] = (2*out[i, use] + out[j, use] + 1)//3
+            else:
+                rgb[use] = out[i, use]
             covered |= support
     return rgb, covered
 
 
-def _bake(points, faces, charts, textures, scores):
+def _bake(points, faces, charts, textures, scores, fuse=False):
     side, packed = _pack(charts)
     index = np.full((side, side), -1, np.int32)
     corners = np.zeros((len(faces), 3, 2))
@@ -617,7 +651,7 @@ def _bake(points, faces, charts, textures, scores):
         weights = np.maximum(np.column_stack((1-s-r, s, r)), 0)
         weights /= weights.sum(1, keepdims=True)
         xyz = np.einsum('ni,nij->nj', weights, points[faces[ids]])
-        colors, valid = _paint(textures, scores, order, ids, xyz)
+        colors, valid = _paint(textures, scores, order, ids, xyz, fuse)
         atlas[y, x] = colors
         missing[y[valid], x[valid]] = 0
     require((missing == 0).sum() >= len(xs)*0.60, 'Inconsistent keyframe appearance')
@@ -631,15 +665,23 @@ def _bake(points, faces, charts, textures, scores):
 
 def build_scene(solution: dict, frames: list[Path], output: Path) -> dict:
     """Build a private, nonmetric GLB from the solve_frames result and its input frames."""
-    points, views, scale = _tracked(solution, len(frames))
-    patches = list(_patches(points, scale))
+    points, views, scale, split = _tracked(solution, len(frames))
+    patches = list(_patches(points[:split], scale))
     require(patches, 'No supported surface triangles')
     faces = np.concatenate([patch.faces for patch in patches])
     require(len(faces) <= MAX_TRIANGLES, 'Too many candidate triangles')
     textures, scores = _photometry(points, views, frames, faces)
     charts = _charts(patches, scores, scale)
-    faces, scores = _infill(points, scale, faces, charts, scores, textures)
-    parts, atlas = _bake(points, faces, charts, textures, scores)
+    dense = 'dense_points' in solution.get('metrics', {})
+    if dense:
+        n = len(textures)
+        for i in np.linspace(1, n-2, min(6, n-2), dtype=int):
+            if len(faces) >= MAX_TRIANGLES:
+                break
+            faces, scores = _infill(points, scale, faces, charts, scores, textures, reference=i)
+    else:
+        faces, scores = _infill(points, scale, faces, charts, scores, textures)
+    parts, atlas = _bake(points, faces, charts, textures, scores, fuse=dense)
     primary = textures[len(textures)//2][0]
     _, depth = primary.project(points[primary.observed])
     w, h = primary.size
