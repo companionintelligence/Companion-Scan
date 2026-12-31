@@ -451,6 +451,34 @@ test('?withScans=1 beside a scan with a sidecar that cannot be read: 503, not do
   }
 })
 
+test('?withScans=1 retries with a missing record never invent a failed scan while a sidecar is unreadable', async () => {
+  const server = await startServer()
+  try {
+    const id = await openSession(server)
+    const scan = await scanFrom(server, id)
+    const metadata = `${server.scansDir}/walk.json`
+    // Unlike chmod, a directory makes the read fail even when the test runs as root.
+    await fs.rename(metadata, `${metadata}.away`)
+    await fs.mkdir(metadata)
+    const withdraw = () => server.request('DELETE', `/sessions/${id}?withScans=1`)
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const reply = await withdraw()
+      assertKept(reply, `attempt ${attempt + 1}`)
+      assertEquals(listedIn(reply), [])
+      assertEquals(await there(scan), true)
+    }
+    await fs.rmdir(metadata)
+    await fs.rename(`${metadata}.away`, metadata)
+    const done = await withdraw()
+    assertEquals(done.status, 200, done.text)
+    assertEquals(listedIn(done), [{ filename: 'walk.glb', status: 200 }])
+    assertEquals(await there(scan), false)
+    assertGone(await withdraw(), 'already withdrawn')
+  } finally {
+    await server.stop()
+  }
+})
+
 test('a damaged sidecar holds no withdrawal back, as it never mends by itself; it is logged', async () => {
   const server = await startServer()
   try {
@@ -498,12 +526,16 @@ test('?withScans=1 with the scans folder taken away and the sessions folder set 
     await fs.rename(server.scansDir, `${server.scansDir}.away`)
     try {
       assertKept(await server.request('DELETE', `/sessions/${id}?withScans=1`), 'the scans folder away')
+      const retry = await server.request('DELETE', `/sessions/${id}?withScans=1`)
+      assertKept(retry, 'asked again before the folder returns')
+      assertEquals(listedIn(retry), [])
     } finally {
       await fs.rm(server.scansDir, { recursive: true, force: true })
       await fs.rename(`${server.scansDir}.away`, server.scansDir)
     }
     const back = await server.request('DELETE', `/sessions/${id}?withScans=1`)
     assertEquals(back.status, 200, back.text)
+    assertEquals(listedIn(back), [{ filename: 'walk.glb', status: 200 }])
     assertEquals(await there(scan), false)
   } finally {
     await server.stop()
