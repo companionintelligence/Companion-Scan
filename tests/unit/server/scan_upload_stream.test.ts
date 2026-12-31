@@ -105,7 +105,7 @@ test('a scan with a very long name is stored under the start of it, with its det
   try {
     const store = async (name: string): Promise<string> => {
       const form = new FormData()
-      form.append('file', new Blob([new Uint8Array(randomBytes(100))]), name)
+      form.append('file', new Blob([withGlbHeader(new Uint8Array(randomBytes(100)))]), name)
       form.append('metadata', '{"scanName":"Named"}')
       const reply = await server.request('POST', '/upload-scan', { body: form })
       assertEquals(reply.status, 200, `${name.length} characters: ${reply.text}\n${server.log()}`)
@@ -160,7 +160,7 @@ test('deleting a walk with its scans waits for one that is still being taken, wh
     assertEquals(opened.status, 201, opened.text)
     const { sessionId } = opened.json<{ sessionId: string }>()
     const asked: Array<{ status: number; text: string }> = []
-    const glb = new Uint8Array(randomBytes(2_000_000))
+    const glb = withGlbHeader(new Uint8Array(randomBytes(2_000_000)))
     // Named by its key as the web app and companion-unity name one, then by its metadata alone, which comes last.
     for (const key of [{ 'Idempotency-Key': `${sessionId}:scan-1-one` }, {}] as Array<Record<string, string>>) {
       const reply = await rawUpload(server, { 'Content-Type': MULTIPART, 'Transfer-Encoding': 'chunked', ...key }, [
@@ -186,7 +186,7 @@ test('deleting a walk with its scans waits for one that is still being taken, wh
 test('a walk deleted with its scans as one is being stored leaves none of it, whichever of the two is first', async () => {
   const server = await startServer()
   try {
-    const glb = new Uint8Array(randomBytes(12_000_000))
+    const glb = withGlbHeader(new Uint8Array(randomBytes(12_000_000)))
     for (const wait of [0, 5, 15, 40, 80, 160]) {
       const { sessionId } = (await server.post('/sessions', {})).json<{ sessionId: string }>()
       let asked: Promise<{ status: number; text: string }> | null = null

@@ -7,6 +7,7 @@
  *   node --test tests/unit/server/withdrawn_sessions.test.ts
  */
 import { assertEquals, assertFalse } from './assert.ts'
+import { glbOfLength } from './glb_header_bytes.ts'
 import { companionSession, type Reply, type RunningServer, SIGN_IN_ON, startServer, TEST_EMAIL } from './server_core_harness.ts'
 import * as fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -17,7 +18,7 @@ import { WithdrawnSessions } from '../../../server/withdrawn_sessions.ts'
 /** POST /upload-scan of a small model whose sidecar names walk `sessionId`, or none, as `bearer`. */
 function uploadScan(server: RunningServer, sessionId: string | null, bearer?: string): Promise<Reply> {
   const form = new FormData()
-  form.append('file', new Blob([new Uint8Array(600)], { type: 'model/gltf-binary' }), 'room.glb')
+  form.append('file', new Blob([glbOfLength(600)], { type: 'model/gltf-binary' }), 'room.glb')
   form.append('metadata', JSON.stringify({ scanName: 'Kitchen', sessionId }))
   return server.request('POST', '/upload-scan', {
     body: form,
