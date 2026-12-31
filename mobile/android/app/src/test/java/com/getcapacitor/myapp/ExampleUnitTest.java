@@ -72,13 +72,37 @@ public class ExampleUnitTest {
     }
 
     @Test
+    public void anUnknownAvailabilityIsAskedOnceMoreBeforeItIsTaken() {
+        // ARCore forgets an unknown answer once it has given it: the next call may settle, or start checking again.
+        java.util.Iterator<ArCoreApk.Availability> settles = Arrays.asList(
+            ArCoreApk.Availability.UNKNOWN_ERROR, ArCoreApk.Availability.SUPPORTED_INSTALLED).iterator();
+        assertSame(ArCoreApk.Availability.SUPPORTED_INSTALLED, ScanARRules.availability(settles::next));
+        assertFalse(settles.hasNext());
+        java.util.Iterator<ArCoreApk.Availability> checksAgain = Arrays.asList(
+            ArCoreApk.Availability.UNKNOWN_TIMED_OUT, ArCoreApk.Availability.UNKNOWN_CHECKING).iterator();
+        assertSame(ArCoreApk.Availability.UNKNOWN_CHECKING, ScanARRules.availability(checksAgain::next));
+        // A check that fails every time (#961) gives the same answer at once, and that one is taken.
+        int[] asked = {0};
+        assertSame(ArCoreApk.Availability.UNKNOWN_ERROR,
+            ScanARRules.availability(() -> { asked[0]++; return ArCoreApk.Availability.UNKNOWN_ERROR; }));
+        assertEquals(2, asked[0]);
+        // Any other answer is taken as it is, with no second call.
+        for (ArCoreApk.Availability availability : ArCoreApk.Availability.values()) {
+            if (ScanARRules.installStep(availability) == InstallStep.UNKNOWN) continue;
+            int[] once = {0};
+            assertSame(availability, ScanARRules.availability(() -> { once[0]++; return availability; }));
+            assertEquals(availability + " is asked once", 1, once[0]);
+        }
+    }
+
+    @Test
     public void arcoreThatCanRunButIsMissingOrOldIsInstalledThroughGooglePlay() {
         assertSame(InstallStep.READY, ScanARRules.installStep(ArCoreApk.Availability.SUPPORTED_INSTALLED));
         assertSame(InstallStep.REQUEST_INSTALL, ScanARRules.installStep(ArCoreApk.Availability.SUPPORTED_NOT_INSTALLED));
         assertSame(InstallStep.REQUEST_INSTALL, ScanARRules.installStep(ArCoreApk.Availability.SUPPORTED_APK_TOO_OLD));
         assertSame(InstallStep.UNSUPPORTED, ScanARRules.installStep(ArCoreApk.Availability.UNSUPPORTED_DEVICE_NOT_CAPABLE));
         assertSame(InstallStep.CHECKING, ScanARRules.installStep(ArCoreApk.Availability.UNKNOWN_CHECKING));
-        // ARCore's own final answers when it couldn't find out: asking again at once gives them again (#961).
+        // ARCore's own answers when it couldn't find out (#961). ScanARRules.availability() asks once more first.
         assertSame(InstallStep.UNKNOWN, ScanARRules.installStep(ArCoreApk.Availability.UNKNOWN_TIMED_OUT));
         assertSame(InstallStep.UNKNOWN, ScanARRules.installStep(ArCoreApk.Availability.UNKNOWN_ERROR));
         for (ArCoreApk.Availability availability : ArCoreApk.Availability.values()) {

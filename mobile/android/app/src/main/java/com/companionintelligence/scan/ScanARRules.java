@@ -10,6 +10,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 /**
  * The ScanAR plugin's rules on Android that need no device: the tracking word a frame is sent with, what start()
@@ -177,11 +178,22 @@ public final class ScanARRules {
         CHECKING,
         /**
          * ARCore couldn't find out (UNKNOWN_ERROR, or UNKNOWN_TIMED_OUT while offline). Unlike CHECKING this is ARCore's
-         * answer, not a step on the way to one (Availability.isTransient() is false), so asking again at once gives it again.
+         * answer, not a step on the way to one (Availability.isTransient() is false). ARCore drops such an answer once it
+         * has given it and checks afresh on the next call, so availability() asks once more before taking it.
          */
         UNKNOWN,
         /** This device cannot run ARCore. */
         UNSUPPORTED,
+    }
+
+    /**
+     * ARCore's availability, asked once more when the first answer is UNKNOWN. ARCore forgets an unknown answer once it
+     * has given it, so a second call tells a check that fails every time (the same answer at once, #961) from one that
+     * failed this time and now answers, or is CHECKING again.
+     */
+    public static ArCoreApk.Availability availability(Supplier<ArCoreApk.Availability> check) {
+        ArCoreApk.Availability first = check.get();
+        return installStep(first) == InstallStep.UNKNOWN ? check.get() : first;
     }
 
     /** The step for an ARCore availability. Every state that is not named is one ARCore is still working out. */
