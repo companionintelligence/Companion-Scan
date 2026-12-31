@@ -754,7 +754,7 @@ test('Checklist F quotes the entry page and the panel as they are', () => {
   for (const words of ['Allow camera and start', 'Start without the camera']) {
     assert.ok(quest.includes(words) && body.includes(`**${words}**`), words)
   }
-  assert.ok(quest.includes("say('WebXR AR is available.'") && body.includes('"WebXR AR is available."'))
+  assert.ok(quest.includes("say('Ready to scan.'") && body.includes('"Ready to scan."'))
   const room: PanelState = {
     mode: 'scan', streaming: false, sent: 0, captureBusy: false, status: '', pose: '', consent: [], consentAllow: 'Allow', consentDecline: 'Not now',
     scene: { planes: 6, meshes: 2, volumes: 2, roomSetup: 'offered' }, camera: 'live', exportButton: { ready: true, busy: false },

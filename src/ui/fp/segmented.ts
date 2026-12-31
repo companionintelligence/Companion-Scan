@@ -24,6 +24,11 @@ export interface SegmentedOptions {
 }
 
 export function fpSegmented(doc: Document, options: SegmentedOptions): HTMLElement {
+  return fpSegments(doc, options).element
+}
+
+/** The same, for a page that moves the choice itself: `select` says nothing to `onChange`. */
+export function fpSegments(doc: Document, options: SegmentedOptions): { element: HTMLElement, select(index: number): void } {
   const group = h(doc, 'div', 'fp-seg', { role: 'radiogroup', 'aria-label': options.label })
   let selected = options.selected
   const items = options.options.map((option, index) => {
@@ -71,5 +76,5 @@ export function fpSegmented(doc: Document, options: SegmentedOptions): HTMLEleme
   })
   select(selected)
   group.append(...items)
-  return group
+  return { element: group, select }
 }

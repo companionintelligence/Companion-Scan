@@ -186,22 +186,70 @@ export function cardPlacement(viewer: Pose): PanelPlacement {
 }
 
 /**
- * What the card shows: `home` with nothing selected, `item` for the selected thing, `rename` its list of names, `move`
- * while a held pinch or trigger carries it from anywhere.
+ * What the card shows: `home` with nothing selected, `things` the Place's things by name, `item` for the selected thing,
+ * `rename` its list of names, `move` while a held pinch or trigger carries it from anywhere.
  */
-export type EditorView = 'home' | 'item' | 'rename' | 'move'
+export type EditorView = 'home' | 'things' | 'item' | 'rename' | 'move'
 
-export type EditorAction = 'rename' | 'move' | 'undo' | 'done' | 'back' | 'exit' | `label:${string}`
+export type EditorAction = 'things' | 'prev' | 'next' | 'rename' | 'move' | 'undo' | 'done' | 'back' | 'exit' | `label:${string}` | `thing:${string}`
+
+/** A thing the card lists: a press selects it. */
+export interface ListedThing {
+  id: string
+  label: string
+}
+
+/** How many things one page of the card's list has. */
+export const THINGS_PER_PAGE = 6
+
+/** The things by name, those of one name in a steady order. */
+export function thingsByName(things: readonly ListedThing[]): ListedThing[] {
+  return [...things].sort((a, b) => a.label.localeCompare(b.label, 'en', { sensitivity: 'base' }) || (a.id < b.id ? -1 : 1))
+}
+
+/** The page of the list a wish for `page` shows: the first and the last hold. */
+export function thingsPage(page: number, count: number): number {
+  return Math.max(0, Math.min(Math.trunc(page), Math.ceil(count / THINGS_PER_PAGE) - 1))
+}
+
+/** What part of the list a page shows: 7 to 12 of 23. */
+export function thingsRange(page: number, count: number): string {
+  if (count === 0) return 'No things found here yet.'
+  const from = thingsPage(page, count) * THINGS_PER_PAGE
+  return `${from + 1} to ${Math.min(count, from + THINGS_PER_PAGE)} of ${count}`
+}
+
+/**
+ * Where a thing is from the viewer, along the floor, for one picked from the list and out of sight: "2.3 m to your left".
+ * The viewer's rotation is WebXR's, which looks along -Z.
+ */
+export function whereFrom(viewer: Pose, at: Vec3): string {
+  const { x, y, z, w } = viewer.rotation
+  const ahead = { x: -2 * (x * z + w * y), z: -(1 - 2 * (x * x + y * y)) }
+  const to = { x: at.x - viewer.position.x, z: at.z - viewer.position.z }
+  const away = Math.hypot(to.x, to.z)
+  if (away < 0.5) return 'right next to you'
+  // Clockwise from straight ahead, seen from above.
+  const turn = Math.atan2(ahead.x * to.z - ahead.z * to.x, ahead.x * to.x + ahead.z * to.z)
+  const quarter = Math.PI / 4
+  const side = Math.abs(turn) <= quarter ? 'in front of you' : Math.abs(turn) >= 3 * quarter ? 'behind you' : turn > 0 ? 'to your right' : 'to your left'
+  return `${away.toFixed(1)} m ${side}`
+}
 
 export interface EditorCardState {
   view: EditorView
   /** The world's name. */
   place: string
   things: number
+  /** The things by name (thingsByName), and the page of them the list is on. */
+  list: readonly ListedThing[]
+  page: number
   /** A line kept from loading (scans without geometry), or ''. */
   loadNote: string
   /** The selected thing's label, or null when nothing is selected. */
   label: string | null
+  /** Whether the selected thing can be moved here. */
+  canMove: boolean
   /** The tag menu group its menu is on, and whether the thumbstick is stepping the groups rather than the labels. */
   group: string | null
   choosingGroup: boolean
@@ -234,6 +282,7 @@ const CARD_MARGIN = 40
 const CARD_GAP = 16
 const CARD_BUTTON_H = 104
 const LABEL_COLUMNS = 4
+const THING_COLUMNS = 2
 const LABEL_BUTTON_H = 92
 const LABEL_GAP = 14
 
@@ -261,19 +310,42 @@ export function editorButtons(state: EditorCardState): EditorButton[] {
   const undo: ButtonSpec = { action: 'undo', text: 'Undo', icon: 'undo', enabled: state.canUndo }
   const done: ButtonSpec = { action: 'done', text: 'Done', icon: 'check' }
   const back: ButtonSpec = { action: 'back', text: 'Back' }
-  if (state.view === 'home') return buttonRow(bottom, CARD_BUTTON_H, [undo, { action: 'exit', text: 'Exit VR', icon: 'headset' }])
+  if (state.view === 'home') {
+    return buttonRow(bottom, CARD_BUTTON_H, [
+      { action: 'things', text: 'Things', icon: 'list', enabled: state.things > 0 }, undo, { action: 'exit', text: 'Exit VR', icon: 'headset' },
+    ])
+  }
   if (state.view === 'move') return buttonRow(bottom, CARD_BUTTON_H, [back, undo, done])
   if (state.view === 'item') {
     return [
       ...buttonRow(bottom - CARD_GAP - CARD_BUTTON_H, CARD_BUTTON_H, [
         { action: 'rename', text: 'Rename', icon: 'pencil' },
-        { action: 'move', text: 'Move', icon: 'move' },
+        { action: 'move', text: 'Move', icon: 'move', enabled: state.canMove },
       ]),
       ...buttonRow(bottom, CARD_BUTTON_H, [undo, done]),
     ]
   }
-  // rename: the labels in rows above Back and Undo.
   const last = PANEL_PX.height - 32 - LABEL_BUTTON_H
+  if (state.view === 'things') {
+    const page = thingsPage(state.page, state.list.length)
+    const shown = state.list.slice(page * THINGS_PER_PAGE, (page + 1) * THINGS_PER_PAGE)
+    const rows = THINGS_PER_PAGE / THING_COLUMNS
+    const top = last - 18 - rows * LABEL_BUTTON_H - (rows - 1) * LABEL_GAP
+    return [
+      ...Array.from({ length: rows }, (_, r) => buttonRow(
+        top + r * (LABEL_BUTTON_H + LABEL_GAP),
+        LABEL_BUTTON_H,
+        shown.slice(r * THING_COLUMNS, (r + 1) * THING_COLUMNS).map((thing): ButtonSpec => ({ action: `thing:${thing.id}`, text: thing.label })),
+        THING_COLUMNS,
+      )).flat(),
+      ...buttonRow(last, LABEL_BUTTON_H, [
+        back,
+        { action: 'prev', text: 'Previous', enabled: page > 0 },
+        { action: 'next', text: 'Next', enabled: (page + 1) * THINGS_PER_PAGE < state.list.length },
+      ]),
+    ]
+  }
+  // rename: the labels in rows above Back and Undo.
   const rows = Math.ceil(CARD_LABELS.length / LABEL_COLUMNS)
   const top = last - 18 - rows * LABEL_BUTTON_H - (rows - 1) * LABEL_GAP
   const labels = Array.from({ length: rows }, (_, r) => buttonRow(
@@ -294,6 +366,7 @@ export function editorButtonAt(px: number, py: number, buttons: readonly EditorB
 /** The words above the buttons: what is selected, and what to do next. The status line is the state's own. */
 export function editorText(state: EditorCardState): { icon: IconName; title: string; hints: string[] } {
   const label = state.label ?? ''
+  if (state.view === 'things') return { icon: 'list', title: 'Things', hints: [] }
   if (state.view === 'rename') return { icon: 'pencil', title: `Rename ${label}`, hints: [] }
   if (state.view === 'move') {
     return { icon: 'move', title: `Move ${label}`, hints: ['Pinch or pull the trigger and hold, move your hand, then let go.'] }
@@ -304,8 +377,8 @@ export function editorText(state: EditorCardState): { icon: IconName; title: str
       title: label,
       hints: [
         ...(state.group ? [state.choosingGroup ? `Choosing a group: ${state.group}` : `Group: ${state.group}`] : []),
-        'Hold pinch or trigger on its marker to drag it.',
-        ...(state.thumbstick ? ['Controller: thumbstick renames, grip moves.'] : []),
+        state.canMove ? 'Hold pinch or trigger on its marker to drag it.' : 'To move it, use the editor.',
+        ...(state.thumbstick ? [state.canMove ? 'Controller: thumbstick renames, grip moves.' : 'Controller: thumbstick renames.'] : []),
       ],
     }
   }
@@ -315,7 +388,7 @@ export function editorText(state: EditorCardState): { icon: IconName; title: str
     hints: [
       state.things > 0
         ? 'Point at a marker, then pinch or pull the trigger to select it.'
-        : 'No things in this Place yet. Run Understand in the web editor, then come back.',
+        : 'No things found here yet.',
       ...(state.loadNote ? [state.loadNote] : []),
       'Pinch or trigger at empty space to bring this card to you.',
     ],

@@ -182,16 +182,31 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
       if (sighting) {
         const parsed = sightingQuery.safeParse(input)
         if (!parsed.success) return c.json(invalid, 400)
-        const { reference, scanIds } = parsed.data
+        const { reference, fromReference, scanIds } = parsed.data
         const ids = scanIds && new Set(scanIds)
         const inputs = await source.scans(ids ? { ...world, scans: world.scans.filter(s => ids.has(s.scanId)) } : world)
         if (ids && (inputs.length !== ids.size || inputs.some(i => !ids.has(i.scan.scanId)) ||
             new Set(inputs.map(i => i.scan.scanId)).size !== ids.size)) return c.json(stale, 409)
-        const matches = savedSightings(world, inputs, await source.areas(world)).rows
-          .filter(row => row.citation.reference === reference)
+        const { rows } = savedSightings(world, inputs, await source.areas(world))
+        const matches = rows.filter(row => row.citation.reference === reference)
         if (matches.length !== 1) return c.json(stale, 409)
         const { scanId, targetId } = matches[0]!.observation
-        const result = await source.redact({ reference, scanId, targetId }, [world])
+        // Resolve both sides from one authorized revision. Never substitute the
+        // newest item with this label, or trust coordinates from the client.
+        let from
+        if (fromReference) {
+          const origins = rows.filter(row => row.citation.reference === fromReference)
+          const origin = origins[0], hit = matches[0]!
+          if (origins.length !== 1 || !origin?.point || !hit.point || origin === hit ||
+              origin.citation.needsReview || hit.citation.needsReview || origin.point.scope !== hit.point.scope)
+            return c.json(stale, 409)
+          const sameVisit = origin.observation.scanId === scanId
+          if (sameVisit ? origin.objectId === hit.objectId : origin.objectId !== hit.objectId ||
+              origin.time >= hit.time || (origin.point.session && origin.point.session === hit.point.session))
+            return c.json(stale, 409)
+          from = { reference: fromReference, scanId: origin.observation.scanId, targetId: origin.observation.targetId }
+        }
+        const result = await source.redact({ reference, scanId, targetId, ...(from && { from }) }, [world])
         if (!await source.observationsCurrent?.(world, inputs)) return c.json(stale, 409)
         return c.json(result)
       }

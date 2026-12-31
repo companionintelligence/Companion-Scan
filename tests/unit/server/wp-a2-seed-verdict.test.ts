@@ -9,6 +9,7 @@
 import { assertEquals, assertRejects } from './assert.ts'
 import { buildBrushDataset, lingBotCloudCollapsed, SEED_CLOUDS } from '../../../server/splat/splat_train_dataset.ts'
 import * as fs from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { makeTempDir } from '../../../server/fs_util.ts'
 import { test } from 'node:test'
 
@@ -115,7 +116,7 @@ test('seed verdict: the same session with a ready LingBot verdict seeds the data
   const tmp = await makeTempDir({ prefix: 'wp-a2-seed-dataset-' })
   try {
     const sessionDir = await datasetSession(tmp, { status: 'ok', quality: { degenerate: false, status: 'ready' } })
-    const datasetDir = `${tmp}/brush-dataset`
+    const datasetDir = resolve(tmp, 'brush-dataset')
     const result = await buildBrushDataset({ sessionDir, datasetDir })
 
     assertEquals(result.frameCount, 2)

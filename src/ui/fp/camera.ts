@@ -287,7 +287,8 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
     const blocking = line.kind === 'block'
     const coverage = state.coverage
     const showArc = state.photos?.arc && (line.id === 'sweep-photo-arc' || state.photos.object)
-    arcProgress.hidden = !showArc || adding !== null || blocking || !!state.hint || state.loading
+    const hideArc = !showArc || adding !== null || blocking || !!state.hint || state.loading
+    if (arcProgress.hidden !== hideArc) arcProgress.hidden = hideArc
     if (!arcProgress.hidden && state.photos?.arc) {
       const text = arcLabel(state.photos.arc)
       if (arcProgress.textContent !== text) arcProgress.textContent = text

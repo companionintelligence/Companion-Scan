@@ -28,6 +28,8 @@ import {
   type CoachSignals,
 } from '../../../src/capture/coach.ts'
 import type { StreamerStatus } from '../../../src/capture/keyframes.ts'
+import type { GuideSample } from '../../../src/capture/rescan-guide.ts'
+import { OBJECT_ARC_HINT } from '../../../src/capture/room-photo-views.ts'
 import {
   AR_MAX_NAMES,
   AR_NAME_MS,
@@ -150,6 +152,35 @@ test('the first pose starts the walls line, which gives way to the verdict 5 s l
   assert.equal(coach.update(signals({ walkMs: 5_000 }), 5_000).text, COACH_COPY.walls)
   assert.equal(coach.update(signals({ walkMs: 7_000 }), 7_000).text, COACH_COPY.walls, 'its 5 s are up, its 4 s are not')
   assert.equal(coach.update(signals({ walkMs: 9_000 }), 9_000).text, COACH_COPY.keepGoing)
+})
+
+test('an Object walk with no photo guide asks to move around the object, never for walls or a floor (#968)', () => {
+  const object = { object: true }
+  assert.equal(OBJECT_ARC_HINT, 'If clear, move slowly around one object. Keep it centered.')
+  assert.equal(said({ ...object, walkMs: 1_000, sinceFirstPoseMs: null }), COACH_COPY.sideToSide, 'before the first pose, as a room')
+  assert.equal(said({ ...object, walkMs: 3_000, sinceFirstPoseMs: 1_000 }), OBJECT_ARC_HINT, 'the start lines')
+  assert.equal(said({ ...object, sinceFirstPoseMs: 2_000 }), OBJECT_ARC_HINT, 'the walls line\'s 5 s')
+  assert.equal(said({ ...object, sinceFirstPoseMs: 2_000, headset: true }), OBJECT_ARC_HINT, 'on a headset too')
+  assert.equal(said(object), OBJECT_ARC_HINT, 'Sparse')
+  assert.equal(verdictLine('needs-rescan', true).text, OBJECT_ARC_HINT)
+  assert.equal(said({ ...object, verdict: 'needs-review' }), COACH_COPY.nearly)
+  assert.equal(said({ ...object, verdict: 'ready' }), COACH_COPY.complete)
+  // The arc's own lines still lead while photos for 3D go, and a blocking line still wins.
+  const retry = { count: { down: 0, level: 1, up: 0 }, next: 'arc' as const, object: true, arc: { views: 3, complete: false, retry: true } }
+  assert.match(said({ ...object, photos: retry }), /View lost/)
+  assert.equal(said({ ...object, lostSustained: true }), COACH_COPY.lostPlace)
+  assert.equal(said({ ...object, lighting: 'too-dark' }), COACH_COPY.tooDark)
+  // A room walk is unchanged.
+  assert.equal(said({ sinceFirstPoseMs: 2_000 }), COACH_COPY.walls)
+  assert.equal(said(), COACH_COPY.keepGoing)
+  // Over time: side to side, then the object's line, which the verdict's Sparse keeps.
+  const coach = new Coach()
+  assert.equal(coach.update(signals({ ...object, posed: false, walkMs: 1_000 }), 1_000).text, COACH_COPY.sideToSide)
+  assert.equal(coach.update(signals({ ...object, walkMs: 5_000 }), 5_000).text, OBJECT_ARC_HINT)
+  assert.equal(coach.update(signals({ ...object, walkMs: 9_000 }), 9_000).text, OBJECT_ARC_HINT)
+  assert.equal(coach.update(signals({ ...object, walkMs: 20_000 }), 20_000).text, OBJECT_ARC_HINT)
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  assert.match(main, /const line = coach\.update\(\{\n\s+object: walkKind === 'object',/, 'the camera tells the coach what kind of walk it is')
 })
 
 test('a line stays 4 s before another that doesn\'t block may take its place', () => {
@@ -616,6 +647,17 @@ test('the HUD\'s words: the timer, Sending, More, Things and Finish', () => {
   assert.equal(q('.fp-cam-panel').getAttribute('aria-label'), CAMERA_COPY.mapButton)
 })
 
+test('a tick that changes nothing writes nothing to the photo line', () => {
+  const { hud, q } = mounted()
+  hud.update(state())
+  const arc = q('#room-arc-progress') as unknown as { hidden: boolean }
+  let hidden = arc.hidden
+  let writes = 0
+  Object.defineProperty(arc, 'hidden', { get: () => hidden, set: (next: boolean) => { hidden = next; writes += 1 } })
+  for (let tick = 0; tick < 6; tick++) hud.update(state())
+  assert.equal(writes, 0)
+})
+
 test('while the camera loads: no timer, no Sending pill and the loading line', () => {
   const { hud, el, q } = mounted()
   hud.update(state({ loading: true, walkMs: 0, coach: coachLine(walk({ loading: true })) }))
@@ -781,7 +823,7 @@ test('the phone and in-headset prompts distinguish missing image angles from mea
   assert.equal(said({ ...room, trackingUsable: false }), COACH_COPY.nearly)
   const coach = coachLine(walk({ ...room, headset: true }))
   assert.match(coach.text, /Look straight/)
-  const coverage = { summary: 'Room planes unavailable', next: '', photos: '4 photos sent for 3D.' }
+  const coverage = { summary: 'Your path so far', next: '', photos: '4 photos sent for 3D.' }
   hud.update(state({ ...room, coach, coverage }))
   assert.equal(q('#room-sweep-hint').textContent, coach.text)
   assert.ok(!q('#stop-scan-btn').classList.contains('is-ready'))
@@ -842,6 +884,84 @@ test('immersive Find uses the current card and never asks a camera-less wearer f
   guide.update({ ...sample, scope: 'later' })
   assert.equal(panel().guide, 'available')
   assert.doesNotMatch(panel().context, /desk/)
+})
+
+test('tracking that starts over under a rescan says so on its card, and how to pick the target again (#969)', () => {
+  const { hud, q } = mounted()
+  hud.show()
+  hud.update(state())
+  const cabinet = { key: 'cabinet-1', kind: 'cabinet', unsure: false, observedIndex: 1 }
+  const wall = { key: 'wall-1', planeId: 'wall-1', label: 'wall', epoch: 0, run: 'kitchen', point: { x: 1, y: 1, z: -4 }, since: 1, need: 'frame' as const }
+  let sample: GuideSample = {
+    scope: 'kitchen/0', walkKey: 'kitchen', tracking: true, poseAgeMs: 2, tags: [cabinet], visibleFocus: new Set([cabinet.key]),
+    gap: null, captureIndex: 1, seen: 1, requested: 1,
+    patches: { choose: () => undefined, aim: () => wall, check: () => ({ title: 'Hold still', detail: 'wall needs a photo' }) },
+  }
+  let rings: string[] = []
+  const guide = mountRescanGuide(hud.element, () => sample, keys => { rings = keys }, () => {})
+  const card = q('.fp-guide')
+  const words = () => [q('.fp-guide-title').textContent, q('.fp-guide-detail').textContent]
+  const later = (over: Partial<GuideSample>) => { sample = { ...sample, ...over }; guide.update(); guide.update() }
+  const rescanTag = () => {
+    assert.equal(guide.talk({ action: 'pin', point: 'selection' }, { selectedKey: cabinet.key }).applyGuide?.(), true)
+    assert.equal(words()[0], 'Try another angle on the cabinet.')
+    assert.deepEqual(rings, [cabinet.key])
+  }
+  rescanTag()
+  // Lost for a moment, then found in the same view: the card waits.
+  later({ tracking: false })
+  assert.equal(words()[1], 'Wait for tracking to return.')
+  later({ tracking: true })
+  assert.equal(words()[0], 'Try another angle on the cabinet.')
+  // Back from the phone's Home screen, or a new map after the camera was covered.
+  later({ scope: 'kitchen/1' })
+  assert.ok(shown(card), 'the card stays')
+  assert.deepEqual(words(), ['Rescan stopped', 'Tracking started over. Open Things to rescan it.'])
+  assert.deepEqual(rings, [], 'nothing of the old view is ringed')
+  assert.ok(!guide.guiding() && !shown(q('.fp-guide-step')))
+  assert.equal(readWalk(hud.element, 'walk', [], 0).coach, 'Rescan stopped')
+  rescanTag()
+  later({ scope: 'kitchen/2' })
+  q('.fp-guide-stop').click()
+  assert.ok(!shown(card), 'dismissed')
+  // A wall is not in Things.
+  assert.equal(guide.talk({ action: 'pin', name: 'wall' }, {}).applyGuide?.(), true)
+  later({ scope: 'kitchen/3' })
+  assert.deepEqual(words(), ['Rescan stopped', 'Tracking started over. Point at the wall and ask again.'])
+  // Done is done, and another walk has nothing to do with it.
+  rescanTag()
+  later({ tags: [{ ...cabinet, observedIndex: 2 }] })
+  assert.equal(words()[0], 'Cabinet seen again')
+  later({ scope: 'kitchen/4' })
+  assert.ok(!shown(card))
+  rescanTag()
+  later({ scope: 'office/0', walkKey: 'office' })
+  assert.ok(!shown(card))
+})
+
+test('a rescan card that a tracking reset closes leaves a line for the toast, once (#969)', () => {
+  const { hud, q } = mounted()
+  hud.show()
+  hud.update(state())
+  const tag = { key: 'desk-1', kind: 'desk', unplaced: false, unsure: true, observedIndex: 1 }
+  let sample = { scope: 'room', walkKey: 'flat', tracking: true, tags: [tag], gap: null, captureIndex: 1, seen: 1 }
+  const said: string[] = []
+  const guide = mountRescanGuide(hud.element, () => sample, () => {}, () => {}, undefined, text => said.push(text))
+  guide.start('desk')
+  assert.equal(shown(q('.fp-guide')), true)
+  sample = { ...sample, scope: 'room after a reset' }
+  guide.update()
+  assert.equal(shown(q('.fp-guide')), false)
+  assert.deepEqual(said, ['Tracking started over, so the search for the desk stopped. Start it again when you’re ready.'])
+  guide.update()
+  assert.equal(said.length, 1)
+  // Closed by the person, or by a new walk, it says nothing.
+  guide.start('desk')
+  q('.fp-guide-stop').click()
+  guide.start('desk')
+  sample = { ...sample, scope: 'another walk', walkKey: 'office' }
+  guide.update()
+  assert.equal(said.length, 1)
 })
 
 test('the immersive panel reads upload status from the grouped controls and ignores hidden and live badges', () => {
@@ -943,6 +1063,33 @@ test('object walks show arc progress without assuming room planes, and hide it d
   assert.equal(shown(q('#room-arc-progress')), true)
   hud.update(state({ coach: coachLine(walk({ photos, lostSustained: true })), photos }))
   assert.equal(shown(q('#room-arc-progress')), false)
+})
+
+test('an object walk is coached around its object with no photos being sent, never along walls or over the floor (#968)', () => {
+  const around = 'If clear, move slowly around one object. Keep it centered.'
+  const object = { object: true, photos: null, sweep: null }
+  assert.equal(said({ ...object, sinceFirstPoseMs: 1_000 }), around, 'the first line after the first pose')
+  assert.equal(said(object), around)
+  assert.equal(said({ ...object, headset: true }), around)
+  for (const directionTrusted of [true, false]) {
+    assert.equal(said({ ...object, verdict: 'needs-review', gap: 'left', directionTrusted }), COACH_COPY.nearly, 'no gap in a floor')
+  }
+  assert.equal(said({ ...object, verdict: 'ready' }), COACH_COPY.complete)
+  // What any walk is told first still comes first.
+  assert.equal(said({ ...object, sinceFirstPoseMs: null }), COACH_COPY.sideToSide)
+  assert.equal(said({ ...object, lostSustained: true }), COACH_COPY.lostPlace)
+  assert.equal(said({ ...object, driftRisk: 'high' }), COACH_COPY.slowDown)
+  assert.equal(said({ ...object, slipped: true }), COACH_COPY.slipped)
+  // Its photos start, and stop, being sent: the line stays, and the guide only adds what they show.
+  const coach = new Coach()
+  coach.update(signals({ ...object, walkMs: 0 }), 0)
+  assert.equal(coach.update(signals(object), 10_000).text, around)
+  const photos = { count: { down: 0, level: 1, up: 0 }, next: 'arc' as const, object: true,
+    arc: { views: 5, complete: false, retry: false, correction: 'slower' as const } }
+  assert.match(coach.update(signals({ ...object, photos }), 10_750).text, /Slow down/)
+  assert.equal(coach.update(signals(object), 11_500).text, around)
+  // The page is what says which walk it is.
+  assert.match(readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8'), /coach\.update\(\{\n\s+object: walkKind === 'object',/)
 })
 
 test('room prompts reach the phone and immersive HUDs but never override lost tracking', () => {

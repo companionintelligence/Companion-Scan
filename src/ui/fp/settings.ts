@@ -16,6 +16,7 @@ import { formatBytes } from '../../inference/model-provisioning.ts'
 import type { ThemeChoice } from '../theme.ts'
 import { fpButton } from './button.ts'
 import type { DeviceModel } from './device-model.ts'
+import { namingDevice } from './device-word.ts'
 import { h, iconEl } from './dom.ts'
 import { openPage, type PageHandle } from './page.ts'
 import { fpPill } from './pill.ts'
@@ -152,7 +153,7 @@ export interface SettingsPage {
 
 const THEMES: readonly ThemeChoice[] = ['system', 'light', 'dark']
 const THEME_WORDS: Record<ThemeChoice, string> = {
-  system: APPEARANCE_COPY.system,
+  system: namingDevice(APPEARANCE_COPY.system),
   light: APPEARANCE_COPY.light,
   dark: APPEARANCE_COPY.dark,
 }
@@ -424,7 +425,7 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
   }), 'manage-account')
 
   const waitingRow = (next: SettingsView) => keyed(fpRow(doc, {
-    title: scansOnPhone(next.waiting), icon: 'cloud-upload',
+    title: namingDevice(scansOnPhone(next.waiting)), icon: 'cloud-upload',
     ...(next.server ? { secondary: waitingToSend(next.server.name) } : {}),
     trailing: { kind: 'chevron' }, onClick: () => handlers.openWaiting(),
   }), 'waiting')
@@ -562,7 +563,7 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
       }, 1200)
       stopPolling = () => clearInterval(timer)
       return [hint, fpList(doc, choices), fpList(doc, [fpRow(doc, {
-        title: 'Gemma 4', secondary: 'Suggest names on manual shots in Local and Hybrid. Download on Wi-Fi.',
+        title: 'Gemma 4', secondary: 'Suggest names on manual shots in Local and Hybrid. Downloads from Hugging Face, best on Wi-Fi.',
       })]), status, button]
     })
   }
@@ -654,7 +655,7 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
     if (view.server && view.memory) first.push(memoryRow(doc, view.memory, serverName))
     if (view.server) {
       first.push(photosRow(doc, view, serverName, handlers))
-      const remove = fpRow(doc, { title: SETTINGS_COPY.deletePhotos, icon: 'trash-2', onClick: () => handlers.deletePhotos() })
+      const remove = fpRow(doc, { title: namingDevice(SETTINGS_COPY.deletePhotos), icon: 'trash-2', onClick: () => handlers.deletePhotos() })
       remove.classList.add('is-danger')
       first.push(remove)
       if (view.waiting > 0) first.push(waitingRow(view))

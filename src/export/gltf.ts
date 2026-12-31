@@ -41,6 +41,7 @@ import { roomWithMark, stillReviewed, SyncReviewChanged, withFloorMark, type Rev
 import { sceneWithRoomPlan } from '../ar/room-plan-scene.ts'
 import * as THREE from 'three'
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
+import { packOfflineScan } from './offline-glb.ts'
 import type { DetectionStore, StoredDetection } from '../scene/store'
 import type { PointCloud } from '../scene/pointcloud'
 import type { LidarCloud } from '../scene/lidar-cloud.ts'
@@ -53,7 +54,7 @@ import type { ScanProvenance } from '../shared/provenance'
 import type { ScanEntry } from '../project/project-store'
 import type { GeoFix } from '../geo/geo-tracker'
 import { bearingReferenceOf } from '../geo/compass-heading.ts'
-import type { ObjectBox, ObjectFactSources, RoomPlanRoom, ScanQualitySummary, SceneGraphSummary } from '../world/types'
+import type { ObjectBox, ObjectFactSources, RoomOutline, RoomPlanRoom, ScanQualitySummary, SceneGraphSummary } from '../world/types'
 import { ROOM_PLAN_PART } from '../world/room-plan.ts'
 import type { GeoSession } from '../world/geo-session.ts'
 import type { FrameEpochsSidecar } from '../ar/frame-epoch'
@@ -270,6 +271,8 @@ export interface ExportData {
    * null: no part is sent, and the upload is what it always was.
    */
   roomPlan?: RoomPlanRoom | null
+  /** What came of asking RoomPlan for the room, as `roomOutline` in the scene extras. Absent or null: it was not asked. */
+  roomOutline?: RoomOutline | null
   /**
    * The raw LiDAR depth points the walk kept, on an iPhone or iPad with LiDAR with the layer turned on (src/ar/lidar-layer.ts): written as
    * the `lidar-points` group (./lidar-gltf.ts) and as `lidarPointCount` and `lidar` in the scene extras and the upload's sidecar. Absent,
@@ -290,6 +293,8 @@ export interface ExportOptions {
   upload?: boolean
   filenamePrefix?: string
   autoSaved?: boolean
+  /** With `upload`: only keep the scan in the scan outbox (CapturedScan.hold). `upload` is then 'skipped', and `keptOnDevice` says whether it was kept. */
+  hold?: boolean
 }
 
 /**
@@ -308,7 +313,7 @@ export type UploadOutcome =
   | 'queued-offline'
   /** The server rejected it, or the request errored. A scan the outbox kept says so in `keptOnDevice`. */
   | 'failed'
-  /** No upload was requested (`upload: false`). */
+  /** No upload was requested (`upload: false`, or `hold`). */
   | 'skipped'
 
 export interface ExportResult {
@@ -371,7 +376,7 @@ export function announceScanUploaded(filename: string, objectIds: readonly strin
 
 // Three's binary writer uses FileReader.loadend, which also fires after errors and aborts.
 // Its final read can return null, and a failed earlier read can leave the promise unsettled.
-async function packScan(scene: THREE.Scene): Promise<ArrayBuffer> {
+async function packScan(scene: THREE.Scene, embeddedTexture: boolean): Promise<ArrayBuffer> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error('Timed out preparing the GLB')), 60_000)
@@ -379,7 +384,9 @@ async function packScan(scene: THREE.Scene): Promise<ArrayBuffer> {
   try {
     // Bound only serialization. A late result must never reach the outbox or the network.
     const result = await Promise.race([
-      new GLTFExporter().parseAsync(scene, { binary: true, includeCustomExtensions: false }),
+      !embeddedTexture && typeof navigator !== 'undefined' && navigator.onLine === false
+        ? packOfflineScan(scene)
+        : new GLTFExporter().parseAsync(scene, { binary: true, includeCustomExtensions: false }),
       deadline,
     ])
     // Check the GLB v2 header and first JSON chunk without copying a potentially large scan.
@@ -404,6 +411,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     upload = true,
     filenamePrefix = 'room-scan',
     autoSaved = false,
+    hold = false,
   } = options
   const scene = new THREE.Scene()
   scene.name = 'room-scan'
@@ -515,6 +523,8 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     ...(geoSession ? { geoSession } : {}),
     // Only when the person kept the LiDAR layer and the walk recorded points: the keys of a scan without one are the keys it always had.
     ...(lidar ? { lidarPointCount: lidar.count, lidar: lidar.record } : {}),
+    // Only when RoomPlan was asked.
+    ...(data.roomOutline ? { roomOutline: data.roomOutline } : {}),
   }
 
   // ── Hierarchy: Scene > Floor group > Room group >Content ────────────────────
@@ -789,7 +799,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
   }
 
   // ── 6. Pack as GLB, trigger local download, and upload to server ──────────
-  const buffer = await packScan(scene)
+  const buffer = await packScan(scene, !!data.simulation)
 
   const savedLocally = download ? triggerDownload(buffer, filename) : false
   console.log(
@@ -807,7 +817,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     // Fail closed even if a caller leaves the live scanner's upload default on.
     metadata = scanMetadata(filename, data, boxes, objectIds, sidecarScene, autoSaved, capturedAt, serverSessionId, lidar)
   } else if (upload) {
-    const result = await uploadToServer(buffer, filename, data, boxes, objectIds, crops, sidecarScene, autoSaved, capturedAt, serverSessionId, lidar)
+    const result = await uploadToServer(buffer, filename, data, boxes, objectIds, crops, sidecarScene, autoSaved, capturedAt, serverSessionId, lidar, hold)
     uploadedFilename = result.filename
     syncPointStatus = result.syncPointStatus
     uploadOutcome = result.outcome
@@ -969,6 +979,8 @@ async function uploadToServer(
   serverSessionId: string | null,
   /** The LiDAR points the GLB's group was built from, or null for a scan without the layer: the sidecar names what the file holds. */
   lidar: LidarSnapshot | null,
+  /** Keep the scan on the device and send nothing (ExportOptions.hold). */
+  hold: boolean,
 ): Promise<{ filename?: string; syncPointStatus?: SyncPointStatus; outcome: UploadOutcome; keptOnDevice?: boolean; heldForSignIn?: boolean }> {
   const { scanEntry } = data
   try {
@@ -977,6 +989,7 @@ async function uploadToServer(
     // writer page has an outbox: a read-only tab, or a page whose database would not open, keeps the one upload below.
     const target = await data.walkUpload?.destination
     const outbox = scanOutboxForCapture()
+    if (hold && !outbox) return { outcome: 'skipped' }
     if (outbox) {
       const kept = await outbox.capture({
         destination: target ?? null,
@@ -986,6 +999,7 @@ async function uploadToServer(
         autoSaved,
         objectIds,
         ...(data.walk ? { walk: data.walk } : {}),
+        ...(hold ? { hold } : {}),
         ...(data.reviewedSync ? { syncPointRequested: true } : {}),
         ...(scanEntry?.projectId && scanEntry.newArea ? { newRoom: { projectId: scanEntry.projectId, area: scanEntry.newArea } } : {}),
         ...(scanEntry?.projectId ? { projectId: scanEntry.projectId } : {}),
@@ -998,6 +1012,7 @@ async function uploadToServer(
         },
         ...(data.onUploadProgress ? { onProgress: data.onUploadProgress } : {}),
       })
+      if (hold) return { outcome: 'skipped', keptOnDevice: kept.outcome === 'queued' }
       if (kept.outcome === 'uploaded') return { filename: kept.filename, outcome: 'uploaded', ...syncReceipt(kept.syncPointStatus) }
       if (kept.outcome === 'queued' && kept.heldForSignIn) return { outcome: 'queued-offline', keptOnDevice: true, heldForSignIn: true }
       if (kept.outcome === 'queued') return { outcome: 'queued-offline', keptOnDevice: true }

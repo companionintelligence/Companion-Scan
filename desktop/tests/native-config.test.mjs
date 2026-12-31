@@ -73,6 +73,25 @@ test('Scan desktop policy keeps TLS for remote services and WebAssembly for loca
   assert.match(csp, /script-src[^;]*wasm-unsafe-eval/);
 });
 
+/** The sources of one directive of the policy, or undefined when it is not set. */
+const sources = (directive) => config.app.security.csp.split(';').map((part) => part.trim().split(/\s+/)).find(([name]) => name === directive)?.slice(1);
+
+test('a Scan server on this computer can be read and its map tiles shown', () => {
+  // A Companion Portal sign-in can save http://localhost:<port> (savedServerAddress in src/shared/api-base.ts). The map
+  // loads its tiles from there as images (src/geo/basemap-layer.ts).
+  for (const directive of ['connect-src', 'img-src']) assert.ok(sources(directive).includes('http://localhost:*'), directive);
+  assert.ok(!sources('img-src').includes('http:'), 'no picture over plain http from another computer');
+});
+
+test('the window may frame one site, the public Pascal viewer that "Check floor plan" previews', async () => {
+  const viewer = await readFile(path.join(here, '../../src/viewer/pascal-viewer.ts'), 'utf8');
+  const published = viewer.match(/^const published = '(https:\/\/[^']+)'/m)?.[1];
+  assert.ok(published, 'where pascal-viewer.ts takes a model from');
+  assert.deepEqual(sources('frame-src'), [new URL(published).origin]);
+  // WebKit asks the app about a frame's address too (src-tauri/src/main.rs, is_embedded_viewer).
+  assert.match(await readFile(path.join(here, '../src-tauri/src/main.rs'), 'utf8'), new RegExp(`host_str\\(\\) == Some\\("${new URL(published).host}"\\)`));
+});
+
 test('desktop build generates all required platform icons', () => {
   assert.deepEqual(config.bundle.icon, ['icons/32x32.png', 'icons/128x128.png', 'icons/128x128@2x.png', 'icons/icon.icns', 'icons/icon.ico']);
   assert.match(pkg.scripts.icons, /^tauri icon app-icon\.png /);
@@ -123,6 +142,14 @@ test('sign-in comes back through the desktop app scheme, and the app opens only 
   assert.ok(capabilities.permissions.includes('deep-link:default'));
   const singleInstance = mainRs.indexOf('tauri_plugin_single_instance::init');
   assert.ok(singleInstance > 0 && singleInstance < mainRs.indexOf('tauri_plugin_deep_link::init'), 'single-instance is registered first');
+});
+
+test('the README says how the Windows installers bring WebView2', async () => {
+  const windows = JSON.parse(await readFile(path.join(here, '../src-tauri/tauri.windows.conf.json'), 'utf8'));
+  assert.equal(windows.bundle.windows.webviewInstallMode.type, 'offlineInstaller');
+  const readme = (await readFile(path.join(here, '../README.md'), 'utf8')).replace(/\s+/g, ' ');
+  assert.match(readme, /WebView2 on Windows \(the installers carry it/);
+  assert.doesNotMatch(readme, /installer fetches it/);
 });
 
 // ── "Solve on this Mac" (macOS only) ──

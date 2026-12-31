@@ -76,7 +76,7 @@ import { asScaleMode, type ScaleKind, scaleKindOfMode, scaleKindOfScan } from '.
 export { scaleKindOfScan }
 import { displayPathOf, locateTool, runnerToolLookup, toolSkip } from './exec_probe.ts'
 import { ESTIMATES_NOTE, type PlanEstimates, planTextWithEstimates, readPlanEstimates } from './floor_plan_openings.ts'
-import { makeTempDir } from './fs_util.ts'
+import { makeTempDir, replaceFile } from './fs_util.ts'
 import { REPO_ROOT } from './repo-root.ts'
 import {
   budgetFromEnv,
@@ -870,6 +870,8 @@ export interface ScenePlaneInput {
   questWallExtent?: true
   /** An open doorway RoomPlan found: a door plane with no door in it. */
   doorless?: true
+  /** A floor RoomPlan measured. */
+  roomPlanFloor?: true
 }
 
 export interface SceneVolumeInput {
@@ -1005,7 +1007,8 @@ export function scenePlanSource(original: Record<string, unknown>): ScenePlanSou
     const wallExtent = g['source'] === 'meta-openxr' && label === 'wall' && record['boundary'] === 'extent'
     planes.push({ id, label, position, rotation, outline, ...(extent ? { questExtent: true as const } : {}),
       ...(wallExtent ? { questWallExtent: true as const } : {}),
-      ...(label === 'door' && record['source'] === 'roomplan' && record['rawSemanticLabel'] === 'opening' ? { doorless: true as const } : {}) })
+      ...(label === 'door' && record['source'] === 'roomplan' && record['rawSemanticLabel'] === 'opening' ? { doorless: true as const } : {}),
+      ...(label === 'floor' && record['source'] === 'roomplan' ? { roomPlanFloor: true as const } : {}) })
   }
   if (!planes.some((plane) => plane.label === 'floor' || plane.label === 'wall')) return null
   const floors = planes.filter(p => p.label === 'floor')
@@ -1330,7 +1333,8 @@ export function buildScenePlan(scene: ScenePlanSource): FloorPlanFile {
       const polygon = plane.outline.map(planPointOf)
       const measures = polygonMeasures(polygon)
       if (measures.area < MIN_ROOM_AREA_M2) continue
-      rooms.push({ polygon, areaM2: round2(measures.area), method: plane.questExtent ? 'wall-loop' : 'scene-plane', planeId: plane.id })
+      rooms.push({ polygon, areaM2: round2(measures.area), method: plane.questExtent ? 'wall-loop' : 'scene-plane', planeId: plane.id,
+        ...(plane.roomPlanFloor ? { measuredBy: 'roomplan' as const } : {}) })
       perimeter += measures.perimeter
     } else if (plane.label === 'wall') {
       const segment = verticalSegment(plane)
@@ -1460,7 +1464,7 @@ async function writeWhole(path: string, text: string): Promise<void> {
   const tmp = `${path}.${crypto.randomUUID()}.tmp`
   try {
     await fs.writeFile(tmp, text)
-    await fs.rename(tmp, path)
+    await replaceFile(tmp, path)
   } catch (err) {
     await fs.rm(tmp, { force: true }).catch(() => {})
     throw err

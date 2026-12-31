@@ -23,6 +23,7 @@ import { WMM_COEFFICIENTS, WMM_EPOCH, WMM_FILE_DATE, WMM_MODEL_NAME, WMM_SOURCE_
 import { COF_ROWS, modelOfModule, parseCof, parseCofLoose, renderCof, renderModule, rowsOfModule, sha256Hex } from '../../../scripts/gen-wmm-coefficients.mjs'
 import { test } from 'node:test'
 import { readFileSync, writeFileSync, rmSync, readdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { runCommandSync } from '../../../server/subprocess.ts'
 import { makeTempDirSync } from '../../../server/fs_util.ts'
 
@@ -31,7 +32,7 @@ const cofOf = (rows: ReadonlyArray<readonly number[]> = WMM_COEFFICIENTS) =>
 const COF = cofOf()
 const bytes = (text: string) => new TextEncoder().encode(text)
 const lines = () => COF.split('\n')
-const repo = (path: string) => decodeURIComponent(new URL(`../../../${path}`, import.meta.url).pathname)
+const repo = (path: string) => fileURLToPath(new URL(`../../../${path}`, import.meta.url))
 /** The generated module's file name, which the generator takes from the model: wmm2025-coefficients.ts. */
 const MODULE_NAME = `wmm${WMM_MODEL_NAME.slice(-4)}-coefficients.ts`
 /** A model that is not the shipped one: five years on. */

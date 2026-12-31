@@ -48,7 +48,8 @@ export async function openRoom(page: Page, room?: string): Promise<void> {
   if (await home.isVisible()) await home.click()
   await openRailAgain(page)
   await page.locator('#sidebar-tabs [data-tab="rooms"]').click()
-  const rows = page.locator('#rooms-list .ed-row')
+  // The rows that stand in for the rooms until the place is read open nothing.
+  const rows = page.locator('#rooms-list .ed-row[data-room]')
   const row = room ? rows.filter({ hasText: room }) : rows.filter({ hasNotText: 'No scan yet.' })
   await row.first().locator('.ed-row-main').click({ timeout: 30_000 })
   await openRailAgain(page)

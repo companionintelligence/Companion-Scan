@@ -52,6 +52,9 @@ export async function staticHandlerServes(staticDir: string, pathname: string, p
   }
 }
 
+/** Whether the file is a page. In any letter case, since Windows and macOS open pair.html for `/PAIR.HTML` too. */
+const isPage = (pathname: string): boolean => pathname.toLowerCase().endsWith('.html')
+
 /**
  * The Cache-Control of a file the static handler serves, from its URL path. A page is asked for again on every load, so a release
  * reaches a returning visitor on their next one. So is the one stylesheet every page links (public/styles/app.css): it is one
@@ -61,7 +64,7 @@ export async function staticHandlerServes(staticDir: string, pathname: string, p
 export function staticCacheControl(pathname: string): string {
   // Opt-in simulator layers are rebuilt in place under stable file names.
   if (pathname.startsWith('/atlas/')) return 'private, no-cache'
-  return pathname.endsWith('.html') || pathname === '/styles/app.css' ? 'no-cache' : 'public, max-age=86400'
+  return isPage(pathname) || pathname === '/styles/app.css' ? 'no-cache' : 'public, max-age=86400'
 }
 
 /**
@@ -73,7 +76,7 @@ export function staticCacheControl(pathname: string): string {
  * one). `X-Frame-Options` is for a browser that predates `frame-ancestors`, which a newer one reads in its place.
  */
 export function staticFrameHeaders(pathname: string): Record<string, string> {
-  if (!pathname.endsWith('.html')) return {}
+  if (!isPage(pathname)) return {}
   return { 'Content-Security-Policy': "frame-ancestors 'self'", 'X-Frame-Options': 'SAMEORIGIN' }
 }
 

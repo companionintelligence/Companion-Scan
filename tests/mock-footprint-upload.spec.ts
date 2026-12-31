@@ -11,6 +11,7 @@ import { test, expect, type FileChooser, type Page, type Route } from '@playwrig
 import { ROOM_COPY } from '../src/ui/fp/room-copy'
 import { PLACE_ACCESS_ENDED } from '../src/shared/place-access'
 import { FILM_COPY, UPLOAD_COPY, UPLOAD_KIND_COPY } from '../src/ui/fp/upload-copy'
+import { pressWay } from './support/home'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -119,7 +120,7 @@ async function openWay(page: Page, way: 'video' | 'photos'): Promise<void> {
   await page.goto('/?mock=xr8&project=home')
   await expect(page.locator('#home-place-meta')).toBeVisible({ timeout: 30_000 })
   await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
-  await page.locator(`#home-way-${way}`).click()
+  await pressWay(page, way)
   await expect(page.locator('#upload')).toBeVisible()
 }
 
@@ -245,6 +246,25 @@ test.describe('Video and Photos', () => {
     expect(state.bodies[0]!.text).toMatch(/name="video"; filename="living-room\.(webm|mp4)"/)
   })
 
+  test('A28b: a recording that ends by itself is shown with a line that says so, and can be used', async ({ page }) => {
+    await scanServer(page)
+    await openWay(page, 'video')
+    await nameRoom(page, 'Living room')
+    await page.locator('#upload-film').click()
+    await expect(page.locator('#film-record')).not.toHaveAttribute('aria-disabled', 'true', { timeout: 15_000 })
+    await page.locator('#film-record').click()
+    await expect(page.locator('#film-timer')).toHaveText('0:02', { timeout: 10_000 })
+    // The camera goes away under the recorder, as when the phone takes it from an app that has been away.
+    await page.locator('#film-preview').evaluate((el) => {
+      for (const track of ((el as HTMLVideoElement).srcObject as MediaStream).getTracks()) track.stop()
+    })
+    await expect(page.locator('#film-cut')).toHaveText(FILM_COPY.cut)
+    await expect.poll(() => page.locator('#film-filmed').evaluate((el) => (el as HTMLVideoElement).videoWidth)).toBeGreaterThan(0)
+    await shot(page, 'a28b-stopped-by-itself')
+    await page.locator('#film-use').click()
+    await expect(page.locator('#upload-chosen .fp-row-meta')).toHaveText(/^[2-9] s\. \d+(\.\d+)? MB\.$/)
+  })
+
   test('A28c: Cancel stops the send with nothing kept and Back while it sends is Cancel too', async ({ page }) => {
     const state = await scanServer(page)
     state.answer = () => new Promise(() => {})
@@ -341,7 +361,7 @@ test.describe('Video and Photos', () => {
     await page.addInitScript(() => Object.defineProperty(window, 'isSecureContext', { value: false }))
     const state = await scanServer(page)
     await page.goto('/?mock=xr8')
-    await page.locator('#home-way-video').click({ timeout: 30_000 })
+    await pressWay(page, 'video')
     await expect(page.locator('#upload')).toBeVisible()
     await choose(page, VIDEO)
     await nameRoom(page, 'Living room')
@@ -349,7 +369,7 @@ test.describe('Video and Photos', () => {
     await expect(page.locator('#upload')).toHaveCount(0)
     await expect(page.getByText(/^Building the room's shape on \S+\.$/)).toBeVisible()
     expect([field(state.bodies[0]!.text, 'name'), field(state.bodies[0]!.text, 'projectId'), field(state.bodies[0]!.text, 'areaId')]).toEqual(['Living room', null, null])
-    await page.locator('#home-way-tripod').click()
+    await pressWay(page, 'tripod')
     await expect(page.locator('#tripod')).toBeVisible()
     await expect(page.locator('#tripod-start')).toBeVisible()
     expect(errors).toEqual([])

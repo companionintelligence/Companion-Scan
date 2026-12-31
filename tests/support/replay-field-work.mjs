@@ -89,6 +89,7 @@ try {
 
         await p.goto(base + '?mock=xr8')
         await p.locator('#home-place-meta').waitFor({ timeout: 40000 })
+        await p.locator('#home-ways-more').click()
         await p.locator('#home-quick-capture').click()
         await button('Inbox').waitFor()
         return { p, button, owner }

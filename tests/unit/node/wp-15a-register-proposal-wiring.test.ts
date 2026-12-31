@@ -45,7 +45,7 @@ test('source shape: the editor draws the cards with the job list, and hands them
   assert.match(viewer, /import \{ mountRegisterProposals, type RegisterProposals \} from '\.\/register-proposal'/)
   const render = viewer.slice(viewer.indexOf('function renderWorldPanel()'))
   assert.match(render.slice(0, render.indexOf('\n}\n')), /registerProposals \?\?= mountRegisterProposals\(registerProposalHost\)\n\s+registerProposals\.render\(\)/)
-  assert.match(viewer, /postPatch: async \(body: Parameters<typeof postEditPatch>\[0\]\) => \{[\s\S]*?await postEditPatch\(body, undefined, true\)/, 'Apply requires the server to confirm the patch')
+  assert.match(viewer, /postPatch: async \(body: Parameters<typeof postEditPatch>\[0\]\) => \{[\s\S]*?await postEditPatch\(body\)/, 'Apply requires the server to confirm the patch')
   assert.match(viewer, /moveScan: \(scanId: string, matrix: number\[\]\) => \{[\s\S]*?applyMatrix\(loaded\.root, matrix\)/)
   // Apply saved the move: the editor counts the scan as saved there, so no strip says it is not and Discard has nothing to take
   // back. A drag made while Apply was on its way stays on top of it (tests/unit/node/editor_saved_placements.test.ts).

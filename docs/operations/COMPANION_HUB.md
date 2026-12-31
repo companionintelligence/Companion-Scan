@@ -157,8 +157,9 @@ The Hub's login still stops these:
   (`/rtc-signal`, off by default) can't connect either. No change to the page gets a WebSocket through. The
   Hub would have to read the same token from the one header a page can choose, `Sec-WebSocket-Protocol`, and
   check it as it does now (`admitDeviceAppBearer`), for Companion Scan alone.
-- **Map tiles that Scan fetches, in an app.** The maps load each tile by its address. Scan fetches tiles only
-  with `"proxy": true` in `MAP_TILE_SOURCE`, which is not the default.
+- **Picture map tiles that Scan fetches, in an app.** The maps load each picture by its address, with no header.
+  Scan fetches pictures only for a `raster` source with `"proxy": true` in `MAP_TILE_SOURCE`. The optional street map (`MAP_TILE_SOURCE=portal`) uses vector tiles. its tiles are read with `fetch`, like the app's other requests
+  (`tests/unit/node/vector_tiles.test.ts`).
 
 On **Private VPN**, an app's own port on the Hub's tailnet name goes straight to the container, with no Hub
 login in front, so the last two rows of the table apply. With Tailscale Services set up, each app has a name
@@ -251,15 +252,19 @@ Connecting Companion Memory makes sharing available. An editor chooses what to s
 
 ### Scans that go by themselves
 
-The phone asks once for each Place, after the first scan the server has of it: **Let your AI know Home?** **Turn on** sends the full event above for every scan the Place has, and for each later one once no other job is waiting to work on it. **Not now** sends nothing. **Keep your Memory up to date** in Share turns it on or off at any time, and `/agents.html` offers it too (`tests/mock-footprint-share.spec.ts`).
+The phone asks once for each Place, after the first scan the server has of it: **Send Home to Companion Memory?** It lists what goes, says that it goes to the owner of the Memory connected to this server, and how to stop it (`tests/unit/node/memory_question.test.ts` holds the list to the full event above). **Turn on** sends that event for every scan the Place has, and for each later one once no other job is waiting to work on it. **Not now** sends nothing. **Keep Companion Memory up to date** in Share turns it on or off at any time, and `/agents.html` offers it too (`tests/mock-footprint-share.spec.ts`).
 
-- `GET` and `POST /worlds/:slug/memory-keep` (`{"on": true}`) read and set it, with the credential a push by hand needs.
-- With sign-in on, only the scans of the account that said yes go, with those that name no account. They stop when that account leaves the server's allowlist.
-- A version of a scan is sent once. A resave, an edit, a move to another room, or a floor plan or splat made later makes a new version, which goes after the Place's next job or when the server restarts, not at once.
+- `GET` and `POST /worlds/:slug/memory-keep` (`{"on": true, "terms": 2}`) read and set it, with the credential a push by hand needs. `terms` is the number of the words the person read (`MEMORY_KEEP_TERMS`, `src/shared/memory-keep.ts`). A yes to other words is refused.
+- A yes covers the words it was given to and the Memory the server had then, known by `CI_SERVER_URL` and `CI_SERVER_TOKEN`. When one of them changes nothing goes, and the phone asks once more. The Hub makes a new key with each **Connect Memory**, so connecting the same Memory again asks too. Turning sign-in on or off ends a yes as well: with it off nobody can tell whose a scan is.
+- The server has one Memory for all its accounts. With sign-in on, only the server's owner (the first on the allowlist) can turn it on, and only the owner's scans go, with those that name no account. Another account sends its own scans by hand.
+- A version of a scan is sent once. A resave, an edit, a move to another room, the room's new name, the Place's new position on the map, an address found later, or a 3D file, floor plan or splat made later makes a new version, which goes after the Place's next job or when the server restarts, not at once.
+- Share counts the scans that went as they are now, with their 3D files. A file over the limit or refused by Memory is not tried again by itself. **Send to Companion Memory** stays there to send a change at once, or a scan again: a repeat that brings a missing file is a new event.
 - A push that fails is tried again after 10 minutes, then after twice as long each time up to a day, and when the server restarts.
 - Turning it off stops the pushes still waiting. Memory keeps what it has.
+- When several pushes of a Place fail, they are tried again together, not each after a wait of its own.
+- What the app saves in the middle of a walk does not go by itself, and Share does not count it. With Auto photos off the app saves the walk so far after each photo or tag; the finished walk goes as one scan. A person can still send such a save by hand from the editor.
 
-`server/memory_keep.ts` decides what is due (`tests/unit/server/memory_keep.test.ts`).
+`server/memory_keep.ts` decides what is due (`tests/unit/server/memory_keep.test.ts`), and `server/memory_keep_retries.ts` when a failed push is tried again (`tests/unit/server/memory_keep_retries.test.ts`).
 
 ### Delivery
 
@@ -267,7 +272,7 @@ The editor posts `{"type":"memory-summary","scanId":"…"}` or `{"type":"memory-
 
 Check the job list for delivery status. Each mode records the revision only after Memory reports one ingested or duplicate event. Full pushes request `promote_observation` via `/v1/ingest/finish` after acknowledgement. Promotion is best effort. Summaries contain no positioned objects to promote. A retry can re-upload attachments even if the full event already exists.
 
-Review the destination before sharing. Corrected counts and tags can be sent again as a new revision. Deleting a local scan clears its receipts on Scan. It cannot recall events or uploads already delivered to Memory.
+Review the destination before sharing. Corrected counts and tags can be sent again as a new revision. Deleting a local scan clears its receipts on Scan. It cannot recall events or uploads already delivered to Memory, and the questions that delete a scan or a Place say so.
 
 ## Checking a server
 

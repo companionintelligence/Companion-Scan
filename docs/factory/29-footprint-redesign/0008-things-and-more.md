@@ -91,10 +91,13 @@ panel's Objects tab go.
   7. Scanning tips: today's help page (`openHelp('scanner')`).
   8. Discard scan, apart under a hairline, in `--destructive`: always through the confirm sheet, "Discard this scan?",
      "The walk and its 14 things are deleted from this phone. Photos already sent for 3D stay on beta-red until you
-     delete them in Settings.", Discard scan and Keep scanning (focus on Keep scanning). Discard erases the walk's
+     delete them in Settings.", Discard scan and Keep scanning (focus on Keep scanning). A walk that found nothing names
+     no things, and one that sent no photo for 3D says nothing of photos (`footprint_walk.test.ts`). Discard erases the walk's
      record and its photos (`store.deleteSession`, so History lists no empty scan; `store.clear()` if that fails),
      drops what waits to be sent (`kfStreamer.abandon`), takes the walk's entry off the place unless a save already
-     sent it, and ends the walk without saving, back to Home.
+     sent it, and ends the walk without saving, back to Home. Once a save has sent the walk so far, or is sending it, as
+     each photo does with Auto photos off, the sheet also says "Copies of the walk already saved on beta-red stay there
+     until you delete them." No such save starts while the sheet is open (`tests/unit/node/footprint_walk.test.ts`).
 - The Sending pill (0007) opens the Sending sheet: "Sending photos to beta-red to build the room in 3D. 214 sent."
   (the streamer's `sent`), Stop sending and Keep sending. Stop sending stops the streamer as the switch does and says
   "Stopped. Photos already sent stay on beta-red until you delete them." as a toast.

@@ -35,7 +35,9 @@ what every later ticket builds on.
   1.6.0's `.dark` and `:root` sets for every canon role it names.
 - Dark is the default. A redesigned page turns light when `html[data-theme="light"]`. `src/ui/theme.ts` sets that
   attribute from the phone's setting, or from a saved choice under `vite-ui-theme` (`light`, `dark` or `system`, the
-  key Companion Memory uses), before first paint. `.fp-stage` keeps the dark values in both themes.
+  key Companion Memory uses), before first paint. `.fp-stage` keeps the dark values in both themes. In the phone apps
+  `src/ui/system-bars.ts` gives the status bar dark icons over a pale page and light ones over the rest
+  (`system_bars.test.ts`).
 - Icons are Lucide's (ISC, from lucide 1.52.0), 24-unit box, 1.75 stroke, `currentColor`, added to
   `src/ui/icons.ts` as their own map (`LUCIDE`) and renderer (`lucideIcon()`), so today's screens keep `icon()` and
   its 1.8 stroke. The module stays free of npm dependencies. This ticket adds the design's table and the glyphs the

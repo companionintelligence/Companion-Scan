@@ -109,18 +109,22 @@
       //   a build that forces WebXR (VITE_AR_RUNTIME=webxr, the WebXR-only APK) → no engine:
       //                its bundle leaves the engine out, and vite.config.ts names the forced
       //                runtime in the scan-ar-runtime meta tag at the top of <head>
+      //   a PICO, where neither the address nor the build names a runtime → no engine: WebXR runs
+      //                alone there (pageForcedRuntime in src/ar/runtime-select.ts)
       //   default    → real 8th Wall engine from public/xr.js (behind WebXR where the browser has
       //                an immersive AR session, src/ar/runtime-select.ts)
       {
         const params = new URLSearchParams(location.search)
         const buildRuntime = document.querySelector('meta[name="scan-ar-runtime"]')?.getAttribute('content')
+        // The pattern is isPicoHeadset's in src/shared/pico.ts, which this script cannot import.
+        const picoWebXR = params.get('ar') === null && !buildRuntime && /\bPICO(?:\b|\d|Browser|Neo)/i.test(navigator.userAgent)
         if (document.documentElement.classList.contains('scan-simulation')) {
           // Only the simulator starts. Even a mock runtime would create a second camera.
         } else if (params.get('mock') === 'xr8') {
           const mockScript = document.createElement('script')
           mockScript.src = '/test-fixtures/xr8-mock.js'
           document.head.appendChild(mockScript)
-        } else if (params.get('ar') !== 'webxr' && buildRuntime !== 'webxr' && !('__TAURI_INTERNALS__' in window)) {
+        } else if (params.get('ar') !== 'webxr' && buildRuntime !== 'webxr' && !picoWebXR && !('__TAURI_INTERNALS__' in window)) {
           const xrScript = document.createElement('script')
           xrScript.async = true
           xrScript.src = '/xr.js'

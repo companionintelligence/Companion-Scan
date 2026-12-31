@@ -27,8 +27,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import javax.crypto.KeyGenerator;
 
 /**
- * ScanKeystore: where the Android app keeps its Companion Portal sign-in (src/shared/portal-session.ts), sealed with a
- * key of the Android Keystore, instead of in the WebView's storage in plain text.
+ * ScanKeystore: where the Android app keeps its Companion Portal sign-in (src/shared/portal-session.ts) and its Scan
+ * server's session token (src/shared/shell-session-store.ts), sealed with a key of the Android Keystore, instead of in
+ * the WebView's storage in plain text.
  *
  * get, set and remove are the iOS ScanKeychain plugin's methods. set seals the value with AES-256-GCM under one key
  * the Keystore makes the first time (KEY_ALIAS): the key never leaves the Keystore, so the sealed file is of no use
@@ -36,10 +37,10 @@ import javax.crypto.KeyGenerator;
  * leaves out of cloud backup and device-to-device transfer; the manifest leaves out everything else too
  * (data_extraction_rules.xml). The format is KeystoreSeal's.
  *
- * The page keeps only the refresh token, and what it found with it, sealed. Its access token is held for this run of
- * the app alone (hold and held): in memory, never written, and gone when Android ends the app's process. A page opened
- * later in the same run takes it from there instead of renewing it at the Portal. The page holds no refresh token,
- * except a renewal's that set refused: that is then the run's one copy, until a later set seals it.
+ * Of the Portal sign-in the page keeps only the refresh token, and what it found with it, sealed. Its access token is
+ * held for this run of the app alone (hold and held): in memory, never written, and gone when Android ends the app's
+ * process. A page opened later in the same run takes it from there instead of renewing it at the Portal. The page holds
+ * no refresh token, except a renewal's that set refused: that is then the run's one copy, until a later set seals it.
  *
  * A sealed value that can no longer be opened is lost: the Keystore key is gone or unusable (Android invalidated it,
  * the Keystore was reset, the file came back from a restore without its key), or the file was changed. get then deletes

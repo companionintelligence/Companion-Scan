@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { inputs, replay } from '../../../scripts/replay-scan-session.mjs'
+import { noFileLinks } from '../../support/links.ts'
 
 async function walk(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), 'scan-http-replay-'))
@@ -33,15 +34,19 @@ test('multipart Quest replay keeps native observations and recognizes identical 
   await assert.rejects(replay(args), {code:'EEXIST'})
 })
 
-test('replay refuses out-of-sequence frames, path escapes and linked files', async t => {
+test('replay refuses out-of-sequence frames and path escapes', async t => {
   const { dir, manifest, args } = await walk(t)
   for (const row of [{ index:1,file:'kf-00001.jpg' }, { index:0,file:'../kf-00000.jpg' }]) {
     await writeFile(manifest,JSON.stringify(row))
     await assert.rejects(inputs(dir), /canonical/)
   }
+  await assert.rejects(replay([...args,'--pool']), /Transport/)
+  await assert.rejects(replay([...args,'--expect','rescan']), /Transport/)
+})
+
+test('replay refuses linked files', { skip: noFileLinks }, async t => {
+  const { dir, manifest } = await walk(t)
   await rm(manifest)
   await symlink('kf-00000.jpg',manifest)
   await assert.rejects(inputs(dir), /Invalid replay file/)
-  await assert.rejects(replay([...args,'--pool']), /Transport/)
-  await assert.rejects(replay([...args,'--expect','rescan']), /Transport/)
 })

@@ -30,7 +30,8 @@ plan) in each of its states. The screens that show it (0004, 0007, 0009, 0011, 0
   little.", "Outline: not seen yet." and "Up is the way you faced when you started."; the screen-reader name "Floor
   map. Mostly seen. Some floor to your left isn't covered yet." with its parts "Looks complete.", "Partly seen.",
   "Some floor ahead isn't covered yet." and "Some floor behind you isn't covered yet." as the kit writes them; "Plan
-  of Living room." for a finished room and "Plan of Home: Living room, Kitchen and Hall." for a place.
+  of Living room." for a finished room and "Plan of Home: Living room, Kitchen and Hall." for a place. On Finish the
+  room's name follows the Room name field, and it is "Plan of this room." while that is empty (`footprint_finish.test.ts`).
 - The grid is 50 cm (`FOOTPRINT_TILE_M`), laid in the walk's own frame. Its origin is where the phone stood as the
   walk began and up is the way the phone faced then, flattened onto the floor (a phone held flat faces the way the
   top of its screen points). The map never turns. Only the arrow does.

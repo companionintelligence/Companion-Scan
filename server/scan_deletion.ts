@@ -406,6 +406,11 @@ export interface DeleteAllDeps extends LeftoverDirs {
   /** The jobs running on any scan, in every world. */
   runningJobs(): Promise<RunningScanJob[]>
   /**
+   * Erases every account's Quick captures, with the links and tasks made from them (server/observations/store.ts), and
+   * answers how many. Throws when it cannot.
+   */
+  forgetObservations?(): number
+  /**
    * Removes every uploaded session summary (server/scan_summaries.ts), the ones whose session has no folder left among
    * them, which no session removal would find. Counts what could not be removed.
    */
@@ -512,8 +517,8 @@ function tally(outcomes: Outcome[]): { removed: number; failed: number } {
 }
 
 /**
- * `DELETE /scans?confirm=delete-all`: every scan, every file made from one, and every camera-frame session, with what an
- * interrupted upload or write left. Places and their reference photos stay. A scan being written right now (a `.part`
+ * `DELETE /scans?confirm=delete-all`: every scan, every file made from one, every camera-frame session and every account's
+ * Quick captures, with what an interrupted upload or write left. Places and their reference photos stay. A scan being written right now (a `.part`
  * younger than an upload can take) is left alone, and so is an upload being taken (`ingestInFlight`).
  * Refuses (409) while a job runs on any scan, for the reason a single delete does. Answers 503, not done, while the folder
  * of interrupted uploads cannot be listed. Never throws.
@@ -531,6 +536,8 @@ export async function deleteAllScans(deps: DeleteAllDeps, now: number = Date.now
         },
       }
     }
+    // No scan names these, so a store that cannot be written stops this before anything else goes.
+    const observations = deps.forgetObservations?.() ?? 0
     // The camera frames go first, for the reason a single delete takes them first: a failure must leave the scans that name them.
     const sessions = await deleteAllSessions(deps.sessionsDir, { removeCopies: deps.removeSessionCopies })
     if (sessions.failed.length > 0) {
@@ -598,7 +605,7 @@ export async function deleteAllScans(deps: DeleteAllDeps, now: number = Date.now
     }
     await deps.dropAllWorldExports()
     await deps.removeAllFromWorlds()
-    return { status: 200, body: { ok: true, deleted, keyframeSessions: sessions.deleted.length, summaries: summaries.removed } }
+    return { status: 200, body: { ok: true, deleted, keyframeSessions: sessions.deleted.length, summaries: summaries.removed, observations } }
   } catch (error) {
     console.error(`[scans clear] stopped on an error (${errorKind(error)})`)
     return { status: 500, body: { error: 'Could not clear the scans. Nothing was reported as removed that was not.' } }

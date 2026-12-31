@@ -473,6 +473,24 @@ test('FN-015: the starting Place is read where it is written: this tab\'s choice
   assert.match(remember, /sessionStorage\.setItem\(PLACE_SELECTION_SESSION_KEY, value\)\n\s+localStorage\.setItem\(PLACE_SELECTION_SESSION_KEY, value\)/)
 })
 
+test('the first walk keeps the Place that was picked or opened, and takes a room from its own scan link alone (#964)', () => {
+  const source = stripTypeScriptTypes(between(mainBody, 'const chooseFirstDestination = ', '\n  /**'))
+  const flat = { projectId: 'flat-1', areas: [{ areaId: 'all', name: 'Test flat', kind: 'site' }, { areaId: 'k-1', name: 'Kitchen', kind: 'room' }] }
+  // The first run's Start calls it in the tap and again once the places are read.
+  const start = (query: string, place: typeof flat | null) => new Function('searchParams', 'sessionStorage', 'PLACE_SELECTION_SESSION_KEY', 'place', `
+    let selectedProject = place, selectedAreaId = null, walkRoomName = null
+    ${source}
+    chooseFirstDestination()
+    chooseFirstDestination()
+    return [selectedProject?.projectId ?? null, selectedAreaId, walkRoomName]`)(
+    new URLSearchParams(query), { setItem: () => assert.fail('the kept choice is not written over') }, 'place', place)
+  assert.deepEqual(start('', flat), ['flat-1', null, null])
+  assert.deepEqual(start('project=flat-1&room=k-1', flat), ['flat-1', 'k-1', 'Kitchen'])
+  assert.deepEqual(start('project=flat-1&room=all', flat), ['flat-1', null, null], 'the whole site is no room')
+  assert.deepEqual(start('project=gone&room=k-1', flat), ['flat-1', null, null], 'a link to a place that is gone')
+  assert.deepEqual(start('', null), [null, null, null], 'no place: the first save makes Home')
+})
+
 test('F-44, FN-014: the places are read through fetchPlaceList, and main.ts has no reader of its own', () => {
   assert.doesNotMatch(main, /function fetchProjects\(/)
   assert.doesNotMatch(main, /fetch\(apiUrl\('\/projects'\)\)/, 'no bare GET /projects')

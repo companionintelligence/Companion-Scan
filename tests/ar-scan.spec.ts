@@ -58,7 +58,7 @@ test.describe('App loads', () => {
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' })
     // Home is mounted by main(), after the initial document. Check the usable button before the copy.
     await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
-    await expect(page.locator('#home-topbar .fp-brand')).toHaveText('Companion Scan')
+    await expect(page.locator('#home-topbar .fp-brand')).toHaveAccessibleName(/^Companion Scan/)
     await expect(page.locator('#start-ar-btn')).toBeVisible()
     // Scan a room, pinned at the foot of Home (A06, A07).
     await expect(page.locator('#start-ar-btn')).toContainText('Scan a room')

@@ -15,6 +15,7 @@ export interface SightingCard {
   needsReview: boolean
   distanceM?: number
   from?: string
+  fromReference?: string
 }
 
 const referenceKey = /^[a-f0-9]{32}$/
@@ -30,30 +31,42 @@ export function sightingCards(value: unknown): SightingCard[] {
         !['low', 'medium', 'high'].includes(confidence) || typeof measured !== 'boolean' || typeof needsReview !== 'boolean') return []
     const distance = measured && !needsReview && Number.isFinite(distanceM) && distanceM >= 0 &&
       (from === 'first sighting' || (from !== 'object' && from === briefKind(from)))
-    return [{ reference, kind, capturedAt, confidence, measured, needsReview,
+    const pair = distance && typeof item.fromReference === 'string' && referenceKey.test(item.fromReference) &&
+      item.fromReference !== reference && value.slice(0, 6).some(other => other?.reference === item.fromReference &&
+        other.measured === true && other.needsReview === false && other.kind === (from === 'first sighting' ? kind : from))
+    return [{ reference, kind, capturedAt, confidence, measured, needsReview, ...(pair && { fromReference: item.fromReference }),
       area: name(item.area), device: name(item.device), ...(distance ? { distanceM, from } : {}) }]
   })
 }
 
 export async function resolveSighting(scene: { slug: string; scanIds: string[] | null; token: string },
-  reference: string, signal: AbortSignal) {
-  if (!referenceKey.test(reference)) return
+  reference: string, signal: AbortSignal, fromReference?: string) {
+  if (!referenceKey.test(reference) || (fromReference !== undefined &&
+      (!referenceKey.test(fromReference) || fromReference === reference))) return
   const response = await fetch(apiUrl('/worlds/' + encodeURIComponent(scene.slug) + '/ask-evidence'), {
     method: 'POST', credentials: apiCredentials(), signal, redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
     headers: { 'Content-Type': 'application/json', ...noQueueHeaders(),
       ...(scene.token ? { Authorization: 'Bearer ' + scene.token } : {}) },
-    body: JSON.stringify({ reference, ...(scene.scanIds ? { scanIds: scene.scanIds } : {}) }),
+    body: JSON.stringify({ reference, fromReference, ...(scene.scanIds ? { scanIds: scene.scanIds } : {}) }),
   })
   if (!response.ok) return
   const data: unknown = await response.json()
-  if (!data || typeof data !== 'object' || !('reference' in data) || data.reference !== reference ||
-      !('scanId' in data) || typeof data.scanId !== 'string' || !data.scanId ||
-      (scene.scanIds && !scene.scanIds.includes(data.scanId)) ||
-      !('targetId' in data) || typeof data.targetId !== 'string' || !data.targetId || data.targetId.length > 512) return
-  return { scanId: data.scanId, targetId: data.targetId }
+  function endpoint(row: unknown, expected: string) {
+    if (!row || typeof row !== 'object' || !('reference' in row) || row.reference !== expected ||
+        !('scanId' in row) || typeof row.scanId !== 'string' || !row.scanId ||
+        (scene.scanIds && !scene.scanIds.includes(row.scanId)) ||
+        !('targetId' in row) || typeof row.targetId !== 'string' || !row.targetId || row.targetId.length > 512) return
+    return { scanId: row.scanId, targetId: row.targetId }
+  }
+  const hit = endpoint(data, reference)
+  if (!hit || signal.aborted) return
+  const from = fromReference && data && typeof data === 'object' && 'from' in data
+    ? endpoint(data.from, fromReference) : undefined
+  if (fromReference && (!from || (from.scanId === hit.scanId && from.targetId === hit.targetId))) return
+  return { ...hit, from }
 }
 
-export type EvidenceView = 'object' | 'photos'
+export type EvidenceView = 'object' | 'photos' | 'pair'
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' })
 export function renderSighting(doc: Document, item: SightingCard, onPick: (view: EvidenceView) => void) {
   const when = date.format(Date.parse(item.capturedAt)) + ' UTC'
@@ -61,9 +74,10 @@ export function renderSighting(doc: Document, item: SightingCard, onPick: (view:
     : item.distanceM === undefined ? 'Measured point'
     : (item.distanceM < 0.01 ? 'Under 0.01' : Number(item.distanceM.toFixed(2))) + ' m from ' + item.from
   const controls = h(doc, 'div', 'sc-sighting-actions')
-  for (const view of ['object', 'photos'] as const) {
+  const views: EvidenceView[] = item.fromReference ? ['pair', 'object', 'photos'] : ['object', 'photos']
+  for (const view of views) {
     const photo = view === 'photos'
-    const label = photo ? 'Check photos' : 'Show in 3D'
+    const label = view === 'pair' ? 'Show both' : photo ? 'Check photos' : 'Show in 3D'
     const button = h(doc, 'button', '', { type: 'button', 'aria-label': [label, item.kind, when].join(' · ') },
       [iconEl(doc, photo ? 'images' : 'locate-fixed', 16), label])
     button.onclick = () => onPick(view)

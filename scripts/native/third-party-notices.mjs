@@ -92,6 +92,9 @@ export const SUPPLIED_TEXT_SOURCES = {
   // The redesigned screens draw Lucide's icons from src/ui/icons.ts, which copies their geometry and ships no licence
   // file. This is the LICENSE the lucide-react package ships, the same file in 1.49.0 and 1.89.0.
   'lucide-LICENSE.txt': 'https://github.com/lucide-icons/lucide/blob/main/LICENSE',
+  // Two packages the street maps' drawing (protomaps-leaflet) brings with it. Neither ships its project's licence file.
+  'protomaps-basemaps-LICENSE.txt': 'https://github.com/protomaps/basemaps/blob/main/LICENSE.md',
+  'pmtiles-LICENSE.txt': 'https://github.com/protomaps/PMTiles/blob/main/LICENSE',
 }
 
 /**
@@ -100,6 +103,8 @@ export const SUPPLIED_TEXT_SOURCES = {
  */
 export const SUPPLIED_TEXTS = {
   'npm:onnxruntime-web': ['onnxruntime-LICENSE.txt'],
+  'npm:@protomaps/basemaps': ['protomaps-basemaps-LICENSE.txt'],
+  'npm:pmtiles': ['pmtiles-LICENSE.txt'],
   'rust:webview2-com': ['webview2-rs-LICENSE.txt'],
   'rust:webview2-com-macros': ['webview2-rs-LICENSE.txt'],
   'rust:webview2-com-sys': ['webview2-rs-LICENSE.txt'],
@@ -701,9 +706,9 @@ export const QUEST_LICENCES = [
       + `https://github.com/microsoft/onnxruntime/blob/v${version}/ThirdPartyNotices.txt.`,
     text: 'onnxruntime-LICENSE.txt',
   },
-  { match: /^com\.squareup\.okhttp3:okhttp$/, licence: 'Apache-2.0', source: 'https://square.github.io/okhttp/' },
-  { match: /^com\.squareup\.okio:okio$/, licence: 'Apache-2.0', source: 'https://github.com/square/okio/' },
-  { match: /^org\.jetbrains\.kotlin:kotlin-stdlib$/, licence: 'Apache-2.0', source: 'https://github.com/JetBrains/kotlin' },
+  { match: /^com\.squareup\.okhttp3:okhttp$/, licence: 'Apache-2.0', source: 'https://square.github.io/okhttp/', notice: 'okhttp-publicsuffix-NOTICE.txt' },
+  { match: /^com\.squareup\.okio:okio(?:-jvm)?$/, licence: 'Apache-2.0', source: 'https://github.com/square/okio/' },
+  { match: /^org\.jetbrains\.kotlin:kotlin-stdlib(?:-jdk7|-jdk8)?$/, licence: 'Apache-2.0', source: 'https://github.com/JetBrains/kotlin' },
   { match: /^org\.jetbrains\.kotlin:kotlin-stdlib-common$/, licence: 'Apache-2.0', source: 'https://kotlinlang.org/' },
   {
     match: /^org\.jetbrains\.kotlinx:kotlinx-coroutines-(?:android|core|core-jvm)$/,

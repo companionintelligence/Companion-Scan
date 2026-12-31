@@ -1,5 +1,6 @@
 package com.companionintelligence.scan.quest.upload
 
+import com.companionintelligence.scan.quest.auth.MemoryStore
 import com.companionintelligence.scan.quest.auth.PendingSignIn
 import com.companionintelligence.scan.quest.auth.SentAs
 import com.companionintelligence.scan.quest.auth.SessionBearer
@@ -129,6 +130,40 @@ class ObjectDescriberTest {
             https.server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
             assertEquals(Described.Failed("Could not reach your Scan server.", received = false), ask(SentAs(owner.server, null)))
             assertEquals(before + 1, https.server.requestCount)
+        } finally {
+            https.close()
+        }
+    }
+
+    @Test
+    fun aSignInThatWaitsForItsRenewalSaysSoAndWhetherTheServerHasThePicture() {
+        val https = HttpsTestServer()
+        try {
+            val owner = SentAs(https.server.url("/").toString(), "me@example.org")
+            var token: String? = "portal-1"
+            val portal = object : SessionBearer.PortalBearer {
+                override fun foundScanServer() = owner.server
+                override fun refuses(server: String) = false
+                override fun markRefused(server: String) = Unit
+                override fun accessToken() = token
+                override fun awaitsRenewal() = true
+                override fun renewAfterUnauthorized(refused: String) = false
+                override fun account() = owner.account
+                override fun unnamed(): String? = null
+            }
+            val describer = ObjectDescriber(https.client.newBuilder().addInterceptor(SessionBearer(MemoryStore(), portal)).build())
+            fun ask(): Described {
+                val q = ArrayBlockingQueue<Described>(1)
+                describer.describe(owner, "cup", "JPEG".toByteArray()) { q.offer(it) }
+                return requireNotNull(q.poll(4, TimeUnit.SECONDS))
+            }
+            val words = "Your sign-in could not be renewed yet. Pinch it again shortly."
+            // The token ran out on the way: the server refused it, and has the picture.
+            https.server.enqueue(MockResponse().setResponseCode(401))
+            assertEquals(Described.Failed(words, received = true), ask())
+            token = null
+            assertEquals(Described.Failed(words, received = false), ask())
+            assertEquals(1, https.server.requestCount)
         } finally {
             https.close()
         }

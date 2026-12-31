@@ -108,7 +108,7 @@ test('a drift check reads its taps through sampleTap, with the host\'s own hit t
 
 // ── The scan half of the host ───────────────────────────────────────────────────────────────────────
 
-const ports = (): string => main.slice(at('const makeScanHost = (review?: SaveReview, partialAtReview = false): ReturnType<typeof createScanHost> => createScanHost({'), at('const reanchor = new ReanchorFlow('))
+const ports = (): string => main.slice(at('const makeScanHost = (review?: SaveReview, partialAtReview = false, hold = false): ReturnType<typeof createScanHost> => createScanHost({'), at('const reanchor = new ReanchorFlow('))
 
 test('a scan is ended through the export the autosave uses, uploaded (kept on the phone with no server) and not downloaded, with its frame epochs and its calibration', () => {
   const body = ports()
@@ -119,9 +119,9 @@ test('a scan is ended through the export the autosave uses, uploaded (kept on th
   assert.match(body, /frameEpochs: scanFrameEpochs\.snapshot\(pointCloud\)/, 'its sidecar says which stretches of tracking it was recorded in')
   assert.match(body, /const noServer = appHasNoServer\(\)/)
   assert.match(body, /const partial = noServer && localRoomIsPartial\(partialAtReview\)/, 'server uploads keep their original names')
-  assert.match(body, /\{ download: false, upload: !noServer, filenamePrefix: noServer \? keptModelPrefix\(partial\) : 'room-scan', autoSaved: false \}/)
+  assert.match(body, /\{ download: false, upload: !noServer, filenamePrefix: noServer \? keptModelPrefix\(partial\) : 'room-scan', autoSaved: false, hold \}/)
   // A phone app with no Scan server keeps the model, and the room RoomPlan took, instead of losing them.
-  assert.match(body, /await keepModel\(result\.glb, result\.filename, roomForUpload\)\n\s+savedPartialRoom = partial\n\s+return \{ upload: 'kept' \}/)
+  assert.match(body, /await keepModel\(result\.glb, result\.filename, roomForUpload, keptTitle\)\n\s+savedPartialRoom = partial\n[\s\S]*?\n\s+return \{ upload: 'kept' \}/)
   assert.match(body, /hasContent: \(\) => pointCloud\.count > 0 \|\| store\.currentRunDetections\(\)\.size > 0 \|\| poseHistory\.length > 0,/, 'the same emptiness the autosave tests')
 })
 
@@ -252,8 +252,9 @@ test('keyframes are not taken while it is held, and each carries the run the sto
   const made = main.slice(main.indexOf('keyframes = new KeyframeStreamer(provider, {'))
   const options = made.slice(0, made.indexOf('\n  })'))
   // More's Pause photos (wave 29's A14) holds them too. So does the Finish sheet: on a real walk 14 of 92 photos were
-  // taken after the tap on Finish, with the phone already pointing at the floor.
-  assert.match(options, /hold: \(\) => appHasNoServer\(\) \|\| reanchor\.recordingHeld \|\| photosPaused \|\| endingScan \|\| finishSheet !== null \|\| cameraTimedOut\(\),/)
+  // taken after the tap on Finish, with the phone already pointing at the floor. Discard this scan? holds them while it
+  // asks, so what it says stays on the server is still all there is when the person taps.
+  assert.match(options, /hold: \(\) => appHasNoServer\(\) \|\| reanchor\.recordingHeld \|\| photosPaused \|\| endingScan \|\| finishSheet !== null \|\| discardAsks !== null \|\|\n\s+cameraTimedOut\(\),/)
   assert.match(options, /runId: \(\) => store\.arRunId,/)
 })
 

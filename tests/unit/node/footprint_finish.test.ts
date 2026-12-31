@@ -31,6 +31,8 @@ import {
   walkTime,
 } from '../../../src/ui/fp/finish-copy.ts'
 import { openFinishSheet, type FinishDeps, type FinishFacts } from '../../../src/ui/fp/finish-sheet.ts'
+import { finishMap, showFinishMap } from '../../../src/ui/fp/finish-preview.ts'
+import { canonicalRoom } from '../../../src/ui/fp/footprint-rooms.ts'
 import { roomChips, roomNamed, startingName, suggestRoomName } from '../../../src/ui/fp/room-name.ts'
 import { openScansOnPhone, outboxRowState, rowGoesLater, rowRefused, rowTooLarge, waitingRows } from '../../../src/ui/fp/scans-on-phone.ts'
 import { readFileSync } from 'node:fs'
@@ -195,6 +197,19 @@ test('after leaving XR, Back asks before discarding and never resumes the camera
   assert.deepEqual(review.saved, [{ name: 'Living room' }])
 })
 
+test('a scan kept after AR ended says phone only when that AR was on a phone', () => {
+  for (const [handheld, device, other] of [[true, 'phone', 'headset'], [false, 'headset', 'phone']] as const) {
+    const { fakeDoc, doc, stack } = page()
+    const finish = openFinishSheet(doc, facts({ xrEnded: true, handheld }), deps().d, stack)
+    const sheet = sheetOf(fakeDoc)
+    finish.ended({ kind: 'kept-model', name: 'Living room', open: () => {} })
+    assert.equal(sheet.querySelector('.fp-sheet-title')!.textContent, `Saved on this ${device}`)
+    finish.ended({ kind: 'refused', server: 'beta-red', tooBig: false, details: null, tryAgain: null, scans: () => {} })
+    assert.match(sheet.textContent, new RegExp(`on this ${device}`))
+    assert.doesNotMatch(sheet.textContent, new RegExp(other))
+  }
+})
+
 test('an empty immersive preview can be discarded, and a read-only preview can exit with Back', () => {
   const { fakeDoc, doc, stack } = page()
   const empty = deps({ emptyNow: true })
@@ -251,6 +266,80 @@ test('a chip fills the field, Other empties it, and typing hides the hint', () =
   assert.equal(hiddenOf(sheet.querySelector('.fp-finish-hint')!), true)
   sheet.querySelectorAll('.fp-chip')[2]!.click()
   assert.equal(input.value, '')
+})
+
+test('the plan\'s screen-reader name says which room it is of as the room is named, and never ends in a bare full stop (#958)', () => {
+  // The walk's plan has no name of its own (`walkFootprintRoom` in src/main.ts).
+  const drawn = (over: Partial<FinishFacts>) => {
+    const { fakeDoc, doc, stack } = page()
+    const drawHero = (into: HTMLElement) => { showFinishMap(doc, into, finishMap(doc, { name: '', cols: 2, rows: 2, tiles: Array(4).fill('seen') }, { preset: 'hero' })) }
+    openFinishSheet(doc, facts(over), deps({ drawHero }).d, stack)
+    const sheet = sheetOf(fakeDoc)
+    return {
+      sheet,
+      plan: () => sheet.querySelector('.fp-footprint-svg')!.getAttribute('aria-label'),
+      type(name: string): void {
+        const input = sheet.querySelector('.fp-finish-name input') as unknown as FakeElement & { value: string }
+        input.value = name
+        input.dispatchEvent(new FakeEvent('input'))
+      },
+    }
+  }
+  const unnamed = drawn({ labels: ['chair'] })
+  assert.equal(unnamed.plan(), 'Plan of this room.')
+  unnamed.type(' Kitchen ')
+  assert.equal(unnamed.plan(), 'Plan of Kitchen.')
+  unnamed.type('')
+  assert.equal(unnamed.plan(), 'Plan of this room.')
+  unnamed.sheet.querySelector('.fp-chip')!.click()
+  assert.equal(unnamed.plan(), 'Plan of Office.')
+  unnamed.sheet.querySelector('.fp-preview-controls button')!.click()
+  assert.equal(unnamed.plan(), 'Plan of Office.', 'the plan is drawn again as it is turned')
+
+  assert.equal(drawn({}).plan(), 'Plan of Living room.', 'the suggested name')
+  assert.equal(drawn({ roomName: 'Den' }).plan(), 'Plan of Den.', 'a room scanned again')
+  assert.equal(drawn({ readOnly: true }).plan(), 'Plan of this room.', 'a tab with nothing to name')
+  const object = drawn({ kind: 'object' })
+  assert.equal(object.plan(), 'Plan of this object.')
+  object.type('Vase')
+  assert.equal(object.plan(), 'Plan of Vase.')
+})
+
+test("the hero's plan is named as the Room name field reads, typed, chosen or emptied, and keeps it when turned", () => {
+  const { fakeDoc, doc, stack } = page()
+  let map: ReturnType<typeof finishMap> | null = null
+  openFinishSheet(doc, facts(), deps({
+    // As src/main.ts draws it: the walk's room has no name of its own.
+    drawHero: (into) => {
+      map = finishMap(doc, { ...canonicalRoom('living'), name: '' }, { preset: 'hero' })
+      showFinishMap(doc, into, map)
+      return map
+    },
+  }).d, stack)
+  const sheet = sheetOf(fakeDoc)
+  const plan = () => sheet.querySelector('.fp-finish-hero svg')!.getAttribute('aria-label')
+  const input = sheet.querySelector('.fp-finish-name input') as unknown as FakeElement & { value: string }
+  assert.equal(input.value, 'Living room', 'the suggested name')
+  assert.equal(plan(), 'Plan of Living room.')
+  input.value = 'Den'
+  input.dispatchEvent(new FakeEvent('input'))
+  assert.equal(plan(), 'Plan of Den.')
+  sheet.querySelectorAll('.fp-chip')[0]!.click()
+  assert.equal(plan(), `Plan of ${input.value}.`)
+  map!.turn()
+  assert.equal(plan(), `Plan of ${input.value}.`, 'a turn draws the plan again under the same name')
+  sheet.querySelectorAll('.fp-chip')[2]!.click()
+  assert.equal(input.value, '')
+  assert.equal(plan(), 'Plan of this room.')
+})
+
+test('a hero that returns nothing still takes a typed name', () => {
+  const { fakeDoc, doc, stack } = page()
+  openFinishSheet(doc, facts(), deps().d, stack)
+  const input = sheetOf(fakeDoc).querySelector('.fp-finish-name input') as unknown as FakeElement & { value: string }
+  input.value = 'Den'
+  input.dispatchEvent(new FakeEvent('input'))
+  assert.equal(input.value, 'Den')
 })
 
 test('photos still being read change the pinned area, and nothing scanned yet makes Save room unavailable with why', () => {
@@ -484,7 +573,7 @@ test('Scans on this phone lists each waiting scan with Try again and Delete, and
   }, stack)
   await settle()
   const pageEl = fakeDoc.body.querySelector('.fp-outbox')!
-  assert.equal(pageEl.querySelector('.fp-page-title')!.textContent, 'Scans on this phone')
+  assert.equal(pageEl.querySelector('.fp-t-title')!.textContent, 'Scans on this phone')
   assert.equal(pageEl.querySelector('.fp-row-title')!.textContent, 'Living room, today at 21:20')
   assert.equal(pageEl.querySelector('.fp-row-meta')!.textContent, 'Waiting to send. beta-red refused it (500).')
   const [again, del] = pageEl.querySelectorAll('.fp-outbox-acts button')

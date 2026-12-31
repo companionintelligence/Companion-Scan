@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 import { modelPoints, planFile, planRoom, readRoomTiles, stoodSquare, ROOM_PLAN_MAX_BYTES } from '../../../src/project/room-plan.ts'
 import { readInventory, roomModel } from '../../../src/project/room-model.ts'
+import { planCaptionOf } from '../../../src/ui/fp/room-copy.ts'
 import type { OptimizationManifest } from '../../../src/viewer/world-rules.ts'
 import type { Project, WorldProject } from '../../../src/world/types.ts'
 import { roomGlb } from '../../support/room-glb.ts'
@@ -171,6 +172,8 @@ test('a room whose walls close is drawn from them, with its door and the furnitu
   assert.deepEqual(room.openings!.map(({ kind, line }) => [kind, ...line.map((n) => Math.round(n * 10) / 10)]), [['door', 2, 0, 4, 0]])
   assert.equal(room.furniture!.length, 1, 'the small thing on the table isn\'t furniture')
   assert.equal(tiles!.shape!.areaM2, 12)
+  // Only a headset's plan has this method, so the caption names no phone.
+  assert.equal(planCaptionOf(room.measured === true, tiles!.shape!.areaM2), 'Drawn from the measured walls. 12.0 m².')
 })
 
 test('a floor that is only the patch the phone tracked is not taken for the room, and has no area', async () => {

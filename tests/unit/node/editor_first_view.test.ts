@@ -227,7 +227,7 @@ function nameThings(chips: Chip[], filter = '', findScans: Set<string> | null = 
     'matchesObjectFilter', 'objectFilter', 'findScans', 'NO_ROOM_ID', 'loadedScans', 'scanGeometryBounds', 'kindCss',
     `const DESK_ON = true, homePicked = 'kitchen', roomScanIds = new Set()
     let marksStale = true, markCount = 0, deskOtherCopies = new Set()
-    const selectedTransformTarget = null, shapesChosen = null, homeLabels = [{ id: 'kitchen' }]
+    const selectedTransformTarget = null, sightingSource = undefined, shapesChosen = null, homeLabels = [{ id: 'kitchen' }]
     const viewRooms = () => [{ room: { id: 'kitchen' }, scanIds: ['s-new', 's-old'] }, { room: { id: 'hall' }, scanIds: ['s-hall'] }]
     const homeRooms = () => [{ id: 'kitchen' }, { id: 'hall' }]
     const openRoomThing = () => {}
@@ -365,7 +365,7 @@ test('the editor marks a placed object as it marks a thing, and leaves other chi
   marker.userData = { label: 'sofa', panopticTier: 'firm' }
   // A splat detection's box (./splat-detect-layer.ts) is no object of the scan: its chip follows the boxes' switch.
   const detected = new THREE.LineSegments()
-  const view = (desk: boolean) => new Function('scanForObject', `
+  const view = (desk: boolean, source?: THREE.Object3D) => new Function('scanForObject', 'sightingSource', `
     const DESK_ON = ${desk}, selectedTransformTarget = null, objectFilter = { isEmpty: true }, shapesChosen = null
     const homeLabels = [{ id: 'kitchen' }], deskRoomScans = new Set(['s-new']), deskOtherCopies = new Set()
     let homePicked = null
@@ -373,8 +373,10 @@ test('the editor marks a placed object as it marks a thing, and leaves other chi
     ${viewerFunction('thingMarked')}
     ${viewerFunction('otherWalksCopy')}
     return { markedThing, thingMarked, goTo: (room) => { homePicked = room } }`,
-  )(() => ({ manifest: { scanId: 's-new' } })) as { markedThing(label: object): THREE.Object3D | undefined, thingMarked(target: THREE.Object3D): boolean, goTo(room: string | null): void }
+  )(() => ({ manifest: { scanId: 's-new' } }), source && {node: source}) as { markedThing(label: object): THREE.Object3D | undefined, thingMarked(target: THREE.Object3D): boolean, goTo(room: string | null): void }
   const desk = view(true)
+  assert.equal(view(true, marker).thingMarked(marker), true, 'the second authorized endpoint also gets a visible mark')
+  assert.equal(view(true, detected).thingMarked(marker), false, 'other objects are not part of this comparison')
   assert.equal(desk.markedThing({ object: marker }), marker)
   assert.equal(desk.markedThing({ object: detected }), undefined)
   assert.equal(desk.thingMarked(marker), false, 'the whole home shows its rooms\' names alone')
@@ -419,7 +421,8 @@ function loads(homeLabels: unknown[] = [{ id: 'kitchen' }]) {
   let framed = false
   const ready = new Function('homeLabels', 'activeProject', 'goToRoom', `
     const DESK_ON = true, query = new URLSearchParams('?scan=s1')
-    let requestedRoomId = null, firstViewOf, deskLevels = new Map()
+    let requestedRoomId = null, homePicked = null, firstViewOf, deskLevels = new Map()
+    const pickedPage = () => null
     const refreshPanel = () => {}, panelState = () => ({ floors: [], rooms: [] }), showFloor = () => {}, newestFloor = () => null
     const drawHomeLabels = () => {}, onResize = () => {}, glide = { finish() {} }, viewSlide = { finish() {} }
     const world = null, loadedScans = new Map(), scansBox = () => null, lookAt = () => {}
@@ -456,6 +459,77 @@ test('a place whose scans are in no room opens whole too', () => {
   const load = loads([])
   assert.equal(load('p1'), true)
   assert.equal(load('p1'), false)
+})
+
+/**
+ * The editor while a place with a Living room and a Bedroom opens, on the room the address names if it does. `go` is a
+ * press on a room's row, and `ready` the end of the load: the scans are in and the newest, the Living room's, is picked.
+ */
+function opens(address: string | null) {
+  return new Function('requestedRoomId', `
+    const DESK_ON = true, scanChoice = 'all', world = null, loadedScans = new Map(), activeProjectId = 'p1'
+    const rooms = ['living', 'bedroom'].map((id) => ({ id, floor: null }))
+    let homePicked = null, picked = null, openedRow = null, firstViewOf, drawn = [], scan = null, view = null
+    const panelState = () => ({ rooms, floors: [] }), deskRooms = () => drawn, pickHomeRoom = (id) => { homePicked = id }
+    const selectScan = (id) => { scan = id }, lookAt = (box) => { view = box }
+    const placeBox = () => 'the whole place', roomStandsOn = (ids) => ids, scansBox = (ids) => ids.join()
+    const doing = null, selectedScanId = null, pickedThing = () => null
+    const photoInventory = { openPhoto: null, close() { this.openPhoto = null } }
+    const endMove = () => {}, placeHistory = { visitRoom() {} }, panels = { letGo() {} }
+    const switchSidebarTab = () => {}, refreshPanel = () => {}, initialFloor = () => null, showFloor = () => {}, onResize = () => {}
+    const glide = { finish() {} }, viewSlide = { finish() {} }
+    ${viewerFunction('goToRoom')}
+    ${viewerFunction('pickedPage')}
+    ${viewerFunction('deskReady')}
+    return {
+      go: (id) => goToRoom(id),
+      settings() { picked = 'place' },
+      photo() { photoInventory.openPhoto = {} },
+      page: () => pickedPage(),
+      ready() {
+        drawn = rooms.map((room) => ({ room, scanIds: ['s-' + room.id] }))
+        selectScan('s-living')
+        deskReady(null, false)
+        return { room: homePicked, scan, view }
+      },
+    }`,
+  )(address) as { go(id: string | null): void, settings(): void, photo(): void, page(): string | null, ready(): { room: string | null, scan: string | null, view: string | null } }
+}
+
+test('a room opened while the scans are on their way stays open, and the view goes to it once they are in', () => {
+  const editor = opens(null)
+  editor.go('bedroom')
+  assert.deepEqual(editor.ready(), { room: 'bedroom', scan: 's-bedroom', view: 's-bedroom' })
+  assert.deepEqual(opens(null).ready(), { room: null, scan: 's-living', view: 'the whole place' }, 'none was opened')
+})
+
+test('the room the address names is gone to, unless somebody went somewhere while the scans were on their way', () => {
+  assert.deepEqual(opens('living').ready(), { room: 'living', scan: 's-living', view: 's-living' })
+  const other = opens('living')
+  other.go('bedroom')
+  assert.deepEqual(other.ready(), { room: 'bedroom', scan: 's-bedroom', view: 's-bedroom' })
+  // Into a room and out of it again.
+  const whole = opens('living')
+  whole.go('bedroom')
+  whole.go(null)
+  assert.equal(whole.ready().room, null)
+})
+
+test('Place settings or a photo opened while the scans are on their way stays open, over the view they get', () => {
+  for (const [address, view] of [[null, 'the whole place'], ['bedroom', 's-bedroom']] as const) {
+    const settings = opens(address)
+    settings.settings()
+    assert.equal(settings.ready().view, view)
+    assert.equal(settings.page(), 'place')
+    const photo = opens(address)
+    photo.photo()
+    assert.equal(photo.ready().view, view)
+    assert.equal(photo.page(), 'photo')
+    // Going to a room afterwards closes them, as it did.
+    settings.go('living')
+    photo.go('living')
+    assert.deepEqual([settings.page(), photo.page()], [null, null])
+  }
 })
 
 /** One line of viewer.ts, types stripped. */

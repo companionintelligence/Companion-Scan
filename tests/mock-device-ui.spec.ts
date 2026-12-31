@@ -1,6 +1,6 @@
 /** Small-screen editor and Scan server setup. No live Portal, account, or remote Scan server. */
 import { expect, test, type Page } from '@playwright/test'
-import { PORTAL_ADDRESS_KEY, SCAN_SERVER_KEY } from '../src/shared/storage-keys'
+import { ANDROID_SCAN_MODE_KEY, PORTAL_ADDRESS_KEY, SCAN_SERVER_KEY } from '../src/shared/storage-keys'
 import { mockTinyPlace, openTinyPlace, tinyPlaceLoaded } from './support/tiny-place'
 import { openScanPanel } from './support/editor-page'
 
@@ -40,7 +40,9 @@ test('the short phone header leaves the title clear of pairing and Settings', as
 
 async function freshPhone(page: Page, baseURL: string | undefined): Promise<void> {
   await phoneApp(page)
-  await page.addInitScript(([key, address]) => localStorage.setItem(key, address), [PORTAL_ADDRESS_KEY, PORTAL] as const)
+  // A new Android app opens in Local mode, which asks for no server.
+  await page.addInitScript(values => values.forEach(([key, value]) => localStorage.setItem(key, value)),
+    [[PORTAL_ADDRESS_KEY, PORTAL], [ANDROID_SCAN_MODE_KEY, 'hybrid']] as const)
   // A live-reload page has a server of its own. Serve the bundle at the same origin as the Android app instead.
   await page.route('**/*', async route => {
     const url = new URL(route.request().url())

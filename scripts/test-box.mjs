@@ -24,27 +24,14 @@
  * on its own ports: npm run test:box -- tests/mock-offline-queue.spec.ts --repeat-each=3
  */
 import { createHash } from 'node:crypto'
-import { spawn, execSync, execFileSync } from 'node:child_process'
+import { execSync, execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { spawnCompat } from './lib/programs.mjs'
 import { boxProjects } from './lib/test-box-projects.mjs'
 
 const isWindows = process.platform === 'win32'
-
-/**
- * spawn() that also works on Windows.
- *
- * Node >= 18.20 refuses to launch .cmd/.bat shims (which is what `npx` and
- * `npm` are on Windows) unless a shell is used — it throws EINVAL. Shell mode
- * re-joins argv into one command string, so any argument containing spaces
- * has to be quoted here or it would split apart.
- */
-function spawnCompat(cmd, args, opts = {}) {
-  if (!isWindows) return spawn(cmd, args, opts)
-  const quoted = args.map((a) => (/[\s"]/.test(a) ? `"${String(a).replace(/"/g, '\\"')}"` : a))
-  return spawn(cmd, quoted, { ...opts, shell: true })
-}
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const API_PORT = Number(process.env.TEST_BOX_API_PORT ?? 8100)
@@ -167,6 +154,8 @@ launch('server', process.execPath, ['server/main.ts'], {
   // (mock-optimize-scan-job-update) times out. This box is localhost-only and isolated, which is
   // exactly what the flag is for.
   ALLOW_DEV_ORIGINS: '1',
+  // No street map: a test run asks nobody for tiles. A spec about the map answers /capabilities and /map-tiles itself.
+  MAP_TILE_SOURCE: 'none',
 })
 // Vite's default recursive file watcher watches every GLB the seed dumps into
 // .test-run/scans (plus node_modules) — on this shared box that exhausts the

@@ -27,6 +27,7 @@ test('summaries: one is kept in its session\'s folder, and only a server session
     for (const bad of ['local-abc', '../sess-abc', 'sess-ABC', '', null, 42]) assertEquals(summaryFolderFor(dir, bad), null, String(bad))
     assertEquals(summaryFileName('../evil/path.md', 7), '7_evil_path.md', 'the same sanitising the route always had')
     assertEquals(summaryFileName('notes', 7), '7_notes.md')
+    assertEquals(summaryFileName(`${'n'.repeat(300)}.md`, 7), `7_${'n'.repeat(120)}.md`, 'cut to what a file system takes')
 
     const stored = await storeSummary({ summariesDir: dir, sessionId: 'sess-abc-123', originalName: 'scan-summary.md', text: '# x', now: 1 })
     assertEquals(stored, { filename: '1_scan-summary.md', sessionId: 'sess-abc-123' })

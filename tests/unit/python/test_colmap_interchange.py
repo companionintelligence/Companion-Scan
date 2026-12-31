@@ -63,6 +63,19 @@ class Interchange(unittest.TestCase):
                 ci.exchange('import', self.source, self.output)
         self.assertFalse(self.output.exists())
 
+    def test_a_folder_that_takes_the_name_meanwhile_is_kept(self):
+        import_model = ci.import_model
+
+        def while_importing(source, folder):
+            self.output.mkdir()
+            (self.output/'notes.txt').write_text('mine')
+            return import_model(source, folder)
+
+        with mock.patch.object(ci, 'import_model', while_importing), self.assertRaises(OSError):
+            ci.exchange('import', self.source, self.output)
+        self.assertEqual([p.name for p in self.output.iterdir()], ['notes.txt'])
+        self.assertCountEqual([p.name for p in self.root.iterdir()], ['dataset', 'result'])
+
     def test_native_ar_camera_and_mixed_epochs(self):
         fn = self.root/'walk'
         fn.mkdir()

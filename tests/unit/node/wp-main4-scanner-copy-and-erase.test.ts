@@ -39,7 +39,7 @@ test('source shape: MAIN4-2: an AR-runtime failure opens its own page, not the o
 
 test('source shape: MAIN4-2: what was tried is said a line each under Details, in the app\'s words and not the engine\'s', () => {
   const page = read('src/ui/fp/cant-start.ts')
-  assert.match(page, /options\.tried\.map\(\(line\) => h\(doc, 'span', '', \{\}, \[line\]\)\)/, 'one line for each way that was tried')
+  assert.match(page, /options\.tried\.map\(\(line\) => h\(doc, 'span', '', \{\}, \[namingDevice\(line\)\]\)\)/, 'one line for each way that was tried')
   assert.doesNotMatch(read('src/main.ts'), /tried: .*arRuntimeError/, 'the runtime\'s own reason is not shown')
 })
 

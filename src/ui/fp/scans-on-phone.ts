@@ -8,6 +8,7 @@ import { DESTINATION_WAIT, UNBOUND_WAIT, type ScanOutboxRecord } from '../../cap
 import { backStack, type BackStack } from './back-stack.ts'
 import { fpButton } from './button.ts'
 import { confirmSheet } from './confirm.ts'
+import { namingDevice } from './device-word.ts'
 import { h } from './dom.ts'
 import { FINISH_COPY, outboxIntro, outboxRowTitle, refusedState } from './finish-copy.ts'
 import { openPage, type PageHandle } from './page.ts'
@@ -85,7 +86,7 @@ const small = (doc: Document, label: string, run: () => void, danger = false): H
 }
 
 export function openScansOnPhone(doc: Document, deps: ScansOnPhoneDeps, stack: BackStack = backStack()): PageHandle {
-  const heading = h(doc, 'h1', 'fp-page-title', {}, [FINISH_COPY.scansOnPhone])
+  const heading = h(doc, 'h1', 'fp-t-title fp-upload-title', {}, [namingDevice(FINISH_COPY.scansOnPhone)])
   const list = h(doc, 'div', 'fp-list fp-outbox-list', { role: 'list' })
   const failed = (error: unknown): void => console.warn('[scans on this phone]', error)
 
@@ -96,7 +97,7 @@ export function openScansOnPhone(doc: Document, deps: ScansOnPhoneDeps, stack: B
     const names = await Promise.all(rows.map((row) => deps.nameOf(row).catch(() => null)))
     if (mine !== drawing) return
     if (rows.length === 0) {
-      list.replaceChildren(h(doc, 'p', 'fp-t-body fp-outbox-none', {}, [FINISH_COPY.none]))
+      list.replaceChildren(h(doc, 'p', 'fp-t-body fp-outbox-none', {}, [namingDevice(FINISH_COPY.none)]))
       return
     }
     const server = deps.server()
@@ -107,7 +108,7 @@ export function openScansOnPhone(doc: Document, deps: ScansOnPhoneDeps, stack: B
         acts.push(small(doc, FINISH_COPY.delete, () => {
           void confirmSheet(doc, {
             title: FINISH_COPY.deleteTitle,
-            body: FINISH_COPY.deleteBody,
+            body: namingDevice(FINISH_COPY.deleteBody),
             action: FINISH_COPY.delete,
             keep: FINISH_COPY.keepIt,
           }, stack).then(async (yes) => {

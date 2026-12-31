@@ -379,7 +379,8 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     // A key whose account is no longer let in opens nothing. Nothing here would turn it off for good, so it is shown as
     // stopped, with no Turn off.
     const stopped = stoppedKeys(members, at)
-    keysPart.hidden = keys.length + stopped.length === 0 || steps.hidden
+    // Not hidden with the steps: a key made before works again once access is on, so it can be turned off meanwhile.
+    keysPart.hidden = keys.length + stopped.length === 0
     keysPart.replaceChildren(
       h(doc, 'h2', 'fp-t-heading fp-h-section', {}, [keysFor(placeName)]),
       fpList(doc, [...keys.map((held) => {

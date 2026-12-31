@@ -16,18 +16,26 @@ export const HOME_COPY = {
   noRooms: 'No rooms yet',
   /** In place of the place's name, with places to open and none chosen. Not the design's, which draws no such Home. */
   choosePlace: 'Choose a place',
+  /** Under More ways to scan. */
+  also: 'More',
+  quick: 'Quick capture',
+  quickLine: 'Photo, voice or text',
   sharedRoom: 'Start or join a room',
   sharedRoomLine: 'Scan with a second device',
   emptyPlan: 'Each room you scan joins this plan.',
-  lookAround: 'Look around in 3D',
+  /** The bar at the foot, beside Scan a room. On a wide screen the editor is the 3D view too: one button for both. */
+  thisPlace: 'This place',
+  see3d: 'See in 3D',
+  viewAndEdit: 'View and edit',
+  askAi: 'Ask AI',
+  edit: 'Edit',
+  ownAi: 'Use your own AI',
+  moreWays: 'More ways to scan',
   trayHeading: 'Not lined up yet',
-  trayLine: 'Sits apart from the plan until you line it up.',
+  trayLine: 'Line them up to add them to your plan.',
   lineUp: 'Line up',
   rooms: 'Rooms',
   ways: 'Ways to scan',
-  /** The tiles that hold more than one way. Space's own press is Scan a room. */
-  space: 'Space',
-  media: 'Media',
   scanRoom: 'Scan a room',
   noLiveScanning: 'This phone can\'t scan as you walk',
   // A computer's, in the words of the page that sent it back to Home (cantStartWords in ./problem-copy.ts).
@@ -51,7 +59,7 @@ export interface Way {
   id: WayId
   icon: LucideName
   title: string
-  /** Its second line; empty for the ways that share a tile, whose names say it. */
+  /** Its second line; empty where the name says it. */
   line: string
   /** Needs a phone that scans as you walk. */
   live: boolean
@@ -60,8 +68,8 @@ export interface Way {
 }
 
 /**
- * Ways to scan, in the grid's order: Space (Scan a room, with Whole home under it), Object, Tripod control and Media (Photos and
- * Video). Person and Photo-real on this iPhone, iOS's alone, are rows of their own above the grid.
+ * More ways to scan, in order. Scan a room is the bar's own. Person and Photo-real on this iPhone, iOS's alone, are rows of
+ * their own on the page.
  */
 export const WAYS: readonly Way[] = [
   { id: 'whole-home', icon: 'house', title: 'Whole home', line: '', live: true, rebuilds: false },
@@ -91,13 +99,14 @@ function count(n: number, one: string, many: string): string {
 
 /**
  * A place's line under its name: 4 rooms. 44 things. With no rooms, Home says No rooms yet. A place whose things
- * aren't known (a shared place read from the list) gives its rooms alone: 2 rooms.
+ * aren't known (a shared place read from the list), or that has none yet, gives its rooms alone: 2 rooms
  */
 export function placeMeta(rooms: number, things: number | null): string {
   if (rooms === 0 && !things) return HOME_COPY.noRooms
   const parts = [count(rooms, 'room', 'rooms')]
-  if (things !== null) parts.push(count(things, 'thing', 'things'))
-  return parts.join(' ')
+  if (things) parts.push(count(things, 'thing', 'things'))
+  // One fact alone is a label, as No rooms yet is, so it ends with no full stop.
+  return parts.length > 1 ? parts.join(' ') : parts[0]!.slice(0, -1)
 }
 
 /** A day as Home says it: today, or the day and month (9 Dec), with the year when it isn't this one. */
@@ -116,10 +125,10 @@ export function scannedWhen(scannedAt: number, now: number = Date.now()): string
 
 /**
  * A room row's line: 18 things. Scanned today. A room not lined up says so in place of when. Things not known (offline,
- * or a scan not sent yet) leave the count out; with nothing to say the line is empty.
+ * or a scan not sent yet) leave the count out, as no things yet does; with nothing to say the line is empty.
  */
 export function roomMeta(things: number | null, when: string | null, linedUp: boolean): string {
-  const parts = things === null ? [] : [count(things, 'thing', 'things')]
+  const parts = things ? [count(things, 'thing', 'things')] : []
   if (!linedUp) parts.push('Not lined up.')
   else if (when) parts.push(when)
   return parts.join(' ')
@@ -139,11 +148,18 @@ export const HOME_NOTICE_COPY = {
 export const THINGS_COPY = {
   rooms: 'Rooms',
   things: 'Things',
+  details: 'Details',
   clear: 'Clear',
   empty: 'No things yet. Things appear as you scan rooms.',
   offline: 'Searching what\'s on this phone.',
   checkThese: 'Check these',
 } as const
+
+/** The line under the plan: what its markers are for, and how many of the place's things have no spot on it. */
+export function mapHint(marked: number, things: number): string {
+  const missing = things - marked
+  return `Tap a marker to see what it is.${missing > 0 ? ` ${missing} more under Things.` : ''}`
+}
 
 /** The search's placeholder: Find a thing in Home. With no place open (an empty name), Find a thing. */
 export function findThingIn(place: string): string {
@@ -186,12 +202,24 @@ export function seenInScans(scans: number, last: number | null, now: number = Da
 
 /** The place switcher (A08). */
 export const PLACES_COPY = {
-  title: 'Your places',
+  title: 'Places',
   open: 'Open',
   notInPlace: 'Not in a place',
   moveToPlace: 'Move to a place',
   newPlace: 'New place',
   shared: 'Shared with you',
+  // The two ways to see them, and what the map says. Ours: the design lists them alone.
+  list: 'List',
+  map: 'Map',
+  noneOnMap: 'No place has a map position yet.',
+  notOnMap: 'Not on the map',
+  more: 'More',
+  rename: 'Rename',
+  details: 'Details',
+  remove: 'Delete',
+  /** What the app's icon does: over a place, then on Places itself. */
+  allPlaces: 'places',
+  backToPlace: 'back to your place',
 } as const
 
 /**

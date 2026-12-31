@@ -10,6 +10,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 /**
  * The ScanAR plugin's rules on Android that need no device: the tracking word a frame is sent with, what start()
@@ -175,8 +176,20 @@ public final class ScanARRules {
         REQUEST_INSTALL,
         /** ARCore is still finding out what this device can do: the answer is not final, so the caller asks again. */
         CHECKING,
+        /** ARCore could not find out: it failed, or got no answer in time. Waiting does not change that (#961). */
+        CHECK_FAILED,
         /** This device cannot run ARCore. */
         UNSUPPORTED,
+    }
+
+    /**
+     * ARCore's availability, asked once more when the first answer is UNKNOWN. ARCore forgets an unknown answer once it
+     * has given it, so a second call tells a check that fails every time (the same answer at once, #961) from one that
+     * failed this time and now answers, or is CHECKING again.
+     */
+    public static ArCoreApk.Availability availability(Supplier<ArCoreApk.Availability> check) {
+        ArCoreApk.Availability first = check.get();
+        return installStep(first) == InstallStep.CHECK_FAILED ? check.get() : first;
     }
 
     /** The step for an ARCore availability. Every state that is not named is one ARCore is still working out. */
@@ -189,8 +202,28 @@ public final class ScanARRules {
                 return InstallStep.REQUEST_INSTALL;
             case UNSUPPORTED_DEVICE_NOT_CAPABLE:
                 return InstallStep.UNSUPPORTED;
+            case UNKNOWN_ERROR:
+            case UNKNOWN_TIMED_OUT:
+                return InstallStep.CHECK_FAILED;
             default:
                 return InstallStep.CHECKING;
+        }
+    }
+
+    /** Why ARCore is not ready, in words: what capabilities() reports and start() rejects with. */
+    public static String reasonFor(ArCoreApk.Availability availability) {
+        switch (availability) {
+            case UNSUPPORTED_DEVICE_NOT_CAPABLE:
+                return "This device does not support ARCore.";
+            case SUPPORTED_NOT_INSTALLED:
+                return "ARCore is not installed. Install or update Google Play Services for AR.";
+            case SUPPORTED_APK_TOO_OLD:
+                return "ARCore needs an update. Update Google Play Services for AR.";
+            case UNKNOWN_ERROR:
+            case UNKNOWN_TIMED_OUT:
+                return "ARCore couldn't check this device. Install or update Google Play Services for AR.";
+            default:
+                return "ARCore is still checking this device. Try again in a moment.";
         }
     }
 
@@ -235,11 +268,29 @@ public final class ScanARRules {
     }
 
     /**
+     * The clockwise turn, in degrees, that makes the camera's image upright on the display as it is turned now.
+     * {@code sensorOrientation} is that turn for the device's natural orientation, and {@code displayRotation} is
+     * Display.getRotation(): Surface.ROTATION_0, 90, 180 or 270, which are 0 to 3. The app asks for portrait, but a large screen
+     * need not follow (Android 16 does not), and the natural orientation of many tablets is landscape.
+     */
+    public static int imageTurn(int sensorOrientation, int displayRotation) {
+        return ((sensorOrientation - displayRotation * 90) % 360 + 360) % 360;
+    }
+
+    /** Width over height, on the display, of a {@code width} × {@code height} camera image turned by {@code degrees}. */
+    public static float displayAspect(int width, int height, int degrees) {
+        if (width <= 0 || height <= 0) {
+            return isQuarterTurn(degrees) ? 3f / 4 : 4f / 3;
+        }
+        return isQuarterTurn(degrees) ? (float) height / width : (float) width / height;
+    }
+
+    /**
      * An NV21 image ({@code width} × {@code height}: the Y plane, then interleaved V and U at half resolution) turned
      * clockwise by {@code degrees}, a multiple of 90, as NV21 again. A quarter turn gives a {@code height} × {@code width}
-     * image. The camera's sensor orientation is the turn that makes its image upright in the phone's natural orientation,
-     * so the frame is turned here, in the YUV data, and compressed to JPEG once. Width and height must be even, as NV21's
-     * are. The turn matches ScanARRenderer.rotateFloats(), which turns the depth map the same way.
+     * image. imageTurn() is the turn that makes the camera's image upright, so the frame is turned here, in the YUV data,
+     * and compressed to JPEG once. Width and height must be even, as NV21's are. The turn matches
+     * ScanARRenderer.rotateFloats(), which turns the depth map the same way.
      */
     public static byte[] rotateNv21(byte[] nv21, int width, int height, int degrees) {
         if (width <= 0 || height <= 0 || width % 2 != 0 || height % 2 != 0) {

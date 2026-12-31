@@ -72,6 +72,9 @@ export const FILM_COPY = {
   // Ours: what the pictures are, for a screen reader.
   seen: 'What the phone sees',
   filmed: 'The video you filmed',
+  // Ours: over a video whose recording ended before Stop, and when there is none.
+  cut: 'The recording stopped by itself. This is what was filmed.',
+  nothing: 'Nothing was filmed. Film again.',
 } as const
 
 /** The first line of Before you send it: beta-red builds the room's shape from it. */

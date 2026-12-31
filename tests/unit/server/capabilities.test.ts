@@ -13,11 +13,12 @@
  * whole suite means the same thing on a Windows laptop as in Linux CI — the
  * same reason exec_probe.ts takes an ExecPlatform at all.
  */
+import { findPython } from '../../../scripts/lib/programs.mjs'
 import { assert } from './assert.ts'
 import { assertEquals } from './assert.ts'
 import { assertStringIncludes } from './assert.ts'
 
-import { whichPath, type ExecPlatform } from '../../../server/exec_probe.ts'
+import { folderNames, whichPath, type ExecPlatform } from '../../../server/exec_probe.ts'
 import {
   assessPipelines,
   maskModelFiles,
@@ -38,6 +39,9 @@ import {
 } from '../../../server/capabilities.ts'
 import { assessColmapHelp, type ColmapCommand, STAGE_OPTIONS } from '../../../server/colmap/colmap_options.ts'
 import { colmap411Help, helpListing } from './colmap_help_fixtures.ts'
+import { makeTempDir } from '../../../server/fs_util.ts'
+import fs from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { test } from 'node:test'
 
 /** A filesystem stand-in: only these exact paths exist. */
@@ -132,6 +136,81 @@ test('whichPath (windows): a name that already has an extension is used as-is', 
     _isRunnable: fakeFs(['C:\\Python\\python.exe']),
   })
   assertEquals(hit, 'C:\\Python\\python.exe')
+})
+
+test('whichPath (windows): with the folders listed the answer is the same, and only names they hold are probed', async () => {
+  const disk: Record<string, string[] | null> = {
+    'C:\\first\\': ['readme.txt', 'node'],
+    'C:\\closed\\': null, // not to be listed, though its files can be read: they are probed by name
+    'C:\\tools\\': ['Colmap.bat', 'COLMAP.exe', 'ffmpeg.exe', 'node.exe', 'brush-cli.exe'],
+    'C:\\last\\': ['ffmpeg.com', 'spirula'],
+  }
+  const files = new Set(['c:\\closed\\ffmpeg.bat'])
+  for (const [dir, names] of Object.entries(disk)) for (const name of names ?? []) files.add(`${dir}${name}`.toLowerCase())
+  files.delete('c:\\tools\\brush-cli.exe') // a folder of that name, say: listed, and nothing that can be run
+  let probed = 0
+  const look = (bin: string, listed: boolean) =>
+    whichPath(bin, {
+      platform: 'windows',
+      path: ';C:\\first;C:\\closed;C:\\tools\\;C:\\last',
+      pathExt: '.COM;.EXE;.BAT',
+      _isRunnable: (p) => {
+        probed++
+        return Promise.resolve(files.has(p.toLowerCase()))
+      },
+      folders: listed ? (dir) => Promise.resolve(disk[dir] ? new Set(disk[dir].map((name) => name.toLowerCase())) : null) : undefined,
+    })
+  const answers: Record<string, string | null> = {
+    colmap: 'C:\\tools\\colmap.EXE',
+    ffmpeg: 'C:\\closed\\ffmpeg.BAT',
+    node: 'C:\\first\\node',
+    'node.exe': 'C:\\tools\\node.exe',
+    spirula: 'C:\\last\\spirula',
+    'brush-cli': null,
+    rocminfo: null,
+  }
+  for (const [bin, answer] of Object.entries(answers)) {
+    assertEquals(await look(bin, false), answer, `${bin}, every name probed`)
+    assertEquals(await look(bin, true), answer, `${bin}, folders listed`)
+  }
+  probed = 0
+  await look('rocminfo', true)
+  assertEquals(probed, 4, 'the four endings in the folder that cannot be listed, and nothing else')
+})
+
+test('folderNames: a folder is listed once, a missing one holds nothing, and one that cannot be listed says so', async () => {
+  const dir = await makeTempDir()
+  try {
+    await fs.writeFile(`${dir}/Colmap.EXE`, '')
+    const names = folderNames()
+    assertEquals([...(await names(dir)) ?? []], ['colmap.exe'])
+    await fs.writeFile(`${dir}/late.exe`, '')
+    assertEquals([...(await names(dir)) ?? []], ['colmap.exe'], 'a report looks once')
+    assertEquals([...(await names(`${dir}/gone`)) ?? ['?']], [])
+    assertEquals(await names(`${dir}/Colmap.EXE`), null, 'a file is no folder to list')
+  } finally {
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('a Windows report lists each PATH folder once, and does not look up every name in it', async (t) => {
+  // One PC's PATH: 46 folders. The report made 5,989 lookups there, one after another, and the app stops waiting after 5 s.
+  const before = process.env.PATH
+  process.env.PATH = Array.from({ length: 46 }, (_, i) => `C:\\no-such-folder-${i}`).join(';')
+  const lookups = t.mock.method(fs, 'stat')
+  const listings = t.mock.method(fs, 'readdir')
+  syncBuiltinESMExports()
+  try {
+    const report = await probeCapabilities({ platform: 'windows', versions: false, env: () => undefined, home: 'C:\\no-such-home' })
+    assertEquals(report.tools.find((tool) => tool.id === 'colmap')?.found, false)
+    assert(lookups.mock.callCount() < 100, `${lookups.mock.callCount()} lookups`)
+    assertEquals(listings.mock.calls.filter((call) => String(call.arguments[0]).includes('no-such-folder')).length, 46)
+  } finally {
+    if (before === undefined) delete process.env.PATH
+    else process.env.PATH = before
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  }
 })
 
 // ── Resolution order ─────────────────────────────────────────────────────────
@@ -367,15 +446,16 @@ test('parseTorchProbe: warnings printed before the payload do not break it', () 
   assertEquals(t.version, '2.13.0')
 })
 
-test('torch: the probe source is what actually runs, and it runs', async () => {
+test('torch: the probe source is what actually runs, and it runs', async (t) => {
   // Guards the one-liner against a syntax error, using the host's own python
-  // if there is one. Skips rather than fails where python3 is absent — a box
+  // if there is one. Skips rather than fails where Python 3 is absent — a box
   // without python is a legitimate host for the rest of this report.
-  const out = await runCapture('python3', ['-c', TORCH_PROBE_SOURCE], 30_000)
-  if (out === null) return
+  const python = findPython()
+  if (!python) return t.skip('this machine has no Python 3')
+  const out = await runCapture(python[0]!, [...python.slice(1), '-c', TORCH_PROBE_SOURCE], 30_000)
+  assert(out, 'the probe started')
   assertEquals(out.code, 0, `probe source failed: ${out.stderr}`)
-  const t = parseTorchProbe(out.stdout)
-  assert(t.python, 'the probe must always report an interpreter version')
+  assert(parseTorchProbe(out.stdout).python, 'the probe must always report an interpreter version')
 })
 
 // ── Pipeline rollup ──────────────────────────────────────────────────────────

@@ -54,6 +54,7 @@ import {
   summarizePanopticSegments,
 } from './panoptic_segments.ts'
 import * as fs from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 export type { PanopticScanManifest }
 
 /** The documented venv and checkout: the shared table's fallbacks (runnerToolLookups, server/exec_probe.ts). */
@@ -356,7 +357,7 @@ export async function runPanopticScan(opts: PanopticScanRunOptions): Promise<Pan
   // Hence `thingLabelsUsed` in the manifest below.
   const thingLabelsPath = opts.thingLabelsPath ??
     process.env.PANOPTIC_THING_LABELS ??
-    new URL('./ade20k-things.json', import.meta.url).pathname
+    fileURLToPath(new URL('./ade20k-things.json', import.meta.url))
   const haveThingLabels = thingLabelsPath !== '' && await exists(thingLabelsPath)
 
   const base: PanopticScanManifest = {

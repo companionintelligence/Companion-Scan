@@ -9,6 +9,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createEditorPanels, NARROW_LAYOUT_QUERY, SHEET_LAYOUT_QUERY, SHORT_LAYOUT_QUERY, startsOpen } from '../../../src/viewer/editor-layout.ts'
@@ -19,6 +20,7 @@ import { lucideBody } from '../../../src/ui/icons.ts'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const START = readFileSync(join(ROOT, 'public/editor-start.js'), 'utf8')
 const PAGE = readFileSync(join(ROOT, 'viewer.html'), 'utf8')
+const ENTRY = readFileSync(join(ROOT, 'src/viewer/editor-entry.ts'), 'utf8')
 
 function win(queries: readonly string[], kept: string | null, throws = false) {
   return {
@@ -71,6 +73,66 @@ test('only a failed local editor entry may restart the page, and only before the
   loaded.fire('DOMContentLoaded')
   loaded.fire('error', { isTrusted: true, target: entry })
   assert.equal(reloads, 1)
+})
+
+/** The page as it opens, its layer up, and what editor-entry.ts makes of it when the editor's own file fails. */
+async function stopped(navigation: string, options: { hash?: string, page?: (doc: FakeDocument) => void } = {}) {
+  const doc = new FakeDocument()
+  const [bar, overlay, spinner, status, placeholder] = ['header', 'div', 'div', 'span', 'div'].map((tag) => doc.createElement(tag))
+  bar!.id = 'top-toolbar'
+  overlay!.id = 'loading-overlay'
+  overlay!.rect = { top: 0, left: 0, width: 800, height: 600 }
+  spinner!.className = 'spinner'
+  status!.id = 'loading-text'
+  placeholder!.id = 'viewer-placeholder'
+  placeholder!.className = 'is-hidden'
+  overlay!.append(spinner!, status!)
+  doc.body.append(bar!, overlay!, placeholder!)
+  options.page?.(doc)
+  let reloads = 0
+  new Function('location', 'document', 'performance', 'load', stripTypeScriptTypes(ENTRY.replace(/^import .*$/m, '').replaceAll('import(', 'load(')))(
+    { hash: options.hash ?? '', search: '', reload: () => { reloads += 1 } }, doc,
+    { getEntriesByType: () => [{ type: navigation }] }, () => Promise.reject(new Error('the file did not load')),
+  )
+  await new Promise((resolve) => setImmediate(resolve))
+  return { doc, reloads: () => reloads }
+}
+
+test('an editor whose own file fails loads once more, then says so on the page as it was opening', async () => {
+  const first = await stopped('navigate')
+  assert.equal(first.reloads(), 1)
+  assert.equal(first.doc.getElementById('loading-text')!.textContent, '')
+
+  const again = await stopped('reload')
+  assert.equal(again.reloads(), 0)
+  assert.ok(again.doc.getElementById('top-toolbar'), 'the page keeps its bar and its styles')
+  const overlay = again.doc.getElementById('loading-overlay')!
+  assert.equal(overlay.querySelector('.spinner'), null)
+  assert.deepEqual(overlay.children.map((child) => child.textContent), ['The editor could not open.', 'Try again'])
+  const retry = overlay.querySelector('button') as unknown as { onclick(): void }
+  retry.onclick()
+  assert.equal(again.reloads(), 1)
+})
+
+test('an editor that stopped after it drew the page, and a review, say so in place of the page', async () => {
+  const drawn = await stopped('reload', { page: (doc) => { doc.getElementById('loading-overlay')!.rect = null } })
+  assert.deepEqual(drawn.doc.body.children.map((child) => child.textContent), ['The editor could not open.', 'Try again'])
+
+  const review = await stopped('navigate', { hash: '#spatial-review' })
+  assert.equal(review.reloads(), 0)
+  assert.deepEqual(review.doc.body.children.map((child) => child.textContent), ['Could not open this review. Return to Memory and choose the visits again.'])
+})
+
+test('a browser without WebGL keeps the words that say so', async () => {
+  for (const navigation of ['navigate', 'reload']) {
+    const { doc, reloads } = await stopped(navigation, { page: (page) => {
+      const placeholder = page.getElementById('viewer-placeholder')!
+      placeholder.className = 'is-failed'
+      placeholder.textContent = "This browser can't show 3D"
+    } })
+    assert.equal(reloads(), 0)
+    assert.equal(doc.getElementById('viewer-placeholder')!.textContent, "This browser can't show 3D")
+  }
 })
 
 test('the first paint opens the left panel exactly where the editor will', () => {

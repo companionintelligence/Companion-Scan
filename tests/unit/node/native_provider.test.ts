@@ -1279,8 +1279,7 @@ test('the plugin is registered under the name the web side looks it up by, and a
   // A failure is each platform's own: ARKit's is `failed`, with its error code, after which iOS restarts nothing; ARCore's is `error`.
   // Only ARKit starts a session again in a new frame by itself, and says so with `reset`. Only an iPhone or iPad with a LiDAR
   // scanner sends `lidar` (the layer of src/ar/lidar-layer.ts); the Android plugin has no such sensor path.
-  // Only the iOS app turns with the screen, on an iPad, and says where the camera then is with `viewport`.
-  const iosOnly = ['failed', 'lidar', 'reset', 'viewport']
+  const iosOnly = ['failed', 'lidar', 'reset']
   const androidOnly = ['error']
   for (const event of listened) {
     assert.equal(iosEvents.has(event), !androidOnly.includes(event), `iOS ${androidOnly.includes(event) ? 'does not send' : 'sends'} ${event}`)
@@ -1459,5 +1458,5 @@ test('native frame conversion stays off the display thread and never queues an A
   assert.match(gl, /try \(Image image = frame\.acquireCameraImage\(\)\)[^]*snapshotDepth\(frame\)/)
   assert.doesNotMatch(gl, /compressToJpeg|rotateNv21|encodeToString|toNv21/)
   assert.doesNotMatch(work, /\b(?:image|frame|camera)\.\w/)
-  assert.match(work, /compressToJpeg[^]*encodeToString[^]*depth\.encode\(sensorOrientation\)[^]*generation != captureGeneration[^]*callback\.done\(result, null\)/)
+  assert.match(work, /compressToJpeg[^]*encodeToString[^]*depth\.encode\(turn\)[^]*generation != captureGeneration[^]*callback\.done\(result, null\)/)
 })

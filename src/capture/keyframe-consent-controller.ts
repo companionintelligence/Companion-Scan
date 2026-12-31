@@ -25,8 +25,11 @@ import {
   type DeleteSentFramesResult,
   deleteResultText,
   waitingDeletedText,
+  waitingScansDeletedText,
   deleteSentFrames,
   dropQueuedKeyframeUploads,
+  type DropScans,
+  dropWaitingScans,
   type KeyframeConsent,
   type KeyframeSessionLedger,
   shouldAutoStartStreaming,
@@ -81,6 +84,8 @@ export interface ControllerDeps {
    * caller that does not offer the choice keeps the scans, as before.
    */
   confirmDeleteScans?: () => boolean
+  /** Deletes the scans of these sessions that wait on this phone to be sent. Resolves how many. */
+  dropScans?: DropScans
   /** Deletes the sessions in the ledger, and their scans when `withScans`. Defaults to the real server. */
   deleteSent?: (withScans: boolean) => Promise<DeleteSentFramesResult>
 }
@@ -273,7 +278,9 @@ export class KeyframeConsentController {
     kept += await halting
     kept += await this.forgetHeld()
     const scans = withScans()
+    // Before the server is asked, so that none of them is sent once it has deleted the rest.
+    const unsent = scans ? await dropWaitingScans(ledger, this.deps.dropScans) : 0
     const result = await (this.deps.deleteSent ?? ((also: boolean) => deleteSentFrames(ledger, undefined, { withScans: also })))(scans)
-    return [deleteResultText(result, true, scans), waitingDeletedText(kept)].filter(Boolean).join(' ')
+    return [deleteResultText(result, true, scans), waitingDeletedText(kept), waitingScansDeletedText(unsent)].filter(Boolean).join(' ')
   }
 }

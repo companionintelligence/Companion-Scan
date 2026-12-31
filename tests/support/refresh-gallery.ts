@@ -9,7 +9,7 @@ import { startServer } from '../unit/server/server_core_harness.ts'
 
 // Only the named captures are publishable. Never include traces, browser state or failure attachments.
 const gallery: Record<string, string> = {
-  'a07-light': 'home', 'a08-dark': 'places', 'a07-more-dark': 'place-menu',
+  'a07-light': 'home', 'a08-dark': 'places', 'a08-more-dark': 'place-menu',
   'a31-place-light': 'place-settings', 'a31-light': 'settings', 'account-access': 'account',
   'phone-camera': 'camera', 'wide-camera': 'landscape', 'phone-map': 'coverage',
   'phone-sync-direction': 'sync', 'scanner-ideas': 'ask', 'highlight-04-office-inventory': 'find',
@@ -21,7 +21,7 @@ const gallery: Record<string, string> = {
 const cases = [
   'paired phone can reopen', 'saved Place • review', 'toolbar and assistant', 'a tap sends counts',
   'live phone coverage', 'preview stays unobstructed', 'arkit sync ring blocks',
-  'A06, A07 and A08 are drawn', 'Settings and Your server are drawn', 'More and Place settings are drawn',
+  'A06, A07 and A08 are drawn', 'Settings and Your server are drawn', 'A place\'s menu and its Details are drawn',
   'rehearse a live walk • Office inventory', 'settings keep icon', 'every row with its value',
   'filter new tags', 'Skip moves past', 'landscape keeps the room list',
 ]

@@ -294,13 +294,18 @@ export async function runCommand(bin: string, opts: CommandOptions = {}): Promis
   return await spawned.output()
 }
 
-/** `runCommand`, blocking. For scripts and tests; the server itself never blocks on a child. */
-export function runCommandSync(bin: string, opts: CommandOptions = {}): CommandOutput {
+/**
+ * `runCommand`, blocking. For scripts and tests; the server itself never blocks on a child. A child still running after
+ * `deadlineMs` is killed, and the run then throws `ETIMEDOUT`: what the child wrote may be cut off.
+ */
+export function runCommandSync(bin: string, opts: CommandOptions = {}, deadlineMs?: number): CommandOutput {
   const result = spawnSync(bin, opts.args ?? [], {
     cwd: opts.cwd,
     env: environmentOf(opts),
     stdio: [stdioOf(opts.stdin, 'inherit'), stdioOf(opts.stdout, 'piped'), stdioOf(opts.stderr, 'piped')],
     maxBuffer: Number.MAX_SAFE_INTEGER,
+    timeout: deadlineMs,
+    killSignal: 'SIGKILL',
   })
   if (result.error) throw result.error
   const bytes = (b: Uint8Array | null | undefined) => (b ? concatBytes([b]) : new Uint8Array())

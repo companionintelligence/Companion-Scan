@@ -35,7 +35,7 @@ The corresponding editor input is the following object.
 ```
 
 5. Check the chosen instances. Category matching uses the first positioned match. If multiple chairs are present, remove the proposed chair and select the intended one manually. A photo clue alone cannot supply a camera target.
-6. Leave **Show labels** off for a clean frame, or inspect each name before sharing. **Save frame** captures the current preview. **Save video** needs a supported recorder and a visible tab. Closing the dialog cancels an unfinished recording. Inspect rooms, reflections and labels in the output before distributing it.
+6. Leave **Show labels** off for a clean frame, or inspect each name before sharing. **Save frame** captures the current preview. **Save video** needs a supported recorder and a visible tab. Closing the dialog cancels an unfinished recording. In the phone apps both buttons open the share sheet, which takes at most 32 MiB, so a tour of about a minute is recorded at a lower bit rate there. Inspect rooms, reflections and labels in the output before distributing it.
 
 The [server tests](../../tests/unit/server/agent_mcp_place_source.test.ts) cover revocation and scope. The [editor resolver](../../src/explore/tour-plan.ts) checks the Place, walk, one to six distinct categories, local anchors and 8–60 second duration. A pasted plan conveys no access to a server. The editor takes no filenames, code, URLs, captions or coordinates from it. The user still controls the saved file after export.
 

@@ -8,7 +8,7 @@
 # Without --throwaway: SIGN_KEYSTORE (a path), SIGN_STORE_PASSWORD, SIGN_KEY_ALIAS and SIGN_KEY_PASSWORD. The passwords
 # reach apksigner and keytool by the names of their environment variables, never on a command line.
 # ANDROID_BUILD_TOOLS (default $ANDROID_HOME/build-tools/35.0.0) holds apksigner and zipalign: from 35, apksigner keeps
-# the native libraries on 16 KB boundaries.
+# the native libraries on 16 KB boundaries. On Windows, run it in Git Bash.
 set -euo pipefail
 
 fail() { echo "::error::$1" >&2; exit 1; }
@@ -23,7 +23,13 @@ unsigned="$1"
 signed="$2"
 [ -f "$unsigned" ] || fail "no such file: $unsigned"
 tools="${ANDROID_BUILD_TOOLS:-${ANDROID_HOME:?set ANDROID_HOME or ANDROID_BUILD_TOOLS}/build-tools/35.0.0}"
-[ -x "$tools/apksigner" ] || fail "no apksigner in $tools"
+apksigner=("$tools/apksigner")
+if [ ! -x "$tools/apksigner" ]; then
+  # On Windows it is a .bat file, which cannot be started from here when its folder and an argument both hold a space.
+  # The jar that it runs can.
+  [ -f "$tools/lib/apksigner.jar" ] || fail "no apksigner in $tools"
+  apksigner=("${JAVA_HOME:+$JAVA_HOME/bin/}java" -jar "$tools/lib/apksigner.jar")
+fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work:?}"' EXIT
@@ -44,10 +50,10 @@ done
 export SIGN_STORE_PASSWORD SIGN_KEY_PASSWORD
 
 mkdir -p "$(dirname "$signed")"
-"$tools/apksigner" sign --ks "$SIGN_KEYSTORE" --ks-key-alias "$SIGN_KEY_ALIAS" \
+"${apksigner[@]}" sign --ks "$SIGN_KEYSTORE" --ks-key-alias "$SIGN_KEY_ALIAS" \
   --ks-pass env:SIGN_STORE_PASSWORD --key-pass env:SIGN_KEY_PASSWORD --v2-signing-enabled true --v4-signing-enabled false \
   --out "$signed" "$unsigned"
-"$tools/apksigner" verify --min-sdk-version 24 --verbose --print-certs "$signed" > "$work/verify.txt" ||
+"${apksigner[@]}" verify --min-sdk-version 24 --verbose --print-certs "$signed" > "$work/verify.txt" ||
   { cat "$work/verify.txt"; fail "$signed does not verify"; }
 grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' "$work/verify.txt" ||
   fail "$signed is not signed with APK Signature Scheme v2"

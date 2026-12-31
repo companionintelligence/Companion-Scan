@@ -362,7 +362,7 @@ test('server/main.ts serves /scan-locations from the module, behind the session 
   const reader = main.slice(main.indexOf('async function worldsForScanLocations('), main.indexOf('\n}\n', main.indexOf('async function worldsForScanLocations(')))
   assert(reader.length > 0, 'server/main.ts has worldsForScanLocations')
   // Not the read of GET /worlds/:slug, whose refresh writes the world and hands rows to others; nothing that writes at all.
-  for (const writes of ['findWorld(', 'loadWorld(', 'readWorldUnlocked(', 'refreshWorldScans(', 'updateWorld(', 'withWorldLock(', 'writeWorldUnlocked(', 'mutateWorldFiles(', 'fs.writeFile', 'fs.rename', 'handOver(']) {
+  for (const writes of ['findWorld(', 'loadWorld(', 'readWorldUnlocked(', 'refreshWorldScans(', 'updateWorld(', 'withWorldLock(', 'writeWorldUnlocked(', 'mutateWorldFiles(', 'fs.writeFile', 'fs.rename', 'replaceFile(', 'handOver(']) {
     assert(!reader.includes(writes), `the scan locations' world reader calls ${writes}`)
   }
   // What the listing reads that a refresh brings up to date, worked out in memory on the copy read.

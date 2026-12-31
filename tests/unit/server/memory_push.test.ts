@@ -548,6 +548,183 @@ test('push: re-push of the same scan is reported as duplicate, not an error', as
   }
 })
 
+test('push: a push that brings a 3D file the last one went without is a new event, and one that brings none is a duplicate', async () => {
+  const dir = await makeTempDir()
+  try {
+    await fs.writeFile(`${dir}/room.glb`, 'glb')
+    await fs.writeFile(`${dir}/room.sog`, 'splat')
+    const refused = new Set(['room.glb', 'room.sog'])
+    const known = new Set<string>()
+    const push = async (scan = SCAN) => {
+      const { eventDuplicate, leftOut } = await pushScanToMemory(cfgFor('http://memory.invalid'), scan, {
+        scansDir: dir,
+        fetch: async (input, init) => {
+          if (String(input).endsWith('/files/upload')) {
+            const [file] = (init!.body as FormData).getAll('files') as File[]
+            return refused.has(file!.name) ? new Response('too big', { status: 413 }) : Response.json([{ id: file!.name }])
+          }
+          if (!String(input).endsWith('/v1/events')) return Response.json({})
+          const [event] = JSON.parse(String(init?.body)).events as { source_id: string }[]
+          const duplicate = known.has(event!.source_id)
+          known.add(event!.source_id)
+          return Response.json(duplicate ? { ingested: 0, duplicate: 1, rejected: [] } : { ingested: 1, duplicate: 0, rejected: [] })
+        },
+      })
+      return [eventDuplicate === 0 ? 'new' : 'duplicate', ...leftOut]
+    }
+    assertDeepEquals(await push(), ['new', 'glb', 'splat'])
+    assertDeepEquals(await push(), ['duplicate', 'glb', 'splat'])
+    refused.delete('room.glb')
+    assertDeepEquals(await push(), ['new', 'splat'])
+    refused.delete('room.sog')
+    assertDeepEquals(await push(), ['new'])
+    // What Memory has whole stays whole when a repeat of it is refused.
+    refused.add('room.glb')
+    assertDeepEquals(await push(), ['duplicate'])
+    // A walk that ended with no file of its own has no 3D model to leave out. The one a solve makes later still goes.
+    const walk = { ...SCAN, scanId: 'scan-walk', sessionId: 'walk', filename: 'walk.glb' }
+    assertDeepEquals([await push(walk), await push(walk)], [['new'], ['duplicate']])
+    await fs.writeFile(`${dir}/walk.glb`, 'glb')
+    assertDeepEquals([await push(walk), await push(walk)], [['new'], ['duplicate']])
+  } finally {
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('automatic retries reuse accepted files and publish only an improved event, whichever model arrived first', async (t) => {
+  for (const missing of ['room.sog', 'room.glb']) {
+    const dir = await makeTempDir()
+    t.after(() => fs.rm(dir, { recursive: true }))
+    await fs.writeFile(`${dir}/room.glb`, 'glb')
+    await fs.writeFile(`${dir}/room.sog`, 'splat')
+    const attempts: string[] = []
+    const events: { source_id: string; payload: { file_ids: string[] } }[] = []
+    let unavailable = true
+    const push = () => pushScanToMemory(cfgFor('http://memory.invalid'), SCAN, {
+      scansDir: dir, automatic: true,
+      fetch: async (input, init) => {
+        if (String(input).endsWith('/files/upload')) {
+          const { name } = (init!.body as FormData).get('files') as File
+          attempts.push(name)
+          if (unavailable && name === missing) return new Response(null, { status: 503 })
+          return Response.json([{ id: name }])
+        }
+        if (String(input).endsWith('/v1/events')) {
+          events.push(...JSON.parse(String(init?.body)).events)
+          return Response.json({ ingested: 1 })
+        }
+        return Response.json({})
+      },
+    })
+    assertEquals((await push()).retryFiles, true)
+    assertEquals((await push()).retryFiles, true)
+    assertEquals(events.length, 1)
+    unavailable = false
+    const healed = await push()
+    assertDeepEquals(healed.leftOut, [])
+    assertEquals(healed.retryFiles, false)
+    assertDeepEquals(attempts, ['room.glb', 'room.sog', missing, missing])
+    assertEquals(events.length, 2)
+    assert(events[0]!.source_id !== events[1]!.source_id, 'Memory accepts the improved event')
+    assertDeepEquals(events[1]!.payload.file_ids, ['room.glb', 'room.sog'])
+  }
+})
+
+test('a disconnect acknowledging a recovered file retries the same revision without another file upload', async (t) => {
+  const dir = await makeTempDir()
+  t.after(() => fs.rm(dir, { recursive: true }))
+  await fs.writeFile(`${dir}/room.glb`, 'glb')
+  const sent: string[] = []
+  let uploads = 0
+  const push = () => pushScanToMemory(cfgFor('http://memory.invalid'), SCAN, {
+    scansDir: dir, automatic: true,
+    fetch: async (input, init) => {
+      if (String(input).endsWith('/files/upload')) {
+        return ++uploads === 1 ? new Response(null, { status: 503 }) : Response.json([{ id: 'recovered' }])
+      }
+      if (String(input).endsWith('/v1/events')) {
+        sent.push(JSON.parse(String(init?.body)).events[0].source_id)
+        if (sent.length === 2) throw new Error('disconnected')
+        return Response.json(sent.length === 1 ? { ingested: 1 } : { duplicate: 1 })
+      }
+      return Response.json({})
+    },
+  })
+  const first = await push()
+  assertEquals(first.retryFiles, true)
+  assertEquals(await push().catch(error => error.message), 'disconnected')
+  const receipt = JSON.parse(await fs.readFile(`${dir}/room.memory-push.json`, 'utf8'))
+  assertEquals(receipt.sourceId, first.sourceId)
+  assertDeepEquals(receipt.leftOut, ['glb'])
+  const recovered = await push()
+  assertEquals(recovered.glbFileId, 'recovered')
+  assertDeepEquals(recovered.leftOut, [])
+  assertEquals(uploads, 2)
+  assertDeepEquals(sent, [first.sourceId, recovered.sourceId, recovered.sourceId])
+})
+
+test('only transient failures retry automatically, even when a second file failed permanently', async (t) => {
+  const dir = await makeTempDir()
+  t.after(() => fs.rm(dir, { recursive: true }))
+  await fs.writeFile(`${dir}/room.glb`, 'glb')
+  await fs.writeFile(`${dir}/room.sog`, 'splat')
+  let refused = true
+  let glbAttempts = 0
+  let splatAttempts = 0
+  const push = (automatic = true) => pushScanToMemory(cfgFor('http://memory.invalid'), SCAN, {
+    scansDir: dir, automatic,
+    fetch: async (input, init) => {
+      if (!String(input).endsWith('/files/upload')) return Response.json({ ingested: 1 })
+      const { name } = (init!.body as FormData).get('files') as File
+      if (name === 'room.glb') {
+        glbAttempts++
+        if (refused) return new Response(null, { status: 413 })
+      } else {
+        splatAttempts++
+        if (splatAttempts === 1) throw new TypeError('connection reset')
+        if (splatAttempts === 2) return new Response(null, { status: 429 })
+        if (splatAttempts === 3) return Response.json([{ id: 42 }])
+      }
+      return Response.json([{ id: name }])
+    },
+  })
+  for (let attempt = 0; attempt < 3; attempt++) assertEquals((await push()).retryFiles, true)
+  const partial = await push()
+  assertDeepEquals(partial.leftOut, ['glb'])
+  assertEquals(partial.retryFiles, false)
+  assertEquals(glbAttempts, 1)
+  refused = false
+  assertDeepEquals((await push(false)).leftOut, [])
+  assertEquals(glbAttempts, 2)
+  assertEquals(splatAttempts, 4)
+})
+
+test('a retry never borrows a file receipt from another key, owner, or different bytes of the same size', async (t) => {
+  const dir = await makeTempDir()
+  t.after(() => fs.rm(dir, { recursive: true }))
+  await fs.writeFile(`${dir}/room.glb`, 'one')
+  await fs.writeFile(`${dir}/room.sog`, 'splat')
+  let uploads = 0
+  const push = (token: string, ownerSub: string) => pushScanToMemory({ ...cfgFor('http://memory.invalid'), token }, SCAN, {
+    scansDir: dir, automatic: true, ownerSub,
+    fetch: async (input, init) => {
+      if (!String(input).endsWith('/files/upload')) return Response.json({ ingested: 1 })
+      const { name } = (init!.body as FormData).get('files') as File
+      return name === 'room.sog' ? new Response(null, { status: 503 }) : Response.json([{ id: `file-${++uploads}` }])
+    },
+  })
+  assertEquals((await push('secret-key', 'alice')).glbFileId, 'file-1')
+  assertEquals((await push('secret-key', 'alice')).glbFileId, 'file-1')
+  await fs.writeFile(`${dir}/room.glb`, 'two')
+  assertEquals((await push('secret-key', 'alice')).glbFileId, 'file-2')
+  assertEquals((await push('rotated-key', 'alice')).glbFileId, 'file-3')
+  assertEquals((await push('rotated-key', 'bob')).glbFileId, 'file-4')
+  const receipt = await fs.readFile(`${dir}/room.memory-push.json`, 'utf8')
+  assert(!receipt.includes('rotated-key') && !receipt.includes('bob'), 'credentials and identity stay out of receipts')
+  await fs.writeFile(`${dir}/room.memory-push.json`, receipt.replace('file-4', 'unrelated'))
+  assertEquals((await push('rotated-key', 'bob')).glbFileId, 'file-5')
+})
+
 test('push: a missing GLB still records the memory, with a skip reason', async () => {
   const srv = await stubServer()
   const dir = await makeTempDir({ prefix: 'memory-push-empty-' })
@@ -1070,6 +1247,25 @@ test('push: every splat encoding is referenced, exactly one is uploaded', async 
     )
     assertEquals(result.splatArtifactCount, 3)
     assertEquals(JSON.stringify(result.splatFileIds), JSON.stringify(['file-uuid-2']))
+  } finally {
+    await srv.close()
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('push: a splat manifest that recorded a path is read as its file name, whichever system wrote it', async () => {
+  const srv = await stubServer()
+  const dir = await tempScans('none', {
+    files: { 'walk.splat.ply': 9, 'walk.sog': 5 },
+    sidecars: {
+      'room.splat-train.manifest.json': { ...TRAIN_MANIFEST, plyPath: 'D:\\scans\\.fit-a1b2c3\\walk.splat.ply' },
+      'room.splat-finish.manifest.json': { ...FINISH_MANIFEST, sogPath: '/srv/scans/walk.sog' },
+    },
+  })
+  try {
+    await pushScanToMemory(cfgFor(srv.base), SCAN, { scansDir: dir })
+    const artifacts = (payloadOf(srv.seen).splat as Record<string, unknown>).artifacts as Array<Record<string, unknown>>
+    assertEquals(artifacts.map((a) => a.filename).join(','), 'walk.sog,walk.splat.ply')
   } finally {
     await srv.close()
     await fs.rm(dir, { recursive: true })

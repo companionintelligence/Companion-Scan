@@ -59,7 +59,10 @@ export interface QueueMessage {
   here?: number
   elsewhere?: string[]
   added?: boolean
-  /** On 'offline-overdue' (src/page-upload-queue.ts `QueueNotice`): the queued records the person is asked about. */
+  /**
+   * On 'offline-overdue' (src/page-upload-queue.ts `QueueNotice`): the queued records the person is asked about. On
+   * 'offline-dropped': the ones let go of. A worker from before it named them sends none.
+   */
   ids?: string[]
   /** On 'frames-held': why the frames for the server in use wait (src/capture/held-frames.ts `WaitReason`). */
   why?: string
@@ -122,10 +125,11 @@ export function queueNoticeLines(message: QueueMessage): QueueNoticeLines | null
         priority: 'sticky',
       }
     case 'frames-held':
-      // Said as a wait begins, and as it turns into one for a sign-in. Frames kept for another server, or with no yes
-      // for this one, are no news: nothing that just happened put them there.
+      // Said as a wait begins, and as it turns into one for a sign-in or an account. Frames kept for another server, or with
+      // no yes for this one, are no news: nothing that just happened put them there.
       if (!message.added || !message.count) return null
       if (message.why === 'sign-in') return { status: 'The server asked you to sign in\n• Camera frames are kept while the app stays open', priority: 'sticky' }
+      if (message.why === 'account') return { status: 'Camera frames kept on this device\n• Original account unknown, so they might not be sent', priority: 'sticky' }
       if (message.why !== 'offline') return null
       return { status: 'Offline — camera frames kept on this device\n• Sent when you are back online, if the app is still open', priority: 'normal' }
     case 'frames-full':
@@ -141,6 +145,15 @@ export function queueNoticeLines(message: QueueMessage): QueueNoticeLines | null
     default:
       return null
   }
+}
+
+/**
+ * What is said of a queued write that is gone for good, refused by the server or pushed out of the full queue. Null for any
+ * other message. For a page without a status line, the editor, which says it in a toast (src/viewer/viewer.ts).
+ */
+export function lostWriteText(message: QueueMessage): string | null {
+  if (message.type !== 'offline-dropped' && message.type !== 'offline-rejected') return null
+  return queueNoticeLines(message)?.status ?? null
 }
 
 /** What the banner for held uploads says: what is waiting, why, and what to do about it. */
@@ -169,7 +182,7 @@ export const SEND_NOW_QUIET_MS = 60 * 60 * 1000
 const CONFIRM_DELETE_MS = 6000
 
 /** The id a record has once it is let go of from a stall: the one a revived record is kept under. */
-const unstalled = (id: string): string => (isStalledQueueId(id) ? id.slice(0, -STALLED_SUFFIX.length) : id)
+export const unstalled = (id: string): string => (isStalledQueueId(id) ? id.slice(0, -STALLED_SUFFIX.length) : id)
 
 /** What the question says: what is on the device, and for each part why it is asked about. */
 export function overdueBannerText(ids: readonly string[]): string {
@@ -544,7 +557,8 @@ export function sayFramesFromBeforeLaunch(count: number): void {
 
 /**
  * Show a queue message. The scanner (index.html) has both lines. The editor (viewer.html) has neither,
- * so there only the banner is shown, rather than the listener throwing.
+ * so there only the banner is shown, rather than the listener throwing, and the editor says a lost write
+ * itself (lostWriteText).
  */
 export function showQueueNotice(message: QueueMessage): void {
   // A queue can be filled where there is no page to say it on.

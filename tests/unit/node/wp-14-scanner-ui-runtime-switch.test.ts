@@ -14,6 +14,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { buildForcedRuntime, preferNativeRuntime, runtimeSwitchHref } from '../../../src/ar/runtime-select.ts'
 import { hasDebugFlag } from '../../../src/shared/debug-flags.ts'
+import { isAndroidXrBrowser, isPicoHeadset } from '../../../src/ui/platform-advice.ts'
 
 const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8')
 
@@ -40,6 +41,36 @@ test('the switch carries the parameters as webxr.html does, so the two entries t
   const search = '?debug=pose&mock=webxr'
   const viaPage = (() => { const p = new URLSearchParams(search); p.set('ar', 'webxr'); return `/?${p}` })()
   assert.equal(runtimeSwitchHref(search, 'webxr'), viaPage)
+})
+
+/** webxr.html's own script, run for a browser that reports no immersive AR. Returns the page's buttons, first to last, and its text. */
+async function entryWithoutAr(userAgent: string): Promise<{ buttons: string[]; status: string }> {
+  const script = /<script type="module">([\s\S]*?)<\/script>/.exec(read('webxr.html'))![1]!.replace(/^\s*import .*$/gm, '')
+  let buttons = ['btn-start', 'btn-browser-scan']
+  const element = (id: string) => ({
+    id, textContent: '', innerHTML: '', href: '',
+    classList: { add() {}, remove() {} },
+    remove() { buttons = buttons.filter((other) => other !== id) },
+    parentNode: { prepend(first: { id: string }) { buttons = [first.id, ...buttons.filter((other) => other !== first.id)] } },
+  })
+  const elements = new Map(['xr-status', 'btn-helloxr', ...buttons].map((id) => [id, element(id)]))
+  await new Function('navigator', 'document', 'location', 'isAndroidXrBrowser', 'isPicoHeadset', 'offersSignIn', script.replace(/detect\(\)\s*$/, 'return detect()'))(
+    { userAgent, platform: '', maxTouchPoints: 5, xr: { isSessionSupported: async () => false } },
+    { getElementById: (id: string) => elements.get(id), querySelectorAll: () => [] }, { search: '' }, isAndroidXrBrowser, isPicoHeadset, Promise.resolve(false))
+  const status = elements.get('xr-status')!
+  return { buttons, status: status.textContent + status.innerHTML }
+}
+
+test('webxr.html offers a PICO without WebXR AR no 8th Wall scanner, and still offers it to a phone and a Quest', async () => {
+  const pico = await entryWithoutAr('Mozilla/5.0 (Linux; Android 10; Pico Neo 3) PicoBrowser/3.3 VR Safari/537.36')
+  assert.deepEqual(pico.buttons, ['btn-start'])
+  assert.match(pico.status, /did not report WebXR AR/)
+  assert.doesNotMatch(pico.status, /8th Wall|Android XR/)
+  for (const other of ['Mozilla/5.0 (Linux; Android 15; Pixel 9) Chrome/140.0 Mobile Safari/537.36', 'Mozilla/5.0 (Linux; Android 14; Quest 3) OculusBrowser/34.0 Mobile VR']) {
+    const page = await entryWithoutAr(other)
+    assert.deepEqual(page.buttons, ['btn-browser-scan', 'btn-start'], other)
+    assert.match(page.status, /This browser scans with the camera only/)
+  }
 })
 
 test('F-18: native stays the default — only a URL or a build picks WebXR or 8th Wall over it', () => {

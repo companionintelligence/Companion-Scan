@@ -18,7 +18,7 @@
  *    and the 3D view agree.
  */
 import * as THREE from 'three'
-import { browserBasemapDeps } from '../geo/basemap-layer.ts'
+import { browserBasemapDeps, openVectorTiles } from '../geo/basemap-layer.ts'
 import { attributionHtml, tileUrl } from '../geo/tile-source.ts'
 import { fetchScanGeoPose, saveScanGeoPose, type ScanGeoClientEnv } from '../world/scan-geo-client.ts'
 import type { FootprintShape } from '../world/scan-geo.ts'
@@ -47,18 +47,30 @@ import {
   type MapPlaneToggle,
   type PlaneBasemapDeps,
   type PlaneTiles,
+  VECTOR_PLANE_ZOOM,
 } from './map-plane-model.ts'
 
 /** What the panel opens by itself for: a question to the person, and a map that should be there and isn't. */
-const ASKS: ReadonlySet<string> = new Set(['needs-consent', 'misconfigured', 'unsupported', 'provider-problem'])
+const ASKS: ReadonlySet<string> = new Set(['needs-consent', 'misconfigured', 'provider-problem'])
+
+/** Side of a vector tile's picture on the floor, px: twice a plain tile's, for edges that hold up close. */
+const VECTOR_TILE_PX = 512
 
 /** How the plane asks for tiles: the checked basemap's addresses, signed when it is asked, and its status counters. */
 function sourceOf(tiles: PlaneTiles, basemap: PlaneBasemap): MapPlaneTileSource {
+  const { config, access } = tiles
+  // The scans' stage is dark in both themes, and the map under them with it.
+  let vector: ReturnType<typeof openVectorTiles> | null = null
+  const drawn = config.kind !== 'vector' ? {} : {
+    draw: async (tile: Parameters<NonNullable<MapPlaneTileSource['draw']>>[0]) => await (await (vector ??= openVectorTiles(config, access, 'dark'))).picture(tile, VECTOR_TILE_PX),
+  }
   return {
+    ...drawn,
     url: (tile) => tiles.access.sign(tileUrl(tiles.config.urlTemplate, tile, false)),
     crossOrigin: tiles.access.crossOrigin,
-    maxZoom: tiles.config.maxZoom,
-    retry: tiles.config.proxiedFrom !== undefined,
+    maxZoom: config.kind === 'vector' ? VECTOR_PLANE_ZOOM : config.maxZoom,
+    // Vector tiles have had their second try (`openVectorTiles`).
+    retry: config.kind !== 'vector' && config.proxiedFrom !== undefined,
     loaded: () => basemap.tileLoaded(),
     failed: () => basemap.tileFailed(),
   }

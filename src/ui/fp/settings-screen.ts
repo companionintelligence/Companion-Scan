@@ -13,7 +13,8 @@ import { serverHost } from '../../capture/keyframe-consent.ts'
 import { browserConsentStorage } from '../../geo/consent.ts'
 import { addressLookupHost, saveGeocodeAnswer, savedGeocodeAnswer } from '../../geo/geocode-consent.ts'
 import { apiBase, apiUrl, appHasNoServer, isNativeShell } from '../../shared/api-base.ts'
-import { loadPortalSession, portalSession } from '../../shared/portal-session.ts'
+import { MEMORY_KEEPS_COPY } from '../../shared/memory-keep.ts'
+import { leavePage, loadPortalSession, portalSession } from '../../shared/portal-session.ts'
 import { portalAddress } from '../../shared/portal-device-sign-in.ts'
 import { serverAddressLookup, serverStages, type AddressLookup } from '../../shared/server-capabilities.ts'
 import { beginShellSignIn, systemBrowser } from '../../shared/shell-sign-in.ts'
@@ -34,6 +35,7 @@ import { otherSignIns, type OtherSignIns } from '../scan-pair.ts'
 import { PHONE_PAIRED_EVENT } from '../scan-pair-dialog.ts'
 import { connectedText, openAddressSheet } from './first-run.ts'
 import { openSettings, type DeveloperTool, type SettingsAccount, type SettingsMemory, type SettingsPage, type SettingsServer, type SettingsView } from './settings.ts'
+import { namingDevice } from './device-word.ts'
 import { DELETE_PHOTOS_COPY, deletePhotosBody, makesText } from './settings-copy.ts'
 import { openServerSignInSheet, openSignInPage, serverName, type FoundServer } from './sign-in-page.ts'
 import { showToast } from './toast.ts'
@@ -105,6 +107,8 @@ export interface SettingsScreenOptions {
   waiting(): Promise<number>
   /** The list of those scans. */
   openWaiting(): void
+  /** Deletes the ones of these walks: Delete photos this phone sent takes the scans made from them. Resolves how many. */
+  dropScans?(sessionIds: readonly string[]): Promise<number>
   /** Help and tips: today's overlay. */
   help(): void
   /** The server or the sign-in changed: Home and the account controls read again. */
@@ -374,16 +378,18 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
         const walks = settingsPhotos().walks
         if (walks > 0) {
           const yes = await confirmSheet(doc, {
-            title: DELETE_PHOTOS_COPY.title,
-            body: deletePhotosBody(walks, view.server?.name ?? ''),
+            title: namingDevice(DELETE_PHOTOS_COPY.title),
+            body: `${namingDevice(deletePhotosBody(walks, view.server?.name ?? ''))} ${MEMORY_KEEPS_COPY}`,
             action: DELETE_PHOTOS_COPY.action,
             keep: DELETE_PHOTOS_COPY.keep,
           })
           if (!yes) return
         }
         // With none remembered, the toast says what isn't on this phone's list, as the panel's button does.
-        const said = await settingsPhotos().deleteSent()
+        const said = await settingsPhotos().deleteSent(options.dropScans)
         if (said) showToast(doc, { message: said })
+        // The scans went with their photos, so Home reads its rooms again.
+        options.changed()
         // The Server row says why nothing was, with the button that helps.
         read()
       })()
@@ -422,7 +428,7 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
     openTool: (tool) => {
       if (tool === 'gimbal') {
         if (offersGimbalLink(doc)) doc.defaultView?.open(GIMBAL_URL, '_blank', 'noopener,noreferrer')
-      } else doc.defaultView?.location.assign(TOOL_PATHS[tool])
+      } else leavePage(() => doc.defaultView?.location.assign(TOOL_PATHS[tool]))
     },
     setAutoPhotos: (on) => {
       options.autoPhotos.set(on)

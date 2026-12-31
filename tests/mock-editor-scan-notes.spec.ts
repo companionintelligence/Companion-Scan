@@ -11,6 +11,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { TINY_SLUG, mockTinyPlace, openTinyPlace, tinyPlaceLoaded, type TinyPlace } from './support/tiny-place'
 import { openEditorTab, openScanPanel } from './support/editor-page'
+import { QUEUED_OFFLINE_HEADER } from '../src/shared/offline-queue'
 
 test.use({ serviceWorkers: 'block' })
 
@@ -53,6 +54,36 @@ test('a note in the Notes list is about the place, whatever is picked', async ({
   await page.locator('#review-comment-input').fill('Check the window seal.')
   await page.click('#review-comment-submit')
   await expect.poll(() => place.comments).toEqual([{ body: 'Check the window seal.' }])
+})
+
+test('a note the full offline queue lets go of is said, and its words go back in the box or stay in the list', async ({ page }) => {
+  await openKitchen(page)
+  // The service worker, blocked here, holds a note while the server is out of reach, and later says what it let go of.
+  let held = 0
+  await page.route(new RegExp(`/worlds/${TINY_SLUG}/comments(\\?.*)?$`), (route) => route.request().method() === 'POST'
+    ? route.fulfill({ status: 202, headers: { [QUEUED_OFFLINE_HEADER]: '1' }, json: { ok: false, queuedOffline: true, queueId: `q${++held}` } })
+    : route.fallback())
+  const letGo = (id: string): Promise<boolean> => page.evaluate((ids) => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', {
+    data: { type: 'offline-dropped', count: 1, expired: 0, evicted: 1, ids, message: 'Dropped 1 editor change — the offline queue is full.' },
+  })), [id])
+  await openEditorTab(page, 'notes')
+  const box = page.locator('#review-comment-input')
+  const list = page.locator('#review-comments-list .ed-row')
+  for (const words of ['Check the window seal.', 'Measure the door.']) {
+    await box.fill(words)
+    await page.click('#review-comment-submit')
+    await expect(list.filter({ hasText: words })).toContainText('Not sent yet')
+  }
+
+  await letGo('q1')
+  await expect(page.locator('.fp-toast')).toHaveText('Dropped 1 editor change — the offline queue is full.')
+  await expect(box).toHaveValue('Check the window seal.')
+  await expect(page.locator('#review-comment-status')).toHaveText('The note wasn\'t added: too many changes are waiting to be sent.')
+  await expect(list).toHaveCount(1)
+
+  await letGo('q2')
+  await expect(box, 'the words waiting in it are left').toHaveValue('Check the window seal.')
+  await expect(list.filter({ hasText: 'Measure the door.' })).toContainText('Not added')
 })
 
 test('a thing in the scan takes a note and its panel says it', async ({ page }) => {

@@ -177,6 +177,7 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
   /** The frame feed over those pictures. Costs nothing with nobody subscribed. */
   private readonly cameraFeed = new CameraFrameFeed()
   private session: XRSession | null = null
+  private sessionLost: ((handheld: boolean) => void) | null = null
   private refSpace: XRReferenceSpace | null = null
   private hitTestSources: XRHitTestSource[] = []
   private hitTestGridState: 'idle' | 'building' | 'ready' | 'failed' = 'idle'
@@ -794,16 +795,27 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
   }
 
   /**
+   * `listener` hears that Home, Back or the device ended a running session, once it is torn down, and whether that session
+   * was on a phone's own screen. One that stop() or the panel's Finish & exit ends is not reported.
+   */
+  onSessionLost(listener: (handheld: boolean) => void): void {
+    this.sessionLost = listener
+  }
+
+  /**
    * The browser ended this session. Captures waiting on a frame that will not come
    * are failed with a plain reason, and the provider is torn down. A session that
    * stop() has already replaced is ignored: its late 'end' is not news.
    */
   private onSessionEnd(session: XRSession): void {
     if (this.session !== session) return
+    const finishing = !!this.xrPanel?.finishing
     // When Finish & exit initiated this event the panel already called end().
-    if (this.xrPanel?.finishing) this.session = null
+    if (finishing) this.session = null
     // stop() fails the captures still waiting, so tearing down is all that is left.
     this.stop()
+    // The page still shows a running scan. Finish & exit opens the review itself.
+    if (!finishing) this.sessionLost?.(isHandheldSession(session))
   }
 
   getScene(): THREE.Scene | null {

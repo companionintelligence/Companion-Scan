@@ -16,10 +16,11 @@
  * a volume the scene no longer holds then moves to the new volume of the same object (the same label, and boxes that
  * hold each other's centre), with what a person and the captures gave it; and the scene's own record of one with no
  * such successor goes, unless a person edited it, when it stays. A detection a person deletes is not added back for the
- * rest of the page's run, even when the scene changes again. A capture's sighting of the same object merges into it by
- * `sceneObjectId` or by its box (mergeDetections), so the room setup's sofa and the photographed sofa stay one record;
- * and where the photographed sofa came first (the room setup ran later), the volume adopts that record instead of
- * adding a second: it takes the volume's id, box and measured facts and keeps its own label.
+ * rest of the page's run, even when the scene changes again, or first has a volume of that object after the delete. A
+ * capture's sighting of the same object merges into it by `sceneObjectId` or by its box (mergeDetections), so the room
+ * setup's sofa and the photographed sofa stay one record; and where the photographed sofa came first (the room setup ran
+ * later, and RoomPlan's furniture always comes after the last photo), the volume adopts that record instead of adding a
+ * second: it takes the volume's id, box and measured facts and keeps its own label.
  *
  * Structure (walls, floors, doors, windows) is not an object: it is exported as scene planes (src/export/scene-gltf.ts).
  *
@@ -28,7 +29,7 @@
  */
 import type { SceneCapability } from '../ar/provider.ts'
 import type { SceneGraphSummary, SceneVolume, Vec3, Quat } from '../world/types.ts'
-import type { DetectionStore } from './store.ts'
+import type { DetectionStore, StoredDetection } from './store.ts'
 import { isStructuralTag } from '../shared/scene-labels.ts'
 import { isFactsEmpty, mergeFacts } from '../shared/object-facts.ts'
 import {
@@ -169,31 +170,46 @@ export function followSceneVolume(det: WorldDetection, volume: SceneVolume, now:
 }
 
 /**
- * The record a capture made of the volume's object before the volume was known: the model's sighting (not a tag a
- * person placed, which stays where they put it) with the volume's label, lying inside the volume's box, the nearest to
- * its centre. Null when there is none.
+ * Which of `records` is the object in each of `volumes`, by the volume's id: one that names the volume (namesVolume) and
+ * lies inside its box. The volume's own word goes first, so the oven under a stove is the oven, and then the shortest way
+ * to the centre. A record is the object of one volume only.
  */
-function sightingInVolume(
-  current: ReadonlyMap<string, WorldDetection>,
-  volume: SceneVolume,
-  taken: ReadonlySet<string>,
-): [string, WorldDetection] | null {
-  const rotation = unitQuat(volume.rotation)
-  if (!rotation) return null
-  const box = volumeBox(volume, rotation)
-  const label = sceneObjectLabel(volume)
-  let best: [string, WorldDetection] | null = null
-  let bestDist = Infinity
-  for (const [key, det] of current) {
-    if (taken.has(key) || det.origin === 'scene' || det.origin === 'user' || isAdoption(det)) continue
-    if (matchLabelOf(det) !== label || !insideMeasuredBox(det.worldPos, box)) continue
-    const d = Math.hypot(det.worldPos.x - box.center.x, det.worldPos.y - box.center.y, det.worldPos.z - box.center.z)
-    if (d < bestDist) {
-      bestDist = d
-      best = [key, det]
+function recordsInVolumes(
+  records: Iterable<[string, WorldDetection]>,
+  volumes: readonly SceneVolume[],
+): Map<string, [string, WorldDetection]> {
+  const list = [...records]
+  const pairs: Array<{ volume: string; record: [string, WorldDetection]; sameWord: boolean; distance: number }> = []
+  for (const volume of volumes) {
+    const rotation = unitQuat(volume.rotation)
+    if (!rotation) continue
+    const box = volumeBox(volume, rotation)
+    for (const record of list) {
+      const [, det] = record
+      if (!namesVolume(det, volume) || !insideMeasuredBox(det.worldPos, box)) continue
+      pairs.push({
+        volume: volume.id,
+        record,
+        // The name on the list: where a person put it right, theirs and not the model's.
+        sameWord: det.label === sceneObjectLabel(volume),
+        distance: Math.hypot(det.worldPos.x - box.center.x, det.worldPos.y - box.center.y, det.worldPos.z - box.center.z),
+      })
     }
   }
-  return best
+  pairs.sort((a, b) => Number(b.sameWord) - Number(a.sameWord) || a.distance - b.distance)
+  const found = new Map<string, [string, WorldDetection]>()
+  const taken = new Set<string>()
+  for (const { volume, record } of pairs) {
+    if (found.has(volume) || taken.has(record[0])) continue
+    found.set(volume, record)
+    taken.add(record[0])
+  }
+  return found
+}
+
+/** Whether a record is a capture's own sighting, which a volume may adopt. A tag a person placed stays where they put it. */
+function isSighting(det: WorldDetection): boolean {
+  return det.origin !== 'scene' && det.origin !== 'user' && !isAdoption(det)
 }
 
 /** A capture's record of the volume's object, adopted onto the volume: its id, box and measured facts; its own label. */
@@ -219,12 +235,13 @@ function adoptSighting(det: WorldDetection, volume: SceneVolume, now: number): W
 
 /**
  * Whether a record names the object a volume is: the scene's own record by the label the scene gave it, any other by its
- * match label (matchLabelOf); either the volume's label, or one of its tag's kind (couch and sofa, table and desk), as a
- * capture is adopted onto a volume (sceneTagMatchesLabel).
+ * match label (matchLabelOf) or by the name a person gave it (a chair renamed to sofa is the sofa); either the volume's
+ * label, or one of its tag's kind (couch and sofa, table and desk), as a capture is adopted onto a volume
+ * (sceneTagMatchesLabel).
  */
 function namesVolume(det: WorldDetection, volume: SceneVolume): boolean {
-  const label = det.origin === 'scene' && det.labelSource === 'scene' ? det.label : matchLabelOf(det)
-  return label === sceneObjectLabel(volume) || sceneTagMatchesLabel(volume.semanticLabel, label)
+  const labels = det.origin === 'scene' && det.labelSource === 'scene' ? [det.label] : [matchLabelOf(det), det.label]
+  return labels.some((label) => label === sceneObjectLabel(volume) || sceneTagMatchesLabel(volume.semanticLabel, label))
 }
 
 /**
@@ -270,7 +287,8 @@ export type SceneObjectRoom = Pick<SceneGraphSummary, 'volumes'> & Partial<Pick<
  *  - else, after a room setup, the record of the object the volume replaced (recordReplacedBy), moved onto it: its
  *    `sceneObjectId`, box and measured facts; a person's label, description and facts stay. A record the sync made of
  *    the new volume before the old one was gone (onlyTheVolume) gives way to it, and is dropped;
- *  - else the adoption of a capture's earlier record of its object (sightingInVolume);
+ *  - else the adoption of a capture's earlier record of its object (recordsInVolumes);
+ *  - else nothing, when it is the object of a record a person deleted (`removed`, by the same rule);
  *  - else a new detection.
  * Once a room setup has been started (`room.roomSetup.started`), the scene's own record of a volume the scene no longer
  * holds, that went to no new volume and that no person edited, is dropped: only a room setup takes a volume out of the
@@ -283,6 +301,7 @@ export function sceneObjectChanges(
   dismissed: ReadonlySet<string>,
   now: number,
   sessionId: string,
+  removed: ReadonlyMap<string, WorldDetection> = new Map(),
 ): Map<string, WorldDetection | null> {
   const volumes = room.volumes ?? []
   // A volume and its mesh share an id (src/ar/xr-scene.ts): an object whose mesh lost its tag is still in the scene.
@@ -296,6 +315,7 @@ export function sceneObjectChanges(
   }
   const changes = new Map<string, WorldDetection | null>()
   const taken = new Set<string>()
+  const unheld: SceneVolume[] = []
   for (const volume of volumes) {
     if (!isSceneObjectVolume(volume) || dismissed.has(volume.id)) continue
     const mine = held.get(volume.id)
@@ -312,13 +332,14 @@ export function sceneObjectChanges(
       if (updated) changes.set(mine[0], updated)
       continue
     }
-    const seen = sightingInVolume(current, volume, taken)
-    if (seen) {
-      taken.add(seen[0])
-      changes.set(seen[0], adoptSighting(seen[1], volume, now))
-      continue
-    }
-    changes.set(SCENE_OBJECT_KEY_PREFIX + volume.id, sceneVolumeDetection(volume, now, sessionId))
+    unheld.push(volume)
+  }
+  const seen = recordsInVolumes([...current].filter(([, det]) => isSighting(det)), unheld)
+  const gone = recordsInVolumes(removed, unheld.filter((volume) => !seen.has(volume.id)))
+  for (const volume of unheld) {
+    const sighting = seen.get(volume.id)
+    if (sighting) changes.set(sighting[0], adoptSighting(sighting[1], volume, now))
+    else if (!gone.has(volume.id)) changes.set(SCENE_OBJECT_KEY_PREFIX + volume.id, sceneVolumeDetection(volume, now, sessionId))
   }
   if (room.roomSetup?.started) {
     for (const [key, det] of replaced) {
@@ -346,7 +367,9 @@ export interface SceneObjectSyncOptions {
  * Follow `scene` into `store` for as long as the page's run lasts. Call it once the AR run has started (there is a frame
  * for the volumes to be in). A burst of scene changes is written once, SCENE_SYNC_DELAY_MS after the first of it; a
  * change to the store (a Clear, a load) is answered the same way, so a cleared scan gets the room's objects back. A
- * detection a person deletes (DetectionStore.onDetectionRemoved) is remembered and not added back.
+ * detection a person deletes (DetectionStore.onDetectionRemoved) is remembered and not added back: by its volume, or
+ * where it had none by what and where it was, which holds for the run whose frame it was in. A tag they placed themselves
+ * is not: undoing one says that the tag was wrong, not that nothing stands there.
  */
 export function startSceneObjectSync(
   store: Pick<DetectionStore, 'arRunId' | 'sessionId' | 'currentRunDetections' | 'upsert' | 'dropDetection' | 'subscribe' | 'onDetectionRemoved'>,
@@ -356,6 +379,7 @@ export function startSceneObjectSync(
   const schedule = options.schedule ?? ((fn: () => void) => { setTimeout(fn, SCENE_SYNC_DELAY_MS) })
   const now = options.now ?? (() => Date.now())
   const dismissed = new Set<string>()
+  const removed = new Map<string, StoredDetection>()
   let stopped = false
   let scheduled = false
   let writing: Promise<void> | null = null
@@ -374,7 +398,8 @@ export function startSceneObjectSync(
       console.warn('[scene-objects] the scene could not be read:', err)
       return Promise.resolve()
     }
-    const changes = sceneObjectChanges(store.currentRunDetections(), room, dismissed, now(), store.sessionId || 'local')
+    const removedHere = new Map([...removed].filter(([, det]) => det.arRunId === store.arRunId))
+    const changes = sceneObjectChanges(store.currentRunDetections(), room, dismissed, now(), store.sessionId || 'local', removedHere)
     if (changes.size === 0) return Promise.resolve()
     const writes = new Map<string, WorldDetection>()
     const drops: string[] = []
@@ -415,6 +440,7 @@ export function startSceneObjectSync(
   // Deleting the record that is a volume (the scene's own, or a sighting adopted onto it) deletes the object.
   const offRemoved = store.onDetectionRemoved((_key, det) => {
     if (det.sceneObjectId && (det.origin === 'scene' || isAdoption(det))) dismissed.add(det.sceneObjectId)
+    else if (isSighting(det)) removed.set(det.detectionId, det)
   })
 
   return {

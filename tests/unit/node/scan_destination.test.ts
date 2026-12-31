@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { destinationGuard } from '../../../src/shared/scan-destination.ts'
 
-/** sessionStorage for one tab: what a reloaded page finds again. */
+/** What a reloaded page or a restarted app finds again. */
 function tabStorage() {
   let value: string | null = null
   return { get: () => value, set: (server: string | null) => { value = server } }
@@ -182,7 +182,7 @@ test('the open server a walk took offline is checked again before the scan goes'
   assert.equal(await guard.verify(taken), false)
 })
 
-test('a walk started offline after a reload keeps the server that said sign-in is off in this tab', async () => {
+test('a walk started offline after a reload keeps the server that said sign-in is off', async () => {
   const first = context()
   first.active.session = ''
   first.active.status = 404
@@ -201,6 +201,109 @@ test('a walk started offline after a reload keeps the server that said sign-in i
   assert.equal(await second.guard.verify(taken), true)
   // Only the origin is kept, never the session or an address of the person.
   assert.equal(second.tab.get(), first.active.origin)
+})
+
+test('the app closed and opened again while its open server is away still binds a walk to that server', async (t) => {
+  // The module's own guard and storage, as the app has them: sessionStorage is empty after a restart, localStorage is not.
+  const storage = () => {
+    const kept = new Map<string, string>()
+    return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value) }, removeItem: (key: string) => { kept.delete(key) } }
+  }
+  const kept = { fetch: globalThis.fetch, location: globalThis.location, localStorage: globalThis.localStorage, sessionStorage: globalThis.sessionStorage }
+  const put = (values: object) => {
+    for (const [name, value] of Object.entries(values)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+  }
+  t.after(() => put(kept))
+  let away = false
+  put({
+    location: new URL('https://home.example'), localStorage: storage(), sessionStorage: storage(),
+    fetch: async (url: string) => {
+      if (away) throw Error('offline')
+      return String(url).includes('/status') ? Response.json({ enabled: false }) : new Response(null, { status: 404 })
+    },
+  })
+  const open = (run: number) => import(`../../../src/shared/scan-destination.ts?run=${run}`) as Promise<typeof import('../../../src/shared/scan-destination.ts')>
+  const answer = { server: 'https://home.example', subject: null }
+  assert.deepEqual(await (await open(1)).primeDestination(), answer)
+
+  away = true
+  put({ sessionStorage: storage() })
+  const again = await open(2)
+  assert.deepEqual(await again.startDestination(), answer)
+  assert.deepEqual(again.unansweredDestination(), answer)
+  assert.equal(await again.verifyDestination(answer), false, 'sent only once the server has answered')
+  away = false
+  assert.equal(await again.verifyDestination(answer), true)
+})
+
+test('a scan is listed while the server is away only where it has no accounts, and listing never lets it go', async () => {
+  const first = context()
+  first.active.session = ''
+  first.active.status = 404
+  first.active.enabled = false
+  const open = await first.guard.prime()
+  assert.ok(open)
+  first.active.offline = true
+  const { guard, active } = reloaded(first)
+  assert.equal(await guard.prime(), null)
+  assert.equal(guard.known(open), true)
+  assert.equal(guard.current(open), false)
+  assert.equal(await guard.verify(open), false)
+  assert.equal(guard.known({ ...open, subject: 'user-a' }), false, 'an account\'s scan waits for its account')
+  assert.equal(guard.known({ ...open, server: 'https://two.example.org' }), false)
+  active.session = 'signed-in-since'
+  assert.equal(guard.known(open), false)
+
+  const account = context()
+  const mine = await account.guard.prime()
+  assert.ok(mine)
+  assert.equal(account.guard.known(mine), true)
+  account.active.offline = true
+  assert.equal(reloaded(account).guard.known(mine), false)
+  assert.equal(reloaded(account).guard.unanswered(), null)
+})
+
+test('a proxy that answers for a stopped server counts as no answer', async () => {
+  for (const answer of [502, 503, 504, 520, 522, 527, 530]) {
+    const first = context()
+    first.active.session = ''
+    first.active.status = 404
+    first.active.enabled = false
+    const open = await first.guard.prime()
+    assert.ok(open)
+    first.active.status = answer
+    assert.equal(await first.guard.prime(), null)
+    assert.deepEqual(await first.guard.start(), open, `after a ${answer}`)
+    // The app closed and opened again, with the proxy still answering.
+    const { guard, active } = reloaded(first)
+    const taken = await guard.start()
+    assert.deepEqual(taken, open, `opened again after a ${answer}`)
+    assert.ok(taken)
+    assert.equal(guard.known(taken), true)
+    assert.equal(await guard.verify(taken), false, 'nothing is sent on a proxy\'s answer')
+    active.status = 404
+    assert.equal(await guard.verify(taken), true)
+    // The server is back with sign-in on: the scan is held.
+    active.status = 200
+    assert.equal(await guard.verify(taken), false)
+  }
+})
+
+test('a proxy\'s answer keeps a verified native account, and no other', async () => {
+  const { active, guard } = context()
+  const mine = await guard.prime()
+  assert.ok(mine)
+  active.status = 502
+  assert.deepEqual(await guard.start(), mine)
+  assert.equal(await guard.verify(mine), false)
+  active.session = 'new'
+  assert.equal(await guard.start(), null)
+  // A browser's cookie can change without notice, so its account is never assumed.
+  const browser = context()
+  browser.active.session = ''
+  await browser.guard.prime()
+  browser.active.status = 502
+  assert.equal(await browser.guard.start(), null)
 })
 
 test('a reloaded page does not take a server it was not told was open', async () => {

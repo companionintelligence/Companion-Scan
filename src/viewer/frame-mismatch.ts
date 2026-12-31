@@ -10,6 +10,7 @@
  * The 409 is a refusal a person has to see: it is never retried by the service worker (it drops a queued body on any 4xx
  * outside 401, 403, 408 and 429), so these two writes are sent with the opt-out header and are not queued at all.
  */
+import { isProxyRefusal } from '../shared/offline-queue.ts'
 import { readFrameMismatch } from '../world/frame-replacement.ts'
 
 /** The sentence when the server's refusal carries none. */
@@ -44,10 +45,14 @@ export async function frameMismatchMessage(response: Response): Promise<string |
   return readFrameMismatch(response.status, body, FRAME_MISMATCH_FALLBACK)?.message ?? null
 }
 
-/** The answer to a request, or null when it never got one: the network was down, or the request was given up on. */
+/**
+ * The answer to a request, or null when it never got one: the network was down, the request was given up on, or a proxy
+ * answered for a Scan server that is restarting.
+ */
 async function answerOf(send: () => Promise<Response>): Promise<Response | null> {
   try {
-    return await send()
+    const response = await send()
+    return await isProxyRefusal(response) ? null : response
   } catch {
     return null
   }

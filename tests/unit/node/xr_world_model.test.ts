@@ -22,6 +22,9 @@ import {
   editorButtonAt,
   editorButtons,
   editorText,
+  thingsByName,
+  thingsRange,
+  whereFrom,
   hasThumbstick,
   moveThing,
   startWorld,
@@ -306,9 +309,13 @@ test('undo of a move goes back to where the thing stood, as a copy', () => {
 
 // ── the card in the headset ──────────────────────────────────────────────────
 
+const LIST = thingsByName([
+  { id: 't-table', label: 'table' }, { id: 't-chair-2', label: 'chair' }, { id: 't-bed', label: 'Bed' }, { id: 't-lamp', label: 'lamp' },
+  { id: 't-chair-1', label: 'chair' }, { id: 't-sofa', label: 'sofa' }, { id: 't-desk', label: 'Desk' }, { id: 't-shelf', label: 'Shelf' },
+])
 const card = (over: Partial<EditorCardState> = {}): EditorCardState => ({
-  view: 'home', place: 'Kitchen', things: 2, loadNote: '', label: null, group: null, choosingGroup: false,
-  status: '', tone: 'info', canUndo: false, thumbstick: false, ...over,
+  view: 'home', place: 'Kitchen', things: 2, loadNote: '', label: null, canMove: true, group: null, choosingGroup: false,
+  status: '', tone: 'info', canUndo: false, thumbstick: false, list: [], page: 0, ...over,
 })
 
 test('the card hangs to the right of where the viewer looks, below the eyes, facing them', () => {
@@ -329,8 +336,8 @@ test('the card hangs to the right of where the viewer looks, below the eyes, fac
 })
 
 test('every button of every view is large, on the card, and apart from the others', () => {
-  for (const view of ['home', 'item', 'rename', 'move'] as EditorView[]) {
-    const buttons = editorButtons(card({ view, label: view === 'home' ? null : 'chair' }))
+  for (const view of ['home', 'things', 'item', 'rename', 'move'] as EditorView[]) {
+    const buttons = editorButtons(card({ view, label: view === 'home' || view === 'things' ? null : 'chair', list: LIST }))
     for (const [k, a] of buttons.entries()) {
       // 1 px is half a millimetre: 92 px is 46 mm, seen from 0.7 m as more than 48 CSS px at arm's length.
       assert.ok(a.w >= 92 && a.h >= 92, `${view} ${a.action} is ${a.w} x ${a.h}`)
@@ -344,8 +351,9 @@ test('every button of every view is large, on the card, and apart from the other
 
 test('the views offer their actions; Undo only when there is something to take back', () => {
   const actions = (over: Partial<EditorCardState>) => editorButtons(card(over)).map((button) => button.action)
-  assert.deepEqual(actions({}), ['undo', 'exit'])
+  assert.deepEqual(actions({}), ['things', 'undo', 'exit'])
   assert.deepEqual(actions({ view: 'item', label: 'chair' }), ['rename', 'move', 'undo', 'done'])
+  assert.equal(editorButtons(card({ view: 'item', label: 'chair', canMove: false })).find((button) => button.action === 'move')!.enabled, false)
   assert.deepEqual(actions({ view: 'move', label: 'chair' }), ['back', 'undo', 'done'])
   assert.deepEqual(actions({ view: 'rename', label: 'chair' }), [...CARD_LABELS.map((label) => `label:${label}`), 'back', 'undo'])
   assert.deepEqual(CARD_LABELS, [...TAG_MENU_LABELS, 'other'])
@@ -356,7 +364,7 @@ test('the views offer their actions; Undo only when there is something to take b
 
 test('a point finds its button, or with slop the one it is near', () => {
   const buttons = editorButtons(card())
-  const exit = buttons[1]!
+  const exit = buttons[2]!
   assert.equal(editorButtonAt(exit.x + 1, exit.y + 1, buttons)?.action, 'exit')
   assert.equal(editorButtonAt(exit.x + 1, exit.y - 20, buttons), null)
   // Let go after a press: the page asks only whether the ray is still near the button pressed.
@@ -364,11 +372,34 @@ test('a point finds its button, or with slop the one it is near', () => {
   assert.equal(editorButtonAt(1, 1, buttons, 48), null)
 })
 
+test('the list has the things by name, a page at a time, and a press names the one it is on', () => {
+  const page = (at: number) => editorButtons(card({ view: 'things', list: LIST, page: at, things: LIST.length }))
+  assert.deepEqual(page(0).map((button) => button.text), ['Bed', 'chair', 'chair', 'Desk', 'lamp', 'Shelf', 'Back', 'Previous', 'Next'])
+  assert.deepEqual(page(0).slice(-2).map((button) => button.enabled), [false, true])
+  assert.deepEqual(page(1).map((button) => button.action), ['thing:t-sofa', 'thing:t-table', 'back', 'prev', 'next'])
+  assert.deepEqual(page(1).slice(-2).map((button) => button.enabled), [true, false])
+  assert.deepEqual([thingsRange(0, 8), thingsRange(1, 8), thingsRange(9, 8), thingsRange(0, 0)], ['1 to 6 of 8', '7 to 8 of 8', '7 to 8 of 8', 'No things found here yet.'])
+  assert.equal(editorButtons(card({ things: 0 }))[0]!.enabled, false, 'nothing to list')
+})
+
+test('a thing picked from the list is said to be where it is from the viewer', () => {
+  const at = { x: 1, y: 1.6, z: 2 }
+  const north = { position: at, rotation: { x: 0, y: 0, z: 0, w: 1 } }
+  assert.equal(whereFrom(north, { x: 1, y: 0, z: 0 }), '2.0 m in front of you')
+  assert.equal(whereFrom(north, { x: 3, y: 0, z: 2 }), '2.0 m to your right')
+  assert.equal(whereFrom(north, { x: -1, y: 0, z: 2 }), '2.0 m to your left')
+  assert.equal(whereFrom(north, { x: 1, y: 0, z: 5 }), '3.0 m behind you')
+  assert.equal(whereFrom(north, { x: 1.2, y: 0, z: 2.1 }), 'right next to you')
+  // Turned a quarter turn to the left, what was on the left is ahead.
+  const west = { position: at, rotation: { x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 } }
+  assert.equal(whereFrom(west, { x: -1, y: 0, z: 2 }), '2.0 m in front of you')
+})
+
 test('the card says what is selected and what to do next', () => {
   const home = editorText(card({ loadNote: '1 scan has no geometry to show.' }))
   assert.equal(home.title, 'Kitchen')
   assert.match(home.hints.join(' '), /Point at a marker.*1 scan has no geometry/)
-  assert.match(editorText(card({ things: 0 })).hints[0]!, /No things in this Place yet/)
+  assert.match(editorText(card({ things: 0 })).hints[0]!, /No things found here yet/)
   const item = editorText(card({ view: 'item', label: 'sofa', group: 'Furniture' }))
   assert.deepEqual([item.title, item.hints[0]], ['sofa', 'Group: Furniture'])
   assert.doesNotMatch(item.hints.join(' '), /thumbstick/, 'no controller, no stick to name')

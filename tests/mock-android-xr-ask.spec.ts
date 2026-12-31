@@ -110,8 +110,8 @@ test.describe('XREAL Aura browser profile on IWER', () => {
     await page.goto('/webxr.html?world=studio')
     await expect(page.getByRole('status')).toContainText('Chrome on Android XR')
     await expect(page.locator('#btn-browser-scan')).toHaveCount(0)
-    await expect(page.getByRole('link', { name: 'Try WebXR anyway' })).toHaveAttribute('href', '/?world=studio&ar=webxr')
-    await expect(page.getByRole('link', { name: 'Open the editor' })).toHaveAttribute('href', '/viewer.html')
+    await expect(page.getByRole('link', { name: 'Try anyway' })).toHaveAttribute('href', '/?world=studio&ar=webxr')
+    await expect(page.getByRole('link', { name: 'Open the editor' })).toHaveAttribute('href', '/viewer.html?world=studio')
     await page.screenshot({ path: test.info().outputPath('aura-browser-fallback.png') })
   })
 

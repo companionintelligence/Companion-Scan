@@ -3,6 +3,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs'
 import { isAbsolute, relative, sep } from 'node:path'
 import { z } from 'zod'
+import { isPrivateOnWindowsSync } from '../private_file.ts'
 import { floorProjection, referenceSurfaces, reviewedPoint, reviewSchema } from './evidence_geometry.ts'
 import { applyReviews, projectScan } from './scan_evidence.ts'
 
@@ -39,8 +40,9 @@ export function loadAccountReviews(file: string | undefined, scansDir: string, s
         !stat.isFile() ||
         stat.nlink !== 1 ||
         stat.size > 2 * 1024 * 1024 ||
-        stat.uid !== process.getuid?.() ||
-        (stat.mode & 0o077) !== 0
+        (process.platform === 'win32'
+          ? !isPrivateOnWindowsSync(file, fd)
+          : stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0)
       )
         throw Error()
       const path = realpathSync.native(file)

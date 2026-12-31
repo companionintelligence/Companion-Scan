@@ -24,6 +24,9 @@ The frameworks and libraries that define how this repository is built.
 |  | [`@sparkjsdev/spark`](https://sparkjs.dev/) | MIT | An advanced 3D Gaussian Splatting renderer for THREE.js |
 | <img src="https://github.com/stoprocent.png?size=40" width="20" height="20" alt=""> | [`@stoprocent/noble`](https://github.com/stoprocent/noble#readme) | MIT | A Node.js BLE (Bluetooth Low Energy) central library. |
 | <img src="https://github.com/Leaflet.png?size=40" width="20" height="20" alt=""> | [`leaflet`](https://leafletjs.com/) | BSD-2-Clause | JavaScript library for mobile-friendly interactive maps |
+| <img src="https://github.com/mapbox.png?size=40" width="20" height="20" alt=""> | [`@mapbox/vector-tile`](https://github.com/mapbox/vector-tile-js) | BSD-3-Clause | Reads the street map's vector tiles |
+| <img src="https://github.com/mapbox.png?size=40" width="20" height="20" alt=""> | [`pbf`](https://github.com/mapbox/pbf) | BSD-3-Clause | Reads the protocol buffers those tiles are written in |
+| <img src="https://github.com/protomaps.png?size=40" width="20" height="20" alt=""> | [`protomaps-leaflet`](https://github.com/protomaps/protomaps-leaflet) | BSD-3-Clause | Draws vector tiles and their labels on a Leaflet map |
 | <img src="https://github.com/Microsoft.png?size=40" width="20" height="20" alt=""> | [`onnxruntime-web`](https://github.com/Microsoft/onnxruntime#readme) | MIT | A Javascript library for running ONNX models on browsers |
 | <img src="https://github.com/websockets.png?size=40" width="20" height="20" alt=""> | [`ws`](https://github.com/websockets/ws) | MIT | Simple to use, blazing fast and thoroughly tested websocket client and server for Node.js |
 

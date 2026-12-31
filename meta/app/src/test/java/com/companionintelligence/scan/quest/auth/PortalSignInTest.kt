@@ -378,6 +378,42 @@ class PortalSignInTest {
     }
 
     @Test
+    fun onlyASignInThatIsKeptAndCanBeRenewedAwaitsItsRenewal() {
+        keepSignIn(expiresInMs = 3_600_000)
+        assertFalse(signIn.awaitsRenewal())
+        wall += 3_600_000
+        https.server.enqueue(json(503, """{"error":"server_error"}"""))
+        assertNull("it has run out", signIn.accessToken())
+        assertTrue(signIn.awaitsRenewal())
+        now += 60_000
+        wall += 60_000
+        https.server.enqueue(json(401, """{"error":"invalid_grant"}"""))
+        assertNull(signIn.accessToken())
+        assertFalse("the Portal ended the sign-in", signIn.awaitsRenewal())
+        keepSignIn(expiresInMs = -1, refresh = null)
+        assertFalse("it cannot be renewed", signIn.awaitsRenewal())
+    }
+
+    @Test
+    fun aSignInAwaitsItsRenewalWhenAServerRefusedItsTokenWhileThePortalIsAway() {
+        // A Scan server keeps the Portal's keys for ten minutes. After that it answers 401 to a token that is still good.
+        keepSignIn(expiresInMs = 1_800_000)
+        val first = store.portalAccount!!.accessToken
+        https.server.enqueue(json(503, """{"error":"server_error"}"""))
+        assertFalse(signIn.renewAfterUnauthorized(first))
+        assertTrue(signIn.awaitsRenewal())
+        assertFalse("the wait before the next try", signIn.renewAfterUnauthorized(first))
+        assertTrue(signIn.awaitsRenewal())
+        assertEquals(1, https.server.requestCount)
+        now += 60_000
+        wall += 60_000
+        val fresh = jwt("""{"email":"ana@example.org","n":2}""")
+        https.server.enqueue(json(200, """{"access_token":"$fresh","expires_in":3600,"refresh_token":"refresh-2"}"""))
+        assertTrue(signIn.renewAfterUnauthorized(first))
+        assertFalse(signIn.awaitsRenewal())
+    }
+
+    @Test
     fun aRefusedTokenIsRenewedOnce() {
         keepSignIn(expiresInMs = 3_600_000)
         val first = store.portalAccount!!.accessToken
@@ -1319,9 +1355,13 @@ class SessionBearerPortalTest {
         var account: String? = "ana@example.org"
         var unnamed: String? = null
 
+        var waiting = false
+
         override fun account() = account
 
         override fun unnamed() = unnamed
+
+        override fun awaitsRenewal() = waiting
 
         override fun foundScanServer() = found
 
@@ -1333,10 +1373,12 @@ class SessionBearerPortalTest {
 
         var onAccess: () -> Unit = {}
         var onRenew: () -> Unit = {}
-        override fun accessToken(): String {
+        override fun accessToken(): String? {
             onAccess()
-            return token
+            return token.takeUnless { ranOut }
         }
+
+        var ranOut = false
 
         override fun renewAfterUnauthorized(refused: String): Boolean {
             onRenew()
@@ -1501,6 +1543,27 @@ class SessionBearerPortalTest {
         https.server.enqueue(MockResponse().setResponseCode(401))
         assertEquals(401, scanRequest("/sessions/s1/keyframes", account = "ana@example.org"))
         assertEquals(1, https.server.requestCount)
+    }
+
+    @Test
+    fun aSignInThatOnlyWaitsForItsRenewalIsNotALostSignIn() {
+        fun frame(account: String? = "ana@example.org") = scanRequest("/sessions/s1/keyframes", account = account)
+        // The server found the token run out, and the Portal gave no answer.
+        portal.renewTo = null
+        portal.waiting = true
+        https.server.enqueue(MockResponse().setResponseCode(401))
+        assertTrue(assertThrows(ScanSignInNotRenewed::class.java) { frame() }.received)
+        // It ran out here as well: the photo stays on the headset.
+        portal.ranOut = true
+        assertFalse(assertThrows(ScanSignInNotRenewed::class.java) { frame() }.received)
+        assertEquals(1, https.server.requestCount)
+        // Still a lost sign-in: another account's walk, one nobody can renew, and one that ended during the wait.
+        blocked { frame("bob@example.org") }
+        portal.waiting = false
+        blocked { frame() }
+        portal.waiting = true
+        portal.onAccess = { portal.account = null }
+        blocked { frame() }
     }
 
     @Test

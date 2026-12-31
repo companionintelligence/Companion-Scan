@@ -144,6 +144,8 @@ class ControlPanel(
         fun onPauseForReview(paused: Boolean)
         fun onStopCapture()
         fun onWalkMode(mode: WalkMode) {}
+        /** Settings' Delete maps, pressed again to confirm. */
+        fun onDeleteLocalMaps() {}
         fun onRecordDatasetChanged(on: Boolean)
         fun onLoadSplat(input: String)
         fun onShowLocalSplat()
@@ -292,6 +294,8 @@ class ControlPanel(
         val stylusHand: Hand? = stylus.hand,
         /** The hand the MX Ink layer found the stylus in, out of its dock (MxInkFinding.found), or null: Settings says so. */
         val mxInkFound: Hand? = null,
+        /** How many local maps this headset keeps, for Settings. */
+        val localMaps: Int = 0,
         /** Current object names during capture, or a neutral status. Absent when the tagger is disabled. */
         val tags: Status? = null,
         val scene: Scene = Scene(),
@@ -299,6 +303,8 @@ class ControlPanel(
         val roomReceipt: String? = null,
         val savedWalk: Boolean = false,
         val canRetrySave: Boolean = false,
+        /** The server no longer has the walk. Its photos on this headset can only be sent as a new scan. */
+        val saveAsNew: Boolean = false,
         val startIssue: StartIssue? = null,
         val models: ModelOptions = ModelOptions(),
     )
@@ -417,6 +423,10 @@ class ControlPanel(
     private var withdrawButton: PanelButton? = null
     /** When Withdraw was first pressed ([clockMs]), or [NOT_ARMED]. */
     private var armedAtMs = NOT_ARMED
+    private var mapsLine: TextView? = null
+    private var mapsButton: PanelButton? = null
+    /** As [armedAtMs], for Settings' Delete maps. */
+    private var mapsArmedAtMs = NOT_ARMED
     /** Page to restore when leaving the account screen. */
     private var accountReturn = Page.SETTINGS
     private var accountViews: AccountViews? = null
@@ -522,8 +532,8 @@ class ControlPanel(
     private var last: Snapshot? = null
 
     fun build(context: Context, settings: AppSettings): View {
-        // Any button but Withdraw puts an armed Withdraw back.
-        val ui = Ui(context) { pressed -> if (pressed !== withdrawButton) disarm() }
+        // Any other button puts an armed Withdraw or Delete maps back.
+        val ui = Ui(context) { pressed -> if (pressed !== withdrawButton && pressed !== mapsButton) disarm() }
         companionPage?.reset()
         browserButtons.clear()
         shownBadge = null
@@ -707,7 +717,7 @@ class ControlPanel(
             s.startIssue == StartIssue.OPENING -> Status("Waiting for the camera", Tone.BUSY)
             s.startIssue == StartIssue.CALIBRATION -> Status("Check camera calibration in Details", Tone.BAD)
             s.canEnableCamera -> Status("Enable the camera to begin", Tone.IDLE)
-            s.scene.setup == RoomSetup.ACCESS -> Status("Allow room for floor marks", Tone.IDLE)
+            s.scene.setup == RoomSetup.ACCESS || s.scene.setup == RoomSetup.REFUSED -> Status("Allow room for floor marks", Tone.IDLE)
             s.scene.setup == RoomSetup.WAIT -> Status("Loading your Quest room", Tone.BUSY)
             s.scene.setup == RoomSetup.TRACK -> Status("Look around to find the room", Tone.IDLE)
             s.scene.setup == RoomSetup.SETUP -> Status("Map the room in Space Setup", Tone.IDLE)
@@ -831,7 +841,7 @@ class ControlPanel(
         startStop?.let { button ->
             button.shortcut = when {
                 s.scanning -> Shortcut.STOP
-                s.canStart && !s.saving && !s.withdrawing -> Shortcut.START
+                s.canStart && !s.saving && !s.withdrawing && !s.saveAsNew -> Shortcut.START
                 else -> null
             }
             when {
@@ -841,6 +851,7 @@ class ControlPanel(
                 s.saving -> button.set("Saving…", PanelIcon.RECORD, ButtonFill.PRIMARY)
                 s.finishingSignIn -> button.set(FINISHING_SIGN_IN, PanelIcon.RECORD, ButtonFill.PRIMARY)
                 s.findingServer -> button.set(FINDING_SERVER, PanelIcon.RECORD, ButtonFill.PRIMARY)
+                s.saveAsNew -> button.set("Save as new", PanelIcon.UPLOAD, ButtonFill.PRIMARY)
                 s.canRetrySave -> button.set("Retry save", PanelIcon.UPLOAD, ButtonFill.PRIMARY)
                 s.startIssue == StartIssue.SERVER && s.canOpenPairing && !s.canClearAddress ->
                     button.set("Sign in", PanelIcon.ACCOUNT, ButtonFill.PRIMARY)
@@ -858,6 +869,7 @@ class ControlPanel(
         }
         if (armedAtMs != NOT_ARMED && (!s.canWithdraw || clockMs() - armedAtMs > ARM_MS)) armedAtMs = NOT_ARMED
         renderWithdraw()
+        renderMaps()
         // Sign out from the account page before starting a new QR sign-in.
         val offerPhone = s.canOpenPairing && s.account.canChange && !s.account.underWay
         pairViews?.phone?.isEnabled = offerPhone
@@ -959,9 +971,14 @@ class ControlPanel(
         it.canStart && !it.scanning && !it.saving && !it.withdrawing
     } == true
 
+    /** The button offers a new scan of a walk that the server no longer has, which may have been deleted on purpose. */
+    internal val offersNewScan get() = last?.saveAsNew == true
+    /** X and the thumb do not take that offer. It needs a press on the button that says so. */
+    internal val shortcutStartAvailable get() = startAvailable && !offersNewScan
+
     /** X and a panel press use the same consent, room review and capture gates. */
     internal fun startFromController() {
-        if (startAvailable) actions.onStartCapture()
+        if (shortcutStartAvailable) actions.onStartCapture()
     }
 
     // Button, Y and hand shortcuts share one gate. Opening Ask never records or sends a question.
@@ -1336,7 +1353,7 @@ class ControlPanel(
         }
 
         fun permission(granted: Boolean) {
-            result(if (granted) "Microphone enabled. Tap Dictate to start a draft." else "Use a preset or type a question.")
+            result(if (granted) "Microphone enabled. Tap Dictate to start a draft." else "The microphone is not allowed. Use a preset or type a question. To dictate, allow it in Settings → Apps.")
             update()
         }
 
@@ -2168,6 +2185,10 @@ class ControlPanel(
     }
 
     private fun disarm() {
+        if (mapsArmedAtMs != NOT_ARMED) {
+            mapsArmedAtMs = NOT_ARMED
+            renderMaps()
+        }
         if (armedAtMs == NOT_ARMED) return
         armedAtMs = NOT_ARMED
         renderWithdraw()
@@ -2182,6 +2203,24 @@ class ControlPanel(
             button.set(WITHDRAW, PanelIcon.WITHDRAW, ButtonFill.CAUTION)
         }
         button.isEnabled = last?.canWithdraw == true
+    }
+
+    /** A local map exists nowhere else, so its delete is pressed twice within [ARM_MS] as well. */
+    private fun onDeleteMapsPressed() {
+        val confirmed = mapsArmedAtMs != NOT_ARMED && clockMs() - mapsArmedAtMs <= ARM_MS
+        mapsArmedAtMs = if (confirmed) NOT_ARMED else clockMs()
+        renderMaps()
+        if (confirmed) actions.onDeleteLocalMaps()
+    }
+
+    private fun renderMaps() {
+        val maps = last?.localMaps ?: 0
+        if (mapsArmedAtMs != NOT_ARMED && (maps == 0 || clockMs() - mapsArmedAtMs > ARM_MS)) mapsArmedAtMs = NOT_ARMED
+        set(mapsLine, if (maps == 0) "None on this headset" else "$maps on this headset")
+        val button = mapsButton ?: return
+        if (mapsArmedAtMs != NOT_ARMED) button.set(CONFIRM_DELETE_MAPS, PanelIcon.CLOSE, ButtonFill.DANGER)
+        else button.set(DELETE_MAPS, PanelIcon.CLOSE, ButtonFill.NORMAL)
+        button.isEnabled = maps > 0
     }
 
     internal fun releaseAnchor() {
@@ -2637,11 +2676,14 @@ class ControlPanel(
             refreshWalkMode?.invoke()
         }
         column.addView(ui.setting("Scan mode", PanelIcon.RECORD, modeLabel, change, modeHint))
+        column.addView(ui.setting("Local maps", PanelIcon.KEYFRAMES, label("").also { mapsLine = it },
+            ui.button(DELETE_MAPS, PanelIcon.CLOSE) { onDeleteMapsPressed() }.also { mapsButton = it }, note(MAPS_HINT)))
+        renderMaps()
         val downloadLabel = label(names.status())
         fun modelAction() = if (names.action() == "Download") "Get Gemma" else "${names.action()} Gemma"
         val download = ui.button(modelAction(), PanelIcon.CAMERA) { names.manage() }
         column.addView(ui.setting("Gemma 4", PanelIcon.CAMERA, downloadLabel, download,
-            note("Optional local names. Download on Wi-Fi. Detection works without it.")))
+            note("Optional local names. Downloads from Hugging Face, best on Wi-Fi. Detection works without it.")))
         refreshWalkMode = {
             modeLabel.text = settings.walkMode.title
             modeHint.text = settings.walkMode.hint
@@ -3483,6 +3525,8 @@ class ControlPanel(
             s.savedWalk -> "Open the saved scan in the web editor to review it."
             s.scene.setup == RoomSetup.ACCESS ->
                 "Choose Allow room to read your saved Quest map. You decide what to share before recording. Or start with photos only."
+            s.scene.setup == RoomSetup.REFUSED ->
+                "Quest did not allow room access. If Allow room asks nothing, allow spatial data in Settings → Apps. Or start with photos only."
             s.scene.setup == RoomSetup.WAIT || s.scene.setup == RoomSetup.TRACK ->
                 "Look around the room. The map stays on your headset until you choose Start + room."
             s.scene.setup == RoomSetup.SETUP || s.scene.setup == RoomSetup.RETRY ->
@@ -3608,6 +3652,10 @@ class ControlPanel(
 
         const val WITHDRAW = "Withdraw"
         const val CONFIRM_WITHDRAW = "Confirm withdraw"
+        const val DELETE_MAPS = "Delete maps"
+        const val CONFIRM_DELETE_MAPS = "Confirm delete"
+        const val MAPS_HINT = "Local and Hybrid walks save their maps on this headset. They stay until you delete them here. " +
+            "Withdraw leaves them."
         const val USE_BROWSER = "Use browser"
 
         /** Start's words while it waits for a sign-in being finished, or for the account's Scan server (StartWait). */

@@ -332,7 +332,7 @@ export async function readMetricFrame(sessionDir: string, glbBase: string): Prom
     // in memory_push.ts guards.
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       align = parsed as SplatAlignManifest
-      source = path.split('/').pop() ?? path
+      source = path.split(/[\\/]/).pop() ?? path
       break
     }
   }
@@ -843,7 +843,7 @@ export async function runPanopticLift(opts: PanopticLiftRunOptions): Promise<Pan
       ...base,
       segmentCount: split.things.length,
       pointCount: cloud?.count ?? 0,
-      skippedReason: `no point cloud in ${scanGlbPath.split('/').pop()}`,
+      skippedReason: `no point cloud in ${scanGlbPath.split(/[\\/]/).pop()}`,
       remediation: 'Lifting needs the scan\'s accumulated points; re-capture with room scanning enabled, or run a colmap-poses job to produce a sparse cloud.',
     }, Date.now() - started)
   }
@@ -1069,8 +1069,8 @@ export async function runPanopticLift(opts: PanopticLiftRunOptions): Promise<Pan
     reasons,
     ...(confidences.length > 0 ? { medianConfidence: median(confidences)! } : {}),
     pointCount: cloud.count,
-    detectionsPath: detectionsPath.split('/').pop() ?? detectionsPath,
-    cloudSource: scanGlbPath.split('/').pop() ?? scanGlbPath,
+    detectionsPath: detectionsPath.split(/[\\/]/).pop() ?? detectionsPath,
+    cloudSource: scanGlbPath.split(/[\\/]/).pop() ?? scanGlbPath,
     ...(remediation ? { remediation } : {}),
   }, Date.now() - started)
 }

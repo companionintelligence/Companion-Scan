@@ -145,10 +145,10 @@ export class NoServerPhotoLines {
   /**
    * The line to show, with its toast, for a photo with this verdict, or null to say nothing. A photo with no verdict,
    * which could not be analysed, keeps its image, as the capture path keeps it. `tapped`: the person took this photo
-   * with the shutter, so its reason is said even when the walk has said it before.
+   * with the shutter, so its reason is said even when the walk has said it before. `kept`: what is said of one that is kept.
    */
-  line(quality: FrameQuality | null, tapped: boolean): string | null {
-    if (!quality || !isFrameUnusable(quality)) return '✓ Photo kept on this phone\n• Naming objects needs a Scan server'
+  line(quality: FrameQuality | null, tapped: boolean, kept = '✓ Photo kept on this phone\n• Naming objects needs a Scan server'): string | null {
+    if (!quality || !isFrameUnusable(quality)) return kept
     if (quality.reflective && (tapped || !this.said.has('reflective'))) {
       this.said.add('reflective')
       return '⚠ Reflective surface\n• Shift the angle'

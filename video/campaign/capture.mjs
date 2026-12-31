@@ -138,6 +138,8 @@ export async function capture({ scan, output }) {
       const p = await browser.newPage({
         serviceWorkers: 'block',
         viewport: { width: 396, height: 858 },
+        // Newer Chromium asks the page for motion access, and the headless one grants nothing by itself (tests/support/walk-permissions.ts).
+        permissions: ['camera', 'accelerometer', 'gyroscope'],
         deviceScaleFactor: 2.5,
         isMobile: true,
         hasTouch: true,

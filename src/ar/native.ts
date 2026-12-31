@@ -339,7 +339,7 @@ export type WorldMapState = NativeWorldMapStart | 'unsupported'
  * nothing asked and nothing stopped, no room capture here.
  */
 export type RoomCapture =
-  | { outcome: 'kept'; room: RoomPlanRoom; dropped: number }
+  | { outcome: 'kept'; room: RoomPlanRoom; dropped: number; stopped?: string }
   | { outcome: 'cancelled' }
   | { outcome: 'failed'; reason: string }
   | { outcome: 'unreadable'; reason: RoomPlanRejection }
@@ -351,7 +351,7 @@ export type RoomCapture =
  * ../shared/keyframe-depth.ts, says why).
  *
  * The plugins send a display-oriented projection that maps onto the frame, so the intrinsics are in the pixels of their
- * portrait JPEG. A camera has square pixels, so an fx and fy that disagree (intrinsicsProblem) mean the projection and
+ * JPEG. A camera has square pixels, so an fx and fy that disagree (intrinsicsProblem) mean the projection and
  * the frame are not of one shape, a landscape size with a portrait projection for one, and nothing is reported.
  */
 function rawDepthOf(frame: NativeFrame, source: DepthSource | null): RawDepth {
@@ -626,7 +626,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
       if ('rejected' in read) return { outcome: 'unreadable', reason: read.rejected }
       this.nativeScene ??= new NativeScene('arkit')
       this.nativeScene.setRoomPlan(read.room, epoch)
-      return { outcome: 'kept', room: read.room, dropped: read.dropped }
+      return { outcome: 'kept', room: read.room, dropped: read.dropped, ...(answer.stopped ? { stopped: answer.stopped } : {}) }
     } catch (err) {
       return { outcome: 'failed', reason: err instanceof Error ? err.message : String(err) }
     } finally {
@@ -696,7 +696,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
       plugin.addListener('hits', (e) => this.onHits(e)),
       plugin.addListener('tracking', (e) => this.onTracking(e.state)),
       plugin.addListener('error', (e) => this.onNativeError(e.message)),
-      // iOS only: ARKit failed the session, or started it again in a new coordinate frame. Android sends neither.
+      // iOS only: ARKit failed the session, or started it again in a new coordinate frame. Android sends neither of these two.
       plugin.addListener('failed', (e) => this.onFailed(e)),
       plugin.addListener('reset', (e) => this.onReset(e)),
       plugin.addListener('viewport', (e) => this.onViewport(canvas, e)),
@@ -1157,6 +1157,8 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     // The last pose was for the old shape.
     this.drawnTransform = null
     this.floorPoseAt = null
+    // So were the last hits: a tap waits for the next ones.
+    this.hitGrid = null
   }
 
   /**

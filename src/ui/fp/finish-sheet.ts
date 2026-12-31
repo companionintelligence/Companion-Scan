@@ -11,6 +11,7 @@ import type { MissingSweep } from '../../capture/room-sweep.ts'
 import type { CaptureGuidanceCode } from '../../shared/capture-guidance.ts'
 import { backStack, type BackStack } from './back-stack.ts'
 import { fpButton, setButtonUnavailable } from './button.ts'
+import { namingDevice } from './device-word.ts'
 import { h, iconEl } from './dom.ts'
 import { openSheet, type SheetHandle } from './sheet.ts'
 import {
@@ -28,6 +29,7 @@ import {
   troubleLines,
   verdictLine,
 } from './finish-copy.ts'
+import { planLabel } from './footprint.ts'
 import { fpRoomField } from './room-field.ts'
 import { startingName, type WalkKind } from './room-name.ts'
 
@@ -45,6 +47,8 @@ export interface FinishFacts {
   cameraTimedOut?: boolean
   /** User left immersive AR. The existing walk can still be saved, but cannot resume. */
   xrEnded?: boolean
+  /** That AR was on a phone's own screen, so the sheet says phone. */
+  handheld?: boolean
   things: number
   walkMs: number
   frameShifts: number
@@ -225,11 +229,19 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
   const start = facts.roomName && facts.kind !== 'object' ? { name: facts.roomName, suggested: false } : startingName(facts.kind, facts.labels)
   const hint = h(doc, 'p', 'fp-field-help fp-finish-hint', {}, [FINISH_COPY.suggested])
   hint.hidden = !start.suggested
+  // The plan was drawn with no name: its screen-reader name follows the field.
+  const namePlan = (name: string): void => {
+    hero.querySelector('.fp-footprint-svg')?.setAttribute('aria-label', planLabel(name, object ? 'this object' : 'this room'))
+  }
+  namePlan(start.name)
   const field = fpRoomField(doc, {
     label: object ? FINISH_COPY.objectName : FINISH_COPY.roomName,
     value: start.name,
     chips: !object,
-    onEdit: () => { hint.hidden = true },
+    onEdit: (name) => {
+      hint.hidden = true
+      namePlan(name)
+    },
   })
   field.element.classList.add('fp-finish-name')
   const chips = field.chips
@@ -395,7 +407,7 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
   return handle(doc, sheet, hero, () => {
     saving = true
     unsubscribe()
-  }, (l) => { leave = l }, !!(facts.headset || facts.xrEnded), facts.pathOnly)
+  }, (l) => { leave = l }, !!(facts.headset || (facts.xrEnded && !facts.handheld)), facts.pathOnly)
 }
 
 /** The handle, with A17's states drawn into the same sheet. */
@@ -492,7 +504,7 @@ function handle(
         case 'offline':
         case 'kept-model': {
           const partial = ending.kind === 'kept-model' && ending.partialRoom
-          title.textContent = partial ? 'Partial scan saved on this phone' : headset ? 'Saved on this headset' : FINISH_COPY.savedOnPhone
+          title.textContent = namingDevice(partial ? 'Partial scan saved on this phone' : headset ? 'Saved on this headset' : FINISH_COPY.savedOnPhone)
           show(note(doc, ending.kind === 'offline'
             ? ending.hold ?? goesLater(ending.server, ending.signIn)
             : partial ? 'The room shape is incomplete. Find this partial scan on Home.'
@@ -509,11 +521,11 @@ function handle(
           dialog.classList.add('is-refused')
           const kept = headset ? (ending.tooBig ? 'This scan is too large to send. ' : '') + 'A copy is kept on this headset.'
             : ending.tooBig ? tooBigLine(ending.server) : FINISH_COPY.keptLine
-          const parts: HTMLElement[] = [note(doc, kept, 'fp-finish-state-line')]
+          const parts: HTMLElement[] = [note(doc, namingDevice(kept), 'fp-finish-state-line')]
           const details = ending.details
           const buttons: HTMLElement[] = []
           if (ending.tryAgain && !ending.tooBig) buttons.push(fpButton(doc, { label: FINISH_COPY.tryAgain, kind: 'primary', block: true, onClick: ending.tryAgain }))
-          buttons.push(fpButton(doc, { label: headset ? 'Scans on this headset' : FINISH_COPY.scansOnPhone, kind: ending.tooBig ? 'primary' : 'secondary', block: true, onClick: ending.scans }))
+          buttons.push(fpButton(doc, { label: headset ? 'Scans on this headset' : namingDevice(FINISH_COPY.scansOnPhone), kind: ending.tooBig ? 'primary' : 'secondary', block: true, onClick: ending.scans }))
           if (details) {
             const more = h(doc, 'p', 'fp-sheet-note fp-finish-details', {}, [details])
             more.hidden = true

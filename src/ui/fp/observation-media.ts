@@ -1,4 +1,5 @@
 import type { ObservationMark } from '../../shared/field-observation.ts'
+import { isMacDesktopShell } from '../../shared/api-base.ts'
 import { h } from './dom.ts'
 
 const MB = 1024 * 1024
@@ -6,7 +7,8 @@ export const VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/webm']
 export const AUDIO_TYPES = ['audio/webm', 'audio/mp4', 'audio/ogg', 'audio/mpeg', 'audio/wav', 'audio/aac']
 
 export function asData(file: Blob, kind: 'video' | 'audio'): Promise<string> {
-  const type = file.type.split(';')[0].toLowerCase()
+  // Browsers call an .m4a file audio/x-m4a. The server takes it as audio/mp4.
+  const type = file.type.split(';')[0].toLowerCase().replace('audio/x-m4a', 'audio/mp4')
   if (!(kind === 'video' ? VIDEO_TYPES : AUDIO_TYPES).includes(type)) throw Error('Choose a supported recording.')
   const max = kind === 'video' ? 12 : 2
   if (!file.size || file.size > max * MB) throw Error(`Choose a recording up to ${max} MB.`)
@@ -138,6 +140,14 @@ export function markup(doc: Document, src: string, initial: ObservationMark[], c
   }
   draw()
   return h(doc, 'div', 'obs-markup', {}, [canvas, tools, hint])
+}
+
+/**
+ * Whether Voice can record here. Never in the Mac app: its Info.plist has no text for the microphone, and macOS can end an
+ * app that asks without one. WebKit offers the page the microphone all the same, because the app has a camera text.
+ */
+export function canRecordVoice(): boolean {
+  return !isMacDesktopShell() && !!navigator.mediaDevices?.getUserMedia && 'MediaRecorder' in globalThis
 }
 
 /** Only a user action starts the mic. Tracks are closed on timeout, Back, sign-out and page hide. */

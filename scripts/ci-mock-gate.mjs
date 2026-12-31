@@ -20,6 +20,7 @@
  */
 import { execSync, spawn } from 'node:child_process'
 import { mkdirSync, rmSync } from 'node:fs'
+import { connect } from 'node:net'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -30,11 +31,24 @@ const SERVER_URL = `http://localhost:${PORT}`
 const RUN_DIR = join(root, '.test-run', 'ci-mock-gate')
 const READY_TIMEOUT_MS = 60_000
 
+// The scorer asks whatever answers on the port. With another server there, that one would be scored, and could pass.
+const portTaken = await new Promise((done) => {
+  const socket = connect(PORT, 'localhost', () => { socket.destroy(); done(true) })
+  socket.on('error', () => done(false))
+})
+if (portTaken) {
+  console.error(`${tag} FAIL — another program already answers on port ${PORT}. Stop it, or set PORT to a free port.`)
+  process.exit(1)
+}
+
 rmSync(RUN_DIR, { recursive: true, force: true })
 for (const d of ['scans', 'worlds', 'summaries']) mkdirSync(join(RUN_DIR, d), { recursive: true })
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
+// Its own process group, so that teardown reaches the server's children too. Windows has no process groups (a negative
+// pid throws there, which used to leave this server on the port).
+const OWN_GROUP = process.platform !== 'win32'
 const server = spawn(
   process.execPath,
   ['server/main.ts'],
@@ -49,13 +63,18 @@ const server = spawn(
       SUMMARIES_DIR: join(RUN_DIR, 'summaries'),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
-    detached: true, // own process group so teardown kills grandchildren too
+    detached: OWN_GROUP,
   },
 )
 server.stdout.on('data', (d) => process.stdout.write(`[server] ${d}`))
 server.stderr.on('data', (d) => process.stderr.write(`[server] ${d}`))
 
-const killServer = () => { try { process.kill(-server.pid, 'SIGTERM') } catch { /* already gone */ } }
+const killServer = () => {
+  try {
+    if (OWN_GROUP) process.kill(-server.pid, 'SIGTERM')
+    else server.kill()
+  } catch { /* already gone */ }
+}
 process.on('SIGINT', () => { killServer(); process.exit(130) })
 process.on('SIGTERM', () => { killServer(); process.exit(143) })
 

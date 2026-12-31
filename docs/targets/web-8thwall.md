@@ -7,7 +7,7 @@ iPad Safari, which have no WebXR AR.
 
 - `index.html` loads the engine, `public/xr.js`, with the `slam` chunk preloaded, on every load
   except these. `?ar=webxr` (the [WebXR path](web-webxr.md)), `?mock=xr8` (the scripted engine the
-  tests use), the desktop app's window and the WebXR-only Android build load no engine. The
+  tests use), the desktop app's window, a PICO at the plain address and the WebXR-only Android build load no engine. The
   WebXR-only build carries none; the desktop app carries it for the scanner it serves to phones
   ([desktop/README.md](../../desktop/README.md#scan-with-a-phone-on-this-network)). The iOS app loads the engine without the preload, unless `?ar=8thwall` or an 8th Wall build
   asks for it: it scans with ARKit, and `src/ar/eighthwall.ts` loads the chunk only if 8th Wall
@@ -16,10 +16,16 @@ iPad Safari, which have no WebXR AR.
   `src/ar/eighthwall.ts`. If the engine does not arrive, the scanner tries WebXR, which Safari does
   not have.
 - 8th Wall runs its own SLAM. It needs no ARCore and no WebXR, so the same page uses it in any
-  browser without WebXR AR, opened at `/`. Where the browser has WebXR AR (Android Chrome with
+  browser without WebXR AR, opened at `/`. On a PICO it runs only at `?ar=8thwall`. Where another browser has WebXR AR (Android Chrome with
   ARCore, headset browsers), the page starts [WebXR](web-webxr.md) first and 8th Wall takes over if
   that session cannot start, or gives a phone no camera picture. `?ar=8thwall` goes straight to
   8th Wall.
+- **After the phone was locked.** Android ends the page's camera when the phone locks. Once the page is back, the scanner
+  starts the engine again, once, and the walk goes on in a new map. If the phone asks about the camera again, the scanner
+  waits for the answer. If the camera fails, or opens but gives no picture within 5 seconds, the scanner says that AR
+  stopped, and **Save and end** keeps the walk
+  (`tests/unit/node/frame_epoch_eighthwall.test.ts`; not run on a phone:
+  [Checklist E, row 18](../testing/DEVICE_TESTING.md#checklist-e--native-arcore-scan-android-app)).
 - The engine is Niantic Spatial's XR Engine: free to use, proprietary, and not open source. It
   carries its own licence agreement, reproduced in the header of `public/xr.js` and separate from
   this repository's licence ([NOTICE.md](../../NOTICE.md)).
@@ -88,7 +94,7 @@ The engine is committed at `public/xr.js`: there is nothing to download.
 3. On the box, run `npm run qr -- "/?project=default"` and scan the code with the phone. Or type
    `https://<host>:5173/?project=default` into Safari.
 4. Tap **Scan a room** on Home. It starts the walk in the place Home shows: to scan into another
-   one, tap the place's name and pick it in **Your places** first. The camera and motion prompts
+   one, tap the app icon and pick it in **Places** first. The camera and motion prompts
    must come from that tap. No location prompt comes: a walk reads location only when it is
    already allowed (`locationAllowed` in `src/main.ts`).
 

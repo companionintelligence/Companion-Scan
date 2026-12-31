@@ -10,12 +10,13 @@ import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import { LUCIDE_STROKE, lucideIcon, type LucideName } from '../../../src/ui/icons.ts'
 import { followTheme, readThemeChoice, resolveTheme, saveThemeChoice } from '../../../src/ui/theme.ts'
 import { THEME_KEY } from '../../../src/shared/storage-keys.ts'
 
-const ROOT = new URL('../../../', import.meta.url).pathname
+const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
 const css = read('public/styles/app.css')
 

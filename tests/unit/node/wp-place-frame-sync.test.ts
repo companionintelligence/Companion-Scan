@@ -519,6 +519,87 @@ test('forgetting a deleted server Place preserves scans and calibrations added d
   assert.equal((await store.getScanBySession('sess-1'))?.name, 'one')
 })
 
+test('forgetting a deleted server Place deletes the photos of its marks, those an earlier build kept with no account too', async (t) => {
+  const fake = install()
+  const before = new ProjectStore()
+  await before.open()
+  const originals = ['document', 'location'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const)
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: {} })
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: new URL('https://scan.example/') })
+  t.after(() => {
+    forgetDestination()
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else Reflect.deleteProperty(globalThis, key)
+    }
+  })
+  let subject = 'alice'
+  t.mock.method(globalThis, 'fetch', async () => json({ sub: subject }))
+  const signIn = async (name: string) => {
+    subject = name
+    forgetDestination()
+    assert.equal((await primeDestination())?.subject, name)
+  }
+  const store = new ProjectStore()
+  await store.open()
+  /** What the phone holds, whoever's: `alice proj-1:landmark`, and no name for one kept with no account. */
+  const kept = () => fake.rows(DB, 'referencePhotos')
+    .map((photo) => String(photo['localKey']).replace(/^@\["https:\/\/scan\.example","(\w+)",null\]:/, '$1 ')).sort()
+  const keep = async () => {
+    for (const id of ['proj-1', 'proj-2']) {
+      await before.putReferencePhoto(PHOTO(`${id}:landmark`, id, 'landmark') as never)
+      for (const name of ['bob', 'alice']) {
+        await signIn(name)
+        await store.putReferencePhoto(PHOTO(`${id}:landmark`, id, 'landmark') as never)
+      }
+    }
+  }
+  await keep()
+  await store.forgetProjectMirror('proj-1')
+  // What another account kept is that account's.
+  assert.deepEqual(kept(), ['alice proj-2:landmark', 'bob proj-1:landmark', 'bob proj-2:landmark', 'proj-2:landmark'])
+
+  // Calibrated again while the server was deleting it: that calibration still waits, and is sent with its photos.
+  await keep()
+  await store.putPendingFrame({ projectId: 'proj-1', frame: F1, expectedRevision: 0, syncState: 'pending', recordedAt: 1, updatedAt: 1, attempts: 0 })
+  await store.forgetProjectMirror('proj-1')
+  assert.ok(kept().includes('alice proj-1:landmark'))
+  assert.equal((await store.getPendingFrame('proj-1'))?.syncState, 'pending')
+})
+
+test('a calibration an earlier build kept with no account and never sent goes with its Place, and its photos too', async (t) => {
+  const fake = install()
+  const waiting = (projectId: string) => ({ projectId, frame: F1, expectedRevision: 0, syncState: 'failed', recordedAt: 1, updatedAt: 1, attempts: 3 })
+  fake.seed(DB, 3, [...V2_STORES(), { name: 'pendingFrame', keyPath: 'projectId', rows: [waiting('proj-1'), waiting('proj-2')] }])
+  const originals = ['document', 'location'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const)
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: {} })
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: new URL('https://scan.example/') })
+  t.after(() => {
+    forgetDestination()
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else Reflect.deleteProperty(globalThis, key)
+    }
+  })
+  t.mock.method(globalThis, 'fetch', async () => json({ sub: 'alice' }))
+  forgetDestination()
+  assert.equal((await primeDestination())?.subject, 'alice')
+  const store = new ProjectStore()
+  await store.open()
+  assert.equal(await store.getPendingFrame('proj-1'), null, 'no account reads it, so none sends it')
+  await store.forgetProjectMirror('proj-1')
+  assert.deepEqual(fake.rows(DB, 'referencePhotos'), [])
+  assert.deepEqual(fake.rows(DB, 'pendingFrame').map((row) => row['projectId']), ['proj-2'])
+})
+
+test('the editor\'s Delete place forgets the Place on this device as Home\'s does', () => {
+  // viewer.ts does not load in Node, so this reads it.
+  const viewer = readFileSync(join(ROOT, 'src/viewer/viewer.ts'), 'utf8')
+  const body = viewer.slice(viewer.indexOf('async function removePlace('))
+  const deleted = body.slice(body.indexOf('if (!result.ok)'), body.indexOf('\n}\n'))
+  assert.match(deleted, /return\n {2}\}\n {2}await store\.forgetProjectMirror\(place\.projectId\)\.catch\(\(\) => undefined\)\n/)
+})
+
 test('deleting a Place from the mirror takes its waiting frame and its scans with it, and leaves another Place\'s alone', async () => {
   const { store } = await opened()
   await store.updateProject(place('proj-1'))

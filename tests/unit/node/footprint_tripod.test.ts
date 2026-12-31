@@ -270,6 +270,8 @@ interface Rig {
   deleted: string[]
   cleared: number
   later: number[]
+  /** How often the page closed without photos the phone does not have. */
+  lost: number
   sent: TripodSent[]
   sends: Array<{ request: IngestRequest, answer(value: IngestAnswer): void, progress(sent: number, total: number): void }>
   targets: Array<{ place: Project | null, name: string }>
@@ -277,6 +279,10 @@ interface Rig {
   online: Array<() => void>
   /** What the page asked of the camera, in order. */
   camera: string[]
+  /** The phone's storage refuses what it is given. */
+  full: boolean
+  /** What a write waits for: a phone that is slow, or never answers. */
+  storing: Promise<void>
 }
 
 function rig(options: { aimRefused?: string, startRefused?: string, canBuild?: boolean | null, readOnly?: boolean, kept?: { meta: unknown, banks: Array<{ id: string, files: File[] }> } | null, seen?: boolean } = {}): Rig {
@@ -292,12 +298,15 @@ function rig(options: { aimRefused?: string, startRefused?: string, canBuild?: b
     deleted: [],
     cleared: 0,
     later: [],
+    lost: 0,
     sent: [],
     sends: [],
     targets: [],
     seen: { value: options.seen ?? false },
     online: [],
     camera: [],
+    full: false,
+    storing: Promise.resolve(),
     frame(count = 1) {
       for (let i = 0; i < count; i += 1) events?.onFrame(new File([`photo ${photo++}`], `p${photo}.jpg`, { type: 'image/jpeg' }))
     },
@@ -343,7 +352,8 @@ function rig(options: { aimRefused?: string, startRefused?: string, canBuild?: b
       load: async () => options.kept ?? null,
       save: async (meta, spot) => {
         r.saves.push({ meta: meta as unknown as Record<string, unknown>, ...(spot ? { spot } : {}) })
-        return true
+        await r.storing
+        return !r.full
       },
       deleteSpot: async (id) => { r.deleted.push(id) },
       clear: async () => { r.cleared += 1 },
@@ -356,6 +366,7 @@ function rig(options: { aimRefused?: string, startRefused?: string, canBuild?: b
     },
     readOnly: options.readOnly ?? false,
     later: (spots) => { r.later.push(spots) },
+    lost: () => { r.lost += 1 },
     sent: (result) => { r.sent.push(result) },
     seen: { get: () => r.seen.value, set: () => { r.seen.value = true } },
     online: {
@@ -405,6 +416,52 @@ async function spot(r: Rig, ui: ReturnType<typeof open>, photos: number): Promis
   r.frame(photos)
   ui.tap('tripod-spot-done')
   await settle()
+}
+
+/** Continue later: Back asks the phone first, then steps off the page. */
+async function leave(r: Rig, ui: ReturnType<typeof open>): Promise<void> {
+  ui.tap('tripod-later')
+  for (let step = 0; step < 2; step += 1) {
+    r.history.flush()
+    await settle()
+  }
+}
+
+/** Three spots, with the distance skipped: ready to send. */
+async function threeSpots(r: Rig, ui: ReturnType<typeof open>): Promise<void> {
+  await spot(r, ui, 4)
+  ui.tap('tripod-next')
+  await spot(r, ui, 4)
+  r.fakeDoc.getElementById('tripod-skip-distance')!.click()
+  r.history.flush()
+  await settle()
+  ui.tap('tripod-next')
+  await spot(r, ui, 4)
+}
+
+/** The question over the page, or null. One that was answered stays in the page until it has slid out. */
+function question(r: Rig): { title: string | undefined, body: string | undefined, labels: string[], press(label: string): Promise<void> } | null {
+  const sheet = r.fakeDoc.body.querySelectorAll('dialog.fp-confirm').at(-1)
+  if (!sheet) return null
+  const buttons = sheet.querySelectorAll('.fp-sheet-actions button')
+  return {
+    title: sheet.querySelector('.fp-sheet-title')?.textContent,
+    body: sheet.querySelector('.fp-confirm-body')?.textContent,
+    labels: buttons.map((button) => button.textContent),
+    press: async (label) => {
+      buttons.find((button) => button.textContent === label)!.click()
+      for (let step = 0; step < 3; step += 1) {
+        r.history.flush()
+        await settle()
+      }
+    },
+  }
+}
+
+/** The warning that the phone does not have it all, or null while it says nothing. */
+const warning = (ui: ReturnType<typeof open>): string | null => {
+  const line = ui.el.querySelector('#tripod-unsaved') as unknown as { hidden?: boolean, textContent: string } | null
+  return line && !line.hidden ? line.textContent : null
 }
 
 test('Tripod opens on spot 1: the stepper, How this works open on a first visit, and Start turning', async () => {
@@ -670,8 +727,7 @@ test('Continue later while turning keeps the turn as a spot and tells Home', asy
   ui.tap('tripod-start')
   await settle()
   r.frame(3)
-  ui.tap('tripod-later')
-  r.history.flush()
+  await leave(r, ui)
   assert.equal(ui.page.open, false)
   assert.deepEqual(r.later, [1])
   assert.deepEqual(r.saves.flatMap((save) => (save.spot ? [save.spot.files.length] : [])), [3], 'the turn is kept, once')
@@ -837,4 +893,246 @@ test('a read-only page takes photos but writes nothing to the phone', async () =
   assert.deepEqual(r.saves, [])
   assert.equal(r.cleared, 0)
   assert.deepEqual(r.deleted, [])
+})
+
+// ── Saved only when the phone stored it ────────────────────────────────────────────────────────────────────────────
+
+const UNSAVED = "This scan isn't saved on this phone. Send it before you close this page or the app, or it is lost."
+const UNSAVED_PART = "Part of this scan isn't saved on this phone. Send it before you close this page or the app, or that part is lost."
+
+test('a phone that stores nothing: Home never says Saved, the page says it is not, and leaving asks first', async () => {
+  const r = rig()
+  r.full = true
+  const ui = open(r)
+  await ui.page.restored
+  await spot(r, ui, 5)
+  await leave(r, ui)
+  assert.deepEqual(r.later, [], 'Home says Saved only for photos the phone has')
+  assert.equal(ui.page.open, true, 'the photos are only on this page, so it stays')
+  assert.equal(warning(ui), UNSAVED)
+  assert.equal(ui.el.querySelector('#tripod-unsaved')?.getAttribute('role'), 'alert')
+  const asked = question(r)
+  assert.equal(asked?.title, 'Leave without saving?')
+  assert.equal(asked?.body, "This scan isn't saved on this phone. Leaving deletes it.")
+  assert.deepEqual(asked?.labels, ['Leave', 'Stay here'])
+  await asked!.press('Stay here')
+  assert.equal(ui.page.open, true)
+  assert.equal(ui.text('tripod-say'), 'Spot 1 done. Move the tripod.', 'and the spot is still there')
+
+  await leave(r, ui)
+  await question(r)!.press('Leave')
+  assert.equal(ui.page.open, false)
+  assert.deepEqual(r.later, [])
+  assert.equal(r.lost, 1, 'Home reads again what the phone did keep')
+})
+
+test('the photos the phone refused go with the next write, and the warning goes once it has them all', async () => {
+  const r = rig()
+  const ui = open(r)
+  await ui.page.restored
+  await spot(r, ui, 2)
+  assert.equal(warning(ui), null)
+  r.full = true
+  ui.tap('tripod-next')
+  await spot(r, ui, 3)
+  assert.equal(warning(ui), UNSAVED_PART)
+  r.full = false
+  r.saves.length = 0
+  r.fakeDoc.getElementById('tripod-skip-distance')!.click()
+  r.history.flush()
+  await settle()
+  assert.deepEqual(r.saves.map((save) => save.spot?.files.length ?? null), [3], 'only the spot it did not have')
+  assert.deepEqual(r.saves[0]?.meta['measurement'], { kind: 'skipped' }, "with the scan's own record")
+  assert.equal(warning(ui), null)
+  await leave(r, ui)
+  assert.equal(question(r), null)
+  assert.equal(ui.page.open, false)
+  assert.deepEqual(r.later, [2])
+})
+
+test('Continue later says Saved only after the phone has answered', async () => {
+  const r = rig()
+  const ui = open(r)
+  await ui.page.restored
+  ui.tap('tripod-start')
+  await settle()
+  r.frame(3)
+  let stored!: () => void
+  r.storing = new Promise((resolve) => { stored = resolve })
+  await leave(r, ui)
+  assert.deepEqual(r.later, [], 'the write is still on its way')
+  assert.equal(ui.page.open, true)
+  stored()
+  await settle()
+  r.history.flush()
+  await settle()
+  assert.equal(ui.page.open, false)
+  assert.deepEqual(r.later, [1])
+})
+
+test('a phone whose storage does not answer: the page says by itself that the scan is not saved, until the phone has it', async (t) => {
+  const r = rig()
+  const ui = open(r)
+  await ui.page.restored
+  ui.tap('tripod-start')
+  await settle()
+  r.frame(3)
+  let stored = (): void => {}
+  r.storing = new Promise((resolve) => { stored = resolve })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  ui.tap('tripod-spot-done')
+  await settle()
+  t.mock.timers.tick(9_999)
+  await settle()
+  assert.equal(warning(ui), null)
+  t.mock.timers.tick(1)
+  await settle()
+  t.mock.timers.reset()
+  assert.equal(warning(ui), UNSAVED, 'nobody has pressed anything')
+  stored()
+  await settle()
+  assert.equal(warning(ui), null)
+})
+
+test('a spot the phone refuses keeps none of the others out', async () => {
+  const r = rig()
+  const save = r.host.store.save
+  // Room for a small spot, not for a big one.
+  r.host.store.save = async (meta, spot) => (spot && spot.files.length > 5 ? false : save(meta, spot))
+  const ui = open(r)
+  await ui.page.restored
+  r.full = true
+  await spot(r, ui, 4)
+  assert.equal(warning(ui), UNSAVED)
+  r.full = false
+  r.saves.length = 0
+  ui.tap('tripod-next')
+  await spot(r, ui, 9)
+  assert.deepEqual(r.saves.flatMap((one) => (one.spot ? [one.spot.files.length] : [])), [4], 'the small one is stored now')
+  assert.equal(warning(ui), UNSAVED_PART)
+})
+
+test('a write that is late says so until it is stored itself, not until an earlier one is', async (t) => {
+  const r = rig()
+  const save = r.host.store.save
+  const answers: Array<() => void> = []
+  r.host.store.save = async (meta, one) => {
+    await new Promise<void>((resolve) => { answers.push(resolve) })
+    return save(meta, one)
+  }
+  const ui = open(r)
+  await ui.page.restored
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  await spot(r, ui, 4)
+  ui.tap('tripod-next')
+  await spot(r, ui, 4)
+  t.mock.timers.tick(10_000)
+  await settle()
+  t.mock.timers.reset()
+  assert.equal(warning(ui), UNSAVED)
+  answers.shift()!()
+  await settle()
+  assert.equal(warning(ui), UNSAVED_PART, 'the second spot is not stored yet')
+  answers.shift()!()
+  await settle()
+  assert.equal(warning(ui), null)
+})
+
+test('a phone whose storage never answers does not hold the page: leaving asks after a while', async (t) => {
+  const r = rig()
+  const ui = open(r)
+  await ui.page.restored
+  ui.tap('tripod-start')
+  await settle()
+  r.frame(3)
+  r.storing = new Promise(() => {})
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  await leave(r, ui)
+  assert.deepEqual(r.later, [])
+  assert.equal(question(r), null)
+  t.mock.timers.tick(10_000)
+  t.mock.timers.reset()
+  await settle()
+  assert.equal(question(r)?.title, 'Leave without saving?')
+  await question(r)!.press('Leave')
+  assert.equal(ui.page.open, false)
+  assert.deepEqual(r.later, [])
+})
+
+test('closing the tab asks while something is not stored, and a page closed from code says what went with it', async () => {
+  const r = rig()
+  const ui = open(r)
+  await ui.page.restored
+  const closingTab = () => r.fakeDoc.defaultView!.fire('beforeunload').defaultPrevented
+  assert.equal(closingTab(), false, 'nothing taken yet')
+  await spot(r, ui, 2)
+  assert.equal(closingTab(), false, 'the phone has it')
+  ui.tap('tripod-next')
+  await settle()
+  r.frame(1)
+  assert.equal(closingTab(), true, "a turn's photos are stored only when it ends")
+  r.full = true
+  ui.tap('tripod-spot-done')
+  await settle()
+  assert.equal(closingTab(), true)
+  ui.page.close()
+  await settle()
+  assert.deepEqual(r.later, [])
+  assert.equal(r.lost, 1)
+  assert.match(r.fakeDoc.body.textContent, /Tripod closed\. What wasn't saved on this phone is gone\./)
+  assert.equal(closingTab(), false, 'a closed page asks nothing')
+})
+
+test("no answer with photos the phone doesn't have: the card doesn't say that scans save on this phone", async () => {
+  const r = rig()
+  const ui = open(r)
+  await ui.page.restored
+  r.full = true
+  await threeSpots(r, ui)
+  typeInto(r, 'tripod-room-name', 'Hall')
+  ui.tap('tripod-send')
+  await settle()
+  r.sends[0]!.answer({ kind: 'not-answering', status: 0, reached: false, error: null })
+  await settle()
+  const message = () => ui.el.querySelector('#tripod-not-answering .fp-error-msg')?.textContent
+  assert.equal(message(), "beta-red isn't answering.")
+  // Back in the app with space again: the photos are stored now, so the design's words are true.
+  r.full = false
+  r.fakeDoc.show('visible')
+  await settle()
+  assert.equal(warning(ui), null)
+  assert.equal(message(), notAnswering('beta-red'))
+})
+
+test('photos that are only on this page stay there when the account changed, and the server is not said to be away', async () => {
+  const r = rig()
+  const ui = open(r)
+  await ui.page.restored
+  r.full = true
+  await threeSpots(r, ui)
+  assert.equal(await ui.page.kept(), false)
+  r.host.target = async () => 'other-account'
+  typeInto(r, 'tripod-room-name', 'Hall')
+  ui.tap('tripod-send')
+  await settle()
+  await settle()
+  assert.equal(ui.page.open, true)
+  assert.ok(ui.el.querySelector('#tripod-not-answering') === null, 'the server is up')
+  assert.deepEqual(ui.pins(), ['Send to beta-red', 'Add another spot'], 'Send is there for the account that took them')
+  assert.equal(r.sends.length, 0)
+})
+
+test('a read-only page never says Saved: it warns, and leaving asks first', async () => {
+  const r = rig({ readOnly: true })
+  const ui = open(r)
+  await ui.page.restored
+  await spot(r, ui, 4)
+  await leave(r, ui)
+  assert.deepEqual(r.later, [])
+  assert.equal(ui.page.open, true)
+  assert.equal(warning(ui), UNSAVED)
+  await question(r)!.press('Leave')
+  assert.equal(ui.page.open, false)
+  assert.deepEqual(r.saves, [])
+  assert.deepEqual(r.later, [])
 })

@@ -94,6 +94,13 @@ export class ClipRecorder {
   private _bitsPerSecond: number | null
   /** Let go while the permission prompt was up: the stream that opens after it is closed at once. */
   private _released = false
+  private _onEnded: (() => void) | null = null
+  /** When the recording ended, once the recorder has handed over all it has. Null while none has started. */
+  private _ended: Promise<number> | null = null
+  /** `stop()` ends the recording, so its end is no news. */
+  private _stopping = false
+  /** The camera's settings as the recording began: a track the phone took away tells none. */
+  private _settings: MediaTrackSettings = {}
 
   /**
    * `meta.engine` is the native engine the page found (ScanAR.capabilities()), which a refusal names.
@@ -110,7 +117,16 @@ export class ClipRecorder {
   }
 
   set onStatus(fn: ClipStatusCallback) { this._onStatus = fn }
+  /**
+   * Called when the recording ends without `stop()`: the phone took the camera away, or the recorder failed. `stop()`
+   * still resolves with what was recorded until then.
+   */
+  set onEnded(fn: () => void) { this._onEnded = fn }
   get isRecording(): boolean { return this._recorder?.state === 'recording' }
+  /** The phone has taken the camera away since it was opened: nothing more comes from its stream. */
+  get cameraGone(): boolean {
+    return this._stream !== null && this._stream.getVideoTracks().every(track => track.readyState === 'ended')
+  }
 
   /**
    * Show the camera on `video` and record nothing. `start()` then records the stream this opened, so the picture does
@@ -138,6 +154,7 @@ export class ClipRecorder {
 
   /** The camera's stream, opened now if none is. `false` when it would not open, having said why. */
   private async _openCamera(): Promise<boolean> {
+    if (this.cameraGone) this._cleanup()
     if (this._stream) return true
     try {
       const stream = await navigator.mediaDevices.getUserMedia(CLIP_CONSTRAINTS)
@@ -203,6 +220,24 @@ export class ClipRecorder {
     this._recorder.addEventListener('dataavailable', ev => {
       if (ev.data && ev.data.size > 0) this._chunks.push(ev.data)
     })
+    // A recording can end by itself. The recorder then hands over what it has and says stop, as it does after stop().
+    const recorder = this._recorder
+    const track = this._stream.getVideoTracks()[0]
+    this._settings = track?.getSettings() ?? {}
+    this._stopping = false
+    this._ended = null
+    const ended = new Promise<number>(resolve => {
+      recorder.addEventListener('stop', () => {
+        resolve(Date.now())
+        // One that was let go says nothing.
+        if (this._recorder !== recorder) return
+        this._poseTrack?.stop()
+        if (!this._stopping) this._onEnded?.()
+      }, { once: true })
+    })
+    track?.addEventListener('ended', () => {
+      if (recorder.state !== 'inactive') recorder.stop()
+    }, { once: true })
 
     this._startedAt = Date.now()
     this._poseTrack = new PoseTrack(this._provider)
@@ -211,7 +246,14 @@ export class ClipRecorder {
     // One Blob at stop rather than a timeslice: chunking exists to stream an
     // upload mid-recording, which this path deliberately does not do, and it
     // complicates the container for no gain here.
-    this._recorder.start()
+    try {
+      this._recorder.start()
+    } catch (e) {
+      this._status('error', `Could not start recording: ${e instanceof Error ? e.message : String(e)}`)
+      this._cleanup()
+      return false
+    }
+    this._ended = ended
 
     this._tickHandle = setInterval(() => {
       if (this.isRecording) this._status('recording', 'Recording…', Date.now() - this._startedAt)
@@ -222,25 +264,26 @@ export class ClipRecorder {
   }
 
   /**
-   * Stop and resolve the finished clip.
+   * Stop and resolve the finished clip, also of a recording that ended by itself.
    *
    * Resolves `null` when nothing was recorded. Always releases the camera —
    * a recorder that leaves the capture light on is its own kind of bug.
    */
   stop(): Promise<RecordedClip | null> {
     const recorder = this._recorder
-    if (!recorder || recorder.state === 'inactive') {
+    const ended = this._ended
+    if (!recorder || !ended) {
       this._cleanup()
       return Promise.resolve(null)
     }
+    this._stopping = true
     this._status('stopping', 'Finishing the recording…')
 
     return new Promise<RecordedClip | null>(resolve => {
-      recorder.addEventListener('stop', () => {
-        const durationMs = Date.now() - this._startedAt
-        this._poseTrack?.stop()
+      void ended.then(endedAt => {
+        const durationMs = endedAt - this._startedAt
 
-        const settings = this._stream?.getVideoTracks()[0]?.getSettings() ?? {}
+        const settings = { ...this._settings, ...this._stream?.getVideoTracks()[0]?.getSettings() }
         const width = typeof settings.width === 'number' ? settings.width : 0
         const height = typeof settings.height === 'number' ? settings.height : 0
         const nominalFps = typeof settings.frameRate === 'number' && settings.frameRate > 0
@@ -275,9 +318,9 @@ export class ClipRecorder {
         this._cleanup()
         this._status('idle', clip ? 'Recording finished' : 'That recording came out empty.')
         resolve(clip)
-      }, { once: true })
+      })
 
-      recorder.stop()
+      if (recorder.state !== 'inactive') recorder.stop()
     })
   }
 

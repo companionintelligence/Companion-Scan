@@ -25,9 +25,14 @@ npm run build               # this OS's installers, in src-tauri/target/release/
 `http://localhost:5199`, and a Scan server admits a localhost page only with that flag
 (`server/origin.ts`). See the last bullet under "What the app is".
 
-Tauri needs Rust 1.90 or later and the platform's WebView: WebView2 on Windows (the
-installer fetches it if it is missing), WKWebView on macOS 12 or later, and WebKitGTK 4.1
-on Linux (`libwebkit2gtk-4.1-dev` and the rest of Tauri's prerequisites to build).
+Building needs Rust 1.90 or later. rustup fetches the version `src-tauri/rust-toolchain.toml` names,
+which is the one the workflows build with. A universal Mac build needs both Mac targets in that
+version, not only in your default one. After the first ordinary build, run
+`rustup target add aarch64-apple-darwin x86_64-apple-darwin` in `src-tauri`.
+
+The app needs the platform's WebView: WebView2 on Windows (the installers carry it, which is most of
+their size, and install it if it is missing), WKWebView on macOS 12 or later, and WebKitGTK 4.1 on
+Linux (`libwebkit2gtk-4.1-dev` and the rest of Tauri's prerequisites to build).
 
 ## Review a saved space
 
@@ -65,6 +70,11 @@ never loads the 8th Wall engine, and the window's bundle leaves it out.
   (`external_links` in `src-tauri/src/main.rs`). The editor's "Scan a Place" opens the
   start screen, which offers uploads but no live capture. The WebXR scanner entry is
   removed in the app, which has no WebXR.
+- One other site can show inside the window, in a frame: the public Pascal viewer at
+  `https://editor.pascal.app`, when someone compares a floor plan with a public Pascal project
+  (`frame-src` in `src-tauri/tauri.conf.json`, and `is_embedded_viewer` in `src-tauri/src/main.rs`
+  for macOS and Linux, where the web view asks the app about a frame's address too). A page in
+  that frame cannot call the app's commands: no capability names another site.
 - A file downloaded from the editor is saved by the web view. On macOS that needs a download
   handler, so `src-tauri/src/main.rs` makes the window from its entry in `tauri.conf.json`
   (`"create": false`), and the file goes to the Downloads folder
@@ -108,6 +118,13 @@ is the scanner link the server gave, with its key, as the share codes are.
   that server. The app's sign-in is never added to what a phone asks.
 - It listens on port 8443, or the next one that is free and that no other program answers on at
   an address it offers, on every network interface, with a certificate the app makes for itself. The phone's browser warns about it once.
+- The QR code uses the address this computer goes online from. A VPN's tunnel does not count, but a
+  VPN whose adapter looks like a network card does, and a phone on this network cannot reach its
+  address. Then open one of the others, which are listed beside the code.
+- Windows and macOS can ask whether Companion Scan Editor may use the network. Allow it: until then
+  the panel shows its QR code, but no phone gets an answer. On Windows, allow the kind of network
+  this computer is on, which can be Public at home too. After a No, Windows does not ask again.
+  Change it in **Windows Security → Firewall & network protection → Allow an app through firewall**.
 - It is off until Start is pressed, and it ends with the app. It restarts when the app's Scan
   server changes.
 - A request must name this computer (an IP address, `localhost` or its own host name), and one

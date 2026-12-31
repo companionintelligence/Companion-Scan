@@ -17,9 +17,11 @@ import { forgetFramesFromBeforeLaunch } from '../capture/held-frames.ts'
 import { sayFramesFromBeforeLaunch } from '../ui/queue-notice.ts'
 import { serverSignInOn } from '../shared/sign-in-status.ts'
 import '../shared/shell-sign-in.ts'
-import { MEMORY_KEEP_COPY, memoryAskTitle, memoryAskWhy, memoryKeepLine, readMemoryKeep, setMemoryKeep } from '../ui/fp/memory-keep.ts'
+import { MEMORY_GOES } from '../shared/memory-keep.ts'
+import { memoryAddress, memoryAskFoot, memoryAskTitle, memoryAskWhere, memoryKeepLine, readMemoryKeep, setMemoryKeep } from '../ui/fp/memory-keep.ts'
 import { memoryNotConnected } from '../ui/fp/share-copy.ts'
 import { clearCopyFallback, copyText } from '../ui/copy-text.ts'
+import { followSystemBar } from '../ui/system-bar.ts'
 import { mcpCall, probeAgentAccess, readsPlace } from './agent-check.ts'
 import { addressReach, type AgentAccess, AGENT_CLIENTS, type AgentClient, agentEndpoint, agentSetup, CHATGPT_GRANT, CHATGPT_QUESTION, EXAMPLE_QUESTIONS, maskKey, REACH_TEXT } from './agent-setup.ts'
 
@@ -71,6 +73,8 @@ const statusEl = document.getElementById('server-status')!
 const agentPart = document.getElementById('agent-part')!
 const setupPart = document.getElementById('setup-part')!
 const askPart = document.getElementById('ask-part')!
+const connectionsPart = document.getElementById('connections-part')!
+const connectionsHint = document.getElementById('connections-hint')!
 let accessOff = false
 
 let places: PlaceRow[] = []
@@ -238,6 +242,8 @@ function renderInventory(state: GrantList) {
 
 const memoryWay = document.getElementById('memory-way')!
 const memoryTurnOn = document.getElementById('memory-turn-on') as HTMLButtonElement
+/** The Place the card names, which its button is for. */
+let memoryPlace: PlaceRow | undefined
 const memoryText = (id: string, text: string): void => { document.getElementById(id)!.textContent = text }
 const memoryHost = (place: PlaceRow) => ({
   projectId: '', world: place.slug, placeName: place.name, serverName: 'this server',
@@ -249,35 +255,40 @@ const memoryHost = (place: PlaceRow) => ({
   }).catch(() => null),
 })
 
-/** The easy way, first on the page: the chosen Place's scans go to the person's own Memory (../ui/fp/memory-keep.ts). */
+/** The easy way, first on the page: the chosen Place's scans go to the server's Memory. It asks as the phone does (../ui/fp/memory-keep.ts). */
 async function renderMemory(): Promise<void> {
   const place = selectedPlace()
-  const memory = await getJson<{ enabled: boolean; hub?: boolean }>('/memory/status').catch(() => null)
+  const memory = await getJson<{ enabled: boolean; hub?: boolean; baseUrl?: string }>('/memory/status').catch(() => null)
   const keep = memory?.enabled && place ? await readMemoryKeep(memoryHost(place), pageToken ?? '') : null
   if (place !== selectedPlace()) return
+  memoryPlace = place
+  memoryWay.style.visibility = ''
   // Hidden from someone who can't change the Place, and with a server too old to do it.
   memoryWay.hidden = !memory || (memory.enabled && !keep)
   if (memoryWay.hidden) return
   memoryTurnOn.hidden = !keep || keep.on
-  memoryText('memory-goes', keep && !keep.on ? MEMORY_KEEP_COPY.goes : '')
+  const asks = keep && !keep.on
+  document.getElementById('memory-goes')!.replaceChildren(...(asks ? MEMORY_GOES : []).map((part) => Object.assign(document.createElement('li'), { textContent: part })))
+  memoryText('memory-stop', asks ? memoryAskFoot({ keep }) : '')
   if (!keep || !place) {
     memoryText('memory-heading', 'Companion Memory is not connected')
     memoryText('memory-line', memoryNotConnected('this server', memory!.hub ?? null))
   } else if (keep.on) {
-    memoryText('memory-heading', `Your AI knows ${place.name}`)
+    memoryText('memory-heading', `${place.name} goes to Companion Memory`)
     memoryText('memory-line', `${memoryKeepLine(place.name, keep)} Open Companion Memory and ask where something is.`)
   } else {
     memoryText('memory-heading', memoryAskTitle(place.name))
-    memoryText('memory-line', memoryAskWhy(place.name))
+    memoryText('memory-line', memoryAskWhere(place.name, 'this server', { at: memoryAddress(memory!.baseUrl), keep }))
   }
 }
 
 memoryTurnOn.addEventListener('click', async () => {
-  const place = selectedPlace()
+  const place = memoryPlace
   if (!place) return
   memoryTurnOn.disabled = true
   const on = await setMemoryKeep(memoryHost(place), pageToken ?? '', true)
   memoryTurnOn.disabled = false
+  if (place !== selectedPlace()) return
   memoryText('memory-result', on ? '' : 'Could not turn this on. Open this page from Share in the editor, with a link that can edit.')
   await renderMemory()
 })
@@ -300,11 +311,13 @@ async function refreshGrants() {
     grantState = state
     if (typeof state.agentPrivate === 'boolean') agentPrivate = state.agentPrivate
     renderInventory(state)
+    const revoking = state.canRevoke ? 'You can revoke connections below.'
+      : signIn === false ? 'Revoking a connection needs sign-in, which is off on this server. Each one ends on its date.'
+      : 'The Place owner can revoke connections.'
     preview.textContent = !state.enabled ? 'Enable agent access on the Scan server first.'
       : !state.assigned ? 'Choose one scan to file in a named Place first.'
-      : place.name + ' · ' + state.scans + ' scans · ' + (state.canRevoke ? 'You can revoke connections below.'
-        : signIn === false ? 'Revoking a connection needs sign-in, which is off on this server. Each one ends on its date.'
-        : 'The Place owner can revoke connections.')
+      : place.name + ' · ' + state.scans + ' scans · ' + revoking
+    connectionsHint.textContent = !state.members.length ? '' : 'These keys open nothing while other assistants are off. Once assistants are on again, each works until it ends. ' + revoking
     for (const member of state.members) {
       const row = document.createElement('div')
       row.className = 'row'
@@ -418,6 +431,9 @@ function renderPlaces() {
       if (!box.checked) return
       chosen.clear()
       chosen.add(place.slug)
+      // The card names the Place chosen before until the server has answered, which can take seconds. It keeps its room.
+      memoryWay.style.visibility = 'hidden'
+      memoryText('memory-result', '')
       resetGrant()
       void refreshGrants()
     })
@@ -490,8 +506,7 @@ function render(): void {
   snippetEl.style.whiteSpace = bridge ? 'pre-wrap' : ''
   snippetEl.style.overflowWrap = bridge ? 'anywhere' : ''
   notesEl.replaceChildren(...setup.notes.map((text) => Object.assign(document.createElement('li'), { textContent: text })))
-  // The setup holds the key, so there is none to show before Connect.
-  setupPart.hidden = accessOff || !key
+  renderParts()
   createButton.disabled = busy || !grantState?.enabled || !grantState.assigned || !!issued
   revealButton.disabled = !key
   revealButton.hidden = bridge
@@ -512,12 +527,22 @@ const ACCESS_TEXT: Readonly<Record<AgentAccess, { tone: 'ok' | 'check' | 'proble
   unreachable: { tone: 'problem', title: 'This address does not answer', detail: 'Check that the Scan server is running and that this device can reach it.' },
 }
 
+/** What is on the page follows the access check and the Place's connections, whichever answers last. */
+function renderParts(): void {
+  // With nothing to connect to, the steps for a key would only be controls that do nothing.
+  agentPart.hidden = askPart.hidden = accessOff
+  // The setup holds the key, so there is none to show before Connect.
+  setupPart.hidden = accessOff || !currentKey()
+  // The keys made before open nothing then and work again once access is on, so they can be revoked meanwhile.
+  connectionsPart.hidden = !accessOff || !(grantState?.members.length || grantMessage.textContent)
+}
+
 function renderAccess(access: AgentAccess): void {
   const view = ACCESS_TEXT[access]
-  // With nothing to connect to, the steps for a key would only be controls that do nothing.
   accessOff = access === 'off'
-  agentPart.hidden = askPart.hidden = accessOff
-  setupPart.hidden = accessOff || !currentKey()
+  // The list is among the steps that go, so it moves to a part of its own.
+  if (accessOff) connectionsPart.append(grantMessage, grantList)
+  renderParts()
   statusEl.dataset['tone'] = view.tone
   const title = document.createElement('strong')
   title.textContent = view.title
@@ -631,6 +656,7 @@ function renderQuestions() {
 renderTabs()
 renderQuestions()
 render()
+followSystemBar()
 void loadPlaces()
 void probeAgentAccess(endpoint).then(renderAccess)
 

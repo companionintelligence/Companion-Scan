@@ -18,13 +18,15 @@ export interface ConfirmOptions {
   action: string
   /** The way out. Keep it, unless the design names another. */
   keep?: string
+  /** One more thing that stays, said after the body. */
+  also?: string
 }
 
 /** Resolves true when the action is chosen, false for every way of keeping. */
 export function confirmSheet(doc: Document, options: ConfirmOptions, stack: BackStack = backStack()): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     let chosen = false
-    const body = h(doc, 'p', 'fp-confirm-body', {}, [options.body])
+    const body = h(doc, 'p', 'fp-confirm-body', {}, [options.also ? `${options.body} ${options.also}` : options.body])
     const danger = fpButton(doc, { label: options.action, kind: 'danger', block: true })
     const keep = fpButton(doc, { label: options.keep ?? 'Keep it', kind: 'secondary', block: true })
     const sheet = openSheet(doc, {

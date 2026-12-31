@@ -30,6 +30,8 @@ def verify(root, version, code):
         "android.permission.ACCESS_NETWORK_STATE",
         "android.permission.INTERNET", "android.permission.CAMERA", "android.permission.RECORD_AUDIO",
         "android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION",
+        # The WebView needs this one too to record a Quick capture's voice note. Android grants it without asking.
+        "android.permission.MODIFY_AUDIO_SETTINGS",
         "com.companionintelligence.scan.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
     }
     if permissions != expected_permissions:

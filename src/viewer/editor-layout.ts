@@ -23,6 +23,11 @@ export const DRAWER_TRANSITION_MS = 250
 
 /** Where the panels are sheets over the view. */
 export const SHEET_LAYOUT_QUERY = '(max-width: 720px)'
+/**
+ * Where a place opens in its simple views (Home in 3D, a room's 3D view, Line up) and not in the editor: a phone's width,
+ * or any screen worked with a finger, so a tablet has what a phone has. A computer keeps the editor for them.
+ */
+export const SIMPLE_VIEW_QUERY = '(max-width: 720px), (pointer: coarse)'
 /** A screen too short to share with two open panels: a phone held sideways. */
 export const SHORT_LAYOUT_QUERY = '(max-height: 500px)'
 /** A window where the left panel starts as the rail. */

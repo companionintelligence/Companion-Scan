@@ -56,7 +56,8 @@
 .page-scan .fp-camera :is(#scan-more-btn, #things-btn, #stop-scan-btn, .scene-companion-trigger):active {
   filter: brightness(1.25);
 }
-.page-scan .fp-home #start-ar-btn:not(:disabled) {
+/* Its More ways is the same button's other half. */
+.page-scan .fp-home :is(#start-ar-btn:not(:disabled), .fp-home-scan:has(> #start-ar-btn:not(:disabled, [hidden])) > .fp-ways-more) {
   background: var(--wrist-glass, linear-gradient(111deg, #ffffff29 53%, transparent 53%)),
     var(--wrist-active, #4fd1b5);
   color: #05232b;

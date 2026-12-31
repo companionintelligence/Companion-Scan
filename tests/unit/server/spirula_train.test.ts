@@ -25,6 +25,7 @@ import { DEFAULT_MAX_SPLATS } from '../../../server/splat/splat_train.ts'
 import { assertStringIncludes } from './assert.ts'
 import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { makeTempDir, readBytes } from '../../../server/fs_util.ts'
 
@@ -201,7 +202,7 @@ test('runSpirulaTrain lands the PLY + writes an ok manifest via an injected spaw
   const sessionDir = `${tmp}/sess-test-wxyz`
   await writeTinySession(sessionDir)
 
-  const outputPlyPath = `${tmp}/scan.splat.ply`
+  const outputPlyPath = join(tmp, 'scan.splat.ply') // as stagedTrain (splat_candidate.ts) gives it
   let seenDataset = ''
   const result = await runSpirulaTrain({
     sessionDir,
@@ -227,13 +228,14 @@ test('runSpirulaTrain lands the PLY + writes an ok manifest via an injected spaw
 
   // Its own dataset dir, so a Brush run on the same session is not clobbered:
   // the two backends disagree about camera_model and share nothing else.
-  assertEquals(seenDataset, `${sessionDir}/spirula-dataset`)
+  assertEquals(seenDataset, resolve(sessionDir, 'spirula-dataset'))
   const transforms = JSON.parse(await fs.readFile(`${sessionDir}/spirula-dataset/transforms.json`, 'utf8'))
   assertEquals(transforms.camera_model, 'OPENCV')
 
   const manifest = JSON.parse(await fs.readFile(`${tmp}/scan.splat-train.manifest.json`, 'utf8'))
   assertEquals(manifest.tool, 'spirula')
   assertEquals(manifest.status, 'ok')
+  assertEquals(manifest.plyPath, 'scan.splat.ply', 'the name of the file, not its folder on this server')
   assertEquals(manifest.gaussianCount, 3)
   assertEquals(manifest.frameCount, 1)
   assertEquals(manifest.poseFrame, 'capture')

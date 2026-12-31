@@ -36,3 +36,13 @@ npx playwright test --project=chromium-mock tests/mock-guide-*.spec.ts
 ```
 
 Simulated headset and speech tests exercise lifecycle and motion. Use a physical device for a final check of floor tracking, microphone permissions, acoustic echo and lip timing.
+
+## What if — comparing private kitchen layouts
+
+1. In Memory, open two visits with attached scan plans. Enable **Save conversations with my guides in Memory** and **Save What if kitchen designs in Memory**. Choose a guide, open the Scan editor and verify your Memory origin. Saving room models is independent.
+2. Pick Record A or B and **What if**. Add an item, then use **Move item** and tap the plan. You can also enter exact center coordinates. Dimensions and the shared aisle are in centimetres. Replace example sizes with measured ones, enter the combined uncertainty and apply changes. The white line shows the front. Open the appliance panel or rotate it to test the projected footprint.
+3. Duplicate a layout to compare up to three options. Choosing or editing an option returns the selection to draft. Record a note, mark a preference and **Save design** before leaving. A matching version confirms the write. Reload to retrieve another device's edits. A conflict preserves your copy in this tab until you intentionally reload or end access.
+4. Ask Oscar, June or Iris about the gap, compare options or ask what you decided. What if questions and replies stay in this tab. Only the layout, preference and note go to design storage. **Saved decisions** shows the latest 12 save summaries and lets you clear all options and their history for the selected record.
+5. The plan is provisional. The stated gap uses the entered aisle and one open projection. The distance to another draft item is a separate calculation. Unknown geometry and multiple open doors need verification. The draft checks horizontal envelopes, independent of the route between measured doorway approaches. It cannot establish access, fit, installation or compliance. A headset can continue the conversation, but the furniture preview stays on the editor plan because the physical room and imported mesh can use different frames.
+
+Verified by [design checks](../tests/unit/node/guide_design.test.ts) and [editor handoff and revocation](../tests/mock-guide-design.spec.ts).

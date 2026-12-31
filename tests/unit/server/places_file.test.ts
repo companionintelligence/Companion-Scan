@@ -9,6 +9,7 @@ import { startServer, type RunningServer } from './server_core_harness.ts'
 import { defaultPlacesFile, resolvePlacesFile } from '../../../server/places_file.ts'
 import { isNotFound, makeTempDir } from '../../../server/fs_util.ts'
 import { REPO_ROOT } from '../../../server/repo-root.ts'
+import { noFileLinks } from '../../support/links.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 
@@ -39,10 +40,10 @@ async function placeNames(server: RunningServer): Promise<string[]> {
 
 const exists = (path: string) => fs.lstat(path).then(() => true, () => false)
 
-/** Every file under `dir`, as paths relative to it. */
+/** Every file under `dir`, as paths relative to it, with forward slashes. */
 async function filesIn(dir: string): Promise<string[]> {
   const entries = await fs.readdir(dir, { recursive: true, withFileTypes: true })
-  return entries.filter((entry) => !entry.isDirectory()).map((entry) => `${entry.parentPath}/${entry.name}`.slice(dir.length + 1)).sort()
+  return entries.filter((entry) => !entry.isDirectory()).map((entry) => `${entry.parentPath}/${entry.name}`.slice(dir.length + 1).replaceAll('\\', '/')).sort()
 }
 
 const registry = (...names: string[]) =>
@@ -156,7 +157,7 @@ test('a worlds folder elsewhere does not take the app folder registry with it', 
   })
 })
 
-test('a registry that is a link stays where its owner put it', async () => {
+test('a registry that is a link stays where its owner put it', { skip: noFileLinks }, async () => {
   await withAppDir(async (appDir, worldsDir) => {
     await fs.writeFile(`${appDir}/kept-by-me.json`, registry('Old Barn'))
     await fs.symlink(`${appDir}/kept-by-me.json`, `${appDir}/projects.json`)

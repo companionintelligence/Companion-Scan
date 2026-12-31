@@ -88,6 +88,8 @@ class ControlPanelScreensTest {
             finalized = true, queued = 0, sent = 44,
         )) }
         shows("03c-main-saved", completed, "44 frames saved")
+        shows("03d-main-save-as-new", PanelFixtures.lostWalk(queued = 3), "Save as new")
+        shows("03e-main-lost-walk-without-photos", PanelFixtures.lostWalk(queued = 0), "No longer on the server")
         shows("03a-main-finishing-sign-in", PanelFixtures.finishingSignIn(), ControlPanel.FINISHING_SIGN_IN)
         shows("03b-main-finding-server", PanelFixtures.findingServer(), ControlPanel.FINDING_SERVER)
         shows("04-details", PanelFixtures.recording(), "session ${PanelFixtures.SESSION_ID}", ControlPanel.Page.DETAILS)
@@ -125,6 +127,9 @@ class ControlPanelScreensTest {
         ) { scrollTo(it, ControlPanel.STYLUS_TITLE) }
         shows("06i-settings-identify", PanelFixtures.ready(), ControlPanel.IDENTIFY_HINT, ControlPanel.Page.SETTINGS) {
             scrollTo(it, "Capture")
+        }
+        shows("06l-settings-local-maps", PanelFixtures.ready(), ControlPanel.MAPS_HINT, ControlPanel.Page.SETTINGS) {
+            scrollTo(it, "Scan mode")
         }
         shows("07-sign-in-code", PanelFixtures.signInCode(), "WDJB-MJHT", ControlPanel.Page.ACCOUNT)
         shows("07a-sign-in-expired", PanelFixtures.signInExpired(), "The code expired", ControlPanel.Page.ACCOUNT)
@@ -282,6 +287,27 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun aLostWalkIsSentAsANewScanByItsButtonOnly() {
+        val context = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(context, settings(context))
+        panel.render(PanelStatus.snapshot(PanelFixtures.lostWalk(queued = 3)))
+        lay(root)
+        // It may have been deleted on the server on purpose, so X and a thumb swipe, which show no words, do nothing here.
+        panel.startFromController()
+        assertFalse(panel.shortcutStartAvailable)
+        assertNull(button(root, "Save as new").stateDescription)
+        assertTrue(calls.isEmpty())
+        press(root, "Save as new")
+        assertTrue(panel.offersNewScan)
+        assertEquals(listOf("start"), calls)
+        panel.render(PanelStatus.snapshot(PanelFixtures.lostWalk(queued = 0)))
+        assertTrue(!panel.offersNewScan && panel.shortcutStartAvailable)
+        assertTrue(button(root, "Retry save").isEnabled)
+    }
+
+    @Test
     fun permissionAndRoomReadNeverStartAWalkAndReviewNeedsFreshApproval() {
         val c = context()
         val calls = mutableListOf<String>()
@@ -313,6 +339,9 @@ class ControlPanelScreensTest {
         panel.render(ready)
         press(root, "Start + room")
         assertEquals(listOf("load room", "room true"), calls)
+        state(RoomSetup.REFUSED, "Allow room")
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("allow spatial data in Settings → Apps") })
+        assertTrue(button(root, "Allow room").isEnabled)
         state(RoomSetup.SETUP, "Space Setup")
         state(RoomSetup.RETRY, "Retry room")
         assertTrue(button(root, "Start scan").isEnabled)
@@ -952,6 +981,40 @@ class ControlPanelScreensTest {
         // Nothing sent, nothing to withdraw.
         panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
         assertFalse(button(root, ControlPanel.WITHDRAW).isEnabled)
+    }
+
+    @Test
+    fun deletingLocalMapsAsksToBePressedAgain() {
+        val calls = mutableListOf<String>()
+        val context = context()
+        val actions = object : ControlPanel.Actions by Recorder(calls) {
+            override fun onDeleteLocalMaps() { calls += "delete maps" }
+        }
+        val panel = ControlPanel(actions) { now }
+        val root = panel.build(context, settings(context))
+        val state = PanelStatus.snapshot(PanelFixtures.ready())
+        panel.render(state)
+        press(root, "Settings")
+        lay(root)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.toString() == "None on this headset" })
+        assertFalse(button(root, ControlPanel.DELETE_MAPS).isEnabled)
+
+        panel.render(state.copy(localMaps = 3))
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.toString() == "3 on this headset" })
+        press(root, ControlPanel.DELETE_MAPS)
+        assertEquals("the first press only arms it", emptyList<String>(), calls)
+        button(root, ControlPanel.CONFIRM_DELETE_MAPS)
+        // Not pressed again within the time, or another button in between: it goes back.
+        now += ControlPanel.ARM_MS + 1
+        panel.render(state.copy(localMaps = 3))
+        press(root, ControlPanel.DELETE_MAPS)
+        press(root, "Back")
+        press(root, "Settings")
+        press(root, ControlPanel.DELETE_MAPS)
+        now += ControlPanel.ARM_MS - 1
+        press(root, ControlPanel.CONFIRM_DELETE_MAPS)
+        assertEquals(listOf("delete maps"), calls)
+        button(root, ControlPanel.DELETE_MAPS)
     }
 
     @Test
@@ -2891,6 +2954,8 @@ class ControlPanelScreensTest {
         panel.render(PanelStatus.snapshot(PanelFixtures.ready()).copy(scene = scene))
         press(root, "Ask")
         press(root, "Enable mic")
+        panel.voicePermissionChanged(false)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("allow it in Settings → Apps") })
         panel.voicePermissionChanged(true)
         assertEquals(listOf("prepare mic"), calls)
         assertFalse(button(root, "Send").isEnabled)

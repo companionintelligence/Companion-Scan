@@ -1,6 +1,8 @@
 // Local, read-only registration of validated companion.visits.v1 pairs.
 // A measured shared frame is authoritative. Never realign visits by
 // treating the objects being compared as if they were surveyed control points.
+import { combinedErrorM, displacementClaim, MIN_DISPLACEMENT_M, type DisplacementClaim } from '../shared/displacement.ts';
+
 type Vec = [number, number, number];
 type Position = readonly number[];
 type Transform = (p: Position) => Vec;
@@ -26,7 +28,8 @@ export type AlignedPoint = {
   b: Vec | null;
   distanceM: number | null;
   uncertaintyM: number | null;
-  status: 'moved' | 'within_error' | 'estimated' | 'unverified';
+  status: DisplacementClaim['status'];
+  displacement: DisplacementClaim;
 };
 export type Alignment = {
   mode: 'shared' | 'automatic' | 'insufficient' | 'ambiguous';
@@ -47,7 +50,6 @@ const cross = (a: Vec, b: Vec): Vec => [
 ];
 const lengthM = (a: Vec) => Math.hypot(...a);
 const distance = (a: Vec, b: Vec) => lengthM(sub(a, b));
-const baseline = 0.15;
 // A fit tolerance is a registration gate, never a manufactured accuracy.
 const tolerance = 0.06;
 
@@ -333,7 +335,7 @@ function estimate(matches: Match[]): Fit | 'insufficient' | 'ambiguous' {
         if (
           matches.some(
             (p) =>
-              distance(p.a, final.transform(p.b)) >= baseline && final.support.every((q) => consistent(p, q)),
+              distance(p.a, final.transform(p.b)) >= MIN_DISPLACEMENT_M && final.support.every((q) => consistent(p, q)),
           )
         ) {
           continue;
@@ -369,10 +371,6 @@ function usable(v: Observation) {
     v.positionM?.length === 3 &&
     v.positionM.every((n) => Number.isFinite(n) && Math.abs(n) <= 1e6)
   );
-}
-
-function bound(n: number | null): n is number {
-  return n !== null && Number.isFinite(n) && n >= 0;
 }
 
 export function analyzeAlignment(before: Snapshot, after: Snapshot): Alignment {
@@ -414,7 +412,7 @@ export function analyzeAlignment(before: Snapshot, after: Snapshot): Alignment {
       continue;
     }
 
-    const error = bound(l.accuracyM) && bound(r.accuracyM) ? l.accuracyM + r.accuracyM : null;
+    const error = combinedErrorM(l.accuracyM, r.accuracyM);
     matches.push({
       objectId: l.objectId,
       label: r.label,
@@ -449,26 +447,15 @@ export function analyzeAlignment(before: Snapshot, after: Snapshot): Alignment {
   const points = matches.map((p): AlignedPoint => {
     const b = toA?.(p.b) ?? null;
     const distanceM = b ? distance(p.a, b) : null;
-    const uncertaintyM =
-      p.error === null || !Number.isFinite(anchorError) || !toA ? null : p.error + anchorError;
-    let status: AlignedPoint['status'] = 'unverified';
-    if (distanceM !== null && uncertaintyM !== null) {
-      if (shared) {
-        status = distanceM >= baseline && distanceM > uncertaintyM ? 'moved' : 'within_error';
-      } else if (
-        automatic &&
-        !support.includes(p) &&
-        distanceM > baseline + uncertaintyM &&
-        Math.max(distance(p.a, ca), distance(p.b, cb)) <= 3 * radius &&
-        support.filter((q) => !consistent(p, q)).length >= 2
-      ) {
-        // The candidate contributed nothing to the final fit. Agreement among
-        // other objects is not proof that those objects stayed fixed.
-        status = 'estimated';
-      }
-    }
-
-    return { objectId: p.objectId, label: p.label, a: p.a, b, distanceM, uncertaintyM, status };
+    const uncertaintyM = toA ? combinedErrorM(p.error, anchorError) : null;
+    // Only independent outliers can support an estimate. Fitted anchors
+    // cannot prove that those same anchors stayed fixed.
+    const independent = !!automatic && !support.includes(p) &&
+      Math.max(distance(p.a, ca), distance(p.b, cb)) <= 3 * radius &&
+      support.filter((q) => !consistent(p, q)).length >= 2;
+    const displacement = displacementClaim(distanceM, uncertaintyM,
+      shared ? 'shared' : automatic ? 'automatic' : 'unverified', independent);
+    return { objectId: p.objectId, label: p.label, a: p.a, b, distanceM, uncertaintyM, status: displacement.status, displacement };
   });
 
   return {

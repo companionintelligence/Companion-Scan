@@ -6,12 +6,13 @@
  * Place's location, and for the same reason they are never queued: a save is a deliberate act, and a replay of a stale revision
  * would lose to whatever was saved meanwhile after the person had been told it had worked. So each save carries the no-queue
  * header where a worker could queue it (`env.noQueue`), a save that cannot reach the server fails at once ("needs a
- * connection"), and a 202 from a service worker that queued it anyway is read as not delivered.
+ * connection"), and a 202 from a service worker that queued it anyway is read as not delivered. So is a proxy's own 404 while
+ * the Scan app behind it restarts (isProxyRefusal): it is no word on whether the scan is there.
  *
  * The caller hands in `url`: the editor's world routes carry its access token (`withAccessToken`, src/viewer/viewer.ts),
  * which this module never sees. Nothing here throws.
  */
-import { isQueuedOffline } from '../shared/offline-queue.ts'
+import { isProxyRefusal, isQueuedOffline } from '../shared/offline-queue.ts'
 import type { ScanGeoPoseReply } from './scan-geo.ts'
 import type { ScanEarthAnchor } from './types.ts'
 
@@ -164,7 +165,7 @@ export async function saveScanGeoPose(
   } catch {
     return offline()
   }
-  if (isQueuedOffline(response)) return offline()
+  if (isQueuedOffline(response) || await isProxyRefusal(response)) return offline()
   const body = await readJson(response)
   if (response.status === 200) {
     const reply = readScanGeoPoseReply(body)
@@ -222,7 +223,7 @@ export async function saveScanDetails(
   } catch {
     return offline()
   }
-  if (isQueuedOffline(response)) return offline()
+  if (isQueuedOffline(response) || await isProxyRefusal(response)) return offline()
   const body = await readJson(response)
   if (response.status === 200) {
     const details = readDetails(body)

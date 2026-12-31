@@ -5,6 +5,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  PHONE_SERVER_FIREWALL,
   PHONE_SERVER_NO_SERVER,
   PHONE_SERVER_PLAIN_CAPTION,
   PHONE_SERVER_WARNING,
@@ -105,11 +106,22 @@ test('nothing is served until Start, and then the address and the code are shown
   assert.ok(page.button('Start'))
 })
 
+test("the panel says to let the app through the computer's firewall, before Start and while phones connect", async () => {
+  assert.match(PHONE_SERVER_FIREWALL, /Companion Scan Editor/, 'the name the question is asked under')
+  const page = mount()
+  await settle()
+  assert.ok(page.text().includes(PHONE_SERVER_FIREWALL), 'the computer may ask as soon as Start is pressed')
+  page.button('Start')!.click()
+  await settle()
+  assert.ok(page.text().includes(PHONE_SERVER_FIREWALL), 'and a phone that cannot connect is why someone looks here again')
+})
+
 test('with no Scan server set there is nothing to pass phones on to', async () => {
   const page = mount({ server: '' })
   await settle()
   assert.equal(page.button('Start')!.disabled, true)
   assert.ok(page.text().includes(PHONE_SERVER_NO_SERVER))
+  assert.ok(!page.text().includes(PHONE_SERVER_FIREWALL), 'nothing can listen yet')
 })
 
 test('a server running from before a reload is shown, and moved when the Scan server changed', async () => {

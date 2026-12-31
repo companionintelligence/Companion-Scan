@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { ScenePlane } from '../../../src/world/types.ts'
 import { asDocument, FakeDocument } from '../../support/fake-dom.ts'
-import { drawFinishPreview, localPreview } from '../../../src/ui/fp/finish-preview.ts'
+import { drawFinishPreview, finishMap, localPreview, showFinishMap } from '../../../src/ui/fp/finish-preview.ts'
+import { drawFootprint, type FootprintRoom } from '../../../src/ui/fp/footprint.ts'
 import { PointCloud } from '../../../src/scene/pointcloud.ts'
 import { LidarCloud } from '../../../src/scene/lidar-cloud.ts'
 import { PAGE_QUEUE_RETRY_MS, schedulePageQueue } from '../../../src/page-upload-queue.ts'
@@ -79,11 +80,12 @@ test('the original coverage map remains usable without canvas and after switchin
   const fake = new FakeDocument()
   const doc = asDocument(fake)
   const into = doc.createElement('div')
-  const map = doc.createElement('div')
-  map.hidden = false
-  into.append(map)
+  const room: FootprintRoom = { name: '', cols: 4, rows: 2, tiles: Array(8).fill('seen') }
+  const turnable = finishMap(doc, room, { preset: 'hero' })
+  const map = turnable.element
+  showFinishMap(doc, into, turnable)
   const surface = { ...input, planes: [plane(2)] }
-  drawFinishPreview(doc, into, map, surface)
+  assert.equal(drawFinishPreview(doc, into, turnable, surface), false)
   assert.equal(map.hidden, false)
   assert.equal(into.querySelector('canvas'), null)
 
@@ -95,9 +97,9 @@ test('the original coverage map remains usable without canvas and after switchin
     beginPath() {}, closePath() {}, fill() {}, stroke() {}, arc() {},
   }
   fake.createElement = tag => tag === 'canvas' ? Object.assign(make(tag), { getContext: () => ctx }) : make(tag)
-  drawFinishPreview(doc, into, map, surface)
+  assert.equal(drawFinishPreview(doc, into, turnable, surface), true)
   assert.equal(map.hidden, true)
-  assert.match(into.querySelector('canvas')!.getAttribute('aria-label')!, /Latest segment.*1 plane.*camera path/)
+  assert.match(into.querySelector('canvas')!.getAttribute('aria-label')!, /Latest part.*1 surface.*camera path/)
   const [turn, toggle] = into.querySelectorAll('button')
   const original = lines.slice()
   assert.ok(original.length)
@@ -105,10 +107,40 @@ test('the original coverage map remains usable without canvas and after switchin
   assert.notDeepEqual(lines, original)
   toggle.click()
   assert.equal(map.hidden, false)
-  assert.equal(turn.hidden, true)
   assert.equal(toggle.textContent, '3D')
+  assert.equal(turn.getAttribute('aria-label'), 'Turn map')
+  const still = lines.slice()
+  const flat = map.children[0]
+  turn.click()
+  assert.notEqual(map.children[0], flat, 'the map is drawn again, turned')
+  assert.deepEqual(lines, still, 'and the 3D stays as it was left')
   toggle.click()
   assert.equal(map.hidden, true)
-  assert.equal(turn.hidden, false)
+  assert.equal(turn.getAttribute('aria-label'), 'Turn preview')
   assert.equal(toggle.textContent, 'Map')
+})
+
+test('a turned plan fits its frame at every angle, with its dots, names and bar inside it and upright', () => {
+  const doc = asDocument(new FakeDocument())
+  const room: FootprintRoom = {
+    name: '', cols: 12, rows: 4, tiles: Array(48).fill('seen'), path: [[1, 1], [11, 3]],
+    things: [{ id: 'a', name: 'Lamp', x: 0.5, y: 0.5, size: 1 }, { id: 'b', name: 'Bed', x: 11.5, y: 3.5, size: 4 }],
+  }
+  const at = (svg: Element, name: string) => [...svg.querySelectorAll(name)].map((el) => (key: string) => Number(el.getAttribute(key)))
+  for (let turn = 0; turn <= 360; turn += 15) {
+    const { svg, info } = drawFootprint(doc, room, { preset: 'hero', turn, measure: (text) => text.length * 7 })
+    const wide = Number(svg.getAttribute('width')), high = Number(svg.getAttribute('height'))
+    assert.equal(high, 200)
+    const around = turn * Math.PI / 180
+    assert.ok(info.tile * (12 * Math.abs(Math.sin(around)) + 4 * Math.abs(Math.cos(around))) <= high, `${turn}: tall`)
+    assert.ok(info.tile * (12 * Math.abs(Math.cos(around)) + 4 * Math.abs(Math.sin(around))) <= wide, `${turn}: wide`)
+    const plates = at(svg, '.fp-plate')
+    assert.equal(info.names.length, 2, `${turn}: both named`)
+    for (const plate of plates) assert.ok(plate('x') >= 0 && plate('y') >= 0 && plate('x') + plate('width') <= wide && plate('y') + plate('height') <= high, `${turn}: a name is cut off`)
+    assert.equal(svg.querySelectorAll('.fp-turned .fp-labels').length, 0)
+  }
+  // Half a turn swaps the two ends. A whole one is the plan as it was.
+  const dots = (turn: number) => at(drawFootprint(doc, room, { preset: 'hero', scale: false, intTile: false, turn, measure: () => 20 }).svg, '.fp-dot').map((dot) => [dot('cx'), dot('cy')])
+  const [a, b] = dots(0), [c, d] = dots(180)
+  assert.ok(Math.hypot(a[0] - d[0], a[1] - d[1]) < 1 && Math.hypot(b[0] - c[0], b[1] - c[1]) < 1)
 })

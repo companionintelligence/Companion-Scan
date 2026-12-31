@@ -18,6 +18,7 @@ import { type Reply, type RunningServer, startServer } from './server_core_harne
 import { makeTempDir } from '../../../server/fs_util.ts'
 import * as fs from 'node:fs/promises'
 import { test, type TestContext } from 'node:test'
+import { glbOfLength } from './glb_header_bytes.ts'
 
 /** Root reads and writes anywhere, so a test that makes its failure with permissions is skipped there, not passed. */
 const SKIP_AS_ROOT = { skip: !(await cannotRemoveFromReadOnlyFolder()) }
@@ -166,7 +167,7 @@ test('a session.json that cannot be written: known-distances answers 503', SKIP_
 test('a session folder that is a link to nothing, as to a disk that is away: 503, not gone', async (t) => {
   const server = await startServer()
   try {
-    await fs.symlink(`${server.root}/a-disk-that-is-away`, `${server.sessionsDir}/${NEVER_MADE}`)
+    await fs.symlink(`${server.root}/a-disk-that-is-away`, `${server.sessionsDir}/${NEVER_MADE}`, 'junction')
     await onEach(t, ROUTES, async (route) => assertKept(await route.call(server, NEVER_MADE), route.name))
   } finally {
     await server.stop()
@@ -403,7 +404,7 @@ test('an id that is no session id is answered as before, in a folder the server 
  */
 async function uploaded(server: RunningServer): Promise<string> {
   const form = new FormData()
-  form.append('file', new Blob(['a model'], { type: 'model/gltf-binary' }), 'walk.glb')
+  form.append('file', new Blob([glbOfLength(64)], { type: 'model/gltf-binary' }), 'walk.glb')
   const reply = await server.request('POST', '/upload-scan', { body: form })
   assertEquals(reply.status, 200, reply.text)
   const { filename, job } = reply.json<{ filename: string; job: string }>()
@@ -445,6 +446,34 @@ test('?withScans=1 beside a scan with a sidecar that cannot be read: 503, not do
     assertEquals(again.status, 200, again.text)
     assertEquals(listedIn(again), [{ filename: 'walk.glb', status: 200 }])
     assertEquals(await there(scan), false)
+  } finally {
+    await server.stop()
+  }
+})
+
+test('?withScans=1 retries with a missing record never invent a failed scan while a sidecar is unreadable', async () => {
+  const server = await startServer()
+  try {
+    const id = await openSession(server)
+    const scan = await scanFrom(server, id)
+    const metadata = `${server.scansDir}/walk.json`
+    // Unlike chmod, a directory makes the read fail even when the test runs as root.
+    await fs.rename(metadata, `${metadata}.away`)
+    await fs.mkdir(metadata)
+    const withdraw = () => server.request('DELETE', `/sessions/${id}?withScans=1`)
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const reply = await withdraw()
+      assertKept(reply, `attempt ${attempt + 1}`)
+      assertEquals(listedIn(reply), [])
+      assertEquals(await there(scan), true)
+    }
+    await fs.rmdir(metadata)
+    await fs.rename(`${metadata}.away`, metadata)
+    const done = await withdraw()
+    assertEquals(done.status, 200, done.text)
+    assertEquals(listedIn(done), [{ filename: 'walk.glb', status: 200 }])
+    assertEquals(await there(scan), false)
+    assertGone(await withdraw(), 'already withdrawn')
   } finally {
     await server.stop()
   }
@@ -497,12 +526,16 @@ test('?withScans=1 with the scans folder taken away and the sessions folder set 
     await fs.rename(server.scansDir, `${server.scansDir}.away`)
     try {
       assertKept(await server.request('DELETE', `/sessions/${id}?withScans=1`), 'the scans folder away')
+      const retry = await server.request('DELETE', `/sessions/${id}?withScans=1`)
+      assertKept(retry, 'asked again before the folder returns')
+      assertEquals(listedIn(retry), [])
     } finally {
       await fs.rm(server.scansDir, { recursive: true, force: true })
       await fs.rename(`${server.scansDir}.away`, server.scansDir)
     }
     const back = await server.request('DELETE', `/sessions/${id}?withScans=1`)
     assertEquals(back.status, 200, back.text)
+    assertEquals(listedIn(back), [{ filename: 'walk.glb', status: 200 }])
     assertEquals(await there(scan), false)
   } finally {
     await server.stop()

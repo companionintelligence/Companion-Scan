@@ -24,6 +24,9 @@ import java.util.concurrent.TimeUnit
  *   408 and 429 are retried like a 5xx (ScanServerClient.classify says why);
  * - a 413 skips that frame and the capture goes on. Only a session over its byte budget, which a 413 whose `maxBytes`
  *   the frame is well under says, or [TOO_LARGE_IN_A_ROW] 413s in a row, stop the offers; the session is still finalized;
+ * - a walk that is also kept on the headset (below) is saved without the frames the server refused for good (TOO_LARGE,
+ *   REJECTED), if it has at least one other. If it has none, they stay here. [TOO_LARGE_IN_A_ROW] such refusals in a row
+ *   while walking hold the rest for Retry save, which tries every frame once more and leaves out what is refused again;
  * - a frame belongs to the capture it was taken in and is never sent to a later one;
  * - [withdraw] ends a capture at once, sent or not: its queued frames are dropped, it is not finalized, a frame or a
  *   finalize on its way is cancelled and not tried again, and the session it opened is handed to [onWithdrawn] to be
@@ -84,7 +87,14 @@ class KeyframeUploader(
         val holdingPhotos: Boolean = false,
         val storageBlocked: Boolean = false,
         val cleanupFailed: Boolean = false,
-    )
+        /** The server no longer has the walk that is still kept here: deleted there, perhaps on purpose. */
+        val sessionGone: Boolean = false,
+        /** The scan is at the server's size limit: no more photos are taken or sent. Stop saves what the server has. */
+        val scanFull: Boolean = false,
+    ) {
+        /** The same save can never work again. The [queued] photos can still become a new scan, if the person says so. */
+        val canSaveAsNew get() = canRetrySave && sessionGone && queued > 0
+    }
 
     /** What [withdraw] found to delete. */
     enum class Withdrawn {
@@ -110,7 +120,9 @@ class KeyframeUploader(
     }
 
     private data class Open(override val generation: Int, val client: ScanServerClient) : Job
-    private data class Recover(override val generation: Int, val target: ScanServerClient, val saved: PendingWalk) : Job
+    private data class Recover(
+        override val generation: Int, val target: ScanServerClient, val saved: PendingWalk, val asNew: Boolean,
+    ) : Job
     private class Frame(
         override val generation: Int, val index: Int, val jpeg: ByteArray?, val onAcknowledged: (() -> Unit)?,
         val saved: PendingWalk? = null,
@@ -138,6 +150,7 @@ class KeyframeUploader(
     private var stopRequested = false
     private var storageBlocked = false
     private var cleanupFailed = false
+    private var sessionGone = false
     private var writing = 0
     private var grant: String? = null
     private var state = State.IDLE
@@ -154,7 +167,11 @@ class KeyframeUploader(
     private var roomResult: RoomResult? = null
     private var frameEpoch: Int? = null
     private var sessionFull = false
+    /** The server said the session is over its budget. [sessionFull] alone can also be a full disk on the headset. */
+    private var serverFull = false
     private var tooLargeInARow = 0
+    /** The journal's frames after the last confirmed one that the server refused for good. */
+    private val refused = ArrayList<Int>()
     private var pausedUntilMs = 0L
     private var drainDeadlineMs = Long.MAX_VALUE
     private var drainDeadlineNs = 0L
@@ -270,21 +287,24 @@ class KeyframeUploader(
         true
     }
 
-    internal fun retrySave(owner: SentAs, grantId: String): Boolean = synchronized(lock) {
+    /** [asNew] is what the person was shown and pressed. A press on "Retry save" never makes a new scan of a deleted one. */
+    internal fun retrySave(owner: SentAs, grantId: String, asNew: Boolean = false): Boolean = synchronized(lock) {
         val saved = journal ?: return false
         val target = client ?: return false
         if (closed || writing != 0 || state != State.FAILED || target.sentAs != owner || grant != grantId) return false
+        if (asNew != (sessionGone && saved.pending > 0)) return false
         generation++
         state = State.FINALIZING
         recovering = true
         stopRequested = true
         held = false
+        sessionGone = false
         sessionFull = false
         signInRequired = false
         failed = 0
         queuedFrames = 0
         lastError = null
-        jobs.add(Recover(generation, target, saved))
+        jobs.add(Recover(generation, target, saved, asNew))
         true
     }
 
@@ -317,6 +337,7 @@ class KeyframeUploader(
         stopRequested = false
         storageBlocked = false
         cleanupFailed = false
+        sessionGone = false
         writing = 0
         generation++
         sessionId = null
@@ -331,7 +352,9 @@ class KeyframeUploader(
         signInRequired = false
         finalized = false
         sessionFull = false
+        serverFull = false
         tooLargeInARow = 0
+        refused.clear()
         pausedUntilMs = 0
         drainDeadlineMs = Long.MAX_VALUE
     }
@@ -450,7 +473,7 @@ class KeyframeUploader(
         Status(
             state, sessionId, sent, maxOf(queuedFrames, journal?.pending ?: 0), skipped, failed, lastError, signInRequired, finalized, withdrawnOpening.isNotEmpty(),
             client?.baseUrl, roomResult, state == State.FAILED && journal != null && writing == 0,
-            journal != null && held, storageBlocked, cleanupFailed,
+            journal != null && held, storageBlocked, cleanupFailed, journal != null && sessionGone, serverFull,
         )
     }
 
@@ -643,11 +666,17 @@ class KeyframeUploader(
         val result = withRetries(job.generation) { watcher -> target.postKeyframe(id, job.index, jpeg, meta, watcher) }
         synchronized(lock) {
             if (job.generation != generation) return
-            if (result !is CallResult.Ok && journal != null) held = true
+            if (journal != null && result !is CallResult.Ok) {
+                if (result is CallResult.Fail && (result.kind == FailKind.TOO_LARGE || result.kind == FailKind.REJECTED)) {
+                    refused += job.index
+                    if (!recovering && refused.size >= TOO_LARGE_IN_A_ROW) held = true
+                } else held = true
+            }
             if (!(result is CallResult.Fail && result.kind == FailKind.TOO_LARGE)) tooLargeInARow = 0
             when (result) {
                 is CallResult.Ok -> {
-                    journal?.confirm(job.index, frameEpoch!!)
+                    journal?.confirm(job.index, frameEpoch!!, refused)
+                    refused.clear()
                     sent++
                 }
                 is CallResult.Retry -> {
@@ -663,11 +692,14 @@ class KeyframeUploader(
                             signInRequired = true
                             state = State.FAILED
                         }
+                        // The rest of the walk is kept here, as in an outage. After Stop the person says what becomes of it.
+                        FailKind.SESSION_GONE -> if (journal != null) sessionGone = true else state = State.FAILED
                         FailKind.NOT_FOUND -> state = State.FAILED
                         FailKind.TOO_LARGE -> {
                             tooLargeInARow++
                             // This frame is skipped. Only a full session stops the offers: nothing later would fit it.
-                            if (sessionOverBudget(jpeg, meta, result.maxBytes) || tooLargeInARow >= TOO_LARGE_IN_A_ROW) sessionFull = true
+                            if (sessionOverBudget(jpeg, meta, result.maxBytes)) serverFull = true
+                            if (serverFull || (journal == null && tooLargeInARow >= TOO_LARGE_IN_A_ROW)) sessionFull = true
                         }
                         FailKind.REJECTED, FailKind.BAD_RESPONSE -> Unit
                     }
@@ -684,18 +716,23 @@ class KeyframeUploader(
         }
     }
 
-    /** Reopen only when no session ID was ever checkpointed. The first frame cannot leave before that checkpoint. */
+    /** Reopen only when no session ID was ever checkpointed. The first frame cannot leave before that checkpoint.
+     * A walk that the server no longer has is given back that state, once the person chose a new scan for it. */
     private fun recover(job: Recover) {
         val saved = job.saved
         val indices = saved.indices()
         val plan = saved.plan()
         check(plan["filing"] == saved.initialPlan["filing"])
+        if (job.asNew) saved.startOver()
         synchronized(lock) {
             if (job.generation != generation) return
             sessionId = saved.session
             sent = saved.sent
             frameEpoch = saved.epoch
             queuedFrames = indices.size
+            failed = saved.refused
+            refused.clear()
+            serverFull = false
             if (sent == 0 && indices.isEmpty()) {
                 failLocked("No recoverable frames. Withdraw to clear this scan.", false)
                 return
@@ -722,12 +759,21 @@ class KeyframeUploader(
         val epoch: Int?
         val (id, target, confirmed) = synchronized(lock) {
             if (job.generation != generation) return
+            // Photos the server will not take do not block the save of those it has.
+            if (state == State.FINALIZING && restRefused()) {
+                epoch = frameEpoch
+                return@synchronized Triple(sessionId!!, client!!, sent)
+            }
             // An empty, failed open has no recoverable photos. It must not block the next walk.
             if (journal != null && sent == 0 && journal!!.pending == 0 && (sessionId == null || state == State.FAILED)) {
                 journal!!.retire()
                 journal = null
             }
             if (state != State.FINALIZING) return
+            if (sessionGone) {
+                failLocked("No longer on the server. Save as new or withdraw.", signInRequired)
+                return
+            }
             val id = sessionId
             if (journal != null && (held || writing != 0 || journal!!.indices().isNotEmpty())) {
                 failLocked("Photos waiting. Retry save or withdraw.", signInRequired)
@@ -762,6 +808,7 @@ class KeyframeUploader(
                 is CallResult.Fail -> {
                     lastError = "Finalize failed: ${result.reason}"
                     if (result.kind == FailKind.SIGN_IN_REQUIRED) signInRequired = true
+                    if (result.kind == FailKind.SESSION_GONE) sessionGone = true
                     state = State.FAILED
                 }
                 is CallResult.Retry -> {
@@ -770,6 +817,14 @@ class KeyframeUploader(
                 }
             }
         }
+    }
+
+    /** True when the server has part of a walk and will not take what is left of it here. Guarded by lock. */
+    private fun restRefused(): Boolean {
+        val saved = journal ?: return false
+        if (sent == 0 || held || writing != 0) return false
+        val left = saved.indices().size
+        return left > 0 && (serverFull || left == refused.size)
     }
 
     /** Guarded by lock. */

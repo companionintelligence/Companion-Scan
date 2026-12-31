@@ -114,7 +114,11 @@ class ScanServerClientTest {
         val tooLarge = ScanServerClient.classify(413, """{"error":"session keyframes would exceed 2147483648 bytes"}""") as CallResult.Fail
         assertEquals(FailKind.TOO_LARGE, tooLarge.kind)
         assertTrue(tooLarge.reason.contains("would exceed"))
-        assertEquals(FailKind.NOT_FOUND, (ScanServerClient.classify(404, "") as CallResult.Fail).kind)
+        // Only the server's own words say that the session is gone (server/main.ts, sessionUnread).
+        assertEquals(FailKind.SESSION_GONE, (ScanServerClient.classify(404, """{"error":"Session not found"}""") as CallResult.Fail).kind)
+        for (body in listOf("", "Session not found", """{"error":"Not Found"}""", """{"error":"Selected Place was not found"}""")) {
+            assertEquals(body, FailKind.NOT_FOUND, (ScanServerClient.classify(404, body) as CallResult.Fail).kind)
+        }
         assertEquals(FailKind.REJECTED, (ScanServerClient.classify(400, "") as CallResult.Fail).kind)
     }
 

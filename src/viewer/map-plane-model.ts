@@ -114,6 +114,8 @@ export const MAP_PLANE_CONCURRENT_TILES = 4
 
 /** The zoom a basemap check reads its two tiles at, or the provider's deepest when that is coarser: the zooms a Place is seen at. */
 export const PLANE_CHECK_ZOOM = 18
+/** The deepest zoom vector tiles are drawn at: a tile about 50 m wide. They stay sharp past the provider's own deepest. Adopted, not measured (ADR 0005 rule 5). */
+export const VECTOR_PLANE_ZOOM = 19
 
 // ── The frame ────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -643,7 +645,6 @@ export class PlaneBasemap {
       let config = normalizeBasemap((settings as { basemap?: unknown }).basemap)
       if (config.problem) return this.show({ state: 'misconfigured', problem: config.problem })
       if (config.kind === 'none') return this.show({ state: 'none' })
-      if (config.kind === 'vector') return this.show({ state: 'unsupported' })
       // Tiles the Scan server fetches are asked of the server: the provider never sees this device, so it is not asked about.
       if (config.proxiedFrom !== undefined) config = { ...config, urlTemplate: this.deps.serverUrl(config.urlTemplate) }
       this.config = config
@@ -677,7 +678,7 @@ export class PlaneBasemap {
       const read = (tileX: number) => this.deps.fetchTile(access.sign(tileUrl(this.config.urlTemplate, { z: zoom, x: tileX, y }, false)), access.credentials)
       const [first, second] = await Promise.all([read(x), beside === x ? Promise.resolve(null) : read(beside)])
       if (mine !== this.generation || this.disposed) return this.status
-      const verdict = judgeTiles(first, second)
+      const verdict = judgeTiles(first, second, this.config.kind === 'vector' ? 'vector' : 'raster')
       if (!verdict.ok) {
         return this.show({ state: 'provider-problem', host, problem: verdict.problem, httpStatus: verdict.httpStatus, requiresKey: this.config.requiresKey })
       }
@@ -780,8 +781,6 @@ export function planeBasemapWords(status: BasemapStatus): { headline: string; de
       return { headline: 'Basemap settings unavailable', detail: `The Scan server did not send them. ${GRID_INSTEAD}` }
     case 'misconfigured':
       return { headline: 'Basemap setting is not valid', detail: `${basemapProblemText(status.problem)} ${GRID_INSTEAD}` }
-    case 'unsupported':
-      return { headline: 'Vector tiles are not supported in this build', detail: GRID_INSTEAD }
     case 'needs-consent':
       return {
         headline: `Show map tiles from ${status.host}?`,

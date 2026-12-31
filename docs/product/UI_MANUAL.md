@@ -10,7 +10,7 @@ See the [interface standard](SCAN_INTERFACE.md) for headset sign-in, model selec
 | --- | --- | --- |
 | Connect a phone or switch accounts | **Home → Settings → Account** when sign-in is enabled. Choose **Scan sign-in QR** or **Enter code**. Cancel to keep the old account. Behind a [Companion Hub's login](../operations/COMPANION_HUB.md#how-the-apps-reach-scan-on-a-hub), sign out and sign in with the account instead. | [Paired and first-run cases](../../tests/mock-pair-entry.spec.ts) |
 | Change the photo destination | Under **Settings → Your server**, check the server address and **Photos for 3D** before sending media. | [Settings](../../tests/mock-footprint-settings.spec.ts) |
-| Manage a space | Use the Place name to switch spaces. **More → Place settings** shows its name, type, rooms and marks. | [Home](../../tests/mock-footprint-home.spec.ts) |
+| Manage a space | The app icon opens **Places**, a list or a map of every Place. In a Place, **Details** holds its name, type, address, notes, rooms, scans, map position and marks. | [Home](../../tests/mock-footprint-home.spec.ts) |
 | Line up two walks | On a supported phone, open **Set sync point**. Mark the start and a second point in the same direction on both walks. | [Floor guide](../../tests/mock-native-ar.spec.ts) |
 | Check what was seen | Open the map for coverage, **Things** for sightings or the green orb to find a tag. | [Rehearsals](SCANNER_REHEARSALS.md) |
 | Compare two angles | Keep Ask open after a connected reply. Ask “What changed since the previous view?” and inspect the review flags. After a tracking gap, ask a new question first. | [One-turn comparison](../operations/SCENE_COMPANION.md#compare-live-counts) · [Client checks](../../tests/mock-rescan-guide.spec.ts) |
@@ -320,8 +320,9 @@ The Export actions are off until there is an object, and say why (`tests/mock-ux
 
 ![Past scans](ui-manual/history-drawer.png)
 
-A bottom sheet like the scan sheet (`#history-drawer`, `src/ui/history.ts`). Nothing opens it on the phone since the
-Room page's **Scans** took its place (wave 29's 0011); the code is still there. The sessions come first, each with **Load** and **Delete** (Delete asks first); a header tap
+A bottom sheet like the scan sheet (`#history-drawer`, `src/ui/history.ts`). Since the Room page's **Scans** took its
+place (wave 29's 0011), only **Past scans** on Home's card about an earlier scan opens it on the phone. Back closes it, as
+it closes the other sheets (`wp-ar-run-views.test.ts`, `mock-session-reload.spec.ts`). The sessions come first, each with **Load** and **Delete** (Delete asks first); a header tap
 expands the session's objects. The map of scan locations sits under the list: a basemap only when the Scan server names
 one (`MAP_TILE_SOURCE`), otherwise pins on a blank canvas.
 

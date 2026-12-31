@@ -14,13 +14,14 @@ import { runPanopticScan, sessionKeyframes } from '../../../server/panoptic/pano
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 import { makeTempDir } from '../../../server/fs_util.ts'
+import { noFileLinks } from '../../support/links.ts'
 
 /** The keyframe names a worker was started with, in the order they were given with --frame. */
 function framesPassed(args: string[]): string[] {
   return args.flatMap((arg, i) => (args[i - 1] === '--frame' ? [arg] : []))
 }
 
-test('sessionKeyframes: a symlink to a keyframe file is listed, as the worker lists it', async () => {
+test('sessionKeyframes: a symlink to a keyframe file is listed, as the worker lists it', { skip: noFileLinks }, async () => {
   const root = await makeTempDir({ prefix: 'wp-j5-panoptic-link-' })
   const dir = root + '/session'
   try {
@@ -35,7 +36,7 @@ test('sessionKeyframes: a symlink to a keyframe file is listed, as the worker li
   }
 })
 
-test('sessionKeyframes: a symlinked last keyframe can be one of the spread picks', async () => {
+test('sessionKeyframes: a symlinked last keyframe can be one of the spread picks', { skip: noFileLinks }, async () => {
   const root = await makeTempDir({ prefix: 'wp-j5-panoptic-link-' })
   const dir = root + '/session'
   try {
@@ -60,8 +61,8 @@ test('sessionKeyframes: a broken link and a link to a folder are left out, as th
     await fs.mkdir(dir)
     await fs.mkdir(root + '/a-folder')
     await fs.writeFile(dir + '/kf-00000.jpg', '')
-    await fs.symlink(root + '/missing.jpg', dir + '/kf-00001.jpg')
-    await fs.symlink(root + '/a-folder', dir + '/kf-00002.jpg')
+    await fs.symlink(root + '/missing.jpg', dir + '/kf-00001.jpg', 'junction')
+    await fs.symlink(root + '/a-folder', dir + '/kf-00002.jpg', 'junction')
     await fs.writeFile(dir + '/kf-00003.jpg', '')
     assertEquals(await sessionKeyframes(dir, 64), ['kf-00000.jpg', 'kf-00003.jpg'])
   } finally {
@@ -69,7 +70,7 @@ test('sessionKeyframes: a broken link and a link to a folder are left out, as th
   }
 })
 
-test('runPanopticScan: a symlinked keyframe is passed to the worker by name, in capture order', async () => {
+test('runPanopticScan: a symlinked keyframe is passed to the worker by name, in capture order', { skip: noFileLinks }, async () => {
   const root = await makeTempDir({ prefix: 'wp-j5-panoptic-link-' })
   const dir = root + '/session'
   const panopticDir = root + '/worker'
@@ -83,7 +84,7 @@ test('runPanopticScan: a symlinked keyframe is passed to the worker by name, in 
     let seenArgs: string[] = []
     await runPanopticScan({
       sessionDir: dir,
-      python: '/bin/sh',
+      python: process.execPath, // exists and is executable; the seam runs instead
       panopticDir,
       maxFrames: 64,
       _spawn: (_bin, args) => {

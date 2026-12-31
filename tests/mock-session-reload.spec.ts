@@ -180,6 +180,37 @@ test.describe('scan persistence across a reload', () => {
     expect(after?.count).toBe(original!.count)
   })
 
+  test('Back closes Past scans over Home, and is not spent on it once it is shut another way (#962)', async ({ page }) => {
+    await startArScan(page)
+    await page.evaluate(() => (window as unknown as { __playwright_hooks: { placeThings(things: object[]): Promise<boolean> } })
+      .__playwright_hooks.placeThings([{ label: 'bench', x: 0.4, y: 0.6, z: -8 }]))
+    await expect.poll(() => thingsCount(page)).toBe(1)
+
+    // The app is stopped during the walk. Home's card about it opens the drawer.
+    await page.reload()
+    const card = page.getByRole('button', { name: 'Past scans' })
+    const drawer = page.locator('#history-drawer')
+    await expect(card).toBeVisible({ timeout: 30_000 })
+    await bootComplete(page)
+    // How many layers the page's Back has to close (src/ui/fp/back-stack.ts).
+    const depth = () => page.evaluate(() => (history.state as { fpDepth?: number } | null)?.fpDepth ?? 0)
+    const home = await depth()
+    await card.click()
+    await expect(drawer).toHaveClass(/open/)
+    expect(await depth()).toBe(home + 1)
+    await page.goBack()
+    await expect(drawer).not.toHaveClass(/open/)
+    await expect(page.locator('#start-ar-btn')).toBeVisible()
+
+    await openScanHistory(page)
+    await page.locator('#history-close').click()
+    await expect(drawer).not.toHaveClass(/open/)
+    await expect.poll(depth, 'the next Back is Home\'s own').toBe(home)
+    // Home is live again under it: a tap reaches Scan a room and the walk starts.
+    await page.locator('#start-ar-btn').click()
+    await expect(page.locator('#start-screen')).toHaveCount(0, { timeout: 30_000 })
+  })
+
   test('a scan taken after a reload exports only what that scan found', async ({ page }) => {
     await recordUploadMetadata(page)
 

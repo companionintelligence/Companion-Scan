@@ -40,6 +40,9 @@
  * renewal that gets no answer is not tried again for ten seconds. `invalid_grant` or `invalid_client` means the sign-in
  * has ended at the Portal, and it is dropped here too.
  *
+ * Only the page that sent a renewal gets its answer, so Home and the editor go to another page of the app through
+ * {@link leavePage}, which waits for it. An app that is closed in between still loses the new pair, and its sign-in with it.
+ *
  * The renewal is a form, as the Portal documents it. The Portal looks for a token request's client in a form body
  * (CI-Portal createAuth.ts, buildTrustedClients), and its refresh grant knows a device app's client only when it is
  * found there, so the same request as JSON would be refused. The phone apps send it over native HTTP, where no CORS
@@ -61,6 +64,8 @@ export const PORTAL_CLIENT_ID = 'companion-unity-scan'
 export const RENEW_MARGIN_MS = 60_000
 /** How long after a renewal that got no answer the next one may be tried. */
 export const RETRY_AFTER_FAILURE_MS = 10_000
+/** How long a page being left waits for its renewal ({@link leavePage}). */
+export const LEAVE_WAIT_MS = 5_000
 /** The appliance audience the Portal puts in a token addressed to a Hub or a self-hosted server. */
 export const DEVICE_AUDIENCE_PREFIX = 'urn:ci:device:'
 
@@ -642,6 +647,24 @@ async function renew(known: SessionState, options: RenewOptions): Promise<RenewR
   }
   known.retryAt = now() + RETRY_AFTER_FAILURE_MS
   return 'failed'
+}
+
+/**
+ * Leaves this page with `go`: at once, or, with a renewal on the wire, once its new pair is kept, so the next page doesn't
+ * send the refresh token this one has spent. Waits LEAVE_WAIT_MS at most.
+ */
+export function leavePage(go: () => void): void {
+  const renewing = state?.renewing
+  if (!renewing) {
+    go()
+    return
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, LEAVE_WAIT_MS) })
+  void Promise.race([renewing, late]).then(() => {
+    clearTimeout(timer)
+    go()
+  })
 }
 
 /**

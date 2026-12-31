@@ -11,6 +11,7 @@ import { accountTools } from '../../../server/agent_mcp/account_tools.ts'
 import { cameraBinding, cameraBundle, lens, withRenderSlot } from '../../../server/agent_mcp/splat_camera.ts'
 import { raster } from '../../../server/agent_mcp/splat_raster.ts'
 import { SPLAT_PLY_PROPERTIES } from '../../../server/splat/splat_ply_stats.ts'
+import { noFileLinks } from '../../support/links.ts'
 
 const sessionId = 'sess-demo-test',
   glbFilename = 'study.glb'
@@ -124,9 +125,11 @@ test('MCP validates grant, ownership, linked session, file type, checksums, scan
   await link(model, model + '.copy')
   assert.equal(await s.render(id, view), null)
   await unlink(model)
-  await symlink(model + '.copy', model)
-  assert.equal(await s.render(id, view), null)
-  await unlink(model)
+  await t.test('a model that is a link', { skip: noFileLinks }, async () => {
+    await symlink(model + '.copy', model)
+    assert.equal(await s.render(id, view), null)
+    await unlink(model)
+  })
   await writeFile(model, 'other model')
   assert.equal(await s.render(id, view), null)
   await writeFile(model, bytes)

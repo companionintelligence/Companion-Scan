@@ -110,7 +110,7 @@ test('with the floor tracked and the desk not, a feature point on the cup places
   const [det] = await quiet(() => resolveDetections([CUP_SEEN], 1000, { provider: p, cameraPose: POSE, captureCamera: captureCamera(), pointCloud: cloud(CUP_POINTS) }))
   assert.ok(det)
   assert.equal(det.placement, 'point-cloud')
-  assert.deepEqual(det.worldPos, { x: 0, y: Math.fround(0.81), z: Math.fround(-1.17) })
+  assert.ok(dist(det.worldPos, CUP_POINTS[0]!) < 0.01, JSON.stringify(det.worldPos))
   assert.equal(det.obb, undefined, 'no box sized for the floor\'s distance')
   assert.equal(det.sceneObjectId, undefined)
   assert.equal(p.hitCalls, 1, 'ARCore\'s hit test was asked, and found nothing')

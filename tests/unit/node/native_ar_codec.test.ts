@@ -225,8 +225,10 @@ test('both plugins send the display-oriented pose in every pose event and captur
   const transforms = [...java.matchAll(/put\("transform", ([^;]+)\);/g)].map((m) => m[1]!)
   assert.equal(transforms.length, 2, 'the pose event and the captured frame')
   for (const value of transforms) assert.equal(value, 'transformOf(camera.getDisplayOrientedPose())')
-  // An anchor's getPose() is a world pose and stays; the camera's is the sensor's, and is not sent.
-  assert.doesNotMatch(java, /camera\.getPose\(\)/, "ARCore's sensor pose is not sent")
+  // An anchor's getPose() is a world pose and stays. The camera's is the sensor's. Its rotation tells a turned display from a
+  // tracking jump, and is sent once, under its own name, never as the pose.
+  assert.deepEqual([...java.matchAll(/[^\n]*camera\.getPose\(\)[^\n]*/g)].map((m) => m[0].trim()),
+    ['event.put("sensorRotation", toJson(camera.getPose().getRotationQuaternion()));'])
 
   const swift = codeOf(read('mobile/ios/App/App/ScanARPlugin.swift'))
   const sent = [...swift.matchAll(/"transform": ([^\n]+),\n/g)].map((m) => m[1]!.trim())
@@ -239,6 +241,29 @@ test('both plugins send the display-oriented pose in every pose event and captur
   const sensorRotation = /"sensorRotation": ScanARPlugin\.quaternion\(of: frame\.camera\.transform\),/g
   assert.equal([...swift.matchAll(sensorRotation)].length, 1)
   for (const use of swift.replace(sensorRotation, '').matchAll(/camera\.transform[^\n]*/g)) assert.match(use[0], /^camera\.transform\.columns\.3/)
+})
+
+test('the Android plugin tells ARCore how the display is turned, and turns the JPEG, its depth map and its lens by that', () => {
+  // Portrait is only asked for: Android 16 does not hold an app to it on a display of 600 dp or more.
+  const java = codeOf(read('mobile/android/app/src/main/java/com/companionintelligence/scan/ScanARRenderer.java'))
+  assert.match(java, /int rotation = display != null \? display\.getRotation\(\) : displayRotation;/)
+  const geometry = [...java.matchAll(/session\.setDisplayGeometry\(([^;]+)\);/g)].map((m) => m[1]!)
+  assert.deepEqual(geometry, ['rotation, viewWidth, viewHeight'])
+  assert.match(java, /followDisplay\(\);\s*Frame frame;\s*try \{\s*frame = session\.update\(\);/, 'before the frame that is drawn with it')
+  assert.match(java, /int turn = ScanARRules\.imageTurn\(sensorOrientation, displayRotation\);/)
+  for (const use of ['isQuarterTurn(turn)', 'rotateNv21(nv21, imageW, imageH, turn)', 'depth.encode(turn)', 'rotatedImageIntrinsics(camera, imageW, imageH, turn)']) {
+    assert.ok(java.includes(use), use)
+  }
+})
+
+test('the Android plugin tells the page of half a turn too, which can leave the camera view where it was', () => {
+  const plugin = codeOf(read('mobile/android/app/src/main/java/com/companionintelligence/scan/ScanARPlugin.java'))
+  assert.match(plugin, /cameraTurn = ScanARRules\.imageTurn\(sensorOrientation\(\), /)
+  const refit = plugin.slice(plugin.indexOf('private void refitCamera()'), plugin.indexOf('private JSObject startResult()'))
+  assert.match(refit, /int turnBefore = cameraTurn;\s*fitCamera\(web\);/, 'read before the new fit')
+  const unchanged = [...refit.slice(refit.indexOf('fitCamera(web);')).matchAll(/if \((.+)\) return;/g)].map((m) => m[1])
+  assert.deepEqual(unchanged, ['Arrays.equals(before, cameraRect) && turnBefore == cameraTurn'])
+  assert.match(refit, /emit\("viewport", startResult\(\)\);/)
 })
 
 // ── decodeLidarEvent: the LiDAR layer's points, as the iOS plugin writes them ────────────────────────────────────────────────────

@@ -1,0 +1,4 @@
+# The compiler of every build, on a developer's machine and in .github/workflows/desktop-build.yml and native-release.yml.
+# Raise it on its own, with a run of desktop-build.yml, which runs the tests and the lints with it.
+[toolchain]
+channel = "1.101.0"

@@ -10,6 +10,7 @@ import { comparable, measuredMemory } from '../agent_mcp/nearby_memory.ts'
 
 export const sightingQuery = z.strictObject({
   reference: z.string().regex(/^[a-f0-9]{32}$/),
+  fromReference: z.string().regex(/^[a-f0-9]{32}$/).optional(),
   scanIds: z.array(z.string().min(1).max(160)).min(1).max(64)
     .refine(ids => new Set(ids).size === ids.length).optional(),
 })

@@ -501,9 +501,10 @@ test.describe('Spatial authoring', () => {
       asked.push(dialog.message())
       void dialog.dismiss()
     })
-    await page.route('**/authenticate/whoami', (route) => signIn
+    await page.route(/\/authenticate\/whoami(\?optional=1)?$/, (route) => signIn
       ? route.fulfill({ json: { email: 'second@example.com', name: 'Second' } })
       : route.fulfill({ status: 404, json: {} }))
+    await page.route('**/authenticate/status', (route) => route.fulfill({ json: { enabled: signIn } }))
     await page.route(/\/worlds\/default\/share(\?.*)?$/, (route) => route.fulfill({ json: { worldId: WORLD_ID, shareSlug: WORLD_SLUG, role, links: LINKS } }))
     await page.route(/\/worlds\/default\/scene-graph(\?.*)?$/, (route) => route.fulfill({ json: graph }))
     await page.route(/\/worlds\/default\/scene-graph\/publish(\?.*)?$/, (route) => {

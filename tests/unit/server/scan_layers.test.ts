@@ -25,6 +25,10 @@ import { buildSplatLayerGlb, splatLayerPlacement } from '../../../server/layers/
 import { removeScanFiles } from '../../../server/scan_deletion.ts'
 import { isDerivedScanFile, layerFileName, layerOwnerScanFile, layersIndexName, type ScanLayerRecord } from '../../../src/shared/scan-layers.ts'
 import { SPLAT, SPZ, pointsScanDocument, scanWithSplatDocument, splatDocument, withNestedSplatExtension, writeGlb } from './layers_fixture.ts'
+import { cannotRemoveFromReadOnlyFolder } from './read_only_folders.ts'
+
+/** Root can write anywhere, and Windows knows no read-only folder, so a test that makes its failure that way is ignored there, not passed. */
+const CAN_MAKE_A_PERMISSION_FAILURE = await cannotRemoveFromReadOnlyFolder()
 
 const SCAN = '100_room.glb'
 const CREATED = '2026-12-05T10:00:00.000Z'
@@ -131,7 +135,13 @@ test('the index: writers that overlap each keep their record, in the order they 
       upsertScanLayer(dir, SCAN, { ...lidar, count: 8 }),
     ])
     assertEquals((await readScanLayers(dir, SCAN)).layers.map((layer) => [layer.id, layer.count]), [['gaussian-splat', 9], ['lidar-points', 8]])
-    // A write that fails says so to its caller, and the next goes ahead.
+  })
+})
+
+test('the index: a write that fails says so to its caller, and the next goes ahead', { skip: !CAN_MAKE_A_PERMISSION_FAILURE && 'this account can write in a read-only folder' }, async () => {
+  await withDir(async (dir) => {
+    const lidar = await writeLidarLayer(dir)
+    await upsertScanLayer(dir, SCAN, { ...await writeSplatLayer(dir), count: 9 })
     await fs.chmod(dir, 0o500)
     try {
       await assertRejects(() => upsertScanLayer(dir, SCAN, { ...lidar, count: 1 }))

@@ -14,7 +14,7 @@
  */
 import { assert, assertEquals, assertFalse, assertStringIncludes } from './assert.ts'
 import { REPO_ROOT } from '../../../server/repo-root.ts'
-import { basemapFromEnv, noBasemap, normalizeBasemap } from '../../../src/geo/tile-source.ts'
+import { basemapFromEnv, normalizeBasemap, noBasemap, STREET_MAP } from '../../../src/geo/tile-source.ts'
 import * as fs from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { makeTempDir } from '../../../server/fs_util.ts'
@@ -138,16 +138,25 @@ function assertMachineReport(body: Record<string, unknown>): void {
   }
 }
 
-test('GET /capabilities with MAP_TILE_SOURCE unset says there is no basemap, and names no provider', async () => {
+test('GET /capabilities with MAP_TILE_SOURCE unset makes no map provider available', async () => {
   const server = await startServer({})
   try {
     const reply = await server.get('/capabilities?versions=0')
     assertEquals(reply.status, 200, reply.text.slice(0, 500))
     const body = reply.json()
     assertMachineReport(body)
-    assertEquals(body.basemap, noBasemap(), 'the default is no tiles: nothing for a map to request')
-    assertFalse(/https?:\/\//.test(JSON.stringify(body.basemap)), 'no address in the default')
+    assertEquals(body.basemap, noBasemap())
     assertFalse(server.log().includes('MAP_TILE_SOURCE'), 'an unset variable is not a warning')
+  } finally {
+    await server.stop()
+  }
+})
+
+test('GET /capabilities offers the Portal street map only when enabled', async () => {
+  const server = await startServer({ MAP_TILE_SOURCE: 'portal' })
+  try {
+    const body = (await server.get('/capabilities?versions=0')).json()
+    assertEquals(body.basemap, { ...STREET_MAP, urlTemplate: '/map-tiles/{z}/{x}/{y}', proxiedFrom: 'hub.ci.computer' })
   } finally {
     await server.stop()
   }

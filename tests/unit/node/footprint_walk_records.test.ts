@@ -136,6 +136,13 @@ test('a deleted scan leaves the record while another save of the same walk waits
   assert.deepEqual(left(), ['shared'])
 })
 
+test('several scans deleted at once take a record they share', async () => {
+  const { store, left } = phone({ shared: { things: ['run-1', 'run-2'] }, other: { things: ['run-1'] } })
+  const deleted = [row('queued', walk('shared', 'run-1')), row('failed', walk('shared', 'run-2'))]
+  assert.deepEqual(await forgetWalks([row('queued', walk('other'))], store, { deleted }), ['shared'])
+  assert.deepEqual(left(), ['other'])
+})
+
 test('one record that can\'t be deleted stays and the others still go', async () => {
   const { store, refuse, left } = phone({ stuck: { things: ['run-1'] }, sent: { things: ['run-1'] } })
   refuse.add('stuck')
@@ -146,10 +153,22 @@ test('one record that can\'t be deleted stays and the others still go', async ()
 test('only the save that ends a walk marks its row and the scanner clears after a resume, a send and a Delete', () => {
   const main = read('src/main.ts')
   assert.equal((main.match(/walk: \{ sessionId: store\.sessionId, arRunId: store\.arRunId \}/g) ?? []).length, 1)
-  assert.match(main, /walk: \{ sessionId: store\.sessionId, arRunId: store\.arRunId \} \} : \{\}\) \},\n\s*\{ download: false, upload: !noServer, filenamePrefix: noServer \? keptModelPrefix\(partial\) : 'room-scan', autoSaved: false \}/)
+  assert.match(main, /walk: \{ sessionId: store\.sessionId, arRunId: store\.arRunId \} \} : \{\}\) \},\n\s*\{ download: false, upload: !noServer, filenamePrefix: noServer \? keptModelPrefix\(partial\) : 'room-scan', autoSaved: false, hold \}/)
   const resumed = main.indexOf('await store.resumeLatestSession(')
   const cleared = main.indexOf('clearWalks = async (options) =>')
   assert.ok(resumed > 0 && cleared > resumed, 'the walk being gone on with is known before anything goes')
   assert.match(main, /announceScanUploaded\(filename, objectIds\)\n\s*if \(sync\) showToast\(document, syncNews\(sync\)\)\n\s*void clearWalks\(\)/)
   assert.match(main, /clearWalks\(\{ deleted: row, walkEnded: closed !== undefined \}\)/)
+})
+
+test('both ways to delete what this phone sent take the scans it has not sent, with their records', () => {
+  const main = read('src/main.ts')
+  const drop = main.slice(main.indexOf('async function dropUnsentScans('), main.indexOf('\n}\n', main.indexOf('async function dropScansHere(')))
+  assert.match(drop, /deletedWalks\?\.postMessage\(sessionIds\)\n\s*return dropScansHere\(sessionIds\)/, 'the tab that keeps the scans is told too')
+  assert.match(drop, /scanOutbox\?\.discardSessions\(sessionIds\)/)
+  assert.match(drop, /clearWalks\(\{ deleted: dropped \}\)/)
+  const settings = main.slice(main.indexOf('openSettingsScreen({'), main.indexOf('\n  })\n', main.indexOf('openSettingsScreen({')))
+  assert.match(settings, /\n    dropScans: dropUnsentScans,\n/, 'Settings on Home, where no scanner has mounted')
+  const mount = main.slice(main.indexOf('mountKeyframeFrames({'), main.indexOf('\n  })\n', main.indexOf('mountKeyframeFrames({')))
+  assert.match(mount, /store\.forgetServerSessions\(sessionIds\)\n\s*return dropUnsentScans\(sessionIds\)/, 'during a walk, which goes on and can be saved')
 })

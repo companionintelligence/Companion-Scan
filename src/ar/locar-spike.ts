@@ -59,7 +59,7 @@ function render(hook: LocarSpikeHook): void {
 const app = new LocAR.App({
   cameraOptions: { hFov: 60, near: 0.1, far: 5000 },
   videoConstraints: { video: { facingMode: 'environment' } },
-  // locar asks for orientation permission, with a tap, only where the browser requires it (iOS and iPadOS).
+  // locar asks for orientation permission, with a tap, only where the browser requires it (iOS, iPadOS and newer Chrome).
   deviceOrientationOptions: { enabled: true, enablePermissionDialog: true, smoothingFactor: 0.2 },
 })
 

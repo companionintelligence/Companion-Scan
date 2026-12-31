@@ -18,6 +18,7 @@ import { helperPlace, placeSearch } from '../../../src/shared/place-link.ts'
 import { shareText, type ShareEnv } from '../../../src/shared/share-text.ts'
 import { contextText } from '../../../src/ui/fp/camera-copy.ts'
 import { downloadFile } from '../../../src/ui/fp/download-file.ts'
+import { memoryAddress, memoryKeepLine, type MemoryKeepState } from '../../../src/ui/fp/memory-keep.ts'
 import * as words from '../../../src/ui/fp/share-copy.ts'
 import type { WorldJob, WorldMember, WorldProject } from '../../../src/world/types.ts'
 
@@ -51,7 +52,7 @@ test('A29: the sheet\'s words are the design\'s, with the place and the server n
   assert.equal(words.helperTitle('Home'), 'Scan into Home from another phone')
   assert.equal(words.scanInto('Home'), 'Scan into Home?')
   assert.equal(words.scanIntoBody('Home', 'beta-red'), 'This link opens the scanner for Home on beta-red. Your access depends on the server settings.')
-  assert.equal(words.memoryLine('Home'), 'Sends Home\'s rooms and things to your Memory.')
+  assert.equal(words.memoryLine('Home'), 'Sends every scan of Home once. You see what goes first.')
 })
 
 test('A30: the page\'s words are the design\'s', () => {
@@ -304,11 +305,33 @@ test('a push that went without the 3D model is told apart by the reason the serv
   assert.equal(modelLeftOut(pushed('p', { glbFileId: null, glbSkippedReason: tooLarge })), 'failed')
 })
 
-test('Sent to your Memory without a 3D model says how many went without and why', () => {
-  assert.equal(words.memorySentWithoutModels(1, 1, 'too-big', 'beta-red'), 'Sent to your Memory without the scan\'s 3D model. It\'s bigger than beta-red sends to Memory.')
-  assert.equal(words.memorySentWithoutModels(2, 2, 'refused', 'beta-red'), 'Sent to your Memory without the scans\' 3D models. Memory didn\'t take them.')
-  assert.equal(words.memorySentWithoutModels(2, 3, 'missing', 'beta-red'), 'Sent to your Memory without 2 of the 3 scans\' 3D models. beta-red no longer has their files.')
-  assert.equal(words.memorySentWithoutModels(1, 3, 'failed', 'beta-red'), 'Sent to your Memory without 1 of the 3 scans\' 3D models. beta-red couldn\'t send it.')
+test('Sent to Companion Memory without a 3D model says how many went without and why', () => {
+  assert.equal(words.memorySentWithoutModels(1, 1, 'too-big', 'beta-red'), 'Sent to Companion Memory without the scan\'s 3D model. It\'s bigger than beta-red sends to Memory.')
+  assert.equal(words.memorySentWithoutModels(2, 2, 'refused', 'beta-red'), 'Sent to Companion Memory without the scans\' 3D models. Memory didn\'t take them.')
+  assert.equal(words.memorySentWithoutModels(2, 3, 'missing', 'beta-red'), 'Sent to Companion Memory without 2 of the 3 scans\' 3D models. beta-red no longer has their files.')
+  assert.equal(words.memorySentWithoutModels(1, 3, 'failed', 'beta-red'), 'Sent to Companion Memory without 1 of the 3 scans\' 3D models. beta-red couldn\'t send it.')
+})
+
+test('Share says that all scans are sent only when each went as it is now, with its 3D files', () => {
+  const keep: MemoryKeepState = { on: true, again: null, sent: 3, incomplete: 0, others: 0, scans: 3 }
+  assert.equal(memoryKeepLine('Home', keep), 'All 3 scans are sent.')
+  assert.equal(memoryKeepLine('Home', { ...keep, sent: 1, scans: 1 }), 'The scan is sent.')
+  assert.equal(memoryKeepLine('Home', { ...keep, sent: 2 }), '2 of 3 scans are sent as they are now.')
+  assert.equal(memoryKeepLine('Home', { ...keep, sent: 1, incomplete: 1, others: 1 }),
+    '1 of 3 scans are sent as they are now. 1 went without all its 3D files. 1 from other accounts doesn\'t go.')
+  assert.equal(memoryKeepLine('Home', { ...keep, on: false }), 'Each scan of Home goes there by itself.')
+  assert.equal(memoryKeepLine('Home', { ...keep, on: false, again: '2026-12-30T10:00:00.000Z' }), 'Nothing goes until you read what goes and turn it on again.')
+  assert.equal(memoryKeepLine('Home', keep, false), 'Nothing goes while no Memory is connected.')
+  // An older server also counts a scan that changed since, or went without its 3D files.
+  assert.equal(memoryKeepLine('Home', { ...keep, others: null }), 'Each scan of Home goes there by itself.')
+  assert.equal(memoryKeepLine('Home', { ...keep, sent: 0, scans: 0 }), 'Each scan of Home goes there by itself.')
+})
+
+test('the question names the Memory by an address a person can check, not by a Hub\'s name for it', () => {
+  assert.equal(memoryAddress('https://memory.example.ts.net/api'), 'memory.example.ts.net')
+  assert.equal(memoryAddress('http://192.168.1.20:4000'), '192.168.1.20:4000')
+  assert.equal(memoryAddress('http://gateway:8642/api'), null)
+  assert.equal(memoryAddress(undefined), null)
 })
 
 test('a full queue is asked again after the wait it names; any other refusal is not', () => {

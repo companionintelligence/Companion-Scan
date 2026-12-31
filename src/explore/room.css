@@ -59,6 +59,11 @@
   justify-items: end;
   gap: 6px;
 }
+/* Empty, it takes no room in the grid and is still there for a screen reader. */
+.page-explore #shareStatus:empty {
+  position: absolute;
+}
+.page-explore #shareStatus,
 .page-explore #formats,
 .page-explore #timeline,
 .page-explore #exports,

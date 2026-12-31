@@ -9,6 +9,12 @@ import type { ObservationPreview } from './evidence.ts'
 import { FieldWork, workTables } from './work.ts'
 
 const digest = (token: string): string => createHash('sha256').update(token).digest('hex')
+// Keep only an id reservation to prevent a delayed replay from restoring a
+// deleted photo. All private content and the recipient copy disappear together.
+const erase = `
+  UPDATE inbox SET title = NULL, entry = NULL, grantHash = NULL, expires = NULL,
+    capturedAt = 0, updatedAt = 0, receivedAt = 0, issuer = NULL, projection = NULL
+`
 export interface ObservationDetail {
   observation: FieldObservation
   receivedAt: number
@@ -194,13 +200,20 @@ export class ObservationStore {
   }
 
   forget(owner: ScanOwner, id: string, updatedAt: number): boolean {
-    // Keep only an id reservation to prevent a delayed replay from restoring a
-    // deleted photo. All private content and the recipient copy disappear together.
-    return !!this.open().prepare(`
-      UPDATE inbox SET title = NULL, entry = NULL, grantHash = NULL, expires = NULL,
-        capturedAt = 0, updatedAt = 0, receivedAt = 0, issuer = NULL, projection = NULL
-      WHERE subject = ? AND id = ? AND updatedAt = ? AND entry IS NOT NULL
-    `).run(owner.sub, id, updatedAt).changes
+    return !!this.open().prepare(`${erase} WHERE subject = ? AND id = ? AND updatedAt = ? AND entry IS NOT NULL`)
+      .run(owner.sub, id, updatedAt).changes
+  }
+
+  /** Every account's captures, for delete-all: one taken off the allowlist can
+   * no longer delete its own. Answers how many went. */
+  forgetAll(): number {
+    if (!existsSync(join(this.dir, 'observations.sqlite'))) return 0
+    const db = this.open()
+    // One at a time: SQLite keeps a copy of what a write erases until that write is done, and a full disk has no room for all of them.
+    const one = db.prepare(`${erase} WHERE rowid = ?`)
+    const all = db.prepare('SELECT rowid FROM inbox WHERE entry IS NOT NULL ORDER BY rowid').all()
+    for (const { rowid } of all) one.run(rowid as number)
+    return all.length
   }
 
   issue(owner: ScanOwner, id: string, updatedAt: number, preview: ObservationPreview, expires: number): string | null {

@@ -2,8 +2,9 @@
  * POST /ingest-video and /ingest-photos on the real server (server_core_harness.ts), S-08 of the 2026-12-02 iOS review:
  * each upload is written to disk as it arrives (server/multipart_stream.ts, whose own tests are multipart_stream.test.ts),
  * what is kept is byte for byte what was sent, a refused upload (over a byte, count or part cap) leaves nothing in the
- * scans folder's tmp, and an upload past INGEST_MAX_CONCURRENT is answered 503 with Retry-After (server/ingest_slots.ts).
- * What a stop of the server cut short is removed at the next start and by delete-all (server/scan_deletion.ts).
+ * scans folder's tmp, one whose frames or photos cannot be used leaves no session, and an upload past
+ * INGEST_MAX_CONCURRENT is answered 503 with Retry-After (server/ingest_slots.ts). What a stop of the server cut short
+ * is removed at the next start and by delete-all (server/scan_deletion.ts).
  *
  * A person clip of random bytes is a clip ffmpeg cannot read, and person mode keeps such a clip anyway, as it keeps any
  * clip whose thumbnails fail. That is what lets these tests send one without a real video. The same clip then shows the
@@ -15,7 +16,9 @@
 import { assert, assertEquals, assertStringIncludes } from './assert.ts'
 import { cannotRemoveFromReadOnlyFolder } from './read_only_folders.ts'
 import { defaultWorldTokens, type RunningServer, startServer, waitForJob } from './server_core_harness.ts'
+import { makeTempDir } from '../../../server/fs_util.ts'
 import { runCommand } from '../../../server/subprocess.ts'
+import sharp from 'sharp'
 import * as fs from 'node:fs/promises'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { type ClientRequest, createServer, type IncomingMessage, request } from 'node:http'
@@ -59,6 +62,11 @@ function personClip(clip: Uint8Array<ArrayBuffer>, poseTrack: string): FormData 
 /** Everything left in the scans folder's tmp, where both routes write their uploads. */
 async function leftInTmp(server: RunningServer): Promise<string[]> {
   return await fs.readdir(`${server.scansDir}/tmp`).catch(() => [])
+}
+
+/** The sessions the server holds. */
+async function sessionsLeft(server: RunningServer): Promise<string[]> {
+  return await fs.readdir(server.sessionsDir).catch(() => [])
 }
 
 /** Ingests a small person clip, queues its 4D job, and returns the clip URL the subsystem was given. */
@@ -134,10 +142,62 @@ test('a photo upload over the count or the size of a photo is refused 413, and t
     assertStringIncludes(sized.json<{ error: string }>().error, 'a photo is 2000 bytes; the limit is 1000 bytes per photo')
     assertEquals(await leftInTmp(server), [])
 
+    const longName = new FormData()
+    longName.append('files', new Blob([new Uint8Array(2000)], { type: 'image/jpeg' }), `${'x'.repeat(251)}.jpg`)
+    const named = await server.request('POST', '/ingest-photos', { body: longName })
+    assertEquals(named.status, 413, `a very long name is written like any other: ${named.text}`)
+
     const notAForm = await server.request('POST', '/ingest-photos', { body: 'not multipart', headers: { 'Content-Type': 'text/plain' } })
     assertEquals([notAForm.status, notAForm.json<{ code: string }>().code], [400, 'bad-request'])
   } finally {
     await server.stop()
+  }
+})
+
+test('a tripod set refused once its blurred photos were left out leaves none of its photos', async () => {
+  const photo = async (sigma: number) =>
+    new Blob([new Uint8Array(await sharp({ create: { width: 160, height: 120, channels: 3, background: 'grey', noise: { type: 'gaussian', mean: 128, sigma } } }).jpeg().toBuffer())])
+  const server = await startServer()
+  try {
+    const form = new FormData()
+    for (const sigma of [60, 60, 0, 0]) form.append('files', await photo(sigma), 'photo.jpg')
+    form.set('stations', '[0,0,1,1]')
+    const refused = await server.request('POST', '/ingest-photos', { body: form })
+    assertEquals([refused.status, refused.json<{ verdict: string }>().verdict], [422, 'single-station'], refused.text)
+    assertStringIncludes(server.log(), 'after ingest: single-station', 'the photos were stored before the refusal')
+    assertEquals([await sessionsLeft(server), await leftInTmp(server)], [[], []])
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a video whose frames could not all be taken out leaves none: a walkthrough leaves nothing, a person clip the clip', {
+  skip: process.platform === 'win32' && 'needs a shell script as ffmpeg',
+}, async () => {
+  // Stands in for ffmpeg: it writes two frames, then fails, as on a disk that is full.
+  const tools = await makeTempDir({ prefix: 'failing-ffmpeg-' })
+  await fs.writeFile(`${tools}/ffmpeg`, `#!/bin/sh
+[ "$1" = -version ] && exit 0
+for frames; do :; done
+echo one > "$(dirname "$frames")/kf-00000.jpg"
+echo two > "$(dirname "$frames")/kf-00001.jpg"
+exit 1
+`, { mode: 0o755 })
+  const server = await startServer({ PATH: `${tools}:${process.env['PATH']}` })
+  try {
+    const walk = new FormData()
+    walk.set('video', new Blob([new Uint8Array(randomBytes(1024))], { type: 'video/mp4' }), 'walk.mp4')
+    const failed = await server.request('POST', '/ingest-video', { body: walk })
+    assertEquals(failed.status, 500, failed.text)
+    assertEquals([await sessionsLeft(server), await leftInTmp(server)], [[], []])
+    const kept = await server.request('POST', '/ingest-video', { body: personClip(new Uint8Array(randomBytes(1024)), '{"poses":[]}') })
+    assertEquals(kept.status, 202, kept.text)
+    const { sessionId } = kept.json<{ sessionId: string }>()
+    assertEquals(await sessionsLeft(server), [sessionId])
+    assertEquals((await fs.readdir(`${server.sessionsDir}/${sessionId}`)).sort(), ['clip.mp4', 'pose-track.json', 'session.json'])
+  } finally {
+    await server.stop()
+    await fs.rm(tools, { recursive: true })
   }
 })
 

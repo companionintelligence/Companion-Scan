@@ -7,6 +7,7 @@ import sharp from 'sharp'
 import { solvedRows } from '../../../scripts/lib/room-solved.mjs'
 import { cameraFor, selectTracking } from '../../../scripts/lib/room-geometry.mjs'
 import { poseToMatrix } from '../../../server/splat/splat_train_dataset.ts'
+import { noFileLinks } from '../../support/links.ts'
 
 const landscape = { width: 320, height: 240, fx: 220, fy: 224, cx: 155, cy: 118 }
 const portrait = { width: 120, height: 160, fx: 101, fy: 105, cx: 63, cy: 82 }
@@ -92,7 +93,7 @@ test('no native frame, mixed tracking, registered depth, missing solve, uncalibr
   assert.deepEqual(await solvedRows(dir, frames), [])
 })
 
-test('missing images, linked files and unrecognized names are skipped without losing a different usable frame', async t => {
+test('missing images, linked files and unrecognized names are skipped without losing a different usable frame', { skip: noFileLinks }, async t => {
   const { dir, json } = await fixture(t)
   await json('colmap.poses.json', solve)
   await rm(join(dir, frames[0]!.file))

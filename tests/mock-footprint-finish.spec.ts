@@ -15,7 +15,8 @@
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { startArScan } from './support/start-scan'
 import { finishSheet, keepScanning, openFinish, saveFrom } from './support/finish'
-import { PLACE_SELECTION_SESSION_KEY, PROJECTS_DB_NAME, SCAN_DB_NAME } from '../src/shared/storage-keys'
+import { PLACE_SELECTION_SESSION_KEY, SCAN_DB_NAME, SCAN_OUTBOX_DB_NAME } from '../src/shared/storage-keys'
+import { FINISH_COPY, noCopyTitle } from '../src/ui/fp/finish-copy'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -31,6 +32,13 @@ interface Hooks {
 
 const shot = (page: Page, name: string) => page.screenshot({ path: test.info().outputPath(`${name}.png`), animations: 'disabled' })
 
+
+// Playwright can bind the same mock service to either loopback name. Still
+// verify the destination shown, including a numeric address in full.
+function expectedHost(page: Page) {
+  const host = new URL(page.url()).hostname
+  return host === '127.0.0.1' || host === '[::1]' ? host : host.split('.')[0]!
+}
 function place(page: Page, things: Parameters<Hooks['placeThings']>[0]): Promise<boolean> {
   return page.evaluate((list) => (window as unknown as { __playwright_hooks: Hooks }).__playwright_hooks.placeThings(list), things)
 }
@@ -210,7 +218,8 @@ test.describe('Finish, saving and sending', () => {
     // A17: the picture stays, the title is the save's and the bar has no buttons under it.
     await expect(sheet.locator('.fp-sheet-title')).toHaveText('Saving Living room')
     await expect(sheet.locator('.fp-progress')).toHaveAttribute('role', 'progressbar')
-    await expect(sheet.locator('.fp-progress-meta')).toHaveText(/^Sending to localhost\./)
+    const escaped = expectedHost(page).replace(/[.\[\]]/g, '\\$&')
+    await expect(sheet.locator('.fp-progress-meta')).toHaveText(new RegExp('^Sending to ' + escaped + '\\.'))
     await expect.poll(() => upload !== null, { timeout: 30_000 }).toBe(true)
     await shot(page, 'A17-saving')
 
@@ -242,7 +251,7 @@ test.describe('Finish, saving and sending', () => {
     await expect(page.locator('#room-page'), 'a reload shows Home').toHaveCount(0)
   })
 
-  test('a failed Place write offers recovery, and Discard drops the offline autosave before reloading', async ({ page }) => {
+  test('a walk nothing could keep offers recovery, and Discard drops the offline autosave before reloading', async ({ page }) => {
     await places(page, [])
     const uploads: string[] = []
     await page.route('**/upload-scan', (route) => {
@@ -252,22 +261,22 @@ test.describe('Finish, saving and sending', () => {
     await startArScan(page)
     await place(page, [{ label: 'bed', x: 0, y: 0.6, z: -8 }])
     const sheet = await openFinish(page)
-    await page.evaluate((dbName) => {
-      const put = IDBObjectStore.prototype.put
-      IDBObjectStore.prototype.put = function (...args) {
-        if (this.transaction.db.name === dbName && this.name === 'scans') {
-          IDBObjectStore.prototype.put = put
-          throw new DOMException('No space', 'QuotaExceededError')
-        }
-        return put.apply(this, args)
+    // A full phone still sends its walk to the server. One that is offline too has nowhere to put it. This page is offline;
+    // the reload can reach the dev server again.
+    await page.evaluate((outbox) => {
+      Object.defineProperty(navigator, 'onLine', { value: false, configurable: true })
+      const transaction = IDBDatabase.prototype.transaction
+      IDBDatabase.prototype.transaction = function (...args) {
+        if (this.name === outbox && args[1] === 'readwrite') throw new DOMException('No space', 'QuotaExceededError')
+        return transaction.apply(this, args)
       }
-    }, PROJECTS_DB_NAME)
+      Object.assign(window, { roomAgain: () => { IDBDatabase.prototype.transaction = transaction } })
+    }, SCAN_OUTBOX_DB_NAME)
     await saveFrom(sheet)
     await expect(sheet.locator('.fp-sheet-actions button')).toHaveText(['Try again', 'Keep the scan open'])
-    await expect(sheet.locator('.fp-sheet-title')).toHaveText('Could not save on this device')
-    await expect(sheet).toContainText('Check free space')
-    // This page is offline. The reload can reach the dev server again.
-    await page.evaluate(() => Object.defineProperty(navigator, 'onLine', { value: false, configurable: true }))
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText(noCopyTitle('localhost'))
+    await expect(sheet).toContainText(FINISH_COPY.noCopyLine)
+    await page.evaluate(() => (window as unknown as { roomAgain(): void }).roomAgain())
     await sheet.getByRole('button', { name: 'Keep the scan open' }).click()
     await expect(page.locator('#things-btn')).toHaveAttribute('aria-label', 'Things, 1')
     const stored = () => page.evaluate(async (module) => {
@@ -295,7 +304,7 @@ test.describe('Finish, saving and sending', () => {
     await page.context().setOffline(true)
     await saveFrom(sheet)
     await expect(sheet.locator('.fp-sheet-title')).toHaveText('Saved on this phone', { timeout: 30_000 })
-    await expect(sheet.locator('.fp-finish-state-line')).toHaveText('It goes to localhost when you\'re back online.')
+    await expect(sheet.locator('.fp-finish-state-line')).toHaveText('It goes to ' + expectedHost(page) + ' when you\'re back online.')
     await expect(sheet.locator('.fp-sheet-actions button')).toHaveText(['Open Study'])
     expect(server.written, 'the place could not be written offline').toHaveLength(0)
     await shot(page, 'A17d-on-this-phone')
@@ -398,7 +407,8 @@ test.describe('Finish, saving and sending', () => {
     await expect(sheet.getByLabel('Room name')).toHaveValue('Kitchen')
     await saveFrom(sheet)
 
-    await expect(sheet.locator('.fp-sheet-title')).toHaveText('localhost didn\'t take the scan', { timeout: 30_000 })
+    const host = expectedHost(page)
+    await expect(sheet.locator('.fp-sheet-title')).toHaveText(host + ' didn\'t take the scan', { timeout: 30_000 })
     await expect(sheet.locator('.fp-finish-state-line')).toHaveText('It\'s kept on this phone with its 3D dots, photos and things, until it\'s sent or you delete it.')
     const actions = sheet.locator('.fp-sheet-actions')
     await expect(actions.getByRole('button')).toHaveText(['Try again', 'Scans on this phone', 'Details'])
@@ -412,12 +422,12 @@ test.describe('Finish, saving and sending', () => {
     await expect(finishSheet(page)).toHaveCount(0)
     const outbox = page.locator('.fp-page.fp-outbox')
     await expect(outbox.locator('.fp-topbar')).toContainText('Home')
-    await expect(outbox.locator('.fp-page-title')).toHaveText('Scans on this phone')
+    await expect(outbox.locator('.fp-t-title')).toHaveText('Scans on this phone')
     await expect(outbox.locator('.fp-outbox-intro')).toHaveText('Current server is localhost. Each scan waits on this phone for its original server and account. You can delete a local copy here.')
     const row = outbox.locator('.fp-outbox-row')
     await expect(row).toHaveCount(1)
     await expect(row.locator('.fp-row-title')).toHaveText(/^Kitchen, today at \d{1,2}:\d{2}$/)
-    await expect(row.locator('.fp-row-meta')).toHaveText('Waiting to send. localhost refused it (500).')
+    await expect(row.locator('.fp-row-meta')).toHaveText('Waiting to send. ' + host + ' refused it (500).')
     await expect(row.getByRole('button')).toHaveText(['Try again', 'Delete'])
     // The walk's last toast (the skipped calibration's line) lasts its 4 s and goes.
     await expect(page.locator('.fp-toast')).toHaveCount(0, { timeout: 10_000 })
@@ -493,5 +503,61 @@ test('a first walk from a linked room keeps its verified Place and area', async 
   await saveFrom(sheet)
   await expect.poll(() => upload !== null, { timeout: 20_000 }).toBe(true)
   expect(metadataOf(upload!)).toMatchObject({ projectId: 'flat-1', areaId: 'k-1' })
+  expect(server.created).toHaveLength(0)
+})
+
+for (const { how, picked, early } of [
+  { how: 'the place that was picked', picked: true, early: false },
+  { how: 'the place that was picked, with Start tapped before the places are read', picked: true, early: true },
+  { how: "the server's only place", picked: false, early: false },
+]) {
+  test(`a first walk goes into ${how}, and makes no Home (#964)`, async ({ page }) => {
+    test.setTimeout(60_000)
+    const server = await places(page, [placeOf('flat-1', 'Test flat'), ...(picked ? [placeOf('work-1', 'Workshop')] : [])])
+    if (picked) await remember(page, 'flat-1')
+    let answer = (): void => {}
+    if (early) {
+      const tapped = new Promise<void>((resolve) => { answer = resolve })
+      await page.route(/\/projects(\?[^/]*)?$/, async (route) => {
+        await tapped
+        return route.fallback()
+      })
+    }
+    let upload: Buffer | null = null
+    await page.route('**/upload-scan', route => {
+      upload = route.request().postDataBuffer()
+      return route.fulfill({ json: { filename: 'first-room.glb' } })
+    })
+    await page.goto('/?mock=xr8&firstrun=1')
+    await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
+    await page.getByRole('button', { name: 'Start without them' }).click()
+    answer()
+    await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 20_000 })
+    const sheet = await openFinish(page)
+    await expect(sheet.locator('.fp-finish-place .fp-row-title')).toHaveText('Test flat')
+    await saveFrom(sheet)
+    await expect.poll(() => upload !== null, { timeout: 20_000 }).toBe(true)
+    expect(metadataOf(upload!)).toMatchObject({ projectId: 'flat-1' })
+    expect(server.created).toHaveLength(0)
+  })
+}
+
+test('a first walk keeps the Place picked in Your places before it, when Your first room comes back', async ({ page }) => {
+  test.setTimeout(90_000)
+  const server = await places(page, [placeOf('flat-1', 'Test flat'), placeOf('shop-1', 'Corner shop')])
+  await page.goto('/?mock=xr8&firstrun=1')
+  await page.getByRole('button', { name: 'Other ways to scan' }).click()
+  // Other ways to scan opens Home's ways to scan; Home is under it.
+  if (await page.locator('dialog[open]').count() > 0) await page.keyboard.press('Escape')
+  await page.locator('#home-places .fp-place', { hasText: 'Test flat' }).click()
+  await expect(page.locator('#home-place-name')).toHaveText('Test flat')
+  // The app is closed and opened before the first walk, so Your first room is back, over Home on Test flat (K-766).
+  await page.reload()
+  await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
+  await page.getByRole('button', { name: 'Start without them' }).click()
+  await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 20_000 })
+  const sheet = await openFinish(page)
+  await expect(sheet.locator('.fp-finish-place .fp-row-title')).toHaveText('Test flat')
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('ci-xr-place-selection') ?? 'null'))).toMatchObject({ projectId: 'flat-1' })
   expect(server.created).toHaveLength(0)
 })

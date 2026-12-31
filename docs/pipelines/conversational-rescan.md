@@ -16,6 +16,8 @@ Use [Help aiming](../../tests/mock-rescan-guide.spec.ts) or ask “Where should 
 
 “Did you get it?” checks the existing pin even after turning away. “Did you get this wall?” also checks where the camera points. A [second spot](../../tests/unit/node/rescan_conversation.test.ts) on the same plane can be different. The 10 cm aiming tolerance only resolves what you mean. A verified depth sample must still support the original point.
 
+A pin ends when tracking starts over, as its spot belongs to the old view. The phone's card then says **Rescan stopped** and how to pick the target again. See the [card test](../../tests/unit/node/footprint_camera.test.ts).
+
 Choose **Retry same target** on the phone, **Rescan it** in WebXR or **Retry pin** on Quest to request another check. Only a later view can satisfy the retry. To switch, select a different object and ask “Rescan selected”. See the [two-cabinet cases](../../tests/unit/node/rescan_command_scenarios.test.ts) and [native timing controls](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/PinnedRescanTest.kt).
 
 After the [registered upper recovery replay](continuous-walk.md), compare the same recorded side view and 90° turn on two builds. The [follow-up test](../../tests/support/replay-guided-walk.mjs) writes a sibling `-follow-ups.json` report and a `retry.png` in each room. The strict run fails on ambiguous credit, stale evidence, a changed point or missing directions. Recovery on a different wall cannot verify the first mark.

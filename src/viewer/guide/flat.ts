@@ -1,3 +1,4 @@
+import { footprint, type Proposal } from './design.ts'
 // Fallback for a browser with no WebGL2. Same data separation and same guide poses.
 import { GuideMouth, type GuideName, type GuideActor } from '../guide-actor.ts'
 import { el } from './dom.ts'
@@ -34,7 +35,8 @@ export function flatView(viewport: HTMLElement) {
       prev = tile
     }
   }
-  function show(visit: Visit, plan: Plan | undefined, focus: string | null) {
+  let pick: ((p: [number, number]) => void) | undefined
+  function show(visit: Visit, plan: Plan | undefined, focus: string | null, proposal?: Proposal) {
     if (!c) return
     c.clearRect(0, 0, 700, 700)
     const marks = visit.objects.filter((o) => o.confirmed && o.positionM)
@@ -51,6 +53,15 @@ export function flatView(viewport: HTMLElement) {
     const scale = 600 / Math.max(x.size, z.size, 1)
     const left = (v: number) => 350 + (v - x.mid) * scale,
       top = (v: number) => 350 + (v - z.mid) * scale
+    picture.onclick = (e) => {
+      const rect = picture.getBoundingClientRect()
+      const world = (screen: number, mid: number) =>
+        Math.round(((screen * 700 - 350) / scale + mid) * 1000) / 1000
+      pick?.([
+        world((e.clientX - rect.x) / rect.width, x.mid),
+        world((e.clientY - rect.y) / rect.height, z.mid),
+      ])
+    }
     c.lineWidth = 8
     if (plan) {
       c.fillStyle = '#255560'
@@ -72,6 +83,15 @@ export function flatView(viewport: HTMLElement) {
           c.stroke()
         }
       }
+      for (const item of proposal?.items ?? []) {
+        const r = footprint(item)
+        c.fillStyle = proposal?.report.conflicts.includes(item.id)
+          ? '#ff9449'
+          : item.id === proposal?.focus
+            ? '#70fbd5'
+            : '#69b4ff'
+        c.fillRect(left(r.left), top(r.top), (r.right - r.left) * scale, (r.bottom - r.top) * scale)
+      }
     } else
       for (const m of marks) {
         const [a, , b] = m.positionM!
@@ -81,5 +101,11 @@ export function flatView(viewport: HTMLElement) {
         c.fill()
       }
   }
-  return { show, frame }
+  return {
+    show,
+    frame,
+    onPick(fn: typeof pick) {
+      pick = fn
+    },
+  }
 }

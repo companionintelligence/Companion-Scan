@@ -114,6 +114,8 @@ export interface RoomScan {
   built: boolean
   /** Whether the server has its 3D file to download (`scanFileReady`). A LingBot-Map cloud builds a video's scan before it has one. */
   file: boolean
+  /** The server will still build it by itself (`ScanManifest.buildsSoon`). */
+  buildsSoon?: true
 }
 
 export type MakeKind = 'model' | 'photoReal' | 'floorPlan' | 'deeper'
@@ -169,9 +171,6 @@ export const MAKE_JOBS: Readonly<Record<MakeKind, readonly WorldJobType[]>> = {
   floorPlan: ['floor-plan'],
   deeper: ['panoptic-scan', 'splat-detect'],
 }
-
-/** How long after a walk the server may still be about to make it by itself: other rooms are walked first. */
-const SOON_MS = 2 * 60 * 60_000
 
 /** What is made from the photos for 3D. Without them the server refuses the job (KEYFRAME_JOB_TYPES, server/main.ts). */
 const FROM_PHOTOS: readonly MakeKind[] = ['model', 'photoReal']
@@ -333,8 +332,7 @@ function makeRow(kind: MakeKind, stages: ServerStages, jobs: readonly WorldJob[]
   if (kind === 'floorPlan' && !modelReady) return { kind, state: 'needs-model', job }
   if (now?.state === 'failed') return { kind, state: 'failed', job, problem: jobProblem(now.job.error) }
   if (noPhotos && FROM_PHOTOS.includes(kind)) return { kind, state: 'needs-photos', job }
-  const age = lead.capturedAt === null ? Infinity : Date.now() - lead.capturedAt
-  const soon = typeof stages.buildsAfterMin === 'number' && FROM_PHOTOS.includes(kind) && lead.upload === null && age < SOON_MS
+  const soon = typeof stages.buildsAfterMin === 'number' && FROM_PHOTOS.includes(kind) && lead.buildsSoon
   return { kind, state: 'make', job, ...(soon ? { soon } : {}) }
 }
 
@@ -386,6 +384,7 @@ export function roomModel(input: {
     upload: uploadOf(scan),
     built: scanBuilt(scan, world.jobs),
     file: scanFileReady(scan, world.jobs),
+    ...(scan.buildsSoon ? { buildsSoon: true } : {}),
   }))
   const leading = leadScan(own, world.jobs)
   const lead = scans.find((scan) => scan.scanId === leading?.scanId) ?? null

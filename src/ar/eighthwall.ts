@@ -103,6 +103,15 @@ function engineDidNotLoad(timeoutMs: number): Error {
  */
 const CAMERA_PROMPT_TIMEOUT_MS = 10_000
 
+/** How long after the page is back it looks once more whether the camera ended: the news can come after the return. */
+const CAMERA_END_GRACE_MS = 2_000
+
+/** The track the page's video plays, or undefined before there is one. */
+function playedCameraTrack(): MediaStreamTrack | undefined {
+  const played = (document.querySelector('video') as HTMLVideoElement | null)?.srcObject
+  return played ? (played as MediaStream).getVideoTracks?.()[0] : undefined
+}
+
 /**
  * The verdict while the camera is still being asked for. A prompt may be open,
  * so this says what is happening and never that access is blocked. It is
@@ -474,6 +483,12 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
   private _pageVisibility = new HiddenSpell()
   /** The page-visibility listener, held so `stop()` can remove it. */
   private _onVisibility: (() => void) | null = null
+  /** The camera's track, from the engine's `hasStream`. */
+  private _cameraTrack: MediaStreamTrack | undefined
+  private _returnTimer: ReturnType<typeof setTimeout> | undefined
+  /** Started again under a scan (_restartEndedCamera): a camera that fails then ends the scan (onCameraLost). */
+  private _restartedScan = false
+  private _onCameraLost: (() => void) | null = null
   private _diagLogged = false
   /**
    * Preflight subscriber and the state its verdict is made from.
@@ -981,12 +996,13 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
         // A `failed` status may carry a `reason`: the documentation names none, so
         // DENY_CAMERA and NO_CAMERA are acted on in case the engine supplies them.
         // The verdict depends on it; see cameraFailureVerdict().
-        onCameraStatusChange: ({ status, reason }: { status: string; reason?: string }) => {
+        onCameraStatusChange: ({ status, reason, stream }: { status: string; reason?: string; stream?: MediaStream }) => {
           if (status === 'failed') {
             console.error(`[8thwall] Camera failed to start (${reason ?? 'no reason'}) — no video feed will render`)
           } else {
             console.log(`[8thwall] Camera status: ${status}`)
           }
+          if (status === 'hasStream') this._cameraTrack = stream?.getVideoTracks()[0]
           // A prompt that is answered, or a camera that fails, settles the wait.
           if (status === 'hasStream' || status === 'hasVideo') this._disarmCameraPromptRuling()
           if (status === 'failed') this._emitCameraFailure(reason)
@@ -1158,6 +1174,11 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
       },
     ])
 
+    this._run(canvas)
+  }
+
+  /** The end of a start, and of a start again: sizes the canvas, listens to the page and opens the camera. */
+  private _run(canvas: HTMLCanvasElement): void {
     this._canvas = canvas
 
     // Initial sizing. The camera frame size is not known until the engine
@@ -1183,12 +1204,52 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
     this._pageVisibility.begin(document.visibilityState === 'hidden', performance.now())
     this._onVisibility = () => {
       const back = this._pageVisibility.note(document.visibilityState === 'hidden', performance.now())
-      if (back) this._noteResumed(back.awayMs)
+      if (!back || this._restartEndedCamera(canvas)) return
+      this._noteResumed(back.awayMs)
+      clearTimeout(this._returnTimer)
+      this._returnTimer = setTimeout(() => this._restartEndedCamera(canvas), CAMERA_END_GRACE_MS)
     }
     document.addEventListener('visibilitychange', this._onVisibility)
 
     XR8.run({ canvas, allowedDevices: XR8.XrConfig.device().ANY })
 
+  }
+
+  /**
+   * On a return to the page, starts the engine again if its camera has ended, and says whether it did. Android ends the camera
+   * when the phone locks (issue #963), and the engine then stands on its last picture. run() after stop() is the documented
+   * restart (https://8thwall.org/docs/api/engine/xr8/stop). The modules are not added again: a name must be unique within the
+   * application, and only removing one is documented to take it out
+   * (https://8thwall.org/docs/api/engine/xr8/addcamerapipelinemodule). The engine makes a new map, so its first good frame
+   * begins an epoch, as after a resume.
+   */
+  private _restartEndedCamera(canvas: HTMLCanvasElement): boolean {
+    if (document.visibilityState === 'hidden' || (this._cameraTrack ?? playedCameraTrack())?.readyState !== 'ended') return false
+    console.warn('[8thwall] The camera ended while the page was away — starting the engine again')
+    const scan = this._restartedScan || this._slamReady
+    failCaptures(this.captureQueue, TRACKING_LOST_MESSAGE)
+    this.stop()
+    this._restartedScan = scan
+    // Only the new camera's picture says that it runs (firstFrameVerdict).
+    this._videoW = this._videoH = 0
+    this._lastTrackingStatus = ''
+    if (canvas.matches?.('.page-scan #camerafeed')) requestWorldPoints(XR8)
+    this._engineScale.configure(XR8, window.location.search)
+    this._run(canvas)
+    return true
+  }
+
+  /**
+   * Calls `listener` when the camera ended under a scan and starting the engine again brought no picture. By then this provider
+   * has stopped: no more poses are coming, and the page ends the scan.
+   */
+  onCameraLost(listener: () => void): void {
+    this._onCameraLost = listener
+  }
+
+  private _loseCamera(): void {
+    this.stop()
+    this._onCameraLost?.()
   }
 
   /**
@@ -1224,11 +1285,7 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
     if (this._aspectTimer !== null) clearTimeout(this._aspectTimer)
     this._aspectTimer = setTimeout(() => {
       this._aspectTimer = null
-      const video = document.querySelector('video') as HTMLVideoElement | null
-      const track = video?.srcObject instanceof MediaStream
-        ? video.srcObject.getVideoTracks()[0]
-        : undefined
-      const settings = track?.getSettings?.()
+      const settings = playedCameraTrack()?.getSettings?.()
       const canvasAspect = canvas.width / canvas.height
       const frameAspect = this._videoW > 0 && this._videoH > 0 ? this._videoW / this._videoH : null
       console.log('[8thwall][aspect]', JSON.stringify({
@@ -1287,8 +1344,7 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
   }
 
   private _emitPreflight(): void {
-    if (!this._onPreflight) return
-    this._onPreflight(firstFrameVerdict({
+    const verdict = firstFrameVerdict({
       sawCameraFrame: this._videoW > 0 && this._videoH > 0,
       sawPose: this._slamReady,
       // Zero while no stream has arrived, which keeps the verdict inside
@@ -1297,7 +1353,9 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
       // not yet said whether we may have a camera at all — the alternative,
       // elapsed-since-start, is what told a working Beam Pro it could not scan.
       elapsedMs: this._cameraStreamMs === null ? 0 : performance.now() - this._cameraStreamMs,
-    }))
+    })
+    if (this._restartedScan && verdict.problem) return this._loseCamera()
+    this._onPreflight?.(verdict)
   }
 
   /**
@@ -1334,6 +1392,7 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
    */
   private _emitCameraFailure(reason: string | undefined): void {
     this._disarmCameraPromptRuling()
+    if (this._restartedScan) return this._loseCamera()
     if (!this._onPreflight) return
     this._onPreflight(cameraFailureVerdict(reason))
   }
@@ -1368,6 +1427,9 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
       document.removeEventListener('visibilitychange', this._onVisibility)
       this._onVisibility = null
     }
+    clearTimeout(this._returnTimer)
+    this._cameraTrack = undefined
+    this._restartedScan = false
     // A later start() is a new map, so the next trustworthy frame begins a new epoch
     // instead of being compared with a pose from this session.
     this._epochs.noteSessionEnd()

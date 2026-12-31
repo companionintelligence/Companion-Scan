@@ -96,6 +96,7 @@ test('a solve lands the PLY, says splatkit made it, and leaves no work folder', 
     const manifest = JSON.parse(await readFile(join(root, 'scan.splat-train.manifest.json'), 'utf8'))
     assert.equal(manifest.tool, 'splatkit')
     assert.equal(manifest.status, 'ok')
+    assert.equal(manifest.plyPath, 'scan.splat.ply', 'the name of the file, not its folder on this server')
     assert.equal(manifest.frameCount, 30)
     assert.equal(manifest.poseFrame, 'capture')
     assert.deepEqual((await readdir(sessionDir)).filter((name) => name.startsWith('splatkit-out')), [])

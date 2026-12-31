@@ -12,6 +12,7 @@
  * The shaping of the server's answers is pure and tested (tests/unit/node/server_library.test.ts). Home draws what it
  * reads (src/ui/fp/home-screen.ts); the list this file used to draw on the start screen went with it.
  */
+import type { ProjectLocationEntry } from '../viewer/geomap.ts'
 import { apiCredentials, apiUrl, appHasNoServer, isNativeShell } from '../shared/api-base.ts'
 import { jobSkip } from '../shared/capture-review.ts'
 import { captureVerdict, type VerdictChip } from '../viewer/scan-health.ts'
@@ -397,6 +398,13 @@ export async function readPlaceWorld(projectId: string, fetchFn: typeof fetch = 
   const world = read.value as Partial<WorldProject> | null
   if (!world || !Array.isArray(world.scans)) return { ok: false, problem: 'server-error' }
   return { ok: true, value: { ...world, things: world.things ?? [], jobs: world.jobs ?? [], editPatches: world.editPatches ?? [] } as WorldProject }
+}
+
+/** Where every Place is on the map (`GET /project-locations`), the ones with no location among them. */
+export async function readPlaceLocations(fetchFn: typeof fetch = fetch): Promise<Read<ProjectLocationEntry[]>> {
+  const read = await readJson(fetchFn, '/project-locations')
+  if (!read.ok) return read
+  return Array.isArray(read.value) ? { ok: true, value: read.value as ProjectLocationEntry[] } : { ok: false, problem: 'server-error' }
 }
 
 export async function readPlaceScans(projectId: string, fetchFn: typeof fetch = fetch): Promise<Read<PlaceScans>> {

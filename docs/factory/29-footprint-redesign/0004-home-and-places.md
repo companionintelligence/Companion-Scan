@@ -58,7 +58,7 @@ Move for older scans that have no place. Scan a room starts the walk in the plac
   scan is in, else the only place that is the account's own (`placeOfThisPhone`, `src/project/place-list.ts`). It never
   goes by the list's order: with several places and no scan in any of them, Home says Choose a place (words the design
   has no state for). A kept
-  `projectId: null` (the first run's Start, a phone back from a helper's link, the last place deleted) opens none. With
+  `projectId: null` (a phone back from a helper's link, the last place deleted) opens none. With
   no place on the server, Home shows Home with No rooms yet. The walk then names no place (decision 2: the first save
   creates Home).
 - What Home says about a place comes from `GET /projects/:id/world` (the `WorldProject` the server library already
@@ -115,6 +115,8 @@ Move for older scans that have no place. Scan a room starts the walk in the plac
   page. The card after a Stop (`#saved-scan-card`) was there too until a save opened the Room page (0009, 0011).
 - A tap on the place's name before the phone's stores open is kept, and the switcher opens once Home can read its
   places, as a walk started early waits for location (`locationOwed`).
+- The switcher opens on the list Home has and reads the server's again each time, and so does Finish's Change, so a
+  place made or deleted on another device is right without leaving the page (`footprint_places_list.test.ts`).
 
 ## Before implementation
 

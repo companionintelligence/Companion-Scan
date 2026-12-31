@@ -257,6 +257,51 @@ test('CAR3-9: a session that ends during renderer.xr.setSession() makes start() 
   assert.equal(released, true, 'the camera stream was left running')
 })
 
+// ─── The headset or the browser ends a running session ─────────
+
+for (const [mode, handheld] of [['world-space', false], ['screen-space', true]] as const) {
+  test(`a running ${mode} session that ends without being asked is reported once, and one the page stops is not`, async () => {
+    const run = async (end: (session: FakeSession, provider: WebXRProvider) => void): Promise<unknown[]> => {
+      reset()
+      const session = world.session
+      Object.assign(session, { interactionMode: mode })
+      const provider = new WebXRProvider()
+      const starting = provider.start(canvasWithGl())
+      ;(await untilCameraAsked()).reject(new DOMException('no camera', 'NotFoundError'))
+      await settledWithin(starting, 'renderer')
+      const told: unknown[] = []
+      provider.onSessionLost((phone) => {
+        assert.equal(internals(provider).session, null, 'the page hears of it once the session is torn down')
+        told.push(phone)
+      })
+      end(session, provider)
+      return told
+    }
+    // Home or Back on a headset, Back on a phone.
+    assert.deepEqual(await run((session) => session.listeners.end![0]!()), [handheld])
+    // Finish and Discard stop the provider themselves, and the browser's 'end' comes after.
+    assert.deepEqual(await run((session, provider) => {
+      provider.stop()
+      session.listeners.end![0]!()
+    }), [])
+  })
+}
+
+test("the in-headset panel's own Finish is not a lost session", async () => {
+  reset()
+  const session = world.session
+  Object.assign(session, { interactionMode: 'world-space' })
+  const provider = new WebXRProvider()
+  const starting = provider.start(canvasWithGl())
+  ;(await untilCameraAsked()).reject(new DOMException('no camera', 'NotFoundError'))
+  await settledWithin(starting, 'renderer')
+  let told = 0
+  provider.onSessionLost(() => { told++ })
+  Object.assign(provider, { xrPanel: { finishing: true, dispose() {} } })
+  session.listeners.end![0]!()
+  assert.equal(told, 0, 'Finish & exit opens the review itself')
+})
+
 // ─── CAR-6: captures after the session has ended ───────────────────────────
 
 test('CAR-6: captureFrame fails at once when there is no live session', async (t) => {

@@ -8,6 +8,7 @@ import { chromium, expect } from '@playwright/test'
 import { startPreview } from '../../scripts/serve-8thwall.mjs'
 import { KEYFRAME_CONSENT_COPY_VERSION } from '../../src/capture/keyframe-consent.ts'
 import { KEYFRAME_CONSENT_KEY } from '../../src/shared/storage-keys.ts'
+import { WALK_PERMISSIONS } from './walk-permissions.ts'
 
 // A helper plane or an object marker is also a mesh. Count recorded samples
 // separately and check the actual packed positions, even after many resets.
@@ -76,6 +77,7 @@ try {
   for (const phone of [false, true]) {
     const page = await browser.newPage({
       viewport: { width: 412, height: 892 }, isMobile: phone, hasTouch: phone, serviceWorkers: 'block',
+      permissions: WALK_PERMISSIONS,
       ...(phone ? { userAgent: 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36' } : {}),
     })
     page.setDefaultTimeout(45_000)

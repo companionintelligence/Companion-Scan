@@ -905,6 +905,14 @@ export class DetectionStore {
   }
 
   /**
+   * The person deleted these server sessions with the scans made from them, so an export from here on names none of them
+   * (`serverSessionOfThisRun`): the server refuses a scan of one. The live record stays, under the id it has.
+   */
+  forgetServerSessions(sessionIds: readonly string[]): void {
+    for (const id of sessionIds) this._serverSessionsOpenedInRun.delete(id)
+  }
+
+  /**
    * Add or update this run's detections; persists to IndexedDB and notifies listeners. Resolves
    * false when the save is refused. A read-only or superseded store, or one with no live session,
    * changes nothing here at all.

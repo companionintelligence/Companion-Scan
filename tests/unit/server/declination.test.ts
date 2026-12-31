@@ -74,7 +74,9 @@ import {
 import { renderCof, sha256Hex } from '../../../scripts/gen-wmm-coefficients.mjs'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { runCommandSync } from '../../../server/subprocess.ts'
+import { findPython } from '../../../scripts/lib/programs.mjs'
 
 const R2D = 180 / Math.PI
 
@@ -381,20 +383,19 @@ test('agrees with the independent implementation over a dense global grid (opt-i
     assert(worst.declinationDeg < 1e-6)
   })
 
-/** Runs python3, or returns undefined when this machine cannot: the check is skipped then, not failed. */
-function python(args: string[]): { code: number; stdout: string; stderr: string } | undefined {
-  try {
-    const out = runCommandSync('python3', { args, stdout: 'piped', stderr: 'piped' })
-    const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes)
-    return { code: out.code, stdout: text(out.stdout), stderr: text(out.stderr) }
-  } catch {
-    return undefined
-  }
-}
-const canRunPython = python(['--version']) !== undefined
-const referenceScript = decodeURIComponent(new URL('./wmm_reference.py', import.meta.url).pathname)
+const PYTHON = findPython()
 
-test("the reference script's own checks pass, and the pinned table is exactly what it prints (python3 needed)", { skip: !canRunPython }, function () {
+/** Runs Python 3, or returns undefined when this machine has none: the check is skipped then, not failed. */
+function python(args: string[]): { code: number; stdout: string; stderr: string } | undefined {
+  if (!PYTHON) return undefined
+  const out = runCommandSync(PYTHON[0]!, { args: [...PYTHON.slice(1), ...args], stdout: 'piped', stderr: 'piped' })
+  // Python ends its lines with CRLF on Windows.
+  const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes).replaceAll('\r\n', '\n')
+  return { code: out.code, stdout: text(out.stdout), stderr: text(out.stderr) }
+}
+const referenceScript = fileURLToPath(new URL('./wmm_reference.py', import.meta.url))
+
+test("the reference script's own checks pass, and the pinned table is exactly what it prints (python3 needed)", { skip: !PYTHON && 'this machine has no Python 3' }, function () {
     const checks = python(['-I', '-B', referenceScript])
     assert(checks !== undefined)
     assertEquals(checks.code, 0, checks.stdout + checks.stderr)

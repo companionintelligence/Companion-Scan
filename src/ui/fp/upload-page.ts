@@ -16,7 +16,7 @@ import { fpButton, setButtonUnavailable } from './button.ts'
 import { confirmSheet } from './confirm.ts'
 import { h, iconEl } from './dom.ts'
 import { signInCard } from './failure-text.ts'
-import { openFilmStage, type FilmCamera, type FilmedVideo } from './film-stage.ts'
+import { openFilmStage, type FilmCamera, type FilmedVideo, type FilmStage } from './film-stage.ts'
 import { sendingLine } from './finish-copy.ts'
 import { openMenu } from './menu.ts'
 import { fpDetailsCard, fpErrorCard } from './notices.ts'
@@ -124,6 +124,7 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
   const words = UPLOAD_KIND_COPY[kind]
   const server = host.serverName()
   let chosen: Chosen | null = null
+  let stage: FilmStage | null = null
   let none = false
   let place: Project | null = host.place()
   let roomName = host.room ?? ''
@@ -160,6 +161,7 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
       }, stack) : true
     },
     onClose: () => {
+      doc.defaultView?.removeEventListener('beforeunload', onUnload)
       sendRun += 1
       waiting = false
       chosen = null
@@ -170,6 +172,13 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
   }, stack)
   page.element.id = 'upload'
   const pinned = page.element.querySelector('.fp-pinned') as HTMLElement
+  // A tab that closes or reloads takes a video filmed here with it.
+  const onUnload = (event: BeforeUnloadEvent): void => {
+    if (!chosen?.filmed && !stage?.holdsFilm) return
+    event.preventDefault()
+    event.returnValue = ''
+  }
+  doc.defaultView?.addEventListener('beforeunload', onUnload)
 
   // ── Choosing ───────────────────────────────────────────────────────────────
   const dropPictures = (): void => {
@@ -205,7 +214,7 @@ export function openUploadPage(doc: Document, host: UploadHost, stack: BackStack
   }
   const film = (): void => {
     if (!host.film || busy) return
-    openFilmStage(doc, {
+    stage = openFilmStage(doc, {
       camera: host.film(),
       ...(host.wakeLock ? { wakeLock: host.wakeLock } : {}),
       use: (video: FilmedVideo) => {

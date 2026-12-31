@@ -12,8 +12,8 @@
  *
  * That function (resolver.ts:134-182, the live resolver's tier-3 fallback)
  * collects every cloud point within a FIXED 0.25 m perpendicular cylinder of
- * the ray between 0.5 m and 5.0 m, and returns whichever is most nearly
- * collinear with the ray. Both halves of that policy were measured against
+ * the ray between 0.5 m and 5.0 m, and takes the depth of whichever is most
+ * nearly collinear with the ray. Both halves of that policy were measured against
  * this repo's own data and both are wrong for a panoptic segment:
  *
  *   Measured on session sess-a7e2f642 (5330-point cloud from

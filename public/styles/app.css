@@ -238,8 +238,11 @@ html:has(> body.page-scan),
         width: 100%;
         height: 100%;
         /* XR8 does NOT resize the canvas itself; eighthwall.ts sets canvas.width/
-           height to the physical pixel size before XR8.run(), so the canvas
-           intrinsic size matches the viewport and no object-fit scaling is needed. */
+           height to the physical pixel size before XR8.run(), so during a walk
+           the picture has the canvas's own shape. Once the engine has stopped, the
+           canvas fills the screen again behind Finish: its last picture is cropped
+           there, not stretched. */
+        object-fit: cover;
         touch-action: none;
       }
 
@@ -1960,7 +1963,7 @@ html:has(> body.page-scan) .fp-stage {
    camera, rows 56 (72 with a thumbnail), every target 48 px or more. Pressed states use --accent behind an outline
    and the fill at 90% for the primary; nothing uses opacity for a state. */
 .page-scan .fp-icon { display: block; flex: none; }
-.page-scan :is(.fp-btn, .fp-bar-btn, .fp-chip, .fp-switch, .fp-seg-item, .fp-row, .fp-pill):focus-visible {
+.page-scan :is(.fp-btn, .fp-bar-btn, .fp-brand, .fp-place, .fp-place-more, .fp-chip, .fp-switch, .fp-seg-item, .fp-row, .fp-pill):focus-visible {
         outline: 3px solid var(--ring);
         outline-offset: 2px;
       }
@@ -2013,7 +2016,18 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-topbar.is-scrolled { border-bottom-color: var(--border); }
 .page-scan .fp-topbar.is-page { padding-left: 4px; }
 .page-scan .fp-spacer { flex: 1; }
-.page-scan .fp-brand { display: flex; align-items: center; gap: 10px; font: 500 15px/20px var(--font-sans); letter-spacing: 0; }
+.page-scan .fp-brand { display: flex; align-items: center; }
+.page-scan .fp-app-icon { display: block; flex: none; border-radius: 9px; }
+/* The page's title in the bar, beside the app's icon: Places. */
+.page-scan .fp-bar-title { margin: 0; min-width: 0; font: 600 20px/28px var(--font-sans); letter-spacing: -0.01em; color: var(--foreground); }
+.page-scan .fp-bar-title[hidden] { display: none; }
+/* Pressed, the icon is the way up to Places. */
+.page-scan button.fp-brand {
+        min-height: 48px; margin-left: -8px; padding: 0 8px;
+        border: 0; border-radius: var(--radius-lg); background: transparent; color: var(--foreground); cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+.page-scan button.fp-brand:active { background: var(--accent); }
 .page-scan .fp-bar-btn {
         position: relative;
         display: inline-flex; align-items: center; gap: 6px;
@@ -2024,6 +2038,8 @@ html:has(> body.page-scan) .fp-stage {
         -webkit-tap-highlight-color: transparent;
       }
 .page-scan .fp-bar-btn.is-back { padding-left: 8px; gap: 2px; }
+.page-scan .fp-bar-btn.is-icon { width: 48px; padding: 0; justify-content: center; }
+.page-scan .fp-bar-btn.is-icon > .fp-icon { width: 24px; height: 24px; }
 .page-scan .fp-bar-btn:active { background: var(--accent); }
 .page-scan .fp-mark { display: block; flex: none; }
 /* The room spans 162 of the file's 200 units, centred. Drawn larger by that much, it fills the mark's box. */
@@ -2166,6 +2182,9 @@ html:has(> body.page-scan) .fp-stage {
       }
 .page-scan .fp-input:focus-within { border: 2px solid var(--ring); padding: 0 13px; }
 .page-scan .fp-input.is-error { border: 2px solid var(--destructive); padding: 0 13px; }
+.page-scan .fp-input.is-lines { height: auto; padding-block: 13px; }
+.page-scan .fp-input.is-lines:focus-within, .page-scan .fp-input.is-lines.is-error { padding-block: 12px; }
+.page-scan .fp-input.is-lines > .fp-input-el { height: auto; resize: none; }
 .page-scan .fp-input-prefix { flex: none; font: 400 17px/24px var(--font-sans); letter-spacing: 0.2pt; color: var(--muted-foreground); }
 .page-scan .fp-input-el {
         flex: 1; min-width: 0; height: 100%; padding: 0;
@@ -2349,6 +2368,10 @@ html:has(> body.page-scan) .fp-stage {
 /* A page: the screen's own ground over the whole scanner, between the system bars. Its body scrolls; the top bar and the
    pinned block stay. Above every scanner layer (the place picker is 80); sheets and toasts are in the top layer. */
 .page-scan .fp-page {
+        /* One column on every page, in the middle of a tablet or a computer's window. The padding makes it, so the whole
+           width still scrolls. */
+        --fp-column: 680px;
+        --fp-edge: max(var(--scan-gutter), calc((100% - var(--fp-column)) / 2));
         position: fixed; inset: 0; z-index: 100;
         display: flex; flex-direction: column;
         padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
@@ -2357,14 +2380,14 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-page-body {
         flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
         display: flex; flex-direction: column;
-        padding: 0 var(--scan-gutter) 24px;
+        padding: 0 var(--fp-edge, var(--scan-gutter)) 24px;
       }
 .page-scan .fp-page-body :where(h1, h2, p, ul) { margin: 0; }
 /* The heading takes focus when the page opens, for screen readers; it is not a control, so it draws no ring. */
 .page-scan .fp-page [tabindex="-1"] { outline: none; }
 .page-scan .fp-pinned {
         flex: none; display: flex; flex-direction: column; gap: 8px;
-        padding: 12px var(--scan-gutter);
+        padding: 12px var(--fp-edge, var(--scan-gutter));
         background: var(--background); border-top: 1px solid var(--border);
       }
 /* A part a page or a sheet hides keeps hidden, whatever display its class gives it. */
@@ -2373,6 +2396,8 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-btn.is-text.is-flush { margin-left: -12px; }
 .page-scan .fp-nowrap { white-space: nowrap; }
 .page-scan .fp-sheet-text { margin: 0; font: var(--scan-type-body); letter-spacing: 0.2pt; text-wrap: pretty; }
+/* What goes to Companion Memory, a line for each part, in the question that turns it on (src/ui/fp/memory-keep.ts). */
+.page-scan .fp-memory-goes { display: grid; gap: 4px; margin: 8px 0 12px; padding-left: 20px; font: var(--scan-type-body); letter-spacing: 0.2pt; }
 /* The error card's buttons are the small size (40 px, with a 48 px target). */
 .page-scan .fp-error-actions .fp-btn.is-secondary { min-height: 40px; padding: 0 14px; font: 600 15px/20px var(--font-sans); }
 .page-scan .fp-error-actions .fp-btn.is-secondary::after { content: ""; position: absolute; inset: -4px 0; }
@@ -2419,6 +2444,8 @@ html:has(> body.page-scan) .fp-stage {
 
 /* Type the address (A03): the sheet sits on the keyboard with the field in view. While Connect is busy the field is
    locked, in the unavailable look: a dashed line and Muted text. */
+/* With the keyboard up, three fifths of what is left cut the help line in half. */
+.page-scan .fp-sheet.fp-address { max-height: calc(var(--vv-h, 100dvh) - max(8px, env(safe-area-inset-top, 0px))); }
 .page-scan .fp-address .fp-sheet-body { padding-bottom: 12px; }
 .page-scan .fp-address :is(.fp-field-help, .fp-field-error) { text-wrap: pretty; }
 .page-scan .fp-input.is-locked,
@@ -2445,21 +2472,18 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-ask-given { margin-top: 20px; }
 .page-scan .fp-starts { margin-top: auto; padding-top: 16px; display: flex; flex-direction: column; gap: 8px; }
 .page-scan .fp-first-room .fp-primer { margin-top: 12px; }
-/* A computer's window: one readable column, with the buttons under the question they answer. */
-@media (min-width: 900px) {
-  .page-scan .fp-first-room .fp-page-body { width: 100%; max-width: 560px; margin-inline: auto; }
-  .page-scan .fp-first-room .fp-starts { margin-top: 0; }
-}
+.page-scan .fp-first-room .fp-page-body > * { flex-shrink: 0; }
 .page-scan .fp-first-room .fp-page-body > .fp-btn.is-text { align-self: flex-start; margin-top: 2px; }
 
 /* Keep both photo choices close to the explanation on shorter screens without shrinking text or tap targets. */
 @media (max-height: 820px) {
-  .page-scan .fp-first-room .fp-page-body { padding-top: 12px; }
+  .page-scan .fp-first-room .fp-page-body { padding-top: 8px; padding-bottom: 8px; }
   .page-scan .fp-first-room-title, .page-scan .fp-tips, .page-scan .fp-get, .page-scan .fp-ask { margin-top: 10px; }
   .page-scan .fp-tips { gap: 6px; }
-  .page-scan .fp-ask { padding: 12px; }
+  .page-scan .fp-ask { padding: 10px 12px; }
   .page-scan .fp-ask .fp-ask-server, .page-scan .fp-ask .fp-ask-where { margin-top: 6px; }
   .page-scan .fp-starts { padding-top: 12px; }
+  .page-scan .fp-first-room .fp-primer { margin-top: 10px; }
 }
 
 /* ===== REDESIGN (wave 29): Home and the place switcher (src/ui/fp/home.ts, places.ts) ===== */
@@ -2494,6 +2518,7 @@ html:has(> body.page-scan) .fp-stage {
       }
 .page-scan .fp-place-switch > .fp-place-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-scan .fp-place-switch > .fp-icon { flex: none; margin-top: 2px; }
+.page-scan .fp-place-head[hidden] { display: none; }
 .page-scan .fp-page-meta { font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
 .page-scan .fp-h-section { font: var(--scan-type-heading); letter-spacing: 0; margin: 24px 0 8px; }
 /* The plan frame. Empty, it is hairline dots on the card with one sentence on a plate of the card's own colour, so no dot
@@ -2527,7 +2552,8 @@ html:has(> body.page-scan) .fp-stage {
         flex: none; height: 48px; padding: 0 8px; border: 0; background: transparent; cursor: pointer;
         color: var(--primary); font: 600 15px/20px var(--font-sans);
       }
-.page-scan .fp-home-switch { margin-top: 16px; }
+.page-scan .fp-home-switch { margin-top: 12px; }
+.page-scan .fp-home-tab[hidden] { display: none; }
 .page-scan .fp-home-things { margin-top: 8px; }
 .page-scan .fp-home-things-empty { margin: 16px 0 0; }
 .page-scan .fp-things-head {
@@ -2549,8 +2575,8 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-home-found.is-none { font: var(--scan-type-body); color: var(--foreground); }
 .page-scan .fp-home-answers-list { margin-top: 8px; }
 .page-scan .fp-home-answers-list:empty { display: none; }
-/* While a search is typed, Home is its head, the field and the answers; each part keeps its own hidden for afterwards. */
-.page-scan .fp-home.is-searching :is(#home-place-meta, #home-plan, .fp-home-look, .fp-home-tray, #home-switch, #home-rooms, #home-things, #home-more-ways, #home-quick-capture, #home-extras) { display: none !important; }
+/* While a search is typed, Things is the field and the answers; each part keeps its own hidden for afterwards. */
+.page-scan .fp-home.is-searching :is(#home-place-meta, #home-things, #home-extras) { display: none !important; }
 /* A room's 48 px footprint. A scan with none has the empty tile. */
 .page-scan :is(.fp-thumb-room, .fp-thumb-empty) { display: grid; place-items: center; width: 100%; height: 100%; background: var(--card); }
 .page-scan :is(.fp-thumb-room, .fp-place-plan) > .fp-icon { color: var(--muted-foreground); }
@@ -2585,6 +2611,43 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-place .fp-place-name { font: 600 17px/24px var(--font-sans); letter-spacing: 0.2pt; overflow-wrap: anywhere; }
 .page-scan .fp-place .fp-place-name > .fp-pill { margin-left: 4px; vertical-align: 2px; }
 .page-scan .fp-place-meta { font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+.page-scan .fp-list-item.has-more { position: relative; display: flex; align-items: center; }
+.page-scan .fp-list-item.has-more > .fp-place { flex: 1; min-width: 0; width: auto; }
+.page-scan .fp-place-more {
+        flex: none; display: grid; place-items: center; width: 48px; height: 48px; margin-right: -12px;
+        border: 0; border-radius: var(--radius-lg); background: transparent; color: var(--muted-foreground); cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+.page-scan .fp-place-more:active { background: var(--accent); }
+/* Nothing is pinned at the foot, so the list scrolls under the home bar and ends clear of it. */
+.page-scan .fp-places-page { padding-bottom: 0; }
+.page-scan .fp-places-page .fp-page-body { padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
+.page-scan .fp-places-page .fp-page-body > .fp-btn { flex-shrink: 0; margin-top: 12px; }
+.page-scan .fp-places-as { margin: 12px 0 8px; }
+.page-scan .fp-places [hidden] { display: none; }
+/* The map of the places: a frame as the plan's, with the pins named. What was pressed is a card under it. */
+.page-scan .fp-places-map {
+        position: relative; height: clamp(280px, 52vh, 560px); margin-top: 12px; overflow: hidden; isolation: isolate;
+        background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-xl);
+      }
+.page-scan .fp-places-map > .viewer-geomap-map { position: absolute; inset: 0; }
+.page-scan .fp-places-map .leaflet-container { background: var(--card) !important; }
+.page-scan .fp-places-map .leaflet-control-attribution { padding: 1px 8px; border-top-left-radius: 8px; background: color-mix(in srgb, var(--background) 90%, transparent) !important; color: var(--muted-foreground) !important; }
+.page-scan .fp-places-map .leaflet-control-attribution a { color: var(--muted-foreground) !important; }
+.page-scan .fp-places-map > .viewer-geomap-empty { position: absolute; inset: 0; z-index: 401; display: grid; place-items: center; background: var(--card); color: var(--muted-foreground); }
+.page-scan .fp-places-map .geomap-pin-wrapper { border: 0; background: none; }
+.page-scan .geomap-pin.is-named { position: relative; width: 44px; height: 44px; }
+.page-scan .geomap-pin-dot {
+        position: absolute; left: 12px; top: 14px; width: 20px; height: 20px;
+        border: 3px solid var(--background); border-radius: 50%; background: var(--foreground); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+      }
+.page-scan .geomap-pin-active .geomap-pin-dot { left: 9px; top: 11px; width: 26px; height: 26px; background: var(--primary); }
+.page-scan .geomap-pin-name {
+        position: absolute; left: 50%; top: 40px; transform: translateX(-50%); max-width: 160px; padding: 2px 8px;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        border-radius: var(--radius-full); background: var(--background); color: var(--foreground); font: 600 13px/18px var(--font-sans);
+      }
+.page-scan .fp-places-under > .fp-plan-hint { margin-top: 12px; }
 .page-scan .fp-places-sheet .fp-pill { background: var(--scan-track-sheet); }
 .page-scan .fp-places-older { gap: 8px; }
 .page-scan .fp-places-older > .fp-btn.is-text { margin-right: -12px; }
@@ -2595,7 +2658,6 @@ html:has(> body.page-scan) .fp-stage {
 
 /* Settings shares one leading edge for icons, labels and insets. Keep warning and delete actions distinct. */
 .page-scan .fp-settings .fp-page-body > * { flex-shrink: 0; }
-.page-scan .fp-settings .fp-page-body { width: 100%; max-width: 680px; margin-inline: auto; }
 .page-scan .fp-settings .fp-row { gap: 12px; overflow-wrap: anywhere; }
 .page-scan .fp-settings .fp-row:not(.no-lead, .has-thumb) { --fp-row-inset: 32px; }
 .page-scan .fp-settings .fp-row-lead { color: var(--primary); }
@@ -2708,8 +2770,8 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-cant-start-tried { margin-top: -4px; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
 .page-scan .fp-cant-start-tried > span { display: block; }
 
-/* Share is long: it grows past the other sheets' 60%. So does a code, on a short phone. */
-.page-scan :is(.fp-share, .fp-share-code) { max-height: calc(var(--vv-h, 100dvh) * 0.92); }
+/* Share is long: it grows past the other sheets' 60%. So do a code and the question about Memory, on a short phone. */
+.page-scan :is(.fp-share, .fp-share-code, .fp-memory-ask) { max-height: calc(var(--vv-h, 100dvh) * 0.92); }
 .page-scan .fp-share-heading { margin: 0; }
 .page-scan .fp-share .fp-seg { margin-top: 8px; }
 .page-scan .fp-share-role { margin-top: 12px; }
@@ -3226,6 +3288,7 @@ img[id^='project-calibration-compare-img-'][style*='--ar-compare-max-h'] { max-h
 
 /* ===== COMPONENT: geo-basemap ===== */
 .geo-basemap-status { display: none; }
+.cs-basemap-status[hidden] { display: none !important; }
 .cs-basemap-status.geo-basemap-status--pill,
 .cs-basemap-status.geo-basemap-status--card {
   display: block;
@@ -3407,7 +3470,7 @@ html:has(:where(.page-agents)), .page-agents { background: var(--background); co
 .page-agents a { color: var(--mint); }
 .page-agents header h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.01em; }
 .page-agents header p { color: var(--muted); margin-top: 4px; max-width: 64ch; }
-.page-agents header .back { display: inline-block; margin-bottom: 10px; font-size: 13px; }
+.page-agents header .back { display: inline-flex; align-items: center; min-height: 44px; margin-bottom: 4px; font-size: 15px; }
 .page-agents section { background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .page-agents section[hidden], .page-agents section [hidden] { display: none; }
 .page-agents section h2 { font-size: 15px; font-weight: 700; display: flex; gap: 10px; align-items: baseline; }
@@ -4391,7 +4454,7 @@ body.room-view-body #viewport canvas { width: 100% !important; height: 100% !imp
 /* The foot: compass and scale over the hint or a plate, over the tool bar. */
 .room-view-foot { position: absolute; left: 12px; right: 12px; bottom: calc(var(--rv-bottom) + 64px + 12px); display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
 .room-view-foot > * { pointer-events: auto; }
-.room-view-orient { display: flex; align-items: flex-start; gap: 8px; align-self: flex-start; }
+.room-view-orient { display: flex; align-items: flex-start; gap: 8px; align-self: flex-start; max-width: 100%; }
 .room-view:not(.is-ready) .room-view-orient, .room-view.is-planning .room-view-orient { display: none; }
 .room-view-compass { position: relative; width: 48px; height: 48px; border: 0; border-radius: 50%; padding: 0; box-shadow: inset 0 0 0 1px var(--scan-control-line); color: var(--foreground); }
 .room-view-needle { position: absolute; left: 50%; top: 50%; width: 0; height: 0; transform: rotate(var(--needle, 0rad)); }
@@ -4402,9 +4465,9 @@ body.room-view-body #viewport canvas { width: 100% !important; height: 100% !imp
 .room-view-compass-word { position: absolute; left: 50%; top: 50%; font: 700 9px/1 var(--font-sans); color: var(--foreground); transform: translate(-50%, -50%) rotate(var(--needle, 0rad)) translateY(-16.5px) rotate(calc(-1 * var(--needle, 0rad))); }
 .room-view-compass.is-start { margin-bottom: 16px; }
 .room-view-compass.is-start .room-view-compass-word { top: auto; bottom: -15px; font: 600 11px/12px var(--font-sans); color: var(--muted-foreground); transform: translateX(-50%); }
-.room-view-scale { height: 48px; padding: 0 16px; border-radius: var(--radius-full); display: flex; align-items: center; gap: 8px; box-shadow: inset 0 0 0 1px var(--scan-control-line); }
-.room-view-scale-bar { width: var(--scale-px, 72px); height: 8px; border: 2px solid var(--foreground); border-top: 0; }
-.room-view-scale-word { font: 600 13px/16px var(--font-sans); white-space: nowrap; }
+.room-view-scale { min-width: 0; height: 48px; padding: 0 16px; border-radius: var(--radius-full); display: flex; align-items: center; gap: 8px; box-shadow: inset 0 0 0 1px var(--scan-control-line); }
+.room-view-scale-bar { flex: none; width: var(--scale-px, 72px); height: 8px; border: 2px solid var(--foreground); border-top: 0; }
+.room-view-scale-word { font: 600 13px/16px var(--font-sans); text-wrap: balance; }
 .room-view-hint { border-radius: var(--radius-xl); padding: 12px 16px; font: var(--scan-type-body); }
 .room-view-plate { border-radius: var(--radius-xl); padding: 12px 16px; background: var(--scan-hud-glass); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
 .room-view-plate-title { font: var(--scan-type-sheet); font-variant-numeric: tabular-nums; }
@@ -4430,6 +4493,11 @@ body.room-view-body #viewport canvas { width: 100% !important; height: 100% !imp
 
 /* Tool bar: four quarters, 64 px, the open tool underlined. */
 .room-view-tools { position: absolute; left: 0; right: 0; bottom: 0; height: calc(64px + var(--rv-bottom)); padding-bottom: var(--rv-bottom); display: grid; grid-template-columns: repeat(4, 1fr); }
+/* On a tablet the cards and the tools keep to a phone's width in the middle, and the view shows on both sides. */
+@media (min-width: 721px) {
+  .room-view-foot { left: max(12px, 50% - 280px); right: max(12px, 50% - 280px); }
+  .room-view-tools { padding-inline: max(0px, 50% - 280px); }
+}
 .room-view-tool { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border: 0; background: transparent; font: var(--scan-type-label); color: var(--muted-foreground); }
 .room-view-tool.is-on { color: var(--foreground); }
 .room-view-tool.is-on::after { content: ""; position: absolute; bottom: 0; left: 50%; width: 48px; margin-left: -24px; height: 3px; border-radius: 3px 3px 0 0; background: var(--primary); }
@@ -4625,6 +4693,7 @@ body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #
 .page-scan .fp-film-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: var(--scan-stage); }
 .page-scan .fp-film-video.is-filmed { position: static; flex: 1; min-height: 0; height: auto; object-fit: contain; }
 .page-scan .fp-film .fp-film-hint { margin: 0; font: var(--scan-type-coach); letter-spacing: 0; text-wrap: balance; background: var(--scan-hud-glass); }
+.page-scan .fp-film-cut { margin: 0; padding: 0 16px 12px; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--foreground); }
 .page-scan .fp-film-timer { position: absolute; z-index: 1; top: calc(env(safe-area-inset-top, 0px) + 10px); right: 12px; }
 .page-scan .fp-film-timer .fp-pill-label { font-variant-numeric: tabular-nums; }
 .page-scan .fp-film .fp-pinned { position: relative; z-index: 1; border-top: 0; background: transparent; padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
@@ -5414,6 +5483,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 }
 /* The app icon's room. The file draws it inside a margin, which is let out here (as .fp-mark does). */
 .page-viewer #bar-place > .editor-symbol { flex: none; margin: -4px; }
+.page-viewer #shell-scan-link { flex: none; min-height: 44px; padding: 0 10px 0 4px; }
 .page-viewer #place-menu { position: relative; min-width: 0; margin-right: auto; }
 .page-viewer #top-toolbar summary, .page-viewer #show-menu > summary { list-style: none; cursor: pointer; }
 .page-viewer #top-toolbar summary::-webkit-details-marker, .page-viewer #show-menu > summary::-webkit-details-marker { display: none; }
@@ -5439,6 +5509,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 @keyframes ed-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .page-viewer .ed-spin { animation: none; } }
 .page-viewer #rest-menu { display: none; }
+@media (min-width: 721px) { .page-viewer #rest-menu [data-presses="scan-room-guide"] { display: none; } }
 
 /* ---- the menus, under their buttons */
 .page-viewer #top-toolbar > details, .page-viewer #show-menu { position: relative; flex: none; }
@@ -5557,8 +5628,6 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
   .page-viewer #desk-sheets .fp-seg-item { font: var(--ed-row); }
   .page-viewer #desk-sheets .fp-share-heading { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .page-viewer #desk-sheets .fp-share .fp-btn-pair > :first-child { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
-  /* A page Share opens over the editor in the apps (Ask an AI) keeps its lines to a reading width, as Settings does. */
-  .page-viewer #desk-sheets .fp-page-body { width: 100%; max-width: 680px; margin-inline: auto; }
 }
 
 /* ---- the left panel: the plan stays and what is under it changes (src/viewer/home-panel.ts) */
@@ -6123,6 +6192,8 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
 /* ---- a narrow window: the rail, Help and Account behind one ? button and the tools with their words under them */
 @media (max-width: 1099px) {
   .page-viewer #bar-place { width: auto; max-width: 320px; }
+  /* Scan, in the apps, is wider than the logo it stands in for. */
+  .page-viewer #bar-place:has(> #shell-scan-link) { max-width: 340px; }
   .page-viewer #rest-menu { display: block; }
   .page-viewer :is(#help-menu, #account-menu) > summary { position: absolute; visibility: hidden; }
   .page-viewer :is(#help-menu, #account-menu) .ed-menu { right: -100px; }
@@ -6135,6 +6206,10 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   /* min-width: 0, or a long name is as wide as it runs and pushes Find, More and Share off the screen instead of ending in "..." */
   .page-viewer #bar-place { flex: 1 1 auto; min-width: 0; max-width: none; padding: 0 0 0 8px; }
   .page-viewer #bar-place > .editor-symbol { display: none; }
+  /* Guide is behind More here, so the place's name has its room. */
+  .page-viewer #scan-room-guide { display: none; }
+  /* The apps' way back to scanning is its arrow alone here, so the place's name has the room, and it takes the edge. */
+  .page-viewer #bar-place:has(> #shell-scan-link) { gap: 0; max-width: none; padding-left: 0; }
   /* Find is an icon beside More and Share, so the place's name has the row. Used, it takes the whole bar with Cancel beside
      it, and keeps it while words are in it, because the view stays marked until they're emptied (find-box.ts). */
   .page-viewer #find-box { flex: none; min-width: 0; margin-left: 0; }
@@ -6188,6 +6263,11 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   .page-viewer .geo-placement-map { flex: 0 0 42%; min-height: 160px; }
   .page-viewer .geo-placement-form { flex: 1; width: auto; min-height: 0; border: 0; border-top: 1px solid var(--ed-line); }
 }
+/* The narrowest phones: the place's name instead of the arrow beside it, which says no more than the name does. */
+@media (max-width: 374px) {
+  .page-viewer #shell-scan-link ~ #place-menu .toolbar-project svg { display: none; }
+}
+
 @media (max-height: 500px) {
   .page-viewer #main-area:has(> :is(#sidebar, #details-drawer):not(.collapsed)) #viewport:has(#banner-slot > :not([hidden])) #tool-dock { display: none; }
   .page-viewer #coord-readout { display: none; }
@@ -6274,7 +6354,7 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   border-radius: 7px;
   font: 680 15px/1.35 'Manrope', system-ui, sans-serif;
 }
-:is(.page-webxr, .page-quest) .btn.primary, .page-xr-world .btn:enabled, .page-xr-world .xr-session-actions:has(.btn:disabled) .flat-link {
+:is(.page-webxr, .page-quest) .btn.primary, .page-xr-world .btn:enabled, .page-xr-world .xr-session-actions:has(.btn:disabled) #flat-editor {
   background: var(--accent); color: var(--studio-bg); border-color: transparent;
 }
 :is(.page-webxr, .page-quest) .btn:focus-visible, .page-xr-world summary:focus-visible, .cs-help-dialog :focus-visible {
@@ -6332,7 +6412,7 @@ body:is(.page-webxr, .page-quest) {
   box-shadow: 0 10px 26px rgba(0, 0, 0, .18);
 }
 .page-xr-world .xr-session-actions {
-  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 9px;
+  display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 8px;
   padding: 2px 0 16px;
 }
 .page-xr-world .xr-session-actions svg {
@@ -6504,6 +6584,10 @@ html:has(> body.page-explore) {
   text-decoration: none;
   color: var(--mint);
   cursor: pointer;
+}
+@media (pointer: coarse) {
+  :where(.page-explore) :is(button, select, header a) { min-height: 44px; }
+  :where(.page-explore) header a { display: inline-flex; align-items: center; }
 }
 :where(.page-explore) button,
 :where(.page-explore) select {
@@ -6841,6 +6925,7 @@ html:has(> body.page-explore) {
   gap: 12px;
   overflow: auto;
   align-items: stretch;
+  align-content: start;
 }
 :where(.page-explore) .grid button {
   background: #162529;
@@ -7192,6 +7277,17 @@ html:has(> body.page-explore) {
 .page-scan #project-calibration.has-floor-guide .fp-marks-ask .project-calibration-reference:has(.project-calibration-reference-note:not([hidden])) {
   width: auto;
 }
+/* On a tablet the marks' card and Cancel, and the filmed video's buttons, keep to the middle. */
+@media (min-width: 721px) and (min-height: 541px) {
+  .page-scan .fp-marks-top,
+  .page-scan #project-calibration.fp-marks[data-mode="marks"] .project-calibration-card,
+  .page-scan #project-calibration.fp-marks.has-floor-guide[data-mode="find"].is-aiming .project-calibration-card {
+    left: max(12px, 50% - 280px); right: max(12px, 50% - 280px);
+  }
+  .page-scan #project-calibration .fp-marks-well { padding-inline: max(12px, 50% - 280px); }
+  .page-scan .fp-film .fp-pinned { padding-inline: max(16px, 50% - 340px); }
+}
+
 /* Manual capture lifts the sync button above the shutter and the camera's usual toast line. */
 .page-scan:has(.fp-camera:not([hidden]) #capture-btn:not([hidden])):has(.fp-sync-shortcut:not([hidden])):not(:has(.fp-sheet[open])) .fp-toast {
   bottom: max(calc(var(--fp-toast-over, 0px) + 12px), min(75dvh, calc(env(safe-area-inset-bottom, 0px) + 302px)));
@@ -7591,8 +7687,43 @@ html:has(> body.page-explore) {
   }
 }
 
-/* Desktop dialogs use the available height and keep the heading and actions
-   on screen. Touch devices retain bottom sheets with their drag handles. */
+/* A tablet or a larger window: a sheet is a card in the middle of the visible area (above the on-screen keyboard), no wider
+   than its words read well. A phone, either way up, keeps the sheet at the foot of the screen, under the thumb. */
+@media (min-width: 700px) and (min-height: 560px) {
+  .page-scan .fp-sheet {
+    top: var(--vv-top, 0px); margin: auto; max-width: 480px; height: fit-content;
+    max-height: min(720px, var(--vv-h, 100dvh) - 48px); padding-bottom: 0; border-radius: var(--radius-2xl);
+  }
+  .page-scan .fp-sheet.is-full { height: min(720px, var(--vv-h, 100dvh) - 48px); max-height: none; }
+  /* A short list of places needs no more room than it takes. */
+  .page-scan .fp-sheet.fp-places-sheet { height: fit-content; max-height: min(720px, var(--vv-h, 100dvh) - 48px); }
+  .page-scan .fp-sheet:is(.fp-server-sign-in, .fp-pair-sheet, .fp-finish-sheet, .fp-address) { max-height: calc(var(--vv-h, 100dvh) - 48px); }
+  .page-scan .fp-sheet.fp-cam-map { max-width: 640px; max-height: calc(var(--vv-h, 100dvh) - 48px); }
+  .page-scan .fp-sheet[open] { animation: fp-fade-in var(--scan-dur-fade) linear; }
+  .page-scan .fp-sheet.is-closing { animation: fp-fade-out var(--scan-dur-fade) linear forwards; }
+  /* Nothing to pull down: it closes with Close, Back or a tap beside it. */
+  .page-scan .fp-sheet-grab { visibility: hidden; height: 10px; }
+  .cs-dialog { width: min(480px, 100vw - 32px); }
+  .cs-dialog.cs-sheet {
+    margin: auto; width: min(480px, 100vw - 32px); max-height: calc(100dvh - 48px); border-radius: 12px;
+    border-bottom: 1px solid var(--scan-control-line, #4c9aa3);
+  }
+}
+
+/* The first pages on a tablet or a computer's window: a narrower column, a little down from the top, with the buttons
+   right under what they answer. At the foot of a tall screen they were a hand's width from the words. */
+@media (min-width: 700px) {
+  .page-scan :is(.fp-welcome, .fp-first-room, .fp-signin, .fp-cant-start) { --fp-column: 560px; }
+  .page-scan :is(.fp-art, .fp-welcome-connect, .fp-starts, .fp-cant-start-acts) { margin-top: 0; }
+  .page-scan .fp-signin-code-block { margin-block: 0; }
+}
+@media (min-width: 700px) and (min-height: 900px) {
+  .page-scan :is(.fp-welcome, .fp-first-room) .fp-page-body { padding-top: 10vh; }
+  .page-scan .fp-cant-start-say { padding-top: 8vh; }
+  .page-scan .fp-art-svg { width: 390px; height: auto; }
+}
+
+/* On a computer the walk's dialogs use the available height and keep the heading and actions on screen. */
 @media (min-width: 900px) and (min-height: 560px) and (orientation: landscape) and (pointer: fine) {
   .page-scan:has(.fp-camera:is([data-layout="overlay"], [data-layout="sides"]):not([hidden])) .fp-sheet[open] {
     top: var(--vv-top, 0px); margin: auto; max-height: calc(var(--vv-h, 100dvh) - 64px);
@@ -7646,64 +7777,106 @@ html:has(> body.page-explore) {
 .page-viewer .object-review p { margin: 0; padding: 12px 20px 16px; color: var(--muted-foreground); }
 .page-viewer .object-review p.object-review-source { border-top: 1px solid var(--ed-line); color: var(--foreground); }
 
-/* Home's ways to scan: four tiles pinned at the foot, two by two on a phone. The block's own ground runs to the screen's
+/* Home's bar: Scan a room and the ways on from the place, in one row at the foot. Its own ground runs to the screen's
    bottom edge, and only the home indicator's strip is kept clear of buttons. */
 .page-scan .fp-page.fp-home { padding-bottom: 0; }
 .page-scan .fp-pinned.fp-home-actions {
-        gap: 12px;
-        padding: 16px max(16px, env(safe-area-inset-right, 0px)) max(16px, calc(env(safe-area-inset-bottom, 0px) - 6px)) max(16px, env(safe-area-inset-left, 0px));
+        position: relative; gap: 8px;
+        padding: 8px max(12px, env(safe-area-inset-right, 0px)) max(8px, calc(env(safe-area-inset-bottom, 0px) - 6px)) max(12px, env(safe-area-inset-left, 0px));
       }
-.page-scan .fp-pinned.fp-home-actions > * { width: 100%; max-width: 760px; margin-inline: auto; }
-.page-scan .fp-pinned.fp-home-actions > .fp-sr-only { width: 1px; margin: -1px; }
-.page-scan .fp-ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.page-scan .fp-pinned.fp-home-actions > * { width: 100%; max-width: var(--fp-column); margin-inline: auto; }
+.page-scan .fp-home-bar { display: flex; align-items: stretch; gap: 4px; }
+.page-scan .fp-home-scan { flex: 1; min-width: 0; display: flex; gap: 1px; }
+.page-scan .fp-home-scan > :is(#start-ar-btn, #home-pico-options, .fp-way) {
+        flex: 1; min-width: 0; min-height: 52px; height: auto; padding: 4px 10px; justify-content: center; white-space: normal; line-height: 18px;
+        border-radius: var(--radius-xl) 0 0 var(--radius-xl);
+      }
+.page-scan .fp-home-scan > .fp-way { flex-direction: row; background: var(--primary); color: var(--primary-foreground); }
+.page-scan .fp-home-scan > .fp-way :is(.fp-icon, .fp-way-title) { color: inherit; }
+.page-scan .fp-home-scan > .fp-way .fp-way-main { flex: none; }
+.page-scan .fp-home-scan > .fp-way .fp-way-line { display: none; }
+.page-scan .fp-ways-more {
+        flex: none; width: 48px; min-height: 52px; display: grid; place-items: center; padding: 0; border: 1px solid var(--primary); cursor: pointer;
+        border-radius: 0 var(--radius-xl) var(--radius-xl) 0; background: var(--primary); color: var(--primary-foreground);
+        -webkit-tap-highlight-color: transparent;
+      }
+.page-scan .fp-ways-more > .fp-icon { transform: rotate(180deg); }
+.page-scan .fp-ways-more[aria-expanded="true"] > .fp-icon { transform: none; }
+.page-scan .fp-ways-more:active { filter: brightness(.88); }
+.page-scan .fp-home-goes { flex: none; display: flex; }
+.page-scan .fp-home-goes[hidden] { display: none; }
+.page-scan .fp-go {
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+        min-width: 56px; min-height: 52px; padding: 4px; border: 0; border-radius: var(--radius-lg); cursor: pointer;
+        background: transparent; color: var(--foreground); -webkit-tap-highlight-color: transparent;
+      }
+.page-scan .fp-go[hidden], .page-scan .fp-go .is-wide { display: none; }
+.page-scan .fp-go > .fp-icon { color: var(--primary); }
+.page-scan .fp-go-label { font: 600 12px/16px var(--font-sans); letter-spacing: 0; white-space: nowrap; }
+.page-scan .fp-go:active { background: var(--accent); }
+.page-scan :is(.fp-go, .fp-ways-more, .fp-way):focus-visible { outline: 3px solid var(--ring); outline-offset: -3px; }
+/* With the three beside it, Scan a room gives its icon's room to its words on a phone. */
+@media (max-width: 479px) {
+  .page-scan .fp-home-bar:has(.fp-home-goes:not([hidden])) .fp-home-scan > * > .fp-icon:first-child:not(:only-child) { display: none; }
+}
+/* On a computer the editor is the 3D view too (SIMPLE_VIEW_QUERY, src/viewer/editor-layout.ts): one button for both. */
+@media (min-width: 721px) and (not (pointer: coarse)) {
+  .page-scan #home-edit, .page-scan .fp-go .is-narrow { display: none; }
+  .page-scan .fp-go .is-wide { display: inline; }
+}
+/* With the width for it, each button's icon and words are on one line. */
+@media (min-width: 721px) {
+  .page-scan .fp-go { flex-direction: row; gap: 8px; padding: 4px 16px; }
+  .page-scan .fp-go-label { font: 600 15px/20px var(--font-sans); }
+}
+/* More ways to scan, over the page above the bar. */
+.page-scan .fp-ways-panel {
+        position: absolute; z-index: 2; bottom: 100%; left: 0; right: 0; box-sizing: border-box; padding: 8px;
+        width: calc(100% - 24px) !important; margin-bottom: 8px;
+        max-height: calc(var(--vv-h, 100dvh) - 160px); overflow-y: auto; overscroll-behavior: contain;
+        background: var(--card); border: 1px solid var(--scan-control-line); border-radius: var(--radius-2xl); box-shadow: 0 12px 32px rgb(0 0 0 / .32);
+      }
+.page-scan .fp-ways-panel[hidden] { display: none; }
+.page-scan .fp-ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); margin: 0; padding: 0; list-style: none; }
 .page-scan .fp-way {
-        display: flex; flex-direction: column; min-height: 124px; overflow: hidden;
-        background: var(--card); border: 1px solid var(--scan-control-line); border-radius: var(--radius-xl);
-      }
-.page-scan .fp-way-main {
-        flex: 1; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 2px;
-        width: 100%; min-height: 72px; margin: 0; padding: 14px 16px; border: 0; border-radius: 0;
-        background: transparent; color: var(--foreground); text-align: left; cursor: pointer;
+        display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 6px 12px;
+        border: 0; border-radius: var(--radius-lg); background: transparent; color: var(--foreground); text-align: left; cursor: pointer;
         -webkit-tap-highlight-color: transparent;
       }
-.page-scan .fp-way-main > .fp-icon { width: 26px; height: 26px; margin-bottom: 6px; color: var(--primary); }
-.page-scan .fp-way-main.is-name { cursor: default; }
+.page-scan .fp-way > .fp-icon { flex: none; color: var(--primary); }
+.page-scan .fp-way-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .page-scan .fp-way-title { font: var(--scan-type-button); letter-spacing: 0; }
-.page-scan :is(.fp-way-line, .fp-way-main > .fp-btn-label) { font: var(--scan-type-label); font-weight: 500; letter-spacing: 0.1pt; color: var(--muted-foreground); }
-.page-scan .fp-way-parts { display: flex; border-top: 1px solid var(--scan-control-line); }
-.page-scan .fp-way-part {
-        flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-        min-height: 48px; padding: 0 6px; border: 0; background: transparent; color: var(--foreground); cursor: pointer;
-        -webkit-tap-highlight-color: transparent;
-      }
-.page-scan .fp-way-part + .fp-way-part { border-left: 1px solid var(--scan-control-line); }
-.page-scan .fp-way-part .fp-way-title { font: 600 14px/18px var(--font-sans); }
-.page-scan .fp-way-part > .fp-icon { color: var(--primary); }
-.page-scan .fp-way button:active { background: var(--accent); }
-.page-scan :is(.fp-way-main, .fp-way-part):focus-visible { outline: 3px solid var(--ring); outline-offset: -3px; }
-/* The tile to press first. */
-.page-scan .fp-way-main.is-lead { background: var(--primary); }
-.page-scan .fp-way-main.is-lead:active { background: color-mix(in srgb, var(--primary) 90%, var(--background)); }
-.page-scan .fp-way-main.is-lead :is(.fp-icon, .fp-way-title, .fp-way-line, .fp-btn-label) { color: var(--primary-foreground); }
-/* The two tiles this phone can't run. */
-.page-scan .fp-ways-off .fp-way { min-height: 0; background: transparent; border-style: dashed; }
+.page-scan .fp-way-line { font: var(--scan-type-label); font-weight: 500; letter-spacing: 0.1pt; color: var(--muted-foreground); }
+.page-scan .fp-way:active { background: var(--accent); }
+.page-scan .fp-ways-off .fp-way { cursor: default; background: transparent; }
 .page-scan .fp-ways-off :is(.fp-way-title, .fp-icon) { color: var(--muted-foreground); }
 .page-scan .fp-ways-off .fp-way-line { display: none; }
-.page-scan .fp-ways-off button { cursor: default; }
-.page-scan .fp-ways-off button:active { background: transparent; }
-.page-scan .fp-ways-note { margin: 8px 0 0; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+.page-scan .fp-ways-also { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.page-scan .fp-ways-note { margin: 8px 12px; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
 .page-scan .fp-pinned.fp-home-actions > .fp-ways-note { margin-top: 0; margin-bottom: 0; }
 .page-scan .fp-home-more-ways { margin-top: 24px; }
 .page-scan .fp-home-more-ways:not(:has(.fp-row:not([hidden]))) { display: none; }
-.page-scan .fp-home-quick { margin-top: 24px; }
+/* A room that isn't lined up: its row opens it and Line up is beside it. */
+.page-scan .fp-home-apart { display: flex; align-items: center; gap: 12px; }
+.page-scan .fp-home-apart:not(:last-child) { border-bottom: 1px solid var(--border); }
+.page-scan .fp-home-apart > .fp-row::after { display: none; }
+.page-scan .fp-home-apart > .fp-row { flex: 1; min-width: 0; }
+.page-scan .fp-home-apart > .fp-btn { flex: none; }
+.page-scan .fp-home-tray > .fp-page-meta { margin: -4px 0 4px; }
+.page-scan .fp-home.has-rooms #start-privacy-link { display: none; }
 /* While a search is typed the keyboard has the foot of the screen. */
 .page-scan .fp-home.is-searching > .fp-home-actions { display: none; }
-/* One row of four where the screen is wide or short: iPads and a phone on its side. */
-@media (min-width: 700px), (max-height: 520px) and (min-width: 560px) {
-  .page-scan #home-ways:has(> :nth-child(4)) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-}
-@media (max-height: 520px) {
-  .page-scan .fp-way { min-height: 0; }
-  .page-scan .fp-way-main { min-height: 52px; padding-block: 8px; }
-  .page-scan .fp-way-main > .fp-icon { display: none; }
+
+/* The things on Home's map: a pin with an icon each, a dot where there is no room for one. */
+.page-scan .fp-footprint-svg .fp-pin-back { fill: var(--scan-map-wall); stroke: var(--scan-map-floor); stroke-width: 1.5; }
+.page-scan .fp-footprint-svg .fp-pin-icon { fill: none; stroke: var(--scan-map-floor); stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
+.page-scan .fp-footprint-svg .fp-pin-dot { fill: var(--scan-map-wall); stroke: var(--scan-map-floor); stroke-width: 1.5; }
+.page-scan .fp-footprint-svg .fp-pin.is-picked .fp-pin-back { fill: var(--primary); stroke: var(--foreground); stroke-width: 2; }
+.page-scan .fp-footprint-svg .fp-pin.is-picked .fp-pin-icon { stroke: var(--primary-foreground); }
+.page-scan .fp-plan-thing { margin-top: 4px; }
+.page-scan .fp-plan-hint { margin: 4px 0 0; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--muted-foreground); }
+.page-scan .fp-home-places { margin-top: 12px; }
+/* A tablet reads the things in two columns. */
+@media (min-width: 721px) {
+  .page-scan .fp-home-things > .fp-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px; }
 }

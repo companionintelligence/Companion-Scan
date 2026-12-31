@@ -271,6 +271,7 @@ export function scaleWords(label: string): string {
 export const HOME_VIEW_COPY = {
   lineUp: 'Line up',
   rooms: 'Rooms',
+  apart: "These rooms aren't lined up yet, so they stand side by side.",
 } as const
 
 /** The title: Home in 3D. */

@@ -130,6 +130,18 @@ export class RescanGuide {
     return guide
   }
 
+  /**
+   * What to tell the person when this guide has just closed itself because tracking started over in the same walk: a
+   * rescan of one target, or a search for one kind, belongs to the view it began in, and `update` ends it there (#969).
+   * Undefined for any other end: a general guide carries on as "Tracking changed", and another walk says nothing.
+   */
+  endedBy(sample: GuideSample): string | undefined {
+    if (!this.pinned && !this.find) return
+    if (!this.walkKey || this.walkKey !== sample.walkKey || sample.scope === this.scope) return
+    const what = this.find ? 'search for the ' + this.find : 'rescan of the ' + (this.subject() ?? 'spot')
+    return 'Tracking started over, so the ' + what + ' stopped. Start it again when you’re ready.'
+  }
+
   subject() {
     const goal = this.goal
     if (goal?.type === 'check') return goal.tag.kind
@@ -141,6 +153,13 @@ export class RescanGuide {
   // The reticle disappears on success, but the named spot stays pinned for
   // status and retry. Never use the new centre ray as the retry target.
   markedSpot() { return this.goal?.type === 'patch' ? this.goal.patch : undefined }
+
+  /** Why a pinned rescan ends as tracking starts over in its walk. Its target belongs to the old view, so only the person can pick it again. */
+  startedOver(sample: GuideSample) {
+    if (!this.pinned || !this.walkKey || this.walkKey !== sample.walkKey || this.scope === sample.scope) return
+    const spot = this.markedSpot()
+    return 'Tracking started over. ' + (spot ? 'Point at the ' + spot.label + ' and ask again.' : 'Open Things to rescan it.')
+  }
 
   retry(sample: GuideSample) {
     if (this.scope !== sample.scope || this.walkKey !== sample.walkKey ||

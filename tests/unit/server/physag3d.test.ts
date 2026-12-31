@@ -51,7 +51,9 @@ import {
   writeCaseSource,
 } from '../../../server/physag3d/asset_files.ts'
 import * as fs from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import { makeTempDir, readBytes } from '../../../server/fs_util.ts'
+import { noFileLinks } from '../../support/links.ts'
 import { test } from 'node:test'
 
 const ASSET_ID = 'job-1732000000000-0a1b2c3d'
@@ -97,19 +99,19 @@ interface Setup {
 async function withSetup(run: (s: Setup) => Promise<void>): Promise<void> {
   const root = await fs.realpath(await makeTempDir({ prefix: 'physag3d-test-' }))
   try {
-    const checkout = `${root}/PhysAg3D`
+    const checkout = join(root, 'PhysAg3D')
     await fs.mkdir(checkout)
     await fs.writeFile(`${checkout}/execute.py`, '# stands in for PhysAg3D; the seam runs instead\n')
-    const config = `${root}/runtime.local.json`
+    const config = join(root, 'runtime.local.json')
     await fs.writeFile(config, '{}')
     const sessions = `${root}/scans/sessions`
     await fs.mkdir(`${sessions}/${SESSION_ID}`, { recursive: true })
-    const imagePath = `${sessions}/${SESSION_ID}/${KEYFRAME}`
+    const imagePath = join(sessions, SESSION_ID, KEYFRAME)
     await fs.writeFile(imagePath, new Uint8Array([0xff, 0xd8, 0xff, 0xd9]))
-    const assetDir = `${root}/scans/100_room${INTERACTIVE_ASSET_DIR_SUFFIX}`
+    const assetDir = join(root, `scans/100_room${INTERACTIVE_ASSET_DIR_SUFFIX}`)
     const outsideGlb = `${root}/outside.glb`
     await fs.writeFile(outsideGlb, GLB)
-    await run({ root, checkout, config, sessions, imagePath, assetDir, caseDir: `${assetDir}/${ASSET_ID}`, outsideGlb })
+    await run({ root, checkout, config, sessions, imagePath, assetDir, caseDir: join(assetDir, ASSET_ID), outsideGlb })
   } finally {
     await fs.rm(root, { recursive: true }).catch(() => undefined)
   }
@@ -278,7 +280,7 @@ test('a job runs prepare, then plan, logged, then run, with absolute paths and e
       onProgress: (fraction, stage) => void progress.push([fraction, stage]),
     }))
     assertEquals(result.status, 'ok', result.error)
-    const script = `${s.checkout}/execute.py`
+    const script = join(s.checkout, 'execute.py')
     assertEquals(calls.map((c) => c.args), [
       [script, 'prepare', '--image', s.imagePath, '--config', s.config, '--out', s.caseDir],
       [script, 'plan', s.caseDir],
@@ -349,7 +351,7 @@ test('a complete delivery lands the GLB and the report under the job id, and not
     assertEquals(result.status, 'ok', result.error)
     assertEquals(result.outcome, 'complete')
     assert(result.runAttempted)
-    assertEquals(result.glbPath, `${s.assetDir}/${ASSET_ID}.glb`)
+    assertEquals(result.glbPath, join(s.assetDir, `${ASSET_ID}.glb`))
     assertEquals(result.glbBytes, GLB.length)
     assertEquals(await readBytes(result.glbPath!), GLB)
     assertEquals(
@@ -489,19 +491,19 @@ test('a prepare or plan the deadline stopped ends the job there, and the run nev
 
 // ── Nothing escapes ──────────────────────────────────────────────────────────
 
-test('a model path that leaves the case folder is refused: .., an absolute path, a link out', async () => {
-  const escapes: Array<[string, Fake]> = [
-    ['..', { delivery: { ...COMPLETE, model: '../../../outside.glb' } }],
-    ['absolute', { delivery: { ...COMPLETE, model: '__OUTSIDE__' } }],
-    ['link', {
-      glb: null,
-      onRun: async (caseDir) => {
-        await fs.mkdir(`${caseDir}/asset`, { recursive: true })
-        await fs.symlink(`${caseDir}/../../../outside.glb`, `${caseDir}/asset/refined.glb`)
-      },
-    }],
-  ]
-  for (const [label, fake] of escapes) {
+const ESCAPES: Array<[string, Fake]> = [
+  ['..', { delivery: { ...COMPLETE, model: '../../../outside.glb' } }],
+  ['an absolute path', { delivery: { ...COMPLETE, model: '__OUTSIDE__' } }],
+  ['a link out', {
+    glb: null,
+    onRun: async (caseDir) => {
+      await fs.mkdir(`${caseDir}/asset`, { recursive: true })
+      await fs.symlink(`${caseDir}/../../../outside.glb`, `${caseDir}/asset/refined.glb`)
+    },
+  }],
+]
+for (const [label, fake] of ESCAPES) {
+  test(`a model path that leaves the case folder is refused: ${label}`, { skip: label === 'a link out' && noFileLinks }, async () => {
     await withSetup(async (s) => {
       const delivery = fake.delivery as Record<string, unknown> | undefined
       const { spawn } = fakePhysAg3D(delivery?.model === '__OUTSIDE__' ? { delivery: { ...COMPLETE, model: s.outsideGlb } } : fake)
@@ -512,16 +514,17 @@ test('a model path that leaves the case folder is refused: .., an absolute path,
       assertEquals((await report(s)).glb, { landed: false, reason: 'its model is outside the case folder' }, label)
       assertEquals(await readBytes(s.outsideGlb), GLB, `${label}: the file outside is untouched`)
     })
-  }
-})
+  })
+}
 
 test('resolveCaseFile keeps to the case folder: not the folder itself, not a missing or dangling file', async () => {
   await withSetup(async (s) => {
     await fs.mkdir(`${s.caseDir}/asset`, { recursive: true })
     await fs.writeFile(`${s.caseDir}/asset/refined.glb`, GLB)
-    await fs.symlink(`${s.caseDir}/asset/gone.glb`, `${s.caseDir}/asset/dangling.glb`)
-    assertEquals(await resolveCaseFile(s.caseDir, 'asset/refined.glb'), { ok: true, path: `${s.caseDir}/asset/refined.glb` })
-    assertEquals(await resolveCaseFile(s.caseDir, `${s.caseDir}/asset/refined.glb`), { ok: true, path: `${s.caseDir}/asset/refined.glb` })
+    await fs.symlink(`${s.caseDir}/asset/gone.glb`, `${s.caseDir}/asset/dangling.glb`, 'junction')
+    const refined = join(s.caseDir, 'asset', 'refined.glb')
+    assertEquals(await resolveCaseFile(s.caseDir, 'asset/refined.glb'), { ok: true, path: refined })
+    assertEquals(await resolveCaseFile(s.caseDir, refined), { ok: true, path: refined })
     assertEquals(await resolveCaseFile(s.caseDir, '.'), { ok: false, problem: 'outside the case folder' })
     assertEquals(await resolveCaseFile(s.caseDir, 'asset'), { ok: false, problem: 'not a file' })
     assertEquals(await resolveCaseFile(s.caseDir, 'asset/missing.glb'), { ok: false, problem: 'absent' })
@@ -594,8 +597,8 @@ test('the keyframe input, the served names and the case folder cannot name a pat
 
   assertEquals(interactiveAssetFolderName('100_room.glb'), '100_room.interactive')
   const params = resolveParams({}, () => undefined)
-  assertEquals(caseDirFor(params, '/srv/scans/100_room.interactive', ASSET_ID), `/srv/scans/100_room.interactive/${ASSET_ID}`)
-  assertEquals(caseDirFor({ ...params, runsDir: '/srv/runs' }, '/srv/scans/100_room.interactive', ASSET_ID), `/srv/runs/${ASSET_ID}`)
+  assertEquals(caseDirFor(params, '/srv/scans/100_room.interactive', ASSET_ID), resolve(`/srv/scans/100_room.interactive/${ASSET_ID}`))
+  assertEquals(caseDirFor({ ...params, runsDir: '/srv/runs' }, '/srv/scans/100_room.interactive', ASSET_ID), resolve(`/srv/runs/${ASSET_ID}`))
 })
 
 test('the child gets only the allowlisted environment, so no token of the server reaches the worker', async () => {

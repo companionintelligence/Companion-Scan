@@ -6,7 +6,7 @@
  *
  * The page never names a file or a program: it passes numbers and bytes, and the app builds every path.
  */
-import { isDesktopShell } from '../shared/api-base.ts'
+import { isMacDesktopShell } from '../shared/api-base.ts'
 import { keyframePath, MacSolveRefusal, MAC_SOLVE_MIN_FRAMES, planMacSolve, SESSION_MAX_FRAMES } from './mac-splat-plan.ts'
 
 /** The part of Tauri's global API this uses (tauri.conf.json sets withGlobalTauri). */
@@ -21,10 +21,7 @@ export function tauriCore(): TauriCore | null {
   return typeof core?.invoke === 'function' && typeof core.Channel === 'function' ? core as TauriCore : null
 }
 
-/** True in the desktop app on a Mac. WKWebView says Macintosh on Apple silicon and Intel alike. */
-export function isMacDesktopShell(userAgent: string = globalThis.navigator?.userAgent ?? ''): boolean {
-  return isDesktopShell() && /Macintosh|Mac OS X/.test(userAgent)
-}
+export { isMacDesktopShell }
 
 export interface MacSolveAvailability {
   available: boolean

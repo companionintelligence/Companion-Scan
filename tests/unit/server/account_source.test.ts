@@ -9,6 +9,7 @@ import { accountTools } from '../../../server/agent_mcp/account_tools.ts'
 import { detectionLabels } from '../../../src/inference/prompt.ts'
 import { NANODET_OBJECT_LABELS, ROOM_OBJECT_LABELS } from '../../../src/shared/quest-frame-tags.ts'
 import { briefKind } from '../../../src/shared/scene-tasks.ts'
+import { noFileLinks } from '../../support/links.ts'
 
 const owner = { sub: 'subject-A-private', email: 'same@example.com' }
 const other = { sub: 'subject-B-private', email: owner.email }
@@ -282,7 +283,7 @@ test('photos require opt-in, two-way ownership, a real frame, and EXIF-free boun
   }
 })
 
-test('do not follow symlinked files, folders, hardlinks, or in-progress deletions', async (t) => {
+test('do not follow symlinked files, folders, hardlinks, or in-progress deletions', { skip: noFileLinks }, async (t) => {
   const { scan, session, scansDir, sessionsDir, config } = await fixture(t)
   await scan('room', { owner, sessionId: 'sess-room' })
   const dir = await session('sess-room', { owner, sessionId: 'sess-room', glbFilename: 'room.glb' })

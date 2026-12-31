@@ -145,6 +145,117 @@ test('a metric plan gives an estimated free area, fit and independent doorway ma
   assert.equal(incomplete.status, 'unknown')
 })
 
+test('a sealed doorway cannot snap past a barrier at either end or pass an upright item', () => {
+  const input = room()
+  input.floorPlan!.plan!.openings!.push({
+    ...input.floorPlan!.plan!.openings![0]!,
+    planeId: 'opposite',
+    wallIndex: 2,
+    y1: -4,
+    y2: -4,
+  })
+  const a = 'sim:door:1',
+    b = 'sim:door:2'
+  const clear = graph(input).frames[0]!
+  const path = roomRoute(clear, clear.rooms[0]!, a, b)
+  assert.ok('route' in path)
+  assert.ok(path.route.waypoints[0]!.z < 0.45)
+  assert.ok(path.route.waypoints.at(-1)!.z > 3.55)
+
+  for (const z of [0.09, 3.91]) {
+    input.meta.detections = [detection('barrier', 2.5, 0.12, z, 5, 0.24, 0.1)]
+    const f = graph(input).frames[0]!,
+      r = f.rooms[0]!
+    assert.equal(roomRoute(f, r, a, b).status, 'unknown')
+    assert.equal(roomRoute(f, r, b, a).status, 'unknown')
+    const answer = planSpace(f, r, { lengthM: 1.2, widthM: 0.6, heightM: 1.5 })
+    assert.ok('fit' in answer && answer.fit)
+    assert.equal(answer.fit.fits, true)
+    assert.deepEqual(
+      answer.fit.doors.map((d) => d.passes),
+      z < 1 ? [null, true] : [true, null],
+    )
+  }
+})
+
+test('door approaches need measured jambs, floor-level openings and clearance for the radius', () => {
+  const query = (input: ScanInput) => {
+    const f = graph(input).frames[0]!
+    return roomRoute(f, f.rooms[0]!, 'sim:door:1', 'desk').status
+  }
+  assert.equal(query(room()), 'estimated')
+  for (const patch of [
+    { planeId: '' },
+    { x1: 2.2, x2: 2.8, widthM: 0.6 },
+    { bottomZ: 0.2 },
+    { x1: 0.01, x2: 0.95, y1: -0.09, y2: -0.09 },
+  ]) {
+    const input = room()
+    Object.assign(input.floorPlan!.plan!.openings![0]!, patch)
+    assert.equal(query(input), 'unknown', JSON.stringify(patch))
+  }
+  // Does not cross the centre line, but leaves less than 30 cm beside it.
+  const near = room()
+  ;(near.meta.detections as unknown[]).push(detection('plinth', 2.75, 0.1, 0.09, 0.1, 0.2, 0.1))
+  assert.equal(query(near), 'unknown')
+  // A divider perpendicular to the host wall also cannot be skipped.
+  const divided = room()
+  const wall = divided.floorPlan!.plan!.walls![0]!
+  divided.floorPlan!.plan!.walls!.push({ ...wall, planeId: 'return', x1: 2.5, x2: 2.5, y2: -0.12, lengthM: 0.12 })
+  assert.equal(query(divided), 'unknown')
+})
+
+test('planning rejects incomplete perimeter, floor, alignment or selected-room obstacle coverage', () => {
+  const outside = room()
+  outside.meta.detections = [detection('cabinet', 8, 0.5, 2, 1, 1, 1)]
+  const partial = room()
+  partial.floorPlan!.plan!.walls!.pop()
+  const missing = room()
+  missing.floorPlan!.plan!.missingCoverage = ['floor']
+  const unaligned = room()
+  unaligned.floorPlan!.plan!.poseSupport = { inside: 1, total: 4 }
+  const unverified = room()
+  unverified.floorPlan!.plan!.rooms![0]!.meshFit = { adjustedExtents: true, rescanEdge: 0 }
+  for (const input of [outside, partial, missing, unaligned, unverified]) {
+    const f = graph(input).frames[0]!,
+      r = f.rooms[0]!
+    assert.equal(planSpace(f, r).status, 'unknown')
+    assert.equal(planSpace(f, r, { lengthM: 1, widthM: 0.5, heightM: 1 }).status, 'unknown')
+    assert.equal(roomRoute(f, r, 'sim:door:1', 'desk').status, 'unknown')
+  }
+})
+
+test('rotated, split measured walls support a doorway without bridging an unobserved gap', () => {
+  const input = room()
+  input.scan.calibrationMethod = 'two-point-ground'
+  input.scan.calibrationStatus = 'verified'
+  input.scan.localToWorld = composeYUpTransform({ x: -7, y: 1, z: 12 }, 34)
+  const walls = input.floorPlan!.plan!.walls!
+  const host = walls.shift()!
+  walls.push({ ...host, x2: 2, lengthM: 2 }, { ...host, x1: 3, lengthM: 2, planeId: 'right' })
+  const f = graph(input).frames[0]!
+  assert.equal(roomRoute(f, f.rooms[0]!, 'desk', 'sim:door:1').status, 'estimated')
+  walls.at(-1)!.x1 = 3.3
+  const gap = graph(input).frames[0]!
+  assert.equal(roomRoute(gap, gap.rooms[0]!, 'desk', 'sim:door:1').status, 'unknown')
+})
+
+test('unknown units, missing ceiling evidence and invalid requests cannot yield a positive fit', () => {
+  const input = room()
+  const item = { lengthM: 1.2, widthM: 0.6, heightM: 1.5 }
+  const f = graph(input).frames[0]!,
+    r = f.rooms[0]!
+  assert.equal(planSpace(f, r, { ...item, lengthM: -1 }).status, 'unknown')
+  assert.equal(planSpace(f, r, { ...item, clearanceM: Number.NaN }).status, 'unknown')
+  input.floorPlan!.plan!.missingCoverage = ['ceiling']
+  const noCeiling = graph(input).frames[0]!
+  assert.equal(planSpace(noCeiling, noCeiling.rooms[0]!, item).status, 'unknown')
+  assert.equal(planSpace(noCeiling, noCeiling.rooms[0]!).status, 'estimated')
+  delete input.floorPlan!.plan!.units
+  const unscaled = graph(input).frames[0]!
+  assert.equal(planSpace(unscaled, unscaled.rooms[0]!).status, 'unknown')
+})
+
 test('a continuous wall blocks the route, and removing it yields a path between approach points', () => {
   const f = graph(room()).frames[0]!
   const r = f.rooms[0]!

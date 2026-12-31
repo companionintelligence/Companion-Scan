@@ -248,6 +248,9 @@ test('A33: the cards\' words are the design\'s', () => {
   const say = (each: Exclude<ServerProblem, { kind: 'no-server' }>) => serverProblemText(each, 'beta-red')
   assert.equal(say({ kind: 'not-answering', status: null, lastAnswerAt: null }), 'beta-red isn\'t answering. Scans save on this phone and send when it\'s back.')
   assert.equal(say({ kind: 'offline' }), 'You\'re offline. Scans save on this phone and send when you\'re back online.')
+  // A scan that could not be sent later is not promised to be.
+  assert.equal(serverProblemText({ kind: 'not-answering', status: null, lastAnswerAt: null }, 'beta-red', 'phone', false), 'beta-red isn\'t answering. Scans made now stay on this phone.')
+  assert.equal(serverProblemText({ kind: 'offline' }, 'beta-red', 'headset', false), 'You\'re offline. Scans made now stay on this headset.')
   assert.equal(say({ kind: 'sign-in' }), 'beta-red asks you to sign in again.')
   assert.equal(say({ kind: 'wrong-server' }), 'Something answered at beta-red\'s address, but it isn\'t a Companion Scan server. Check the address in Settings.')
   assert.equal(say({ kind: 'site-without-server' }), 'No server here. Scans stay on this phone and nothing gets named.')

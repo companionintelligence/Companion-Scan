@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/companionintelligence/.github/main/profile/assets/icons/companion-scan.png" width="96" height="96" alt="Companion Scan icon">
+  <img src="https://raw.githubusercontent.com/companionintelligence/Companion-Scan/main/docs/images/builds/scan.png" width="96" height="96" alt="Companion Scan icon">
 </p>
 
 <h1 align="center">Companion Scan</h1>
@@ -47,7 +47,7 @@ The iPhone app and the Android ARCore app are named **Companion Scan**, as the a
 build is named **Scan** plus what sets it apart from the other builds on the same device, and the desktop app is
 **Companion Scan Editor**. The device in your hand already says which platform you are on, so the name leaves that
 out and this table adds it. See [store listing copy](docs/release/store-copy.md) for the names used in each store. The iPhone app and the
-Android ARCore app wear the mark alone, and every other app adds a badge to it
+Android ARCore app wear the room alone, and every other app adds a badge to it
 (`scripts/icon-source/badges.mjs`). `npm run gen-icons` draws this repository's icons, and
 `node scripts/generate-icons.mjs others <dir>` the copies kept in companion-unity and
 Companion-Scan-Meta.
@@ -95,7 +95,7 @@ counts as verified only when someone ran it on the hardware and read the output 
 | **Android app, 8th Wall**: the same shell built with `VITE_AR_RUNTIME=8thwall` | Optional variant built with `npm run build:8thwall` in `mobile/`. Earlier Android emulator evidence is in the target guide. Repeat camera and tracking checks on hardware. | [android-8thwall.md](docs/targets/android-8thwall.md) |
 | **Android app, WebXR only**: the same shell built with `VITE_AR_RUNTIME=webxr`, for XREAL Aura and PICO | Signed WebXR QA build with 49 JVM tests passed. Confirm the runtime exposes WebXR. On the previously tested XREAL Aura the WebView did not. Check the headset browser and manual path separately. | [android-webxr.md](docs/targets/android-webxr.md) |
 | **Meta Quest app** on the Meta Spatial SDK (`meta/`) | A Quest 3 paired and uploaded a walk on 2026-12-14. Verify the new wrist panel, live tags, room planes and saved sync points in passthrough. | [meta-quest.md](docs/targets/meta-quest.md) |
-| **iOS app**: the Capacitor shell with ARKit through `ScanAR` | iPhone target. The simulator exercises UI and recovery with synthetic poses. Check real ARKit tracking and final save on the phone. Test iPad separately in compatibility mode. | [ios.md](docs/targets/ios.md) |
+| **iOS app**: the Capacitor shell with ARKit through `ScanAR` | One app for iPhone and iPad. The simulator exercises UI and recovery with synthetic poses. Check real ARKit tracking and final save on both. On an iPad also walk with it on its side and with the app in a window. | [ios.md](docs/targets/ios.md) |
 | **Desktop app**: the editor and viewer, for Windows, macOS and Linux | Viewer and editor. The shell can serve a scanner to phones. Check installation, server connection and reopening a room on each OS. On Apple silicon, test *Solve on this Mac* separately. | [desktop/README.md](desktop/README.md) |
 
 What simulators, emulators and test harnesses showed on 2026-12-07/08, for these and for the Unity, Mapper and
@@ -120,7 +120,7 @@ holds each row this repository sets to its file.
 | Desktop app, app name and window title | Companion Scan Editor | `productName` and the window's `title` in `desktop/src-tauri/tauri.conf.json` |
 | Web app, browser tab | Companion Scan: capture a 3D map of a room | `<title>` in `index.html` |
 | Web app, installed from the browser | Scan Web | `name` and `short_name` in `public/manifest.json`; `apple-mobile-web-app-title` in `index.html`, `scanner.html`, `viewer.html` and `webxr.html` |
-| Home, in the browser and the phone apps | Companion Scan | the top bar's brand in `src/ui/fp/topbar.ts`, beside the reticle mark |
+| Home, in the browser and the phone apps | Companion Scan | the name a screen reader gives the top bar's app icon, in `src/ui/fp/topbar.ts` |
 | Editor, browser tab | Companion Scan Editor | `<title>` in `viewer.html`; `src/viewer/viewer.ts` puts the Place's name in front |
 | Product video | Companion Scan | `app.name` in `video/storyboard.json`; the film has no title card, so a caption says it |
 | Unity Scan app, home screen | Scan Unity; Scan Sessions on a Mac | companion-unity's build (`Assets/Build/Editor/BuildProfile.cs`); its `ProjectSettings.asset` says `Companion` between builds |
@@ -611,12 +611,12 @@ People capture and unfinished processing actions are hidden in ordinary builds. 
 - **Session persistence** — every scan is saved to IndexedDB; browse, reload, edit, or delete past sessions from the History sheet.
 - **GLTF export** — exports the full scan (point cloud + camera path + labelled boxes) as a `.glb` file, saved locally and uploaded to the server.
 - **Role-scoped Place links** — view, comment, edit, scanner, and owner links carry capability tokens; regular project manifests redact stored tokens, and sign-in, `WORLD_STRICT_AUTH=1` or `SCAN_REQUIRE_AUTH=1` turns on [strict world authorisation](#strict-world-authorisation) on the `/worlds/<slug>` routes.
-- **Processing queue** — one world-job queue ([the job types](docs/architecture.md#world-job-types--processing-worldsslugjobs)). Most types have a worker, among them LingBot-Map reconstruction, splat training, finishing and detection, floor plans, the push to Companion Memory and the Place's `.world.glb` export. Four have none and complete as `No-op:`: `ingest`, `extract-layers`, `merge-points` and `semantic-pass` (`src/shared/placeholder-jobs.ts`, `tests/unit/node/honest_placeholders.test.ts`). A phone's walk saved with eight photos or more gets its LingBot-Map model and then its trained splat without being asked for, one at a time, once nobody has scanned for five minutes and nothing else is queued; `SCAN_BUILD_AFTER_MIN` sets the wait and `0` turns it off (`tests/unit/server/auto_build.test.ts`, `tests/unit/server/auto_build_server.test.ts`). `depth-reconstruct` fuses a capture's depth maps into the scan's LiDAR layer, and `align-scan` queues an alignment check for each scan nothing has placed yet.
+- **Processing queue** — one world-job queue ([the job types](docs/architecture.md#world-job-types--processing-worldsslugjobs)). Most types have a worker, among them LingBot-Map reconstruction, splat training, finishing and detection, floor plans, the push to Companion Memory and the Place's `.world.glb` export. Four have none and complete as `No-op:`: `ingest`, `extract-layers`, `merge-points` and `semantic-pass` (`src/shared/placeholder-jobs.ts`, `tests/unit/node/honest_placeholders.test.ts`). A phone's finished walk whose scan holds eight photos or more gets its LingBot-Map model and then its trained splat without being asked for, one at a time, once nobody has scanned for five minutes and nothing else is queued; `SCAN_BUILD_AFTER_MIN` sets the wait and `0` turns it off. With Auto photos off the app saves the walk after each photo: those saves are not built, and the finished scan holds the photos taken since the last of them (`tests/unit/server/auto_build.test.ts`, `tests/unit/server/auto_build_server.test.ts`). `depth-reconstruct` fuses a capture's depth maps into the scan's LiDAR layer, and `align-scan` queues an alignment check for each scan nothing has placed yet.
 - **Automatic scan optimization** — every upload is queued as an `optimize-scan` WorldJob for quantization, Draco and point-cloud levels of detail. The [job pump](tests/unit/server/world_job_pump.test.ts) defaults to serial processing and supports limited parallel work on independent workers.
 - **Keyframe streaming** — once you have allowed camera frames, each scan streams pose+intrinsics-tagged keyframes to the server while you walk (Photos for 3D under More turns it off for the walk; Pause photos holds it): reconstruction-ready `FrameObservation` sidecars under `scans/sessions/`. The native iOS app also locks exposure, sends its measured lens, holds back blurred frames and takes them more densely ([mobile/README.md](mobile/README.md#keyframes-on-ios)).
 - **Live geometry to desktop**: only in a build with `VITE_ENABLE_WEBRTC_LIVE=true`, which the server reads at run time too (off in the store's image). The walk's More then has Share live. The editor's Watch a scan live shows the walk of the Place it has open (`tests/unit/node/live_room.test.ts`). The WebRTC live stream also carries point-cloud deltas, detections and camera pose, so the desktop editor shows the scan growing in real time.
 - **Companion Scan Editor**: `/editor` shows a place's rooms in 3D and on a plan. Move and name things, line scans up, measure, choose what is drawn and share. Scans stand in a shared ENU Place frame and load LOD-first (Draco-aware).
-- **PWA** — installable on iOS/Android with app-shell caching and an offline write queue for uploads, patches, jobs, summaries, and project writes: it deletes nothing for its age or its tries, and asks the person what to do with an upload that waited too long (camera frames and reference photos are not queued, see [docs/operations/PRIVACY.md](docs/operations/PRIVACY.md)).
+- **PWA** — installable on iOS/Android with app-shell caching and an offline write queue for uploads, patches, jobs, summaries, and project writes: it deletes nothing for its age or its tries, and asks the person what to do with an upload that waited too long (camera frames, reference photos and the web editor's object edits and Place settings are not queued, see [docs/operations/PRIVACY.md](docs/operations/PRIVACY.md)).
 
 ---
 
@@ -1075,7 +1075,7 @@ The repo defines over 140 npm scripts (`package.json`). The most common:
 |--------|-------------|
 | `npm start` | Start both the API server and Vite together |
 | `npm run dev` | Vite only |
-| `npm run server` | The API server only (`node --watch server/main.ts`, reading `.env` when there is one) |
+| `npm run server` | The API server only, reading `.env` when there is one. It starts again when one of its files changes (`scripts/node-watch.mjs`: `node --watch`, and on Windows a watch that ignores files that were only read) |
 | `npm run build` | TypeScript check + Vite production build |
 | `npm test` | Playwright tests (webkit-desktop) |
 | `npm run test:mobile` | Playwright tests (webkit iPhone 15 emulation) |
@@ -1121,7 +1121,7 @@ The full, canonical route table lives in [docs/architecture.md](docs/architectur
 | `GET`, `POST` | `/authenticate/device` | The approval page for a code. A browser without a session signs in first and comes back to the same code. The page shows the code, the app, what the device says it is and the address it asked from (as this server, or the proxy it trusts, saw it), and connects nothing until both boxes are ticked. |
 | `POST` | `/infer` | Multipart `image` → `RawDetection[]` |
 | `POST` | `/process-scan` | Sync scan analysis: `object-count`, `scene-description`, `floor-plan`, `mesh-cleanup`, `room-segment`. Another action is 400 and a scan this server does not store is 404. Both are refused before anything is kept ([route test](tests/unit/server/job_request_bounds.test.ts)) |
-| `POST` | `/upload-scan` | Multipart `file` (.glb) + optional `metadata` (JSON) → saves to `scans/`. An optional `Idempotency-Key` header (at most 200 printable characters) names the upload: a repeat with the same key, file and metadata within 15 minutes gets the first reply with `Idempotent-Replayed: true`, and nothing is stored or queued again. The server keeps the last 256 keys in `scans/.upload-replays` (mode 600), so a repeat after a restart still gets the first reply (`server/scan_upload_replay.ts`; `tests/unit/server/scan_upload_replay.test.ts`, `tests/unit/server/scan_contract.test.ts`) |
+| `POST` | `/upload-scan` | Multipart `file` (.glb) + optional `metadata` (JSON) → saves to `scans/`. An optional `Idempotency-Key` header (at most 200 printable characters) names the upload: a repeat with the same key, file and metadata, with the same object photos or none, within 15 minutes gets the first reply with `Idempotent-Replayed: true`, and nothing is stored or queued again. The server keeps the last 256 keys in `scans/.upload-replays` (mode 600), so a repeat after a restart still gets the first reply (`server/scan_upload_replay.ts`; `tests/unit/server/scan_upload_replay.test.ts`, `tests/unit/server/scan_contract.test.ts`) |
 | `GET` | `/scans` | Returns JSON array of `{ filename, size, uploadedAt }` |
 | `GET`/`DELETE` | `/scans/:filename` | Serve or delete one stored `.glb` (+ sidecars, world refs). Deleting needs an editor of the scan's world ([Strict world authorisation](#strict-world-authorisation)). A job working on the scan is asked to stop; when it has not ended within a few seconds the delete answers 202, hides the scan at once and finishes when the job ends, and asking again answers 404 once it is gone ([PRIVACY.md](docs/operations/PRIVACY.md#5-deletion)) |
 | `GET` | `/scans/:filename/capture.zip` | Download calibrated photos and poses as the signed-in recorder. An open server or an unowned walk cannot provide this [private export](tests/unit/server/room_export_access.test.ts). |
@@ -1133,7 +1133,7 @@ The full, canonical route table lives in [docs/architecture.md](docs/architectur
 | `POST` | `/capture/ask`, `/worlds/:slug/ask` | [Ask Companion](docs/operations/SCENE_COMPANION.md) from the green orb during a walk or in the editor. Uses a configured Hub pool, with direct evidence for recognized count and workshop questions. [Route tests](tests/unit/server/scene_agent_routes.test.ts) |
 | `POST` | `/api/mcp` | Enable `AGENT_MCP=1` for the [read-only agent tools](docs/operations/AGENT_MCP.md). Start with [`scene_brief`](docs/operations/AGENT_MCP.md#ask-about-a-task) for task-specific evidence, then inspect area, seating, object details, changes or measurements. Set up from Ask an AI in the editor's Share sheet (`/agents.html`). What it returns goes on to the agent's model provider. |
 | `GET` | `/api/mcp/models/:place/place.glb`, `/api/mcp/models/:place/scans/:filename` | Only with `AGENT_MCP=1`: the 3D files `get_3d_model` names, written from an allowlist on each request, for a Place's viewer token or agent key ([Agent MCP](docs/operations/AGENT_MCP.md#the-3d-model-files)). One is written at a time across the server, and another answers `503` with `Retry-After` (`tests/unit/server/agent_mcp_busy.test.ts`). |
-| `DELETE` | `/scans?confirm=delete-all` | Clears test scan storage and prunes world manifests |
+| `DELETE` | `/scans?confirm=delete-all` | Clears test scan storage and every account's Quick captures, and prunes world manifests ([what goes](docs/operations/PRIVACY.md)) |
 | `POST` | `/ingest-video` | Video-upload → session scan (no `.glb` on disk) |
 | `GET` | `/sessions` | Lists sessions |
 | `GET` | `/sessions/:id` | One session's record, plus `keyframeIndices`: the indices of the frames it holds, ascending. A keyframe whose upload failed leaves a gap (`tests/unit/server/scan_contract.test.ts`) |

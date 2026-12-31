@@ -127,9 +127,22 @@ const MAX_FLUSH_ATTEMPTS = 5
  * request timeout (408) or a rate limit (429) permanently destroyed a scan the
  * user had been told was saved and would sync. Everything else under 500 is a
  * genuine rejection — replaying the same bytes gets the same answer — including
- * 413, which no retry can shrink.
+ * 413, which no retry can shrink. The one exception is a 404 or 405 that a proxy
+ * gave (isProxyRefusal).
  */
 const RETRIABLE_FLUSH_STATUSES = [401, 403, 408, 429]
+
+/**
+ * Whether a proxy in front of the Scan server gave this refusal and not the server. A Companion Hub's proxy answers 404
+ * itself while the Scan app restarts, and that says nothing about the write. The server says why in JSON with every 404 it
+ * gives to a write queued here, so a 404 or 405 without an `error` is a proxy's: it is counted as a 502 is. The same rule as
+ * isProxyRefusal in src/shared/offline-queue.ts, which this classic script cannot import.
+ */
+async function isProxyRefusal(response) {
+  if (response.status !== 404 && response.status !== 405) return false
+  const body = await response.json().catch(() => null)
+  return typeof body?.error !== 'string'
+}
 
 // Answers that mean the server wants a sign-in. Such a write is held, not given up on: it is not counted toward
 // MAX_FLUSH_ATTEMPTS, it is kept for MAX_HELD_AGE_MS in place of MAX_QUEUE_AGE_MS, and a held scan upload is never
@@ -193,11 +206,12 @@ const QUEUE_KIND_NAMES = {
 const DURABLE_QUEUE_KINDS = ['place']
 
 // A page that must be told "not now" when it is offline, rather than have a write kept and replayed
-// later, sends this header with the value '1'. Two writes do: creating a Place or an Area, where a queued
-// write would make the Place after the person was told it was not made; and a Place's frame, which the
-// page keeps in its own database until the server holds it (src/project/frame-sync.ts), so that a second
-// calibration replaces the first instead of both being replayed in the order they were queued, and the same
-// frame is not queued again each time the page retries. Mirrors NO_QUEUE_HEADER in
+// later, sends this header with the value '1'. Two kinds of write do: creating a Place or an Area, where a
+// queued write would make the Place after the person was told it was not made; and what the page keeps and
+// sends again itself, a Place's frame (src/project/frame-sync.ts) and the editor's edits and Place settings
+// (src/viewer/viewer.ts), so that a second calibration or edit replaces the first instead of both being
+// replayed in the order they were queued, and the same write is not queued again each time the page
+// retries. Mirrors NO_QUEUE_HEADER in
 // src/shared/offline-queue.ts, and tests/unit/node/sw_offline_queue.test.ts asserts the two agree.
 const NO_QUEUE_HEADER = 'X-Companion-No-Queue'
 
@@ -639,7 +653,8 @@ function reliesOnSignIn(item) {
  *
  * Over the cap, writes that are not durable go first, oldest first, and a durable write (a Place
  * change) goes only when nothing else is left. A scan upload that is held, overdue or stalled does not go at all:
- * with nothing else to drop, the new write is refused (a QueueFullError). The notice names what was dropped by kind.
+ * with nothing else to drop, the new write is refused (a QueueFullError). The notice names what was dropped by kind for
+ * the person, and by id for the page that wrote it: the editor gives a note's words back (src/viewer/notes-not-sent.ts).
  */
 async function pruneQueue(db) {
   const keys = await idbGetAllKeys(db)
@@ -661,6 +676,7 @@ async function pruneQueue(db) {
       count: evicted.length,
       expired: 0,
       evicted: evicted.length,
+      ids: evicted,
       message: `Dropped ${describeQueueKinds(evicted)} — the offline queue is full.`,
     })
   }
@@ -801,7 +817,7 @@ async function runQueueFlush() {
           holding = true
           added ||= !waiting
         }
-      } else if (response.status >= 500 || RETRIABLE_FLUSH_STATUSES.includes(response.status)) {
+      } else if (response.status >= 500 || RETRIABLE_FLUSH_STATUSES.includes(response.status) || await isProxyRefusal(response)) {
         // A held write is not counted: it is kept until it is sent, or refused for good, or the person answers for it.
         if (!waiting) await recordFailedAttempt(db, item, `${response.status}`)
       } else {

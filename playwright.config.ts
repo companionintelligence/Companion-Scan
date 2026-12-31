@@ -16,6 +16,7 @@
  */
 import fs from 'node:fs'
 import { defineConfig, devices } from '@playwright/test'
+import { WALK_PERMISSIONS } from './tests/support/walk-permissions.ts'
 
 // Same variable name/default as main.ts and vite.config.ts (see docs/foundation-updates/0002
 // for the hostname precedent this follows). Only this default-URL construction reads it —
@@ -45,7 +46,7 @@ const BASE_URL = process.env['VITE_URL'] ?? `https://${resolveHostname()}:${VITE
 
 // Escape hatch for hosts where `npx playwright install` is unsupported but a
 // compatible Chromium build already exists in the cache, e.g.
-// CHROMIUM_EXECUTABLE_PATH=~/.cache/ms-playwright/chromium-1217/chrome-linux64/chrome
+// CHROMIUM_EXECUTABLE_PATH=~/.cache/ms-playwright/chromium-1260/chrome-linux64/chrome
 const chromiumExecutable = process.env['CHROMIUM_EXECUTABLE_PATH']
   ? { executablePath: process.env['CHROMIUM_EXECUTABLE_PATH'] }
   : {}
@@ -86,7 +87,7 @@ export default defineConfig({
         ...devices['Desktop Chrome'],
         baseURL: BASE_URL,
         ignoreHTTPSErrors: true,
-        permissions: ['camera'],
+        permissions: WALK_PERMISSIONS,
         launchOptions: {
           ...chromiumExecutable,
           args: [

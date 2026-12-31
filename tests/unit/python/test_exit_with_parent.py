@@ -162,6 +162,7 @@ class TheWatch(unittest.TestCase):
                         pass
                 self.assertEqual(stops, ["test worker"])
 
+    @unittest.skipUnless(POSIX, "the server starts no process groups on Windows")
     def test_a_stderr_that_cannot_be_written_does_not_keep_the_group_from_being_stopped(self):
         helper = load("_exit_with_parent")
         broken = mock.Mock()

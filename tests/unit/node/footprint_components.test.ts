@@ -10,7 +10,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { LUCIDE_STROKE } from '../../../src/ui/icons.ts'
-import { createBackStack, handleBackButton, type BackStack, type CloseReason } from '../../../src/ui/fp/back-stack.ts'
+import { createBackStack, handleBackButton, innerBackStack, type BackStack, type CloseReason } from '../../../src/ui/fp/back-stack.ts'
 import { fpButton, setButtonBusy, setButtonUnavailable } from '../../../src/ui/fp/button.ts'
 import { fpChip, fpChips, setChipSelected } from '../../../src/ui/fp/chip.ts'
 import { confirmSheet } from '../../../src/ui/fp/confirm.ts'
@@ -59,7 +59,7 @@ test('an icon is a hidden 20 px Lucide outline at the design stroke, named for t
   assert.equal(fake(iconEl(doc, 'check', 16)).getAttribute('height'), '16')
 })
 
-test('the mark is the app icon\'s, with no name unless it is given one', () => {
+test('the mark is the app icon\'s room, with no name unless it is given one', () => {
   const { doc } = page()
   const picture = (mark: HTMLElement) => fake(mark).children[0]!
   assert.equal(picture(fpMark(doc, 24)).getAttribute('src'), '/brand-mark.svg')
@@ -158,16 +158,17 @@ test('a busy button stays not pressable when it is made available, and the other
 
 // ── top bar ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
-test('Home\'s bar has the mark and the name; a page\'s has Back naming its parent, and words on its actions', () => {
+test('Home\'s bar has the app icon, and the gear alone; a page\'s has Back naming its parent, and words on its actions', () => {
   const { doc } = page()
   let settings = 0
-  const home = fake(fpTopBar(doc, { kind: 'home', actions: [{ icon: 'settings', label: 'Settings', onClick: () => { settings += 1 } }] }))
+  const home = fake(fpTopBar(doc, { kind: 'home', actions: [{ icon: 'settings', label: 'Settings', iconOnly: true, onClick: () => { settings += 1 } }] }))
   assert.equal(home.localName, 'header')
   assert.equal(home.className, 'fp-topbar')
-  assert.equal(home.querySelector('.fp-brand')?.textContent, 'Companion Scan')
-  assert.ok(home.querySelector('.fp-brand > .fp-mark'))
+  assert.equal(home.querySelector('.fp-brand')?.textContent, '', 'the icon says whose app it is')
+  assert.ok(home.querySelector('.fp-brand > .fp-app-icon'))
   const settingsButton = home.querySelector('.fp-bar-btn')!
-  assert.equal(settingsButton.textContent, 'Settings')
+  assert.equal(settingsButton.textContent, '')
+  assert.equal(attr(settingsButton, 'aria-label'), 'Settings')
   click(settingsButton)
   assert.equal(settings, 1)
 
@@ -620,6 +621,15 @@ test('the confirm sheet is an alert dialog that names the action, with focus on 
   assert.equal(dialog.querySelector('.fp-sheet-close'), null)
 })
 
+test('the confirm sheet says what else stays after its body, in the text that describes it', () => {
+  const p = page()
+  void confirmSheet(p.doc, { title: 'Discard this scan?', body: 'The walk goes.', action: 'Discard scan', also: 'A copy stays.' }, p.stack)
+  const dialog = fake(p.fakeDoc.querySelector('dialog.fp-confirm'))
+  const body = dialog.querySelector('.fp-confirm-body')!
+  assert.equal(body.textContent, 'The walk goes. A copy stays.')
+  assert.equal(dialog.getAttribute('aria-describedby'), body.id)
+})
+
 test('the confirm sheet answers yes only for its action', async () => {
   for (const [how, expected] of [['action', true], ['keep', false], ['back', false]] as const) {
     const p = page()
@@ -888,16 +898,49 @@ test("Android's Back closes the top layer even where the WebView says it can't g
   assert.deepEqual(closed, ['L1', 'L0'])
 })
 
-test("with nothing open, Android's Back goes back where the WebView can and stays put where it can't", () => {
+test("with nothing open, Android's Back goes back where the WebView can and leaves the app where it can't", () => {
   const p = page()
   let press: ((event: { canGoBack?: boolean }) => void) | undefined
-  handleBackButton(p.stack, p.history, { addListener: (_event, listener) => { press = listener } })
+  let left = 0
+  handleBackButton(p.stack, p.history, { addListener: (_event, listener) => { press = listener }, minimizeApp: async () => { left += 1 } })
   press?.({ canGoBack: false })
   assert.equal(p.history.pendingTraversals, 0)
+  assert.equal(left, 1, 'the app goes to the background and keeps running')
   press?.({ canGoBack: true })
   assert.equal(p.history.pendingTraversals, 1)
+  assert.equal(left, 1)
+  p.history.flush()
+  // Never with a layer open, whether or not it lets Back close it.
+  p.stack.push({ close: () => {}, ask: () => false })
+  press?.({ canGoBack: false })
+  p.history.flush()
+  assert.equal(p.stack.depth, 1)
+  assert.equal(left, 1)
+  // An app plugin that can't, or won't, leaves the page as it is.
+  handleBackButton(page().stack, p.history, { addListener: (_event, listener) => { press = listener } })
+  press?.({ canGoBack: false })
   // No App plugin: a browser, or an app with nothing to hand over.
   handleBackButton(p.stack, p.history, undefined)
+})
+
+test('two stacks on one page answer one press once: the page\'s own layer first, and the app is left only with both empty', () => {
+  const p = page()
+  const desk = innerBackStack({} as HTMLElement)
+  const presses: Array<(event: { canGoBack?: boolean }) => void> = []
+  let left = 0
+  const app = { addListener: (_event: string, listener: (event: { canGoBack?: boolean }) => void) => { presses.push(listener) }, minimizeApp: async () => { left += 1 } }
+  handleBackButton(desk, p.history, app)
+  handleBackButton(p.stack, p.history, app)
+  const press = () => { for (const listener of presses) listener({ canGoBack: false }); p.history.flush() }
+  const closed: string[] = []
+  desk.push({ close: () => closed.push('sheet') })
+  p.stack.push({ close: () => closed.push('question') })
+  press()
+  assert.deepEqual([closed, left], [['question'], 0])
+  press()
+  assert.deepEqual([closed, left], [['question', 'sheet'], 0])
+  press()
+  assert.equal(left, 1)
 })
 
 test('each layer adds one entry for the same address, keeping what the state held', () => {

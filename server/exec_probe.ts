@@ -78,6 +78,31 @@ export interface WhichOptions {
   pathExt?: string
   /** Replaces the filesystem probe, so a table of fake paths can stand in. */
   _isRunnable?: (bin: string, platform: ExecPlatform) => Promise<boolean>
+  /**
+   * Lists the PATH folders on Windows. Lookups that share one list each folder
+   * once. Left out, each lookup lists for itself, and with a replaced
+   * `_isRunnable` nothing is listed.
+   */
+  folders?: FolderNames
+}
+
+/** The names in a folder, in lower case, or null when it cannot be listed and every name has to be probed. */
+export type FolderNames = (dir: string) => Promise<ReadonlySet<string> | null>
+
+/** Lists each folder once, however often it is asked for. Make a new one for each report: it never looks again. */
+export function folderNames(): FolderNames {
+  const listed = new Map<string, Promise<ReadonlySet<string> | null>>()
+  return (dir) => {
+    let names = listed.get(dir)
+    if (!names) {
+      names = fs.readdir(dir).then(
+        (entries) => new Set(entries.map((name) => name.toLowerCase())),
+        (err) => (isNotFound(err) ? new Set<string>() : null),
+      )
+      listed.set(dir, names)
+    }
+    return names
+  }
 }
 
 /** What `cmd.exe` assumes when PATHEXT is unset. */
@@ -100,6 +125,13 @@ const DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD'
  * PATH entries are used verbatim. Every real PATH holds absolute directories,
  * and rewriting a relative one against the server's cwd would report a
  * resolution nothing else could reproduce.
+ *
+ * On Windows every folder has a dozen names to try, one for each PATHEXT ending.
+ * Probed one after another, a missing tool cost 552 lookups on one PC and the
+ * whole report 5,989, which on a busy machine took longer than the app waits.
+ * So the folders are listed first, side by side, and a name that a listing does
+ * not hold is not probed. The rest is as before: the same candidates, in the
+ * same order, through the same probe.
  */
 export async function whichPath(bin: string, opts: WhichOptions = {}): Promise<string | null> {
   const platform = opts.platform ?? hostPlatform()
@@ -114,15 +146,23 @@ export async function whichPath(bin: string, opts: WhichOptions = {}): Promise<s
 
   const raw = opts.path ?? envOr('PATH', '')
   const exts = extensionCandidates(bin, platform, opts.pathExt)
-  for (const dir of raw.split(platform === 'windows' ? ';' : ':')) {
-    // An empty PATH entry means "the current directory" on POSIX. Skipped on
-    // purpose: a capability report that resolved a tool out of whatever
-    // directory the server happened to start in would be reporting something
-    // no one else can reproduce.
-    if (dir === '') continue
-    const base = dir.endsWith(dirSep) ? dir.slice(0, -1) : dir
+  // An empty PATH entry means "the current directory" on POSIX. Skipped on
+  // purpose: a capability report that resolved a tool out of whatever
+  // directory the server happened to start in would be reporting something
+  // no one else can reproduce.
+  const dirs = raw.split(platform === 'windows' ? ';' : ':').filter((dir) => dir !== '')
+    .map((dir) => (dir.endsWith(dirSep) ? dir : `${dir}${dirSep}`))
+  // Windows has its own rules for letter case beyond ASCII, short names (with a
+  // `~`) and a last dot, so a listing speaks only for plain names.
+  const folders = platform === 'windows' && /^[\w-]+(\.[\w-]+)*$/.test(bin)
+    ? opts.folders ?? (opts._isRunnable ? undefined : folderNames())
+    : undefined
+  const listings = folders ? dirs.map((dir) => folders(dir)) : []
+  for (const [i, dir] of dirs.entries()) {
+    const names = await listings[i]
     for (const ext of exts) {
-      const candidate = `${base}${dirSep}${bin}${ext}`
+      if (names && !names.has(`${bin}${ext}`.toLowerCase())) continue
+      const candidate = `${dir}${bin}${ext}`
       if (await probe(candidate, platform)) return candidate
     }
   }

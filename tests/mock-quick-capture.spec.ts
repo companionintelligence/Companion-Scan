@@ -1,8 +1,15 @@
+import { writeFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
 import type { FieldObservation } from '../src/shared/field-observation.ts'
+import { WALK_PERMISSIONS } from './support/walk-permissions.ts'
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' })
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+/** Quick capture is under More ways to scan. */
+async function openQuick(page: Page) {
+  await page.locator('#home-ways-more').click()
+  await page.locator('#home-quick-capture').click()
+}
 
 test('Quick capture keeps an offline mark and review private until a matching owner sends', async ({ page, context }, info) => {
   test.setTimeout(95_000)
@@ -46,8 +53,8 @@ test('Quick capture keeps an offline mark and review private until a matching ow
   })
   async function home() {
     await page.goto('/?mock=xr8')
-    await expect(page.locator('#home-quick-capture')).toBeVisible({ timeout: 30_000 })
-    await page.locator('#home-quick-capture').click()
+    await expect(page.locator('#home-ways-more')).toBeVisible({ timeout: 30_000 })
+    await openQuick(page)
     await expect(button(page, 'Inbox')).toBeVisible({ timeout: 15_000 })
   }
   await home()
@@ -81,9 +88,11 @@ test('Quick capture keeps an offline mark and review private until a matching ow
   owner = 'observer-b'
   await context.setOffline(false)
   await expect(page.locator('.fp-observation')).toHaveCount(0)
-  await page.locator('#home-quick-capture').click()
+  await openQuick(page)
   await button(page, 'Inbox').click()
   await expect(page.getByText('No captures yet.')).toBeVisible()
+  // The page of observer-b is gone before the answer changes, so it sends nothing more.
+  await page.goto('about:blank')
   owner = 'observer-a'
   await home()
   await button(page, 'Inbox').click()
@@ -112,9 +121,9 @@ test('Quick capture keeps an offline mark and review private until a matching ow
   expect(deleted).toBe(false)
   await button(page, 'Delete from server and device').click()
   await button(page, 'Delete capture').click()
-  await expect(page.locator('#home-quick-capture')).toBeVisible()
-  expect(deleted).toBe(true)
-  await page.locator('#home-quick-capture').click()
+  await expect.poll(() => deleted).toBe(true)
+  await expect(page.locator('.fp-observation')).toHaveCount(0)
+  await openQuick(page)
   await button(page, 'Inbox').click()
   await expect(page.getByText('No captures yet.')).toBeVisible()
 })
@@ -145,7 +154,7 @@ test('a second device editing a saved capture keeps both sides of a receipt conf
     return route.fulfill({ json: body })
   })
   await page.goto('/?mock=xr8')
-  await page.locator('#home-quick-capture').click()
+  await openQuick(page)
   const title = page.getByLabel('Title', { exact: true })
   await title.fill('First visit')
   await button(page, 'Send').click()
@@ -173,13 +182,86 @@ test('Quick capture is available on a static site and the local inbox sends noth
   })
   await page.goto('/?ar=webxr&onboarding=0')
   await page.locator('#home-place-meta').waitFor()
-  await page.locator('#home-quick-capture').click()
+  await openQuick(page)
   await page.getByLabel('Title', { exact: true }).fill('Local sink')
   await expect(page.locator('.obs-state')).toHaveText('Saved on this device')
   await expect(button(page, 'Send')).toBeHidden()
   await button(page, 'Done').click()
-  await page.locator('#home-quick-capture').click()
+  await openQuick(page)
   await button(page, 'Inbox').click()
   await expect(page.getByText('Local sink', { exact: true })).toBeVisible()
   expect(requests.some(path => path.includes('/observations'))).toBe(false)
+})
+
+test.describe('Voice', () => {
+  // The project does not grant the microphone. Chromium's fake microphone beeps.
+  test.use({ viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false, permissions: [...WALK_PERMISSIONS, 'microphone'] })
+
+  /** Quick capture on a server without sign-in. The answer says how often the page has asked for the microphone. */
+  async function openCapture(page: Page, macApp: boolean) {
+    await page.routeWebSocket('**/*', () => {})
+    await page.route('**/projects', route => route.fulfill({ json: [] }))
+    await page.route('**/authenticate/status', route => route.fulfill({ json: { enabled: false } }))
+    await page.route(/\/authenticate\/whoami(?:\?optional=1)?$/, route => route.fulfill({ status: 204 }))
+    await page.addInitScript(macApp => {
+      const w = window as unknown as { micAsks: number, __TAURI_INTERNALS__?: object }
+      const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+      w.micAsks = 0
+      navigator.mediaDevices.getUserMedia = constraints => { w.micAsks++; return ask(constraints) }
+      if (!macApp) return
+      w.__TAURI_INTERNALS__ = {}
+      Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)' })
+    }, macApp)
+    await page.goto('/?mock=xr8')
+    await openQuick(page)
+    await expect(button(page, 'Voice')).toBeVisible({ timeout: 15_000 })
+    return () => page.evaluate(() => (window as unknown as { micAsks: number }).micAsks)
+  }
+  const note = (page: Page) => page.locator('.fp-observation audio')
+
+  test('records a note in a browser and keeps it on this device', async ({ page }) => {
+    const asked = await openCapture(page, false)
+    await button(page, 'Voice').click()
+    await expect(button(page, 'Stop voice')).toBeVisible()
+    // Done waits for the recording, and can still be read.
+    await expect(button(page, 'Done')).toBeDisabled()
+    await expect(button(page, 'Done')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await page.waitForTimeout(1_000)
+    await button(page, 'Stop voice').click()
+    await expect(note(page)).toHaveAttribute('src', /^data:audio\/webm;base64,/)
+    await expect(page.locator('.obs-state')).toHaveText('Saved on this device')
+    expect(await asked()).toBe(1)
+  })
+
+  test('a refused microphone names the way back: Open Settings in the phone app, an audio file in a browser', async ({ page }) => {
+    const refuse = () => page.evaluate(() => {
+      navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Permission denied', 'NotAllowedError') }
+    })
+    await openCapture(page, false)
+    await refuse()
+    await button(page, 'Voice').click()
+    const alert = page.locator('.obs-error')
+    await expect(alert).toHaveText('Microphone unavailable. Choose an audio file instead.')
+    await page.evaluate(() => {
+      const w = window as unknown as { opened: number, Capacitor: object }
+      w.opened = 0
+      w.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'android', Plugins: { ScanAR: { openSettings: async () => { w.opened++ } } } }
+    })
+    await button(page, 'Voice').click()
+    await expect(alert).toContainText('Companion Scan can\'t use the microphone. Allow it in Settings, or choose an audio file instead.')
+    await button(page, 'Open Settings').click()
+    expect(await page.evaluate(() => (window as unknown as { opened: number }).opened)).toBe(1)
+  })
+
+  test('opens the file chooser in the Mac app, takes a voice memo and never asks for the microphone', async ({ page }, info) => {
+    const asked = await openCapture(page, true)
+    const memo = info.outputPath('memo.m4a') // The browser names its type, as it does for a real file.
+    writeFileSync(memo, 'sound')
+    const chooser = page.waitForEvent('filechooser')
+    await button(page, 'Voice').click()
+    expect(await asked()).toBe(0)
+    await (await chooser).setFiles(memo)
+    await expect(note(page)).toHaveAttribute('src', /^data:audio\/mp4;base64,/)
+    await expect(page.locator('.obs-state')).toHaveText('Saved on this device')
+  })
 })

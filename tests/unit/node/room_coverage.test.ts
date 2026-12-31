@@ -32,7 +32,8 @@ test('count only labeled, current-frame planes with a usable polygon and orienta
 })
 
 test('an unknown scene, lost tracking and incomplete scans yield different guidance', () => {
-  assert.match(roomCoverage({ ...scan, planes: undefined }).summary, /unavailable/)
+  assert.match(roomCoverage({ ...scan, planes: undefined }).summary, /^Your path so far$/)
+  assert.match(roomCoverage({ ...scan, planes: undefined }).next, /can't be counted/)
   assert.match(roomCoverage({ ...scan, planes: [plane('floor')], tracking: false }).summary, /Waiting/)
   assert.match(roomCoverage({ ...scan, planes: [], setupAvailable: true }).next, /Set up room/)
   assert.match(roomCoverage({ ...scan, planes: [plane('ceiling')] }).next, /Missing floor/)

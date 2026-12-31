@@ -486,6 +486,49 @@ test("THIRD_PARTY.md names the Quest app's Meta Spatial SDK, ONNX Runtime and Ok
   assert.ok(okio && rows.find((line) => line.startsWith('| OkHttp ('))!.includes(`with Okio ${okio}`), 'and the Okio that OkHttp brings, at its pinned version')
 })
 
+test('THIRD_PARTY.md names both apps beside each library they share, at the version each release lock pins', () => {
+  const apps = [
+    { build: 'meta/app/build.gradle.kts', lock: 'meta/app/gradle.lockfile' },
+    { build: 'mobile/android/app/build.gradle', lock: 'mobile/android/app/gradle.lockfile' },
+  ].map(({ build, lock }) => ({
+    build,
+    direct: new Set([...read(build).matchAll(/^ {4}implementation\(?\s*['"]([\w.-]+:[\w.-]+):[\w.-]+['"]/gm)].map((m) => m[1]!)),
+    pinned: new Map([...read(lock).matchAll(/^([\w.-]+:[\w.-]+):([^=\s]+)=releaseRuntimeClasspath$/gm)].map((m): [string, string] => [m[1]!, m[2]!])),
+  }))
+  const shared = [...apps[0]!.direct].filter((library) => apps[1]!.direct.has(library))
+  assert.ok(shared.includes('com.microsoft.onnxruntime:onnxruntime-android') && shared.includes('com.google.ai.edge.litertlm:litertlm-android'),
+    'the premise is gone: the Quest app and the Android app do not both run models on the device')
+  const rows = read('THIRD_PARTY.md').split('\n').filter((line) => line.startsWith('| '))
+  for (const library of shared) for (const { build, pinned } of apps) {
+    const named = `\`${library}\` ${pinned.get(library)}`
+    assert.ok(rows.some((line) => line.includes(named) && line.includes(`\`${build}\``)), `THIRD_PARTY.md has a row with ${named} and ${build}`)
+  }
+  // LiteRT comes with LiteRT-LM. The two are released apart, so its version is its own.
+  const engine = rows.find((line) => line.includes('`com.google.ai.edge.litertlm:litertlm-android`'))!
+  for (const { pinned } of apps) assert.ok(engine.includes(`LiteRT ${pinned.get('com.google.ai.edge.litert:litert-api')}`), 'and the LiteRT it brings')
+})
+
+/** Holds the address the apps download the optional model from. */
+const MODEL_DOWNLOAD = 'android-local/src/com/companionintelligence/local/LocalNames.java'
+
+test('THIRD_PARTY.md names the detector for both apps that carry it, and the model they download at the revision they pin', () => {
+  assert.match(read('mobile/android/app/build.gradle'), /include 'nanodet\.onnx'/, 'the premise is gone: the Android app does not carry the detector')
+  const rows = read('THIRD_PARTY.md').split('\n').filter((line) => line.startsWith('| '))
+  const detector = rows.find((line) => line.includes('object_detection_nanodet_2022nov.onnx'))
+  assert.ok(detector?.includes('Quest app') && detector.includes('Android app'), 'the row of the detector names both apps')
+  const [, repository, revision, file] = /huggingface\.co\/([\w.-]+\/[\w.-]+)\/resolve\/(\w+)\/([\w.-]+)/.exec(read(MODEL_DOWNLOAD))!
+  const model = rows.find((line) => line.includes(repository!))
+  assert.ok(model, `THIRD_PARTY.md has a row for ${repository}`)
+  for (const part of [revision!, file!, 'Quest app', 'Android app']) assert.ok(model.includes(part), `its row names ${part}`)
+})
+
+test('no document sends a tester to an iPad compatibility mode while the iOS app is built for the iPad', () => {
+  assert.match(read('mobile/ios/App/App.xcodeproj/project.pbxproj'), /TARGETED_DEVICE_FAMILY = "1,2";/, 'the premise is gone: the app is not universal')
+  for (const path of ['README.md', 'mobile/README.md', 'docs/targets/ios.md', 'docs/release/README.md']) {
+    assert.doesNotMatch(flat(read(path)), /iPad[^.|]* in compatibility mode/, path)
+  }
+})
+
 // ── PRIVACY.md and the privacy manifest ──────────────────────────────────────
 
 test('PRIVACY.md does not say the privacy manifest is unwritten while the iOS target ships a draft of it', () => {
@@ -495,6 +538,42 @@ test('PRIVACY.md does not say the privacy manifest is unwritten while the iOS ta
   const privacy = flat(read('docs/operations/PRIVACY.md'))
   assert.doesNotMatch(privacy, /PrivacyInfo\.xcprivacy` and its required-reason declarations are not written yet/)
   assert.match(privacy, /PrivacyInfo\.xcprivacy` is drafted/, 'PRIVACY.md says what mobile/README.md says: the manifest is drafted')
+})
+
+/** The native apps' own sources: every web address in them is one the app asks itself or opens for the person. */
+const NATIVE_SOURCES = ['android-local/src', 'meta/app/src/main/java', 'mobile/android/app/src/main/java', 'mobile/ios/App/App', 'mobile/ios/SplatKit/Sources']
+
+test('PRIVACY.md names every outside host the native apps hold an address of, and each place to download the model names its host', () => {
+  const files = NATIVE_SOURCES.flatMap((dir) => (readdirSync(join(ROOT, dir), { recursive: true }) as string[])
+    .filter((path) => /\.(java|kt|swift)$/.test(path)).map((path) => join(dir, path)))
+  // example.org stands in a field as a sample address.
+  const hosts = new Set(files.flatMap((path) => [...withoutComments(read(path)).matchAll(/https:\/\/([\w-]+(?:\.[\w-]+)+)/g)].map((m) => m[1]!))
+    .filter((host) => !host.endsWith('example.org')))
+  assert.ok(hosts.has('huggingface.co'), 'the premise is gone: the model does not come from Hugging Face')
+  const privacy = read('docs/operations/PRIVACY.md')
+  assert.deepEqual([...hosts].filter((host) => !privacy.includes(host)), [])
+  for (const screen of ['src/ui/fp/settings.ts', 'meta/app/src/main/java/com/companionintelligence/scan/quest/ControlPanel.kt']) {
+    assert.match(withoutComments(read(screen)), /Downloads from Hugging Face/, screen)
+  }
+})
+
+test('PRIVACY.md says where the apps keep a walk that stays on the device, and how the person deletes it', () => {
+  const privacy = flat(read('docs/operations/PRIVACY.md'))
+  const phone = /"(\w+)"\);\s*if \(!root\.mkdir/.exec(read('mobile/android/app/src/main/java/com/companionintelligence/scan/KeptModels.java'))?.[1]
+  assert.ok(phone, 'KeptModels.java names its folder')
+  assert.ok(privacy.includes(`the Android app keeps each model of a walk in \`${phone}\``), `the Android app: ${phone}`)
+  const headset = /FOLDER = "([\w-]+)"/.exec(read('meta/app/src/main/java/com/companionintelligence/scan/quest/scene/LocalMap.kt'))?.[1]
+  assert.ok(headset, 'LocalMap.kt names its folder')
+  assert.ok(privacy.includes(`in \`${headset}\` in the app's folder on the headset`), `the Quest app: ${headset}`)
+  const button = /DELETE_MAPS = "([^"]+)"/.exec(read('meta/app/src/main/java/com/companionintelligence/scan/quest/ControlPanel.kt'))?.[1]
+  assert.ok(privacy.includes(`**Settings → Local maps → ${button}**`), 'the button that deletes the maps')
+})
+
+test('PRIVACY.md does not say a stream waits for the server beside the rule that its frames are kept', () => {
+  const privacy = flat(read('docs/operations/PRIVACY.md'))
+  // The rule itself is held by tests/unit/node/wp-held-frames.test.ts.
+  assert.match(privacy, /A walk that starts with no server in reach takes its frames all the same\./)
+  assert.doesNotMatch(privacy, /A stream does not start while the server cannot be reached\./)
 })
 
 // ── The atlas ────────────────────────────────────────────────────────────────

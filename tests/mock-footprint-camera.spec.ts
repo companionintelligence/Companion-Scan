@@ -16,6 +16,7 @@ import { AR_NAME_MS, AR_ZONE_BOTTOM_PX, AR_ZONE_TOP_PX } from '../src/ui/ar-mark
 import { CAMERA_COPY } from '../src/ui/fp/camera-copy'
 import { MAP_NOTE } from '../src/ui/fp/camera'
 import { FOOTPRINT_PAUSED } from '../src/ui/fp/footprint'
+import { AUTO_CAPTURE_KEY } from '../src/shared/storage-keys'
 import { startArScan, withoutSavedPlaces } from './support/start-scan'
 import { keepScanning, openFinish } from './support/finish.ts'
 import { pageZoom, pinch } from './support/touch'
@@ -111,6 +112,30 @@ test.describe('the camera during a walk', () => {
     await expect(page.locator('#stop-scan-btn')).toHaveText(CAMERA_COPY.finish)
     await expect(page.locator('#things-btn')).toHaveAccessibleName(/^Things, \d+$/)
     await shot(page, 'a10-walk')
+  })
+
+  test('an object walk is coached around its object, never along walls or over the floor (#968)', async ({ page }) => {
+    // Every line since the camera was built. No photos are sent, so the photo guide says nothing.
+    await page.addInitScript((key) => {
+      localStorage.setItem(key, 'off')
+      const seen = window as unknown as { coachLines: string[] }
+      seen.coachLines = []
+      new MutationObserver(() => {
+        const said = document.querySelector('#camera-hud .fp-coach-line')?.textContent
+        if (said && said !== seen.coachLines.at(-1)) seen.coachLines.push(said)
+      }).observe(document, { subtree: true, childList: true, characterData: true })
+    }, AUTO_CAPTURE_KEY)
+    await page.goto('/?mock=xr8')
+    await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
+    await page.locator('[data-way="object"]:visible').click()
+    await expect(hud(page)).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
+    await expect(coach(page)).toHaveText('If clear, move slowly around one object. Keep it centered.', { timeout: 15_000 })
+    // Past the start lines and well into the time a room walk is sent to its walls and its gaps.
+    await expect.poll(() => seconds(page), { timeout: 40_000 }).toBeGreaterThanOrEqual(16)
+    const lines = await page.evaluate(() => (window as unknown as { coachLines: string[] }).coachLines)
+    expect(lines.length).toBeGreaterThan(0)
+    expect(lines.filter((said) => /wall|floor|tile/i.test(said))).toEqual([])
+    await shot(page, 'object-walk')
   })
 
   test('Ready: the coach says Looks complete and Finish fills with its check', async ({ page }) => {

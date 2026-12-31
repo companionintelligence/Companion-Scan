@@ -25,7 +25,8 @@
  *  - a world that a merge of an earlier build left behind (its Place is not in the registry) goes with
  *    `DELETE /projects/:id`, which takes the Place's reference photos too, and with a repeat of the merge, after the notes of the
  *    scans it still lists have been handed over, and is kept, with a 409, while they cannot be;
- *  - a world that cannot be removed is a 500 with a fixed message that names no path, and a repeat of the merge finishes it;
+ *  - a world that cannot be removed, or a scan that cannot be filed under the target, is a 500 with a fixed message that names no
+ *    path, and a repeat of the merge finishes it;
  *  - deleting a scan takes the export of a world it was moved out of, and the placement that world kept for it, and no
  *    other Place's export; an export that cannot be read goes with a scan that was there, and a request for a scan that is
  *    not there is a 404 that removes nothing; clearing every scan takes what an emptied world and the world a scan went to
@@ -48,6 +49,7 @@ import { test } from 'node:test'
 
 /** Root can write anywhere, so a test that makes its failure with permissions is ignored there, not passed. */
 const CAN_MAKE_A_PERMISSION_FAILURE = await cannotRemoveFromReadOnlyFolder()
+const WINDOWS = process.platform === 'win32'
 
 const SERVER_ENTRY = fileURLToPath(new URL('server/main.ts', REPO_ROOT))
 const BOOT_TIMEOUT_MS = 60_000
@@ -388,6 +390,17 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
+/** Runs `run` while no scan's sidecar can be replaced: their folder takes no write, or, on Windows, each of them is open. */
+async function whileNoSidecarCanBeReplaced<T>(dirs: Dirs, run: () => Promise<T>): Promise<T> {
+  if (!WINDOWS) {
+    await fs.chmod(dirs.scans, 0o555)
+    return await run().finally(() => fs.chmod(dirs.scans, 0o755))
+  }
+  const names = (await fs.readdir(dirs.scans)).filter((name) => name.endsWith('.json'))
+  const readers = await Promise.all(names.map((name) => fs.open(`${dirs.scans}/${name}`, 'r')))
+  return await run().finally(() => Promise.all(readers.map((reader) => reader.close())))
+}
+
 /**
  * Every file under `root`, whatever it is called, that holds one of `needles`, as `<path under root> holds "<needle>"`. Bytes are
  * read as Latin-1, so a text that is ASCII is found wherever it sits in a file, a GLB's JSON chunk included.
@@ -580,19 +593,14 @@ test('a world that cannot be removed is a 500 with a fixed message, the Places s
   }
 })
 
-test('a merge that could not file a scan under the target keeps the merged-away world, and says so: that Place still holds the scan, whatever the registry says', { skip: !CAN_MAKE_A_PERMISSION_FAILURE }, async () => {
+test('a merge that could not file a scan under the target keeps the merged-away world, and says so: that Place still holds the scan, whatever the registry says', { skip: !CAN_MAKE_A_PERMISSION_FAILURE && !WINDOWS }, async () => {
   const server = await startServer({ seed: seedHouses })
   try {
-    // The scans' sidecars cannot be replaced, so no scan is filed under House B.
-    await fs.chmod(server.dirs.scans, 0o555)
-    try {
-      const merged = await server.send('POST', '/projects/proj-b/merge', { sourceProjectId: 'proj-a' })
-      assertEquals(merged.status, 200, merged.text)
-      assertEquals((merged.json as { sourceWorldRemoved?: boolean }).sourceWorldRemoved, false)
-      assert(await exists(`${server.dirs.worlds}/project-proj-a.json`), 'the world of the Place that still holds the scans is not removed')
-    } finally {
-      await fs.chmod(server.dirs.scans, 0o755)
-    }
+    // No scan is filed under House B.
+    const merged = await whileNoSidecarCanBeReplaced(server.dirs, () => server.send('POST', '/projects/proj-b/merge', { sourceProjectId: 'proj-a' }))
+    assertEquals(merged.status, 500, merged.text)
+    assertEquals(merged.json, { error: 'The Places were merged, but not every scan could be checked and moved. Ask for the merge again to finish.' })
+    assert(await exists(`${server.dirs.worlds}/project-proj-a.json`), 'the world of the Place that still holds the scans is not removed')
     // And it is not removed by asking for the Place to be deleted either: the Place holds scans.
     const refused = await server.send('DELETE', '/projects/proj-a')
     assertEquals(refused.status, 409, refused.text)
@@ -679,17 +687,12 @@ test('a merge whose world cannot be read says it could not remove it, instead of
   }
 })
 
-test('a repeat of a merge whose first run could not refile the scans refiles them and then takes the world: asking again does what the privacy text says', { skip: !CAN_MAKE_A_PERMISSION_FAILURE }, async () => {
+test('a repeat of a merge whose first run could not refile the scans refiles them and then takes the world: asking again does what the privacy text says', { skip: !CAN_MAKE_A_PERMISSION_FAILURE && !WINDOWS }, async () => {
   const server = await startServer({ seed: seedHouses })
   try {
-    await fs.chmod(server.dirs.scans, 0o555)
-    try {
-      const merged = await server.send('POST', '/projects/proj-b/merge', { sourceProjectId: 'proj-a' })
-      assertEquals(merged.status, 200, merged.text)
-      assertEquals((merged.json as { sourceWorldRemoved?: boolean }).sourceWorldRemoved, false)
-    } finally {
-      await fs.chmod(server.dirs.scans, 0o755)
-    }
+    const merged = await whileNoSidecarCanBeReplaced(server.dirs, () => server.send('POST', '/projects/proj-b/merge', { sourceProjectId: 'proj-a' }))
+    assertEquals(merged.status, 500, merged.text)
+    assert(await exists(`${server.dirs.worlds}/project-proj-a.json`))
     const again = await server.send('POST', '/projects/proj-b/merge', { sourceProjectId: 'proj-a' })
     assertEquals(again.status, 200, again.text)
     assertEquals((again.json as { alreadyMerged: boolean }).alreadyMerged, true)

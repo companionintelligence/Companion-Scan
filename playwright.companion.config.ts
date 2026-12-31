@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test'
+import { WALK_PERMISSIONS } from './tests/support/walk-permissions.ts'
 
 // A separate allowlist prevents the hardware projects in playwright.config.ts from running.
 const baseURL = process.env.VITE_URL
@@ -13,7 +14,7 @@ export default defineConfig({
   use: { baseURL, ignoreHTTPSErrors: true, serviceWorkers: 'block', screenshot: 'only-on-failure' },
   projects: [
     { name: 'scanner-chromium', testMatch: [camera, /mock-(scene-companion|companion-edit|walk-evidence|editor-scan-pick|pair-entry|account-chip|start-tap-race)\.spec\.ts$/],
-      use: { ...devices['Desktop Chrome'], launchOptions: {
+      use: { ...devices['Desktop Chrome'], permissions: WALK_PERMISSIONS, launchOptions: {
         args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', ...(useMetal ? ['--use-angle=metal'] : [])],
       } } },
     { name: 'phone-webkit', testMatch: camera, use: { ...devices['iPhone 15'] } },

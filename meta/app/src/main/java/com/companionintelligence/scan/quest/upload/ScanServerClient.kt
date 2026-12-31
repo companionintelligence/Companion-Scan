@@ -6,6 +6,7 @@ import com.companionintelligence.scan.quest.auth.SessionBearer
 import com.companionintelligence.scan.quest.scene.ApprovedRoom
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -50,7 +51,10 @@ enum class FailKind {
      */
     TOO_LARGE,
 
-    /** 404: the session is gone (deleted, or a different server). */
+    /** 404 in the server's own words ([ScanServerClient.SESSION_NOT_FOUND]): it no longer has the session, and is sure of it. */
+    SESSION_GONE,
+
+    /** Any other 404: a server from before the route, or something in front of it. It says nothing about the session. */
     NOT_FOUND,
 
     /** Any other 4xx. */
@@ -276,8 +280,9 @@ class ScanServerClient(
         val hasSync = plan["sync"] == JsonPrimitive(true)
         val withRoom = (plan["room"] as? JsonObject)?.takeIf { minimumKeyframes > 0 && epoch != null && epoch == frameEpoch }
         val sentMesh = withRoom?.containsKey("mesh") == true
-        val body = if (withRoom == null) filing else JsonObject(filing + ("room" to withRoom))
-        return sendFinalize(sessionId, watcher, minimumKeyframes, body.toString()) { record ->
+        fun send(where: Map<String, JsonElement>) = sendFinalize(
+            sessionId, watcher, minimumKeyframes, JsonObject(if (withRoom == null) where else where + ("room" to withRoom)).toString(),
+        ) { record ->
             val receipt = when {
                 count == null -> null
                 minimumKeyframes == 0 -> RoomResult(0, "Room skipped. No confirmed frames.")
@@ -320,6 +325,14 @@ class ScanServerClient(
                 val line = listOfNotNull(receipt?.message, status).joinToString(" · ")
                 RoomResult(receipt?.count ?: 0, line, filed && receipt?.complete != false)
             }
+        }
+        val result = send(filing)
+        // The Place or its Area was deleted or merged away since the walk started. Today's server saves the walk without it;
+        // one from before refuses, every time, so it is asked again without it. The receipt then says to check the Place.
+        return when ((result as? CallResult.Fail)?.reason) {
+            PLACE_GONE -> send(filing - listOf("projectId", "areaId"))
+            AREA_GONE -> send(filing - "areaId")
+            else -> result
         }
     }
 
@@ -425,6 +438,10 @@ class ScanServerClient(
         /** What DELETE /sessions/:id answers, and the guard of a session being deleted, when there is no such session. */
         const val SESSION_NOT_FOUND = "Session not found"
 
+        /** How [classify] words finalize's refusals of a Place or an Area that is not there any more (server/main.ts). */
+        private const val PLACE_GONE = "HTTP 404: Selected Place was not found"
+        private const val AREA_GONE = "HTTP 404: Selected Area was not found in this Place"
+
         /** What the panel says when the server wants a sign-in (401): none was made, or the one made has ended. */
         const val SIGN_IN_MESSAGE =
             "The server asks for sign-in (HTTP 401). Sign in with your Companion Account on the panel, then start again."
@@ -450,7 +467,8 @@ class ScanServerClient(
                 code == 403 -> CallResult.Fail(NOT_ALLOWED_MESSAGE, code, FailKind.SIGN_IN_REQUIRED)
                 code == 408 || code == 429 || code >= 500 -> CallResult.Retry("HTTP $code${detail?.let { ": $it" } ?: ""}")
                 code == 413 -> CallResult.Fail("HTTP 413: ${detail ?: "too large"}", code, FailKind.TOO_LARGE, maxBytes(body))
-                code == 404 -> CallResult.Fail("HTTP 404: ${detail ?: "not found"}", code, FailKind.NOT_FOUND)
+                code == 404 -> CallResult.Fail("HTTP 404: ${detail ?: "not found"}", code,
+                    if (detail == SESSION_NOT_FOUND) FailKind.SESSION_GONE else FailKind.NOT_FOUND)
                 else -> CallResult.Fail("HTTP $code${detail?.let { ": $it" } ?: ""}", code, FailKind.REJECTED)
             }
         }

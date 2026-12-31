@@ -12,6 +12,7 @@
 import { apiUrl, SCAN_SERVER_CHANGE_EVENT } from '../shared/api-base.ts'
 import { appLaunch, appLaunchNow } from '../shared/app-launch.ts'
 import { KEYFRAME_CONSENT_KEY } from '../shared/storage-keys.ts'
+import { captureDestination, primeDestination, type ScanDestination } from '../shared/scan-destination.ts'
 import { forgetFramesFromBeforeLaunch, HELD_FRAMES_RETRY_MS, HeldFrames, indexedDbHeldStore } from '../capture/held-frames.ts'
 import { RETRY_HELD_EVENT } from '../page-upload-queue.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
@@ -22,6 +23,9 @@ import {
   firstRunWhere,
   deleteSentFrames,
   waitingDeletedText,
+  waitingScansDeletedText,
+  type DropScans,
+  dropWaitingScans,
   KEYFRAME_CONSENT_COPY,
   KeyframeConsent,
   KeyframeSessionLedger,
@@ -220,14 +224,16 @@ export function mountConsentRow(opts: ConsentRowOptions, doc: Document = documen
 
 /**
  * The frames kept on this device (../capture/held-frames.ts), with what is said of them. `row` and `streamer` where the
- * page has them. Null where the device can keep nothing.
+ * page has them, and `walkAccount` where it takes a walk. Null where the device can keep nothing.
  */
-function keptFrames(consent: KeyframeConsent, page: { row?: () => ConsentRow | null, streamer?: StreamerPort }): HeldFrames | null {
+function keptFrames(consent: KeyframeConsent, page: { row?: () => ConsentRow | null, streamer?: StreamerPort, walkAccount?: () => Promise<ScanDestination | null> }): HeldFrames | null {
   if (typeof indexedDB === 'undefined') return null
   return new HeldFrames({
     store: indexedDbHeldStore(),
     consent: () => consent.state,
     server: scanServerOrigin,
+    account: { walk: page.walkAccount ?? (() => Promise.resolve(null)), now: primeDestination, last: captureDestination },
+    ledger: new KeyframeSessionLedger(),
     // What an earlier run kept is deleted first, in one place, so that it is counted and said once.
     run: () => forgetFramesFromBeforeLaunch().then(appLaunch).then((launch) => launch.run()),
     // For frames kept as the page is left, which cannot wait for the line above.
@@ -253,6 +259,16 @@ function keptFrames(consent: KeyframeConsent, page: { row?: () => ConsentRow | n
       showQueueNotice({ type: 'frames-dropped', message })
     },
   })
+}
+
+/** Deletes every frame kept on this device, for a page with no store of its own open. Resolves how many. Never throws. */
+async function forgetKeptFrames(consent: KeyframeConsent): Promise<number> {
+  try {
+    return await keptFrames(consent, {})?.clear() ?? 0
+  } catch (error) {
+    console.warn('[keyframes] could not delete the frames waiting on this phone:', error)
+    return 0
+  }
 }
 
 /** Sends what is kept: now, when the network or the person is back, when another server is set, and every minute. */
@@ -294,16 +310,23 @@ export function mountKeptFrames(): void {
 
 export interface KeyframeFramesOptions {
   streamer: StreamerPort
-  /** The side panel's footer. Without it there is no row, and the dialog and the rules still work. */
-  footer: HTMLElement | null
-  /** True when another tab is the scanner: this page starts nothing. */
-  readOnly: boolean
+  /**
+   * The side panel's footer. Without it there is no row, and the dialog and the rules still work. Read again, like
+   * `readOnly`, when a server is set: a phone app connects its first one without loading the page again.
+   */
+  readonly footer: HTMLElement | null
+  /** True when another tab is the scanner, or in Local mode: this page starts nothing. */
+  readonly readOnly: boolean
   /** The payload the finalize POST carries when a stream is abandoned. */
   finalizePayload: () => FinalizePayload
   /** Whether the scanner is running. */
   canStreamNow: () => boolean
+  /** The account the walk is taken for, as its scan is bound to it: its photos are sent for no other (../capture/held-frames.ts). */
+  walkAccount?: () => Promise<ScanDestination | null>
   /** Asks before photos are sent the first time: `askKeyframeConsent`, unless a test answers. */
   ask?: () => Promise<boolean>
+  /** Deletes the scans of these walks that wait on this phone to be sent. */
+  dropScans?: DropScans
 }
 
 /** What main.ts holds on to: the answer, and the four calls it makes into the rules. */
@@ -357,7 +380,7 @@ export function mountKeyframeFrames(opts: KeyframeFramesOptions): KeyframeFrames
   const ledger = new KeyframeSessionLedger()
   let row: ConsentRow | null = null
   // Frames that cannot be sent are kept on this device, and sent once the server takes them.
-  const held = keptFrames(consent, { row: () => row, streamer: opts.streamer })
+  const held = keptFrames(consent, { row: () => row, streamer: opts.streamer, walkAccount: opts.walkAccount })
   const controller = new KeyframeConsentController({
     consent,
     ledger,
@@ -368,28 +391,35 @@ export function mountKeyframeFrames(opts: KeyframeFramesOptions): KeyframeFrames
     confirmDelete: (streaming, sessions, waiting) => confirm(confirmDeleteText({ sessions, streaming, waiting })),
     waitingFrames: async () => await held?.waitingCount() ?? 0,
     confirmDeleteScans: () => confirm(CONFIRM_DELETE_SCANS_TEXT),
-    readOnly: opts.readOnly,
+    dropScans: opts.dropScans,
+    get readOnly() { return opts.readOnly },
     canStreamNow: opts.canStreamNow,
   })
   followConsent(consent)
-  row = opts.footer
-    ? mountConsentRow({ container: opts.footer, consent, ledger, controller, streaming: () => opts.streamer.active })
-    : null
+  const drawRow = (): void => {
+    const container = row ? null : opts.footer
+    if (container) row = mountConsentRow({ container, consent, ledger, controller, streaming: () => opts.streamer.active })
+  }
+  drawRow()
   // A yes was given for a Scan server. When the device is pointed at another one the yes no longer counts: sending stops, and
   // the row asks again. The list of sessions is redrawn for the server now in use.
   globalThis.addEventListener?.(SCAN_SERVER_CHANGE_EVENT, () => {
     consent.refresh()
+    drawRow()
     row?.refresh()
+    keepFrames()
   })
   // The writer tab sends what is kept, as it sends the offline queue. After the listener above, so that a change of
-  // server is known before anything is sent.
-  if (held && !opts.readOnly) {
+  // server is known before anything is sent. Once: with the first server, where the page opened with none.
+  function keepFrames(): void {
+    if (!held || opts.readOnly || opts.streamer.held === held) return
     opts.streamer.held = held
     // The next frame goes at once to find out, when something has changed: the person may have signed in.
     for (const event of ['online', RETRY_HELD_EVENT]) globalThis.addEventListener?.(event, () => opts.streamer.retryNow?.())
     globalThis.addEventListener?.(SCAN_SERVER_CHANGE_EVENT, () => opts.streamer.retryNow?.(true))
     sendKeptFrames(held)
   }
+  keepFrames()
   const frames: KeyframeFrames = {
     consent,
     requestStart: (start) => controller.requestStart(start),
@@ -424,8 +454,11 @@ export interface SettingsPhotos {
   walks: number
   /** The switch, which carries A04's words. */
   set(on: boolean): Promise<void>
-  /** Delete photos this phone sent, after Settings' confirm: the frames and the scans made from them. */
-  deleteSent(): Promise<string>
+  /**
+   * Delete photos this phone sent, after Settings' confirm: the frames and the scans made from them. `dropScans` deletes
+   * those that wait on this phone, where no scanner has mounted with its own.
+   */
+  deleteSent(dropScans?: DropScans): Promise<string>
 }
 
 /**
@@ -442,12 +475,19 @@ export function settingsPhotos(): SettingsPhotos {
     walks: ledger.count,
     set: async (on) => {
       if (frames) await frames.setPhotos(on)
-      else recordFirstRunAnswer(on)
+      else {
+        recordFirstRunAnswer(on)
+        if (!on) await forgetKeptFrames(consent)
+      }
     },
-    deleteSent: async () => {
+    deleteSent: async (dropScans) => {
       if (frames) return frames.deletePhotos()
       const hadAny = ledger.count > 0
-      return deleteResultText(await deleteSentFrames(ledger, undefined, { withScans: true }), hadAny, true)
+      // Photos not sent yet go too, and first, as in KeyframeConsentController.deleteAll. With no walk to name nothing was asked.
+      const kept = hadAny ? await forgetKeptFrames(consent) : 0
+      const unsent = await dropWaitingScans(ledger, dropScans)
+      const said = deleteResultText(await deleteSentFrames(ledger, undefined, { withScans: true }), hadAny, true)
+      return [said, waitingDeletedText(kept), waitingScansDeletedText(unsent)].filter(Boolean).join(' ')
     },
   }
 }

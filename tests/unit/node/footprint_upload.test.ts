@@ -109,6 +109,8 @@ interface Rig {
   online: { now: boolean, listeners: Array<() => void> }
   camera: string[]
   clip: FilmedVideo | null
+  /** The phone ends the recording by itself. */
+  endFilm(): void
   pick(files: File[]): void
   closePicker(): void
   picker(): FakeElement | null
@@ -128,6 +130,7 @@ function rig(options: RigOptions = {}): Rig {
     online: { now: true, listeners: [] },
     camera: [],
     clip: { blob: new Blob(['film'], { type: 'video/webm' }), extension: 'webm', durationMs: 48_000 },
+    endFilm: () => assert.fail('nothing records'),
     picker,
     pick(files) {
       const input = picker()
@@ -144,7 +147,11 @@ function rig(options: RigOptions = {}): Rig {
   }
   const camera = (): FilmCamera => ({
     open: async () => { r.camera.push('open'); return null },
-    record: async () => { r.camera.push('record'); return null },
+    record: async (ended) => {
+      r.camera.push('record')
+      r.endFilm = ended
+      return null
+    },
     stop: async () => { r.camera.push('stop'); return r.clip },
     release: () => { r.camera.push('release') },
   })
@@ -577,7 +584,60 @@ test('Film now records, stops, plays back and makes the video the chosen one, na
   assert.deepEqual(r.camera, ['open', 'record', 'stop', 'release'])
 })
 
-test('Back while filming is Stop and the next Back leaves with no video', async () => {
+test('a film the phone ends by itself is shown with a line that says so, and can be used', async () => {
+  const r = rig({ film: true })
+  const ui = open(r)
+  ui.tap('upload-film')
+  await settle()
+  ui.tap('film-record')
+  await settle()
+  r.endFilm()
+  await settle()
+  assert.equal(ui.at('film')!.getAttribute('data-state'), 'review', 'the timer does not run on')
+  assert.equal(ui.text('film-cut'), 'The recording stopped by itself. This is what was filmed.')
+  assert.ok(ui.at('film-filmed'))
+  assert.deepEqual(r.camera, ['open', 'record', 'stop'], 'and the live camera is not opened over it')
+  ui.tap('film-again')
+  await settle()
+  ui.tap('film-record')
+  await settle()
+  ui.tap('film-record')
+  await settle()
+  assert.equal(ui.text('film-cut'), null, 'not over one that Stop ended')
+  ui.tap('film-use')
+  await settle()
+  assert.ok(ui.at('upload-chosen'))
+})
+
+test('a recording with nothing in it says so before the camera opens again', async () => {
+  const r = rig({ film: true })
+  r.clip = null
+  const ui = open(r)
+  ui.tap('upload-film')
+  await settle()
+  ui.tap('film-record')
+  await settle()
+  ui.tap('film-record')
+  await settle()
+  assert.match(r.fakeDoc.body.textContent, /Nothing was filmed\. Film again\./)
+  assert.equal(ui.text('film-record'), 'Record')
+  assert.deepEqual(r.camera, ['open', 'record', 'stop', 'open'])
+})
+
+test('a camera let go while Record waits for it does not count as filming', async () => {
+  const r = rig({ film: true })
+  const camera = r.host.film!
+  // Let go while it opened again: refused, with nothing to say.
+  r.host.film = () => ({ ...camera(), record: async () => '' })
+  const ui = open(r)
+  ui.tap('upload-film')
+  await settle()
+  ui.tap('film-record')
+  await settle()
+  assert.equal(ui.at('film')!.getAttribute('data-state'), 'refused')
+})
+
+test('Back while filming is Stop, and the next Back asks before the film goes, since it is nowhere else', async () => {
   const r = rig({ film: true })
   const ui = open(r)
   ui.tap('upload-film')
@@ -587,9 +647,38 @@ test('Back while filming is Stop and the next Back leaves with no video', async 
   await ui.back()
   assert.ok(ui.at('film-use'), 'what was filmed shows')
   await ui.back()
+  assert.match(r.fakeDoc.body.textContent, /Discard this video\?/)
+  ui.press('Keep it')
+  await ui.settled()
+  assert.ok(ui.at('film-use'), 'and stays')
+  await ui.back()
+  ui.press('Discard video')
+  await ui.settled()
   assert.equal(ui.at('film'), null)
   assert.equal(ui.page.open, true)
   assert.equal(ui.at('upload-chosen'), null)
+})
+
+test('closing the tab asks from the moment it films until the video is sent or discarded', async () => {
+  const r = rig({ film: true })
+  const ui = open(r)
+  const closingTab = () => r.fakeDoc.defaultView!.fire('beforeunload').defaultPrevented
+  ui.tap('upload-film')
+  await settle()
+  assert.equal(closingTab(), false, 'nothing filmed yet')
+  ui.tap('film-record')
+  await settle()
+  assert.equal(closingTab(), true, 'filming')
+  ui.tap('film-record')
+  await settle()
+  assert.equal(closingTab(), true, 'filmed')
+  ui.tap('film-use')
+  await settle()
+  assert.equal(closingTab(), true, 'chosen and not sent')
+  await ui.back()
+  ui.press('Discard video')
+  await ui.settled()
+  assert.equal(closingTab(), false, 'a closed page asks nothing')
 })
 
 test('leaving a video filmed here asks first, since it is nowhere else; a chosen one just goes', async () => {

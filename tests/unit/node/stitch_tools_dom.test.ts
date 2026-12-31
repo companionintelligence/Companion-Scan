@@ -711,7 +711,7 @@ test('viewer.ts counts unsaved moves with the waiting saves, and asks before a P
     assert.ok(start > 0, name)
     return source.slice(start, source.indexOf('\n}\n', start))
   }
-  assert.match(body('leavesUnsaved'), /const unsaved = unsavedChangeCount\(\)\n\s*return unsaved === 0 \|\| window\.confirm\([^\n]*Switch Places anyway\?`\)$/)
+  assert.match(body('leavesUnsaved'), /\(question = 'Switch Places anyway\?'\)[^]*const unsaved = unsavedChangeCount\(\)\n\s*return unsaved === 0 \|\| window\.confirm\([^\n]*\$\{question\}`\)$/)
   // Ask, and keep this Place when the answer is no: nothing of the switch comes before the question.
   const choose = body('selectActiveProject')
   const asked = choose.indexOf('if (!leavesUnsaved()) return\n')

@@ -474,7 +474,7 @@ test('a session that cannot be removed is a 500, and no file of the scan has gon
     // A session folder that is a link is refused, not followed.
     await fs.rm(`${tree.sessions}/${S1}`, { recursive: true })
     await fs.mkdir(`${tree.root}/elsewhere`)
-    await fs.symlink(`${tree.root}/elsewhere`, `${tree.sessions}/${S1}`)
+    await fs.symlink(`${tree.root}/elsewhere`, `${tree.sessions}/${S1}`, 'junction')
     await fs.writeFile(`${tree.scans}/${MINE.replace(/\.glb$/, '.json')}`, JSON.stringify({ sessionId: S1 }))
     const calls: Calls = { order: [], worldsSawGlb: null, worldsHeld: 1 }
     const reply = await deleteScan(MINE, fakeDeps(tree, calls))
@@ -691,6 +691,23 @@ test('clearing everything that cannot finish is a 500 with counts and no path, a
     const retry = await deleteAllScans(allDeps(tree, []))
     assertEquals(retry.status, 200, 'a second try finishes the job')
     assertFalse(await exists(`${tree.scans}/${MINE}`))
+  })
+})
+
+test('Quick captures that cannot be erased stop clearing before anything else goes, with no path in the answer', async () => {
+  await withTree(async (tree) => {
+    await makeScanWithEverything(tree.scans, MINE)
+    await makeSession(tree.sessions, S1)
+    const calls: string[] = []
+    const busy = () => { throw new Error('database is locked: /srv/scans/.field-observations/observations.sqlite') }
+    const reply = await deleteAllScans(allDeps(tree, calls, { forgetObservations: busy }))
+    assertEquals(reply.status, 500, JSON.stringify(reply.body))
+    assertFalse(JSON.stringify(reply.body).includes('/srv'))
+    assert(await exists(`${tree.scans}/${MINE}`))
+    assert(await exists(`${tree.sessions}/${S1}`))
+    assertEquals(calls, ['running'])
+    const again = await deleteAllScans(allDeps(tree, [], { forgetObservations: () => 3 }))
+    assertEquals([again.status, again.body['observations']], [200, 3], JSON.stringify(again.body))
   })
 })
 

@@ -34,6 +34,7 @@ import ts from 'typescript'
 import { PREVIOUS_RUN_LABEL } from '../../../src/ui/previous-run.ts'
 import type { StoredDetection } from '../../../src/scene/store.ts'
 import type { WorldDetection } from '../../../src/spatial/resolver.ts'
+import { FakeHistory } from '../../support/fake-dom.ts'
 
 /** How the load hook compiles a file Node cannot strip: Node 26's stripTypeScriptTypes has no transform mode. */
 const TRANSPILE = { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 }
@@ -165,6 +166,9 @@ class El {
   get allText(): string { return [this.textContent, ...this.children.map((child) => child.allText)].filter(Boolean).join(' | ') }
 }
 
+/** The page's history. One for the whole file: the page has one back stack (src/ui/fp/back-stack.ts), made on first use. */
+const pageHistory = new FakeHistory()
+
 function install(ids: string[]): void {
   registry.clear()
   for (const id of ids) {
@@ -181,7 +185,10 @@ function install(ids: string[]): void {
     body: new El('body'),
     activeElement: null,
   }
-  g['window'] = { innerWidth: 400, innerHeight: 800, addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }) }
+  g['window'] = {
+    innerWidth: 400, innerHeight: 800, matchMedia: () => ({ matches: false, addEventListener() {} }),
+    history: pageHistory, addEventListener: pageHistory.addEventListener.bind(pageHistory),
+  }
   g['HTMLElement'] = El
   g['HTMLInputElement'] = class {}
   g['HTMLTextAreaElement'] = class {}
@@ -195,6 +202,7 @@ const PANEL_IDS = ['side-panel', 'panel-content', 'panel-footer', 'panel-toggle'
 const THREE = await import('three')
 const { DetectionStore } = await import('../../../src/scene/store.ts')
 const { AROverlay } = await import('../../../src/ui/overlay.ts')
+const { backStack } = await import('../../../src/ui/fp/back-stack.ts')
 const { SessionHistory } = await import('../../../src/ui/history.ts')
 const { SidePanel } = await import('../../../src/ui/panel.ts')
 type Store = InstanceType<typeof DetectionStore>
@@ -393,7 +401,7 @@ interface Drawer {
 
 function drawerFor(store: Store, onScanReset: (count: number) => void = () => {}): { history: InstanceType<typeof SessionHistory>, rows: Drawer } {
   install(HISTORY_IDS)
-  const history = new SessionHistory(store, onScanReset)
+  const history = new SessionHistory(store, onScanReset, backStack())
   history.mount()
   return { history, rows: history as unknown as Drawer }
 }
@@ -442,6 +450,31 @@ test('drawer: after a reload the live session lists the earlier run\'s object la
   assert.equal(card.find((node) => node.dataset['previousRun'] !== undefined).length, 1, 'one row, the sofa\'s, is labelled')
   const selectable = card.find((node) => node.tag === 'button' && /^(Select|Deselect) /.test(node.attrs['aria-label'] ?? ''))
   assert.deepEqual(selectable.map((node) => node.attrs['aria-label']), ['Select lamp'])
+})
+
+test('drawer: Back closes it, as it closes the sheets, and closing it another way leaves Back nothing to undo (#962)', async () => {
+  const store = await reloadedStore()
+  const { history } = drawerFor(store)
+  store.allSessions = async () => []
+  pageHistory.flush()
+  const drawer = registry.get('history-drawer')!
+  const home = pageHistory.index
+  await history.open()
+  await history.open()
+  assert.equal(pageHistory.index, home + 1, 'one entry, opened once or twice')
+  pageHistory.back()
+  pageHistory.flush()
+  assert.equal(drawer.classList.contains('open'), false, 'Back closed it')
+  assert.equal(pageHistory.index, home, 'and stayed on the page')
+
+  await history.open()
+  registry.get('history-close')!.click()
+  assert.equal(drawer.classList.contains('open'), false, 'its own button closes it at once')
+  pageHistory.flush()
+  assert.equal(pageHistory.index, home, 'and takes its entry off, so the next Back is not spent on it')
+  history.close()
+  pageHistory.flush()
+  assert.equal(pageHistory.index, home, 'closing a closed drawer goes nowhere')
 })
 
 /** A drawer over a store holding a sofa from run A and a lamp from this run, with the drawer's two IndexedDB calls stood in. */

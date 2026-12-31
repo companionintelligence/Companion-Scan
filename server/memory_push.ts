@@ -91,7 +91,7 @@ import { splatPoseFrame } from '../src/world/splat-frame.ts'
 import { georeferenceBlock } from '../src/world/georef.ts'
 import { shownScanName, type ScanNameAbout } from '../src/world/scan-name.ts'
 import { factSourcesToMemory, factsToMemoryProperties } from '../src/shared/object-facts.ts'
-import { createHash } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import { isNotFound, readBytes } from './fs_util.ts'
 import { MEASURED_BOX_BASES, readSidecarDetections, type SidecarDetection } from './world/sidecar_detections.ts'
@@ -103,6 +103,7 @@ import { applyTagFieldsPatch } from '../src/shared/tag-fields.ts'
 import { multiplyQuat, tagMotion } from '../src/shared/object-move.ts'
 import { hasGeoPose, transformPoint } from '../src/world/geo.ts'
 import { readScanTagFrames, type ScanTagFrames } from './world/scan_tag_frames.ts'
+import { isFileBackedScan } from './world/world_prune.ts'
 import { memoryLabelSummary } from './memory_summary.ts'
 import { HUB_ALLOWED_HOSTS_VARIABLE, HUB_APP_HOST_VARIABLES } from './host_check.ts'
 import type { QuestFrameTags } from '../src/shared/quest-frame-tags.ts'
@@ -168,6 +169,10 @@ export interface MemoryPushResult {
   splatArtifactCount: number
   /** CI-Server file ids for the splat artifacts that were uploaded — at most one per push. */
   splatFileIds: string[]
+  /** The 3D files Memory's event of this version is without: `glb`, `splat`, or none of them. */
+  leftOut: string[]
+  /** At least one missing file failed temporarily. Local limits and permanent refusals need a person's intervention. */
+  retryFiles: boolean
   /** True only when a splat→project fit shipped that is trustworthy enough to convert lengths. */
   spatialFrameMetric: boolean
   /** Capture-time VLM detections shipped with a real world position. */
@@ -192,6 +197,10 @@ export interface ObservationPromotion {
 }
 
 export interface PushDeps {
+  /** Only scheduled jobs may defer a previously refused file. A person can always ask to try it again. */
+  automatic?: boolean
+  /** Identity of the scan's owner, used only in the private receipt digest. */
+  ownerSub?: string
   /** Only set by the explicit pair workflow after permission and alignment checks on both scans. */
   replay?: { visit: import('./room_replay.ts').RoomVisit; pairId: string }
   /** Use the same reviewed snapshot for tag edits and for each outbound request. */
@@ -280,6 +289,8 @@ function redact(text: string, cfg: MemoryPushConfig): string {
 // two different things depending on which artifact you asked about.
 
 interface UploadOutcome {
+  temporary?: boolean
+  refused?: number
   /** CI-Server file id, or null when the upload did not happen or produced none. */
   id: string | null
   /** Why there is no id. Never thrown: an attachment must not cost the memory. */
@@ -291,10 +302,52 @@ function overLimitReason(label: string, bytes: number, cfg: MemoryPushConfig): s
   return `${label} is ${bytes} bytes, over the ${cfg.maxUploadBytes} limit`
 }
 
+type Attachment = { name: string; label: string; bytes: Uint8Array; mime: string }
+type FileReceipt = { digest: string; id: string | null; refused?: number }
+type FileReceipts = Partial<Record<'glb' | 'splat', FileReceipt>>
+
+/** Keep confirmed uploads of an incomplete event. Never reuse a file id for different bytes, a different scan or a
+ * different Memory. A permanent refusal is remembered only while retrying its sibling in the background. */
+function attachmentSender(cfg: MemoryPushConfig, doFetch: typeof fetch, scope: string, prior: FileReceipts | undefined, automatic: boolean) {
+  const receipts: FileReceipts = {}
+  const temporary = new Set<string>()
+  async function send(file: Attachment): Promise<UploadOutcome> {
+    const kind = file.mime === SPLAT_MIME ? 'splat' : 'glb'
+    const previous = prior?.[kind]
+    const bytes = createHash('sha256').update(file.bytes).digest('hex')
+    // Bind the returned id too. Editing an on-disk receipt must never substitute another file.
+    const digest = (id: string | null, refused?: number) => createHmac('sha256', cfg.token)
+      .update(JSON.stringify([scope, file.name, file.mime, bytes, id, refused])).digest('hex')
+    if (previous && previous.digest === digest(previous.id, previous.refused) && file.bytes.byteLength <= cfg.maxUploadBytes) {
+      if (typeof previous.id === 'string' && previous.id.trim()) {
+        receipts[kind] = previous
+        return { id: previous.id }
+      }
+      if (automatic && previous.refused && Number.isInteger(previous.refused)) {
+        receipts[kind] = previous
+        return { id: null, skippedReason: `upload failed (HTTP ${previous.refused})` }
+      }
+    }
+    let result: UploadOutcome
+    try {
+      result = await uploadFile(cfg, doFetch, file)
+    } catch (error) {
+      temporary.add(kind)
+      throw error
+    }
+    if (result.temporary) temporary.add(kind)
+    else if (result.id || result.refused) {
+      receipts[kind] = { digest: digest(result.id, result.refused), id: result.id, ...(result.refused ? { refused: result.refused } : {}) }
+    }
+    return result
+  }
+  return { send, receipts, temporary }
+}
+
 async function uploadFile(
   cfg: MemoryPushConfig,
   doFetch: typeof fetch,
-  file: { name: string; label: string; bytes: Uint8Array; mime: string },
+  file: Attachment,
 ): Promise<UploadOutcome> {
   if (file.bytes.byteLength > cfg.maxUploadBytes) {
     return { id: null, skippedReason: overLimitReason(file.label, file.bytes.byteLength, cfg) }
@@ -316,11 +369,12 @@ async function uploadFile(
   if (!resp.ok) {
     const body = redact(await resp.text().catch(() => ''), cfg).slice(0, 300)
     console.error(`[memory-push] ${file.label} upload failed: ${resp.status} ${body}`)
-    return { id: null, skippedReason: `upload failed (HTTP ${resp.status})` }
+    const temporary = [408, 425, 429].includes(resp.status) || (resp.status >= 500 && ![501, 505].includes(resp.status))
+    return { id: null, skippedReason: `upload failed (HTTP ${resp.status})`, ...(temporary ? { temporary } : { refused: resp.status }) }
   }
   const uploaded = await resp.json().catch(() => null) as Array<{ id?: string }> | null
   const id = uploaded?.[0]?.id ?? null
-  return id ? { id } : { id: null, skippedReason: 'upload returned no file id' }
+  return typeof id === 'string' && id.trim() ? { id } : { id: null, temporary: true, skippedReason: 'upload returned no file id' }
 }
 
 /** Read a pipeline-stage manifest sidecar, or null when it is absent or unreadable. */
@@ -395,7 +449,7 @@ async function discoverSplatArtifacts(
     if (!value) return
     // Manifests store basenames relative to SCANS_DIR; take the last segment
     // anyway so a manifest that recorded a path cannot walk out of the dir.
-    const filename = value.split('/').pop() ?? ''
+    const filename = value.split(/[\\/]/).pop() ?? ''
     if (!filename || filename.startsWith('.') || candidates.some((c) => c.filename === filename)) return
     candidates.push({ kind, filename })
   }
@@ -431,7 +485,7 @@ async function discoverSplatArtifacts(
  */
 async function attachSplatArtifact(
   cfg: MemoryPushConfig,
-  doFetch: typeof fetch,
+  send: (file: Attachment) => Promise<UploadOutcome>,
   readFile: (path: string) => Promise<Uint8Array>,
   scansDir: string,
   artifacts: SplatArtifact[],
@@ -445,7 +499,7 @@ async function attachSplatArtifact(
     }
     try {
       const bytes = await readFile(`${scansDir}/${artifact.filename}`)
-      const out = await uploadFile(cfg, doFetch, {
+      const out = await send({
         name: artifact.filename,
         label: artifact.filename,
         bytes,
@@ -823,6 +877,11 @@ interface MemoryPushRecord {
   hadTags: boolean
   /** Also distinguish changes to the scan's georeference, trained assets or resolved detector results. */
   contextRevision?: string
+  /** The 3D files that event is without (`glb`, `splat`). Absent when it has them all, and on an older record. */
+  leftOut?: string[]
+  /** Private to Scan. An upload receipt only applies to this destination and scan owner. */
+  scope?: string
+  receipts?: FileReceipts
 }
 
 /** The record as this scan wrote it, or null when the file is absent, malformed, or another scan's. */
@@ -844,6 +903,8 @@ function recordOf(value: unknown, scanId: string): MemoryPushRecord | null {
     meshRevision: record.meshRevision,
     hadTags: record.hadTags,
     ...(typeof record.contextRevision === 'string' ? { contextRevision: record.contextRevision } : {}),
+    ...(Array.isArray(record.leftOut) ? { leftOut: record.leftOut } : {}),
+    ...(typeof record.scope === 'string' ? { scope: record.scope, receipts: record.receipts } : {}),
   }
 }
 
@@ -854,7 +915,8 @@ function recordOf(value: unknown, scanId: string): MemoryPushRecord | null {
  *
  * With no record of an earlier push, the id is the version, with the Tags' revision added when the scan has Tags: for a
  * scan nobody changed, the id every scan has always had. With a record, the same version and Tags as the last push keep
- * its id, so a re-push dedupes. Anything else gets an id that hashes the last push's id with the Tags' revision.
+ * its id, so a re-push dedupes, unless it brings a 3D file that push went without. Anything else gets an id that hashes the
+ * last push's id with the Tags' revision.
  */
 function nextSourceId(
   scanId: string,
@@ -862,11 +924,13 @@ function nextSourceId(
   previous: MemoryPushRecord | null,
   meshObjects: readonly unknown[],
   contextRevision?: string,
+  without: readonly string[] = [],
 ): string {
   const revision = meshRevision(meshObjects)
   if (previous == null) return meshObjects.length ? `${version}:${revision}` : version
   if (previous.meshRevision === revision && (previous.version ?? scanId) === version &&
-    (!previous.contextRevision || previous.contextRevision === contextRevision)) return previous.sourceId
+    (!previous.contextRevision || previous.contextRevision === contextRevision) &&
+    (previous.leftOut ?? []).every((file) => without.includes(file))) return previous.sourceId
   const chained = createHash('sha256').update(`${previous.sourceId}|${revision}`).digest('hex').slice(0, 12)
   return `${version}:${chained}`
 }
@@ -1209,6 +1273,18 @@ export async function pushScanToMemory(
   const edits = deps.edits ?? noObjectEdits()
   const base = scan.filename.replace(/\.glb$/i, '')
 
+  const recordPath = `${deps.scansDir}/${base}.memory-push.json`
+  const record = recordOf(await readManifest<unknown>(readTextFile, recordPath), scan.scanId)
+  const scope = createHash('sha256').update(JSON.stringify([
+    cfg.baseUrl, cfg.token, cfg.sourceSystem, scan.scanId, deps.ownerSub,
+  ])).digest('hex')
+  // A legacy record can name the preceding event, but cannot authorize reuse of a file.
+  const previous = record?.scope && record.scope !== scope ? null : record
+  // Different reviewed permissions must remain in one event history (including a later return to the old permission).
+  // The corresponding files are narrower: use a receipt only within the same reviewed pair and visit.
+  const fileScope = JSON.stringify([scope, replay?.pairId, replay?.visit.revision])
+  const files = attachmentSender(cfg, doFetch, fileScope, previous?.scope === scope ? previous.receipts : undefined, !!deps.automatic)
+
   // 1. GLB → POST {base}/files/upload (multipart field `files`).
   let glbFileId: string | null = null
   let glbSkippedReason: string | undefined
@@ -1220,7 +1296,7 @@ export async function pushScanToMemory(
     if (size > cfg.maxUploadBytes) {
       glbSkippedReason = overLimitReason('glb', size, cfg)
     } else {
-      const uploaded = await uploadFile(cfg, doFetch, {
+      const uploaded = await files.send({
         name: scan.filename,
         label: 'glb',
         bytes: await readFile(glbPath),
@@ -1249,7 +1325,7 @@ export async function pushScanToMemory(
   )
   const splatArtifacts = await discoverSplatArtifacts(base, deps.scansDir, statFile, trainManifest, finishManifest)
   if (splatArtifacts.length) {
-    await attachSplatArtifact(cfg, doFetch, readFile, deps.scansDir, splatArtifacts)
+    await attachSplatArtifact(cfg, files.send, readFile, deps.scansDir, splatArtifacts)
   }
   const splatFileIds = splatArtifacts.map((a) => a.fileId).filter((id): id is string => !!id)
 
@@ -1325,8 +1401,6 @@ export async function pushScanToMemory(
 
   // The source_id (see `nextSourceId`), and whether the Tags go out. They go out when there are some, and when the
   // last push sent some and now there are none: `mesh_objects: []` is how Memory learns every Tag was removed.
-  const recordPath = `${deps.scansDir}/${base}.memory-push.json`
-  const previous = recordOf(await readManifest<unknown>(readTextFile, recordPath), scan.scanId)
   // Distinguish an approved replay from a prior full export, even on installations
   // with legacy push receipts that predate contextRevision.
   const version = memorySourceId(scan.scanId, replacements, edits.scanRevision) +
@@ -1342,7 +1416,14 @@ export async function pushScanToMemory(
     ...(floorPlan ? [floorPlan] : []),
     ...(replay ? [replay] : []),
   ])
-  const sourceId = nextSourceId(scan.scanId, version, previous, meshObjects, contextRevision)
+  // The 3D files this push goes without.
+  const without = [...(glbFileId ? [] : ['glb']), ...(splatArtifacts.length > 0 && splatFileIds.length === 0 ? ['splat'] : [])]
+  const sourceId = nextSourceId(scan.scanId, version, previous, meshObjects, contextRevision, without)
+  // Under the id it had, Memory keeps the event of the push before.
+  const lacks = sourceId === previous?.sourceId ? previous.leftOut ?? [] : without
+  // A walk no solve has made a file of has none to leave out. Its receipt still says so: the push that brings the file is a new event.
+  const noModel = glbSkippedReason === 'glb not found on disk' && !isFileBackedScan(scan)
+  const leftOut = lacks.filter((file) => file !== 'glb' || !noModel)
   const sendMesh = meshObjects.length > 0 || previous?.hadTags === true
 
   // 6. The event. CaptureEvent has no top-level geo column on this endpoint —
@@ -1447,7 +1528,19 @@ export async function pushScanToMemory(
     },
   }
 
-  const ingest = await sendMemoryEvent(cfg, doFetch, event)
+  // The accepted event is immutable. With no additional file or new context, a retry has nothing to publish.
+  const unchanged = deps.automatic && previous?.scope === scope && previous.sourceId === sourceId && !!previous.leftOut?.length
+  if (unchanged) await deps.assertCurrent?.()
+  const ingest = unchanged ? { eventIngested: 0, eventDuplicate: 0 }
+    : await sendMemoryEvent(cfg, doFetch, event).catch(async error => {
+      // A recovered file may be accepted just before the event endpoint disconnects. Retain only its upload receipt.
+      // The acknowledged event and its missing files stay exactly as they were until Memory confirms the revision.
+      if (deps.automatic && previous?.scope === scope && previous.leftOut?.length && !deps.signal?.aborted) {
+        await deps.assertCurrent?.()
+        await saveRevision(writeTextFile, recordPath, { ...previous, receipts: files.receipts })
+      }
+      throw error
+    })
   const revisionSaved = await saveRevision(writeTextFile, recordPath, {
     scanId: scan.scanId,
     sourceId,
@@ -1455,11 +1548,14 @@ export async function pushScanToMemory(
     meshRevision: meshRevision(meshObjects),
     hadTags: meshObjects.length > 0,
     contextRevision,
+    scope,
+    ...(lacks.length > 0 ? { leftOut: lacks, receipts: files.receipts } : {}),
   })
 
   // 7. Only now, with the event recorded (new or duplicate), ask for the sightings to be promoted.
   //    Never throws: a failure here leaves the scan in Memory and the promotion to its nightly run.
-  const observationPromotion = await requestObservationPromotion(cfg, doFetch)
+  const observationPromotion = unchanged ? { ok: false, reason: 'No change to the recorded event.' }
+    : await requestObservationPromotion(cfg, doFetch)
 
   return {
     glbFileId,
@@ -1470,6 +1566,8 @@ export async function pushScanToMemory(
     extentCount,
     splatArtifactCount: splatArtifacts.length,
     splatFileIds,
+    leftOut,
+    retryFiles: leftOut.some(file => files.temporary.has(file)),
     spatialFrameMetric: fit !== null,
     meshObjectCount: meshObjects.length,
     sourceId,

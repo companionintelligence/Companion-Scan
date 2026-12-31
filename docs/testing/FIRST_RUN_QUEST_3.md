@@ -57,7 +57,8 @@ adb logcat -c
    on the Scan server and keep the QR page open. On the headset follow [Sign in and scan](../targets/meta-quest.md#sign-in-and-scan).
    With camera access unset, check **Scan QR** requests it. Try **Enter code** or **Use phone** without camera
    access. Confirm these sign-in paths leave permission requests to **Enable camera**.
-2. Choose **Enable camera** if needed. Verify granting access leaves recording off. With the camera ready, try
+2. Choose **Enable camera** if needed. On a fresh install, check the question names the headset camera and press
+   **Allow** without changing a box. The camera should open. Verify granting access leaves recording off. With the camera ready, try
    **Allow room**. Decline and confirm **Photos only** still works. On a separate run, grant spatial access.
    With tracking, verify the idle scanner [automatically reads the saved Quest map](../../meta/app/src/test/java/com/companionintelligence/scan/quest/RoomSetupTest.kt).
    Try a missing map and choose [**Space Setup**](../targets/meta-quest.md#use-scene-on-quest) explicitly.
@@ -136,6 +137,14 @@ Use a test server that accepts anonymous uploads and an approved test room. Keep
 2. Disconnect the network. After photos queue, interrupt the app and reopen it. Verify the last guest’s photo counts and tags stay hidden. Check **Settings → Recover guest scan** with an incorrect code. The result should give away no scan details.
 3. On the original server, while signed out, enter the correct code. Verify the counts. Reconnect the network and confirm no photos upload before **Retry save**. After retry, compare confirmed server indices with the expected set.
 4. Repeat using **Details → Withdraw**. Verify local cleanup and the server deletion receipt. Try **Live only** separately. Confirm that restarting never offers that walk for recovery.
+
+### Walks whose Place, session or sign-in is gone
+
+Use a test server and a signed-in headset. Start each walk in a new test Place and disconnect the network after some photos were sent, so that more wait on the headset. Choose **Stop & save**.
+
+1. Delete the Place in the editor, reconnect the network and choose **Retry save**. Verify one scan with all confirmed photos and no Place, and **Check Place in editor** on the panel.
+2. For a second walk, delete its session on the server, reconnect the network and choose **Retry save**. Verify the panel says the server no longer has the walk and how many photos are left. Check that **X** and the start gesture send nothing. Choose **Save as new** and verify one new scan with those photos.
+3. For a third walk, take the Companion Portal offline before the sign-in needs a renewal. Verify the walk goes on while its photos wait, and that **Retry save** sends them once the Portal is back.
 
 See [guest UI tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt), [restart and isolation tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/upload/PendingWalkTest.kt) and [withdrawal tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/upload/WithdrawalsTest.kt). Hardware QA must separately confirm Quest keyboard focus, pause behavior and Android Keystore access.
 

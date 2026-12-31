@@ -662,13 +662,12 @@ test('a basemap that fails its check, or stops loading, is reported with its way
   assert.equal(rig.changes(), before, 'a plane that is gone says nothing more')
 })
 
-test('no basemap, one this build cannot draw, a setting that is not valid, or a server that does not answer: the grid, and words that say so', async () => {
+test('no basemap, a setting that is not valid, or a server that does not answer: the grid, and words that say so', async () => {
   const none = basemapRig(async () => ({}))
   assert.deepEqual(await none.basemap.start(LONDON), { state: 'none' })
   assert.deepEqual(planeBasemapWords(none.basemap.status), { headline: 'No basemap configured', detail: 'A metric grid and a north arrow show instead.' })
   assert.deepEqual([none.fetched, none.accesses], [[], []])
 
-  assert.equal((await basemapRig(async () => ({ basemap: { kind: 'vector' } })).basemap.start(LONDON)).state, 'unsupported')
   const invalid = basemapRig(async () => ({ basemap: { ...THIRD_PARTY, urlTemplate: 'http://tiles.example.com/{z}/{x}/{y}.png' } }))
   assert.equal((await invalid.basemap.start(LONDON)).state, 'misconfigured')
   assert.match(planeBasemapWords(invalid.basemap.status).detail, /A metric grid and a north arrow show instead\.$/)

@@ -171,6 +171,15 @@ test('the notes say everything the release policy asks, whatever signed the APK'
   }
 })
 
+test('the notes name every app that carries the 8th Wall engine', async () => {
+  const { releaseNotes } = await import('../../../scripts/native/release-notes.mjs')
+  const { shipsEngine } = await import('../../../scripts/native/build-web.mjs')
+  assert.ok(shipsEngine('mobile') && shipsEngine('desktop'), 'the desktop app carries it in the scanner it serves to phones')
+  const notes: string = releaseNotes({ version: '0.2.0', signing: 'keystore', commit: 'deadbeef' })
+  assert.match(notes, /The Android app and the desktop app include the Niantic Spatial XR Engine \(8th Wall\)[^.]*XR Engine License Agreement/)
+  assert.doesNotMatch(notes, /desktop app does not include/)
+})
+
 test('the release workflow: manual only, every build first, gh and no release action', () => {
   const wf = read('.github/workflows/native-release.yml').replace(/\r\n/g, '\n')
   assert.match(wf, /^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}tag:\n[\s\S]*?required: true/m)
@@ -389,6 +398,34 @@ test('the build workflows pin their actions, use no third-party action outside t
 })
 
 /**
+ * A step on Windows is a PowerShell script unless it names a shell. PowerShell goes on after a program that failed, and the
+ * step ends with the exit code of its last one. The bash a step can ask for stops at the first.
+ */
+test('a step that can run on Windows fails when any of its programs fails, not only its last', () => {
+  const program = /^ *(?:npm|npx|node|cargo|rustup|tar|git|gh|python3?) /
+  const unchecked: string[] = []
+  let checked = 0
+  for (const file of readdirSync(join(ROOT, '.github/workflows')).filter((name) => /\.ya?ml$/.test(name)).sort()) {
+    const wf = read(`.github/workflows/${file}`).replace(/\r\n/g, '\n')
+    for (const [id, job] of Object.entries(workflowJobs(wf))) {
+      const windows = /^ {4}runs-on: windows/m.test(job) || (/^ {4}runs-on: \$\{\{/m.test(job) && wf.includes('windows-latest'))
+      if (!windows) continue
+      for (const step of job.split(/^ {6}- /m).slice(1)) {
+        if (/^(?: {8})?if: .*runner\.os == '(?:Linux|macOS)'/m.test(step) || /^ {8}shell: bash$/m.test(step)) continue
+        const lines = (step.match(/^ {8}run: \|\n((?: {10}.*\n|\n)+)/m)?.[1] ?? '').split('\n').filter((line) => line.trim())
+        for (const [at, line] of lines.entries()) {
+          if (!program.test(line) || at === lines.length - 1) continue
+          if (/^ *if \(\$LASTEXITCODE -ne 0\) \{ throw /.test(lines[at + 1]!)) checked++
+          else unchecked.push(`${file}, ${id}: ${line.trim()}`)
+        }
+      }
+    }
+  }
+  assert.deepEqual(unchecked, [])
+  assert.ok(checked > 0, 'the steps that check for themselves were read')
+})
+
+/**
  * A workflow with a job that can write (to the repository, to packages or an OIDC token), that names an environment
  * or that reads a secret runs every action from a commit, never from a tag its owner can move. The release that commit
  * is stays in a comment beside it, as the full version: a major tag such as v3 moves, so the comment would stop being
@@ -432,6 +469,7 @@ test('every native and subsystem test suite has a workflow job, and every such w
   const read2 = (file: string) => read(file).replace(/\r\n/g, '\n')
   const mobile = read2('.github/workflows/mobile-build.yml')
   assert.match(mobile, /working-directory: mobile\/android\n {8}run: \.\/gradlew testDebugUnitTest :app:assembleDebugAndroidTest --no-daemon/, 'the Android JVM tests, and the instrumented tests compiled')
+  assert.match(mobile, /working-directory: mobile\/android\n {8}run: \.\/gradlew :app:lintRelease --no-daemon/, 'and Android lint')
   assert.match(mobile, /npm run build:web:8thwall --prefix mobile[\s\S]*?name: scan-android-8thwall-debug-apk/, 'the 8th Wall variant is built and kept')
   const quest = read2('.github/workflows/quest-build.yml')
   assert.match(quest, /working-directory: meta\n {8}run: \.\/gradlew :app:testDebugUnitTest --no-daemon/, "the Quest app's JVM tests")
@@ -447,7 +485,9 @@ test('every native and subsystem test suite has a workflow job, and every such w
   assert.doesNotMatch(xr, /\bsecrets\.|^ {4}environment:|:assembleRelease/m, 'Android XR previews use no release signing')
   // In the developer build only. The release job gets them once a desktop-build run has passed them: until then a step that
   // has never run would sit between the installers and the release.
-  assert.match(read2('.github/workflows/desktop-build.yml'), /run: npm run build --prefix desktop[^\n]*\n(?: +#[^\n]*\n)*(?: +- name: Desktop shell unit tests \(Rust\)\n {8}if: runner\.os == 'Linux'\n {8}run: cargo test --locked --manifest-path desktop\/src-tauri\/Cargo\.toml)/, 'the Rust tests, after the build that makes what they embed')
+  assert.match(read2('.github/workflows/desktop-build.yml'), /run: npm run build --prefix desktop[^\n]*\n(?: +#[^\n]*\n)*(?: +- name: Desktop shell unit tests \(Rust\)\n {8}run: cargo test --locked --manifest-path desktop\/src-tauri\/Cargo\.toml)/, 'the Rust tests on every system, after the build that makes what they embed')
+  const lints = stepScript(read2('.github/workflows/desktop-build.yml'), 'Rust formatting and lints')
+  assert.match(lints, /^cargo fmt --check --manifest-path desktop\/src-tauri\/Cargo\.toml\ncargo clippy --locked --all-targets --manifest-path desktop\/src-tauri\/Cargo\.toml -- -D warnings\n$/)
   const subsystems = read2('.github/workflows/subsystem-tests.yml')
   assert.match(subsystems, /npm ci --ignore-scripts --prefix subsystems\/osmo-ble\n[\s\S]*?npm run test:protocol --prefix subsystems\/osmo-ble/, "the gimbal subsystem's own test script")
   for (const script of ['test:gimbal:stall', 'test:gimbal:control', 'test:gimbal:link']) {
@@ -466,6 +506,22 @@ test('every native and subsystem test suite has a workflow job, and every such w
     const checkouts = [...wf.matchAll(/- uses: actions\/checkout@[^\n]*\n {8}with:\n {10}persist-credentials: false\n/g)]
     assert.equal(checkouts.length, (wf.match(/- uses: actions\/checkout@/g) ?? []).length, `${file}: no checkout keeps its token`)
   }
+})
+
+test('a release of the desktop app is built with the compiler its tests ran on, an exact version', () => {
+  const pinned = read('desktop/src-tauri/rust-toolchain.toml').match(/^channel = "(\d+\.\d+\.\d+)"$/m)?.[1]
+  assert.ok(pinned, 'an exact version, not a channel that moves')
+  for (const file of ['desktop-build', 'native-release']) {
+    const step = stepScript(read(`.github/workflows/${file}.yml`).replace(/\r\n/g, '\n'), "Rust toolchain (the runner's rustup)")
+    const script = 'rustup() { echo "rustup $*"; }\n' + step.replace('${{ matrix.rust-targets }}', 'a-target')
+    const { status, log } = runStep(script, { cwd: ROOT })
+    assert.equal(status, 0, log)
+    const components = file === 'desktop-build' ? ' --component clippy,rustfmt' : ''
+    assert.deepEqual(log.trim().split('\n'), [`rustup toolchain install ${pinned} --profile minimal${components}`, `rustup default ${pinned}`, 'rustup target add a-target'], file)
+  }
+  // The job that packages the signed program has no such step. Without a compiler of its own named, Tauri's call of cargo in
+  // desktop/src-tauri would need the pinned one there too.
+  assert.match(workflowJobs(read('.github/workflows/desktop-build.yml').replace(/\r\n/g, '\n'))['bundle-windows'] ?? '', /^ {10}RUSTUP_TOOLCHAIN: stable$/m)
 })
 
 test('the desktop build signs only when asked, on main, in jobs that build nothing', () => {
@@ -679,7 +735,7 @@ test('Server CI enables the IFC export and dense magnetic grid comparisons with 
 
 test('one mandatory simulation precedes every release build, including every matrix leg', () => {
   const scripts = JSON.parse(read('package.json')).scripts
-  assert.equal(scripts['test:simulation'], 'node scripts/check-simulation.mjs && python3 -B scripts/check-simulation-poses.py && node scripts/test-simulation.mjs --server')
+  assert.equal(scripts['test:simulation'], 'node scripts/check-simulation.mjs && node scripts/python.mjs -B scripts/check-simulation-poses.py && node scripts/test-simulation.mjs --server')
   assert.equal(scripts['prebuild:public-site'], 'npm run test:simulation', 'manual Pages deployment')
   // Explicit edges keep the simulation out of signing jobs and the package writer.
   const releases = [

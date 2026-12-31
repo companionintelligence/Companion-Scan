@@ -21,6 +21,8 @@ export interface PageOptions {
   pinned?: readonly HTMLElement[]
   /** A Back in a top bar, which makes the page a layer. Its word names the parent: Back, Home. */
   back?: { label: string }
+  /** The page's own top bar in place of that one, given what closes the page. Such a page is a layer too. */
+  bar?: (dismiss: () => void) => HTMLElement
   /** The top bar's buttons after Back, as the Room page's More. */
   actions?: readonly BarAction[]
   /** `stage` for a layer that stays Night in both themes, as the film stage (A28) and the camera are. */
@@ -79,6 +81,10 @@ export function openPage(doc: Document, options: PageOptions, stack: BackStack =
     const bar = fpTopBar(doc, { kind: 'page', back: { label: options.back.label, onBack }, ...(options.actions ? { actions: options.actions } : {}) })
     body.addEventListener('scroll', () => setTopBarScrolled(bar, body.scrollTop > 0), { passive: true })
     page.append(bar)
+  } else if (options.bar) {
+    const bar = options.bar(() => layer?.dismiss('back'))
+    body.addEventListener('scroll', () => setTopBarScrolled(bar, body.scrollTop > 0), { passive: true })
+    page.append(bar)
   }
   page.append(body)
   if (options.pinned?.length) page.append(h(doc, 'div', 'fp-pinned', {}, options.pinned))
@@ -96,7 +102,7 @@ export function openPage(doc: Document, options: PageOptions, stack: BackStack =
     options.onClose?.(reason)
     if (opener && opener.isConnected) opener.focus()
   }
-  if (options.back) layer = stack.push({ close: finish, ...(ask ? { ask } : {}) })
+  if (options.back || options.bar) layer = stack.push({ close: finish, ...(ask ? { ask } : {}) })
   options.heading.focus()
 
   return {

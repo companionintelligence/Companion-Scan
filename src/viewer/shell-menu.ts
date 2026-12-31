@@ -1,6 +1,6 @@
 /**
- * What the editor adds inside a native shell (Android, iOS and desktop): the Scan
- * server it talks to, in the Account menu, a prompt for one when none is set, and
+ * What the editor adds inside a native shell (Android, iOS and desktop): the way back
+ * to scanning, which a browser has as Back, the Scan server it talks to, in the Account menu, a prompt for one when none is set, and
  * Companion Account sign-in: at the Portal with a code (src/ui/portal-sign-in-dialog.ts),
  * or at the server through the system browser.
  *
@@ -11,8 +11,9 @@
  * the device by src/shared/api-base.ts.
  */
 import { apiBase, isNativeShell } from '../shared/api-base.ts'
+import { leavePage } from '../shared/portal-session.ts'
 import { initShellSignIn } from '../shared/shell-sign-in.ts'
-import { h } from '../ui/fp/dom.ts'
+import { h, iconEl } from '../ui/fp/dom.ts'
 import { openHelp } from '../ui/help-page.ts'
 import { ACCOUNT_MANAGEMENT_URL, openInAppSheet, openLegalNotices, PRIVACY_POLICY_URL } from '../ui/legal-notices.ts'
 import { openPortalSignIn, resumePortalSignIn, type PortalSignInOptions } from '../ui/portal-sign-in-dialog.ts'
@@ -21,6 +22,13 @@ import { ensureShellStyles } from '../ui/shell-dialog.ts'
 
 /** How long a successful test stays on screen before the editor reloads from the new server. */
 const RELOAD_AFTER_MS = 900
+
+/** With no server set, in the Account menu and in the view, where nothing can open (showWorldLoadFailure in ./viewer.ts). */
+export const NO_SERVER_COPY = {
+  title: 'No Scan server set',
+  body: 'Places and scans live on one.',
+  set: 'Set a Scan server',
+} as const
 
 /**
  * Opens the server dialog. A saved address reloads the page when the dialog closes,
@@ -119,23 +127,66 @@ function wireAccountChip(doc: Document): void {
 }
 
 /**
- * Adds the shell's entries to the Account menu and asks for a server straight away
+ * Where the way back to scanning goes, and whether the page may be left: `leave` with nothing to ask about, `answered` when
+ * the person was asked and said yes, `stay` when they said no. The editor gives both as they stand at the press.
+ */
+export interface ScanAgain {
+  href: () => string
+  mayLeave: () => Promise<'leave' | 'answered' | 'stay'>
+}
+
+/**
+ * Puts the way back to scanning first in the top bar, in place of the logo. A shell has no address bar and an iPhone or
+ * iPad no Back button, so without it the editor is a dead end.
+ */
+function addScanLink(doc: Document, again: ScanAgain): void {
+  const link = h(doc, 'a', 'ed-btn is-quiet', { id: 'shell-scan-link', href: '/', title: 'Back to scanning', 'aria-label': 'Scan: back to scanning' }, [
+    iconEl(doc, 'chevron-left'), h(doc, 'span', 'ed-bar-word', {}, ['Scan']),
+  ])
+  // The person has answered, so the page's own question about leaving (viewer.ts) isn't asked on top of this one. A window
+  // runs these in the order they were added, whatever their phase, and the editor mounts this menu before it adds its own.
+  let answered = false
+  doc.defaultView?.addEventListener('beforeunload', (leaving) => {
+    if (answered) leaving.stopImmediatePropagation()
+    answered = false
+  })
+  link.addEventListener('click', async (event) => {
+    // The editor may wait for a save first, so the page goes by itself afterwards. Until then a second press does nothing.
+    event.preventDefault()
+    if (link.getAttribute('aria-busy') === 'true') return
+    link.setAttribute('aria-busy', 'true')
+    const answer = await again.mayLeave().finally(() => link.removeAttribute('aria-busy'))
+    if (answer === 'stay') return
+    const href = again.href()
+    leavePage(() => {
+      answered = answer === 'answered'
+      location.assign(href)
+    })
+  })
+  const bar = doc.getElementById('bar-place')
+  bar?.querySelector('.editor-symbol')?.remove()
+  bar?.prepend(link)
+}
+
+/**
+ * Adds the shell's way back to scanning and its entries to the Account menu and asks for a server straight away
  * when none is set, since the editor can show nothing without one. Outside a shell
  * it only wires More help. `askForServer: false` is the view of a splat made on the phone
  * (./solved-splat.ts), the one thing the editor shows without a server.
  */
-export function mountShellMenu(doc: Document = document, { askForServer = true }: { askForServer?: boolean } = {}): void {
+export function mountShellMenu(doc: Document = document, { askForServer = true, scanAgain }: { askForServer?: boolean, scanAgain?: ScanAgain } = {}): void {
   menuEntry(doc.getElementById('editor-help-link')!).addEventListener('click', () => { openHelp('editor', doc) })
   if (!isNativeShell()) return
   ensureShellStyles(doc)
+  if (scanAgain) addScanLink(doc, scanAgain)
   // The shells' WebViews have no WebXR, so the WebXR scanner would only explain that it cannot
   // start.
   doc.getElementById('webxr-link')?.remove()
   const origin = apiBase()
   doc.querySelector('#account-menu .ed-menu')?.append(
     h(doc, 'hr'),
-    h(doc, 'p', 'ed-say', {}, [origin ? `Scan server: ${new URL(origin).host}` : 'No Scan server set. Places and scans live on one.']),
-    menuButton(doc, 'shell-server-link', origin ? 'Change the Scan server' : 'Set a Scan server', changeServer),
+    h(doc, 'p', 'ed-say', {}, [origin ? `Scan server: ${new URL(origin).host}` : `${NO_SERVER_COPY.title}. ${NO_SERVER_COPY.body}`]),
+    menuButton(doc, 'shell-server-link', origin ? 'Change the Scan server' : NO_SERVER_COPY.set, changeServer),
     h(doc, 'hr'),
     menuLink(doc, 'shell-privacy-link', 'Privacy policy', PRIVACY_POLICY_URL),
     menuLink(doc, 'shell-account-delete-link', 'Manage or delete your account', ACCOUNT_MANAGEMENT_URL),

@@ -1,5 +1,5 @@
 /**
- * Place settings and Home's More (wave 29, docs/factory/29-footprint-redesign/0005): the words, the marks and the
+ * A place's Details tab (wave 29's Place settings, docs/factory/29-footprint-redesign/0005) and the menu: the words, the marks and the
  * suggested fixes read from a place and its world, Delete place's requests in their order and the pages drawn on the
  * fake DOM (tests/support/fake-dom.ts). tests/mock-footprint-settings.spec.ts walks the same in Chromium.
  */
@@ -11,7 +11,7 @@ import { placeMarks, suggestedFixes } from '../../../src/project/home-model.ts'
 import { deletePlace } from '../../../src/project/place-list.ts'
 import { mountHome, type HomeHandlers, type HomeState } from '../../../src/ui/fp/home.ts'
 import { openMenu } from '../../../src/ui/fp/menu.ts'
-import { openPlaceNameSheet, openPlaceSettings, openPlaceTypeSheet, type PlaceSettingsHandlers, type PlaceSettingsView } from '../../../src/ui/fp/place-settings.ts'
+import { openPlaceNameSheet, openPlaceTypeSheet, placeDetails, type PlaceDetailsHandlers, type PlaceDetailsView } from '../../../src/ui/fp/place-details.ts'
 import { deletePlaceBody, deletePlaceTitle, marksText, placeDeletedText, placeNotDeletedText, roomsText } from '../../../src/ui/fp/settings-copy.ts'
 import { createBackStack } from '../../../src/ui/fp/back-stack.ts'
 import { PLACE_REGISTER_PROPOSAL_ARTIFACT } from '../../../src/world/register-proposal.ts'
@@ -33,7 +33,7 @@ test('Place settings\' values: 4 rooms, Marks 2, left in Kitchen', () => {
 
 test('Delete place explains what must be moved or removed separately', () => {
   assert.equal(deletePlaceTitle('Home'), 'Delete Home?')
-  assert.equal(deletePlaceBody('beta-red'), "This deletes the place, its rooms and reference photos from beta-red. Move or delete its scans and linked places first. This can't be undone.")
+  assert.equal(deletePlaceBody('beta-red'), "This deletes the place, its rooms and reference photos from beta-red. Move or delete its scans and linked places first. This can't be undone. If it was published to Companion Memory, that copy and its shares stay until you remove it there, under Scanned Places.")
   assert.equal(placeDeletedText('Home'), 'Home deleted.')
   assert.equal(placeNotDeletedText('Home', 'has-places'), 'Home has places inside it. Take them out of it in the editor first.')
   assert.equal(placeNotDeletedText('Home', 'has-scans'), 'Home still has scans. Move or delete them individually first.')
@@ -192,28 +192,48 @@ function pageWithHistory() {
   return new FakeDocument()
 }
 
-const VIEW: PlaceSettingsView = {
+const VIEW: PlaceDetailsView = {
   name: 'Home',
   type: 'Home',
   address: null,
+  notes: null,
   onMap: false,
+  scanOnMap: false,
   parent: null,
   rooms: 4,
+  things: 12,
+  scans: 5,
+  lastScanned: Date.now(),
+  added: new Date(2025, 11, 9).getTime(),
+  role: null,
   marks: { count: 2, room: 'Kitchen' },
   fixes: 1,
   canEdit: true,
   canDelete: true,
+  canShareWithAi: true,
   deleting: false,
 }
 
-function handlers(answers: { rename?: string | null, setType?: string | null } = {}): { calls: string[], handlers: PlaceSettingsHandlers } {
+/** Details drawn in the page, as Home's tab holds it. */
+function drawDetails(doc: FakeDocument, view: PlaceDetailsView, does: PlaceDetailsHandlers) {
+  const pane = placeDetails(asDocument(doc), does)
+  doc.body.append(pane.element as unknown as FakeElement)
+  pane.update(view)
+  return pane
+}
+
+function handlers(answers: { rename?: string | null, setType?: string | null } = {}): { calls: string[], handlers: PlaceDetailsHandlers } {
   const calls: string[] = []
   return {
     calls,
     handlers: {
       rename: async (name) => { calls.push(`rename:${name}`); return answers.rename ?? null },
       setType: async (word) => { calls.push(`setType:${word}`); return answers.setType ?? null },
+      setAddress: async (address) => { calls.push(`setAddress:${address}`); return null },
+      setNotes: async (notes) => { calls.push(`setNotes:${notes}`); return null },
+      show: (list) => { calls.push(`show:${list}`) },
       openEditor: () => { calls.push('openEditor') },
+      ownAi: () => { calls.push('ownAi') },
       deletePlace: () => { calls.push('deletePlace') },
     },
   }
@@ -223,23 +243,27 @@ const rows = (doc: FakeDocument) => doc.body.querySelectorAll('.fp-place-setting
 const rowTitled = (doc: FakeDocument, title: string) => rows(doc).find((row) => text(row.querySelector('.fp-row-title')) === title)
 const chevron = (row: FakeElement | undefined) => !!row?.querySelector('.fp-row-trail')
 
-test('A31 Place settings: every row with its value, Lining up, then Delete place', () => {
+test('Details: everything the place says of itself in one pane, each row with its value, then Delete place', () => {
   const doc = pageWithHistory()
-  openPlaceSettings(asDocument(doc), VIEW, handlers().handlers)
-  assert.equal(text(doc.body.querySelector('.fp-place-settings h1')), 'Place settings')
-  assert.equal(text(doc.body.querySelector('.fp-place-settings .fp-bar-btn.is-back')), 'Home')
+  drawDetails(doc, VIEW, handlers().handlers)
   assert.deepEqual(rows(doc).map((row) => [text(row.querySelector('.fp-row-title')), text(row.querySelector('.fp-row-value'))]), [
     ['Name', 'Home'],
     ['Type', 'Home'],
     ['Address', 'Not set'],
+    ['Notes', 'Add'],
+    ['Rooms and floors', '4 rooms'],
+    ['Things', '12'],
+    ['Scans', '5'],
+    ['Last scanned', 'Today'],
+    ['Added', '9 Dec 2025'],
     ['On the map', 'Not on the map'],
     ['Part of a bigger place', 'None'],
-    ['Rooms and floors', '4 rooms'],
     ['Marks', '2, left in Kitchen'],
     ['Suggested fixes', '1'],
+    ['Use your own AI', ''],
     ['Delete place', ''],
   ])
-  assert.equal(text(doc.body.querySelector('.fp-place-settings .fp-h-section')), 'Lining up')
+  assert.deepEqual(doc.body.querySelectorAll('.fp-place-settings .fp-h-section').map((heading) => text(heading)), ['What\'s here', 'Location', 'Lining up'])
   // Marks is a fact: no chevron, its value lined up with the others.
   assert.equal(chevron(rowTitled(doc, 'Marks')), false)
   assert.ok(rowTitled(doc, 'Marks')!.querySelector('.fp-row-value.no-trail'))
@@ -247,22 +271,46 @@ test('A31 Place settings: every row with its value, Lining up, then Delete place
   assert.ok(rowTitled(doc, 'Delete place')!.classList.contains('is-danger'))
 })
 
-test('the rows Place settings doesn\'t edit open the editor; Delete place asks the screen', () => {
+test('Rooms and Things open their tab, the rows the phone doesn\'t edit open the editor, Delete place asks the screen', () => {
   const doc = pageWithHistory()
   const { calls, handlers: h } = handlers()
-  openPlaceSettings(asDocument(doc), VIEW, h)
-  for (const title of ['Address', 'On the map', 'Part of a bigger place', 'Rooms and floors', 'Suggested fixes']) rowTitled(doc, title)!.click()
-  rowTitled(doc, 'Delete place')!.click()
-  assert.deepEqual(calls, ['openEditor', 'openEditor', 'openEditor', 'openEditor', 'openEditor', 'deletePlace'])
+  drawDetails(doc, VIEW, h)
+  for (const title of ['Rooms and floors', 'Things', 'On the map', 'Part of a bigger place', 'Suggested fixes', 'Use your own AI', 'Delete place']) rowTitled(doc, title)!.click()
+  assert.deepEqual(calls, ['show:rooms', 'show:things', 'openEditor', 'openEditor', 'openEditor', 'ownAi', 'deletePlace'])
+  // The rest are facts.
+  for (const title of ['Scans', 'Last scanned', 'Added', 'Marks']) assert.equal(chevron(rowTitled(doc, title)), false, title)
+})
+
+test('Address and Notes: a sheet with the words there now; Save saves them, and an emptied field takes them away', async () => {
+  const doc = pageWithHistory()
+  const { calls, handlers: h } = handlers()
+  drawDetails(doc, { ...VIEW, notes: 'Key under the mat' }, h)
+  const field = (sheet: string) => doc.body.querySelector(`.fp-place-${sheet} textarea`) as unknown as { value: string }
+  assert.equal(text(rowTitled(doc, 'Notes')!.querySelector('.fp-row-meta')), 'Key under the mat')
+  rowTitled(doc, 'Notes')!.click()
+  assert.equal(field('notes').value, 'Key under the mat')
+  field('notes').value = ' '
+  doc.getElementById('place-notes-save')!.click()
+  await settle()
+  rowTitled(doc, 'Address')!.click()
+  field('address').value = ' 1 Example Street '
+  doc.getElementById('place-address-save')!.click()
+  await settle()
+  assert.deepEqual(calls, ['setNotes:', 'setAddress:1 Example Street'])
 })
 
 test('a place it can\'t edit shows its name and type as facts and has no Delete place', () => {
   const doc = pageWithHistory()
-  const page = openPlaceSettings(asDocument(doc), { ...VIEW, canEdit: false, canDelete: false, fixes: 0, marks: null, address: '1 Example Street', onMap: true, parent: 'Example Building' }, handlers().handlers)
+  const page = drawDetails(doc, { ...VIEW, canEdit: false, canDelete: false, canShareWithAi: false, fixes: 0, marks: null, address: '1 Example Street', onMap: true, parent: 'Example Building', role: 'Can look', lastScanned: null }, handlers().handlers)
   assert.equal(chevron(rowTitled(doc, 'Name')), false)
   assert.equal(chevron(rowTitled(doc, 'Type')), false)
   assert.equal(rowTitled(doc, 'Delete place'), undefined)
-  assert.equal(text(rowTitled(doc, 'Address')!.querySelector('.fp-row-value')), '1 Example Street')
+  assert.equal(rowTitled(doc, 'Use your own AI'), undefined)
+  assert.equal(text(rowTitled(doc, 'Address')!.querySelector('.fp-row-meta')), '1 Example Street')
+  assert.equal(chevron(rowTitled(doc, 'Address')), false)
+  assert.equal(text(rowTitled(doc, 'Notes')!.querySelector('.fp-row-value')), 'None')
+  assert.equal(text(rowTitled(doc, 'Shared with you')!.querySelector('.fp-row-value')), 'Can look')
+  assert.equal(text(rowTitled(doc, 'Last scanned')!.querySelector('.fp-row-value')), 'Not yet')
   assert.equal(text(rowTitled(doc, 'On the map')!.querySelector('.fp-row-value')), 'Placed')
   assert.equal(text(rowTitled(doc, 'Part of a bigger place')!.querySelector('.fp-row-value')), 'Example Building')
   assert.equal(text(rowTitled(doc, 'Marks')!.querySelector('.fp-row-value')), 'None')
@@ -270,8 +318,9 @@ test('a place it can\'t edit shows its name and type as facts and has no Delete 
   assert.equal(text(rowTitled(doc, 'Suggested fixes')!.querySelector('.fp-row-value')), 'None')
   assert.equal(chevron(rowTitled(doc, 'Suggested fixes')), false)
   // Unread, the row isn't drawn; a type never set reads Not set.
-  page.update({ ...VIEW, fixes: null, type: null })
-  assert.equal(rowTitled(doc, 'Suggested fixes'), undefined)
+  page.update({ ...VIEW, fixes: null, type: null, things: null, scans: null, added: null, scanOnMap: true })
+  for (const title of ['Suggested fixes', 'Things', 'Scans', 'Last scanned', 'Added']) assert.equal(rowTitled(doc, title), undefined, title)
+  assert.equal(text(rowTitled(doc, 'On the map')!.querySelector('.fp-row-value')), 'From a scan')
   assert.equal(text(rowTitled(doc, 'Type')!.querySelector('.fp-row-value')), 'Not set')
   // While it is deleted, Delete place says it is busy.
   page.update({ ...VIEW, deleting: true })
@@ -281,7 +330,7 @@ test('a place it can\'t edit shows its name and type as facts and has no Delete 
 test('Name: the field holds the name; an empty one says so. Save saves the new one', async () => {
   const doc = pageWithHistory()
   const { calls, handlers: h } = handlers()
-  openPlaceSettings(asDocument(doc), VIEW, h)
+  drawDetails(doc, VIEW, h)
   rowTitled(doc, 'Name')!.click()
   const sheet = doc.body.querySelector('.fp-place-name')!
   const input = sheet.querySelector('input')!
@@ -340,7 +389,7 @@ test('Type: the chosen word is saved and the sheet closes; the same type closes 
   assert.deepEqual(words, ['Office'])
 })
 
-// ── More ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── The menu ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 test('the menu: its items with a hairline before the destructive one, arrows move, a choice closes it first', () => {
   const doc = pageWithHistory()
@@ -383,7 +432,7 @@ function drawHome(more: Partial<HomeHandlers> = {}) {
   const home = mountHome(asDocument(doc), container as unknown as HTMLElement, start as unknown as HTMLButtonElement, {
     settings: ignore, connect: ignore, setUpServer: ignore, signIn: ignore, tryServer: () => Promise.resolve(), sendNow: () => Promise.resolve(), switchPlace: ignore, lookAround: ignore, openRoom: ignore, lineUp: ignore, way: ignore,
     share: () => {},
-    placeSettings: ignore, deletePlace: ignore, openThing: ignore, checkThese: ignore, thingPhoto: () => Promise.resolve(null),
+    openThing: ignore, checkThese: ignore, thingPhoto: () => Promise.resolve(null),
     ...more,
   })
   return { doc, home }
@@ -401,33 +450,34 @@ const HOME_STATE: HomeState = {
   serverName: 'beta-red',
 }
 
-test('A07: More beside the place\'s name opens Place settings and Delete place, once the place is on the server', () => {
-  const ran: string[] = []
-  const { doc, home } = drawHome({ placeSettings: () => ran.push('settings'), deletePlace: () => ran.push('delete') })
-  const more = doc.getElementById('home-more')!
-  const hidden = () => (more as unknown as { hidden: boolean }).hidden
+test('Home: Details is the first tab, drawn once the place is on the server, and another place opens on its rooms', () => {
+  const { handlers: h } = handlers()
+  const { doc, home } = drawHome({ details: () => h })
+  const tab = () => doc.getElementById('home-switch')!.querySelectorAll('[role="radio"]')[0]!
+  const hidden = (id: string) => (doc.getElementById(id) as unknown as { hidden: boolean }).hidden
   home.update(HOME_STATE)
-  assert.equal(hidden(), true)
-  home.update({ ...HOME_STATE, placeActions: true, canDelete: true })
-  assert.equal(hidden(), false)
-  assert.equal(text(more), 'More')
-  assert.equal(more.getAttribute('aria-haspopup'), 'menu')
-  assert.equal(more.parentElement, doc.body.querySelector('.fp-place-head'))
-  more.click()
-  assert.deepEqual(doc.body.querySelectorAll('[role="menuitem"]').map((item) => text(item)), ['Place settings', 'Delete place'])
-  doc.body.querySelectorAll('[role="menuitem"]')[1]!.click()
-  more.click()
-  doc.body.querySelectorAll('[role="menuitem"]')[0]!.click()
-  assert.deepEqual(ran, ['delete', 'settings'])
-  // A place shared with this account: no Delete place.
-  home.update({ ...HOME_STATE, placeActions: true, canDelete: false })
-  more.click()
-  assert.deepEqual(doc.body.querySelectorAll('[role="menuitem"]').map((item) => text(item)), ['Place settings'])
+  assert.equal((tab() as unknown as { hidden: boolean }).hidden, true, 'the Home a first save makes has nothing to say yet')
+  assert.equal(hidden('home-switch'), true)
+  home.update({ ...HOME_STATE, details: VIEW })
+  assert.equal(hidden('home-switch'), false)
+  assert.equal(text(tab()), 'Details')
+  assert.equal(hidden('home-tab-rooms'), false, 'Rooms shows first')
+  assert.equal(doc.getElementById('home-details'), null, 'and Details is not drawn until it is pressed')
+  tab().click()
+  assert.equal(hidden('home-tab-details'), false)
+  assert.equal(hidden('home-tab-rooms'), true)
+  assert.equal(text(rowTitled(doc, 'Rooms and floors')!.querySelector('.fp-row-value')), '4 rooms')
+  home.update({ ...HOME_STATE, details: { ...VIEW, rooms: 5 } })
+  assert.equal(text(rowTitled(doc, 'Rooms and floors')!.querySelector('.fp-row-value')), '5 rooms', 'it keeps up with the place')
+  home.update({ ...HOME_STATE, model: { projectId: 'shop', rooms: [], things: 0, tray: [] }, details: VIEW })
+  assert.equal(hidden('home-tab-rooms'), false)
+  home.showList('details')
+  assert.equal(hidden('home-tab-details'), false)
 })
 
 // ── Back from the editor ──────────────────────────────────────────────────────────────────────────────────────────────
 
-test('Back from the editor that Place settings opened shows Place settings again once and only for that place', () => {
+test('Back from the editor that Details opened shows Details again once and only for that place', () => {
   const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8')
   const main = read('src/main.ts')
   const fn = (name: string) => {
@@ -479,5 +529,5 @@ test('Back from the editor that Place settings opened shows Place settings again
   // Home opens it after the place's read, beside the room the 3D view's Back names and only for the place it names.
   const home = read('src/ui/fp/home-screen.ts')
   assert.match(home, /openRoomFirst\(\)\n\s+openPlaceSettingsFirst\(\)\n/)
-  assert.match(home, /placeSettingsFirst = null\n\s+if \(current\.projectId === owed\.projectId\) openSettings\(\)/)
+  assert.match(home, /placeSettingsFirst = null\n\s+if \(current\.projectId === owed\.projectId\) options\.home\.showList\('details'\)/)
 })

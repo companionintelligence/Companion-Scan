@@ -131,12 +131,17 @@ test('a kept entry past its expiry is dropped when read, and a list that cannot 
     const corrupt = await keepSessionRevocationsIn(dir)
     assertEquals(corrupt.warn, true)
     assert(corrupt.note?.includes('can use its session again'), String(corrupt.note))
+  } finally {
     forgetSessionRevocations()
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
 
-    await fs.rm(file)
-    await fs.symlink(join(dir, 'elsewhere'), file)
-    const link = await keepSessionRevocationsIn(dir)
-    assertEquals(link.warn, true, 'a link is not followed')
+test('a list that is a link is not followed, which is a warning too', { skip: process.platform === 'win32' && 'not supported on Windows' }, async () => {
+  const dir = await scratch()
+  try {
+    await fs.symlink(join(dir, 'elsewhere'), join(dir, SESSION_REVOCATIONS_FILE))
+    assertEquals((await keepSessionRevocationsIn(dir)).warn, true)
   } finally {
     forgetSessionRevocations()
     await fs.rm(dir, { recursive: true, force: true })

@@ -61,6 +61,7 @@ test('dated visits pick the exact table on both scans without editing the Place'
   await expect(fold.getByRole('button', { name: 'Earlier · Fridge' })).toHaveCount(0)
   expect(writes).toEqual([{ method: 'POST', path, body: { earlierScan, laterScan, limit: 6, offset: 0 } }])
   await expect(fold).toContainText('high confidence')
+  await expect(fold).toContainText('Movement unverified')
   await expect(page.locator('#scale-label')).not.toContainText('unit not checked')
   await page.screenshot({ path: test.info().outputPath('Compare.png') })
   for (const [name, scan] of [['Earlier', earlierScan], ['Later', laterScan]]) {
@@ -83,6 +84,8 @@ test('scrubbing three dates isolates each 3D scan and restores the original laye
   await page.route('**' + path, route => {
     if (route.request().postDataJSON().earlierScan !== 's-old') return route.fulfill({ json: reading })
     const table = { ...reading.rows[0], earlier: { scan: 's-old', targetId: 's-old:table:lod' },
+      displacement: { kind:'displacement', version:1, unit:'m', status:'moved', reason:'above-error',
+        distanceM:1, uncertaintyM:0.2 },
       distance: { value: 1, confidence: 'high' } }
     return route.fulfill({ json: { ...reading, earlier: { scan: 's-old' }, rows: [table, reading.rows[1]] } })
   })
@@ -93,6 +96,7 @@ test('scrubbing three dates isolates each 3D scan and restores the original laye
   await slider.press('Home')
   await expect(fold).toContainText('1 of 3')
   await expect(fold).toContainText('1 m apart')
+  await expect(fold).toContainText('Moved beyond measurement error')
   await expect(fridge).toHaveCount(0)
   await page.screenshot({ path: test.info().outputPath('first-of-three.png') })
   await fold.getByRole('button', { name: 'Newer visit' }).click()

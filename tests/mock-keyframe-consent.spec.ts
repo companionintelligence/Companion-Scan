@@ -18,7 +18,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { KEYFRAME_CONSENT_KEY } from '../src/shared/storage-keys'
 import { KEYFRAME_CONSENT_COPY, KEYFRAME_CONSENT_COPY_VERSION, firstRunWhere } from '../src/capture/keyframe-consent'
 import { pressPhotosFor3d } from './support/scan-more'
-import { startArScan } from './support/start-scan'
+import { startArScan, withoutSavedPlaces } from './support/start-scan'
 import { openScanSheet } from './support/scan-sheet'
 
 test.use({
@@ -27,6 +27,8 @@ test.use({
   isMobile: true,
   hasTouch: true,
 })
+// A Place that another test left on the shared server must not open its alignment over the walk.
+test.beforeEach(withoutSavedPlaces)
 
 /** The scripted scan, asking about photos as a phone's does. */
 const ASKING = '/?mock=xr8&askphotos=1'

@@ -41,6 +41,8 @@ test.describe('locar.js spike', () => {
 
     await page.goto('/locar.html')
     await page.waitForFunction(() => Boolean((window as unknown as SpikeWindow).__locarSpike?.video), undefined, { timeout: 30_000 })
+    // Newer Chromium asks for motion access, and locar asks for a tap first. The first fix is taken once it is given.
+    await page.getByRole('button', { name: 'OK', exact: true }).click()
     await page.waitForFunction(() => Boolean((window as unknown as SpikeWindow).__locarSpike?.marker), undefined, { timeout: 30_000 })
 
     // A phone held upright (beta 90) and turned so its back camera faces west (alpha 90).
@@ -80,6 +82,7 @@ test.describe('locar.js spike', () => {
 
   test('with the Web Mercator control the same marker sits about 30.4 m away, so the placement rule matters', async ({ page }) => {
     await page.goto('/locar.html?projection=mercator')
+    await page.getByRole('button', { name: 'OK', exact: true }).click()
     await page.waitForFunction(() => Boolean((window as unknown as SpikeWindow).__locarSpike?.marker), undefined, { timeout: 30_000 })
     const marker = await page.evaluate(() => (window as unknown as SpikeWindow).__locarSpike?.marker ?? null)
     expect(marker).not.toBeNull()

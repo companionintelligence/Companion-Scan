@@ -76,9 +76,9 @@ which never ends.
   asks for a sign-in gets one before the question. A place that can't be read is said in today's words for it, with Go to
   Home.
 - **Ask an AI about Home** opens A30. Its Back, "Share", opens the sheet again.
-- **Send to Companion Memory**: "Sends Home's rooms and things to your Memory." Queues `memory-push` for each scan of
-  the place with the editor link's key, which the server asks for on an install with no sign-in, waits for the jobs
-  and toasts "Sent to your Memory." Not connected (`GET /memory/status`): the row says where Memory gets connected, with
+- **Send to Companion Memory**: "Sends every scan of Home once. You see what goes first." The question it opens lists what
+  goes and says to whose Memory. Send queues `memory-push` for each scan of the place with the editor link's key, which the
+  server asks for on an install with no sign-in, waits for the jobs and toasts "Sent to Companion Memory." Not connected (`GET /memory/status`): the row says where Memory gets connected, with
   no button, because nothing in the app connects it. On a Hub (`hub: true`): "Connect Memory on Companion Scan's page in
   Companion Hub first." Elsewhere: "Whoever set up beta-red can connect it with CI_SERVER_URL and CI_SERVER_TOKEN."
 - **Download**: 3D file of this room (.glb) (from a room with a built scan), 3D file of the whole place (.glb), Summary

@@ -236,6 +236,7 @@ pub fn save_name(solver_name: Option<&str>, output: Output) -> String {
 
 /// The setting that asks a solve for a quality number: see [`holdout_every`]. Off unless it is set, because a solve that
 /// holds frames out trains on 7 frames in 8, so its splat is not the one a person would otherwise get.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // read by splat_solve.rs alone
 pub const HOLDOUT_ENV: &str = "SPLATKIT_HOLDOUT";
 /// The interval `--holdout` takes when the setting only says yes: one frame in eight, as the Scan server's `evalHoldout` does.
 const HOLDOUT_EVERY: u32 = 8;
@@ -256,14 +257,8 @@ pub fn holdout_every(setting: Option<&str>) -> Option<u32> {
 /// What the solver is run with. High quality: a Mac has the time and memory for it, and the solver falls back to
 /// standard under 12 GB. `--holdout` only when asked, so without it the arguments are the ones there always were.
 pub fn solver_args(session: &Path, out: &Path, holdout: Option<u32>) -> Vec<OsString> {
-    let mut args: Vec<OsString> = vec![
-        "--session".into(),
-        session.into(),
-        "--out".into(),
-        out.into(),
-        "--quality".into(),
-        "high".into(),
-    ];
+    let mut args: Vec<OsString> =
+        vec!["--session".into(), session.into(), "--out".into(), out.into(), "--quality".into(), "high".into()];
     if let Some(every) = holdout {
         args.push("--holdout".into());
         args.push(every.to_string().into());
@@ -357,10 +352,7 @@ mod tests {
     }
 
     fn solver_arguments(holdout: Option<u32>) -> Vec<String> {
-        solver_args(Path::new("/s"), Path::new("/o"), holdout)
-            .into_iter()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect()
+        solver_args(Path::new("/s"), Path::new("/o"), holdout).into_iter().map(|arg| arg.to_string_lossy().into_owned()).collect()
     }
 
     #[test]
@@ -378,7 +370,19 @@ mod tests {
 
     #[test]
     fn the_setting_is_off_unless_it_says_yes_or_a_number_the_solver_accepts() {
-        for off in [None, Some(""), Some("  "), Some("0"), Some("off"), Some("no"), Some("false"), Some("eight"), Some("1001"), Some("-8"), Some("8.5")] {
+        for off in [
+            None,
+            Some(""),
+            Some("  "),
+            Some("0"),
+            Some("off"),
+            Some("no"),
+            Some("false"),
+            Some("eight"),
+            Some("1001"),
+            Some("-8"),
+            Some("8.5"),
+        ] {
             assert_eq!(holdout_every(off), None, "{off:?}");
         }
         for (setting, every) in [("1", 8), ("true", 8), ("YES", 8), (" on ", 8), ("2", 2), ("8", 8), ("12", 12), ("1000", 1000)] {

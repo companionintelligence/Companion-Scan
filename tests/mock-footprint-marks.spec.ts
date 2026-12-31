@@ -381,6 +381,26 @@ test.describe('Marks as a walk begins', () => {
     }
   })
 
+  test('on a tablet the offer and Cancel keep to the middle and leave More in reach', async ({ page, request }) => {
+    await page.setViewportSize({ width: 1376, height: 1032 })
+    const place = await createPlace(request, 'tablet')
+    const middle = async (selector: string): Promise<void> => {
+      const box = (await page.locator(selector).boundingBox())!
+      expect(box.width).toBeLessThanOrEqual(560)
+      expect(Math.abs(box.x + box.width / 2 - 688)).toBeLessThan(2)
+    }
+    try {
+      await walkIn(page, place)
+      await middle('#project-calibration-leave')
+      await page.locator('#project-calibration-leave').click()
+      await middle('#project-calibration-cancel')
+      await page.locator('#project-calibration-cancel').click()
+      await expect(page.locator(CALIB)).toHaveAttribute('data-mode', 'offer')
+    } finally {
+      await deletePlace(request, place.id)
+    }
+  })
+
   test('Not now starts the walk at once, with no line about it', async ({ page, request }) => {
     const place = await createPlace(request, 'notnow')
     try {

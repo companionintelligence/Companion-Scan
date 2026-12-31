@@ -48,6 +48,8 @@ const label = (agent: string) => `com.companionintelligence.${agent}`
 const roleOf = (agent: string) => agent.replace('cscan-', '')
 const HAS_PLUTIL = existsSync('/usr/bin/plutil')
 const SYSTEM_PATH = '/usr/bin:/bin'
+/** For what runs the macOS service scripts, or renew-cert.mjs against a stand-in `tailscale`, which is a shell script too. */
+const needsShell = { skip: process.platform === 'win32' && 'needs bash and sh: these are the services of a Mac' }
 /** Whether this is a git checkout git can read, so its .gitignore can be asked. An exported tree has none. */
 const GIT = spawnSync('git', ['-C', ROOT, 'rev-parse', '--git-dir'], { stdio: 'ignore' }).status === 0
 /** `text` as a regular expression that matches it literally. */
@@ -198,7 +200,7 @@ test('the templates: one per agent, each named for its label, starting launchd-s
   }
 })
 
-test('install-services.sh hands a Mac to the macOS installer, keeps Linux on its own path, and refuses any other OS', () => {
+test('install-services.sh hands a Mac to the macOS installer, keeps Linux on its own path, and refuses any other OS', needsShell, () => {
   const mac = installer()
   assert.equal(mac.status, 0, mac.out)
   assert.match(mac.out, /dry run: nothing is written, and launchctl is not run/)
@@ -219,7 +221,7 @@ test('install-services.sh hands a Mac to the macOS installer, keeps Linux on its
   for (const run of [mac, linux, other, unknown]) assert.deepEqual(run.calls, [], 'launchctl, plutil and sleep are never run')
 })
 
-test('a dry run writes nothing and runs no launchctl, and prints the three agents filled in and the commands that load them', () => {
+test('a dry run writes nothing and runs no launchctl, and prints the three agents filled in and the commands that load them', needsShell, () => {
   const run = installer()
   assert.equal(run.status, 0, run.out)
   assert.deepEqual(run.calls, [], 'launchctl, plutil and sleep are never run')
@@ -271,7 +273,7 @@ test('a dry run writes nothing and runs no launchctl, and prints the three agent
   }
 })
 
-test('the dry run warns when the env file turns on ALLOW_DEV_ORIGINS or CLIENT_LOGS_BROADCAST, and only then', () => {
+test('the dry run warns when the env file turns on ALLOW_DEV_ORIGINS or CLIENT_LOGS_BROADCAST, and only then', needsShell, () => {
   const on = installer({ envFile: `TAILSCALE_HOSTNAME=${HOST}\n  ALLOW_DEV_ORIGINS = 1\nCLIENT_LOGS_BROADCAST="1"\r\n` })
   assert.equal(on.status, 0, on.out)
   assert.match(on.out, /keeping existing .*\/\.config\/cscan\/env/)
@@ -283,7 +285,7 @@ test('the dry run warns when the env file turns on ALLOW_DEV_ORIGINS or CLIENT_L
   assert.doesNotMatch(off.out, /WARNING/)
 })
 
-test('an uninstall dry run says it would unload and remove each agent, and removes nothing', () => {
+test('an uninstall dry run says it would unload and remove each agent, and removes nothing', needsShell, () => {
   const installed = (home: string) => AGENTS.map((agent) => join(home, 'Library', 'LaunchAgents', `${label(agent)}.plist`))
   const run = installer({
     args: ['--uninstall', '--dry-run'],
@@ -305,7 +307,7 @@ test('an uninstall dry run says it would unload and remove each agent, and remov
   for (const file of installed(run.home)) assert.equal(readFileSync(file, 'utf8'), 'an installed agent', `${file} is still there`)
 })
 
-test('a repo path with &, < and > in it is written into the plists as XML text', () => {
+test('a repo path with &, < and > in it is written into the plists as XML text', needsShell, () => {
   const repo = repoCopy('odd & <repo> name')
   const run = installer({ repo })
   assert.equal(run.status, 0, run.out)
@@ -321,7 +323,7 @@ test('a repo path with &, < and > in it is written into the plists as XML text',
 const agentPlist = (home: string, agent: string) => join(home, 'Library', 'LaunchAgents', `${label(agent)}.plist`)
 const domain = () => `gui/${process.getuid!()}`
 
-test('an install writes the env file for you alone and the agents as the dry run prints them, checks each, and loads each in turn', () => {
+test('an install writes the env file for you alone and the agents as the dry run prints them, checks each, and loads each in turn', needsShell, () => {
   // Under umask 002, as some setups have, a new file is group-writable, and launchd refuses a plist that is.
   const run = installer({ args: [], umask: '002' })
   assert.equal(run.status, 0, run.out)
@@ -361,7 +363,7 @@ test('an install writes the env file for you alone and the agents as the dry run
   assert.match(run.out, /agents loaded: they run now, and at every log-in/)
 })
 
-test('a bootstrap launchd refuses is tried again a second later; refused five times, the install stops and says which', () => {
+test('a bootstrap launchd refuses is tried again a second later; refused five times, the install stops and says which', needsShell, () => {
   const twice = installer({ args: [], bootstrapFailures: 2 })
   assert.equal(twice.status, 0, twice.out)
   const server = agentPlist(twice.home, 'cscan-server')
@@ -390,7 +392,7 @@ test('a bootstrap launchd refuses is tried again a second later; refused five ti
   assert.doesNotMatch(never.out, /loaded com\./, 'no agent is said to be loaded')
 })
 
-test('an install over an earlier one keeps the env file byte for byte, and writes an agent again without the group write it had', () => {
+test('an install over an earlier one keeps the env file byte for byte, and writes an agent again without the group write it had', needsShell, () => {
   const kept = `TAILSCALE_HOSTNAME=${HOST}\nOLLAMA_MODEL=gemma4:e4b\n# edited by hand\n`
   const run = installer({
     args: [],
@@ -410,7 +412,7 @@ test('an install over an earlier one keeps the env file byte for byte, and write
   assert.equal(modeOf(web), 0o644, 'a file written over keeps its mode, and launchd refuses 0664')
 })
 
-test('an uninstall unloads and removes the three agents, and keeps the env file, the logs and any other agent', () => {
+test('an uninstall unloads and removes the three agents, and keeps the env file, the logs and any other agent', needsShell, () => {
   const other = (home: string) => join(home, 'Library', 'LaunchAgents', 'com.example.other.plist')
   const log = (home: string) => join(home, 'Library', 'Logs', 'cscan', 'server.log')
   const run = installer({
@@ -431,7 +433,7 @@ test('an uninstall unloads and removes the three agents, and keeps the env file,
   assert.equal(readFileSync(other(run.home), 'utf8'), 'kept?')
 })
 
-test('with a .env in the repo, the installer names the settings in it the agents will not get, and never a value', () => {
+test('with a .env in the repo, the installer names the settings in it the agents will not get, and never a value', needsShell, () => {
   const repo = repoCopy('with-dotenv')
   writeFileSync(join(repo, '.env'), [
     `TAILSCALE_HOSTNAME=${HOST}`, // the same as in the env file: not named
@@ -520,12 +522,12 @@ async function service(role: string, envText: string | null, extraEnv: Record<st
   let out = ''
   child.stdout.on('data', (chunk) => { out += chunk })
   child.stderr.on('data', (chunk) => { out += chunk })
-  const status = await new Promise<number | null>((done) => child.on('close', done))
+  const status = await new Promise<number | null>((done, fail) => child.on('close', done).on('error', fail))
   const steps: Step[] = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Step) : []
   return { status, out, steps, bin }
 }
 
-test('the env file is read as systemd reads one: nothing in a value is expanded or run, and the file wins over the plist', async () => {
+test('the env file is read as systemd reads one: nothing in a value is expanded or run, and the file wins over the plist', needsShell, async () => {
   const marker = join(folder('marker'), 'ran')
   const http = await answering()
   try {
@@ -584,7 +586,7 @@ test('the env file is read as systemd reads one: nothing in a value is expanded 
   }
 })
 
-test('web: the certificate check, the build, then `npm run preview`; CSCAN_SKIP_BUILD=1 skips the build; a refused check stops it all', async () => {
+test('web: the certificate check, the build, then `npm run preview`; CSCAN_SKIP_BUILD=1 skips the build; a refused check stops it all', needsShell, async () => {
   const http = await answering()
   try {
     const envText = `TAILSCALE_HOSTNAME=${HOST}\nPORT=${http.port}\n`
@@ -609,7 +611,7 @@ test('web: the certificate check, the build, then `npm run preview`; CSCAN_SKIP_
   }
 })
 
-test('cert runs renew-cert.mjs; no env file stops a start, as a unit whose EnvironmentFile is missing; an unknown role is refused', async () => {
+test('cert runs renew-cert.mjs; no env file stops a start, as a unit whose EnvironmentFile is missing; an unknown role is refused', needsShell, async () => {
   const cert = await service('cert', `TAILSCALE_HOSTNAME=${HOST}\n`)
   assert.equal(cert.status, 0, cert.out)
   assert.deepEqual(cert.steps.map((step) => `${step.name} ${step.args.join(' ')}`), ['node scripts/renew-cert.mjs'])
@@ -660,7 +662,7 @@ function renew(cwd: string, { cert = 'valid-cert.pem', key = 'valid-key.pem', fa
   }
 }
 
-test('renew-cert asks Tailscale for the pair on stdout and writes it into the working folder, the key for this user alone', () => {
+test('renew-cert asks Tailscale for the pair on stdout and writes it into the working folder, the key for this user alone', needsShell, () => {
   const cwd = folder('renew-cwd')
   const first = renew(cwd)
   assert.equal(first.status, 0, first.out)
@@ -683,7 +685,7 @@ test('renew-cert asks Tailscale for the pair on stdout and writes it into the wo
   assert.deepEqual(readdirSync(cwd).sort(), [`${HOST}.crt`, `${HOST}.key`], 'no file left beside them')
 })
 
-test('renew-cert writes no pair that is not fit to serve, says why when Tailscale fails, and keeps the pair there was', () => {
+test('renew-cert writes no pair that is not fit to serve, says why when Tailscale fails, and keeps the pair there was', needsShell, () => {
   const cwd = folder('renew-unfit')
   assert.equal(renew(cwd).status, 0)
   const kept = readFileSync(join(cwd, `${HOST}.crt`))
@@ -707,7 +709,7 @@ test('renew-cert writes no pair that is not fit to serve, says why when Tailscal
   assert.equal(none.asked, null, 'tailscale is not asked without a host')
 })
 
-test('a renewal stopped between writing the key and putting it in place leaves a file git ignores and Vite will not serve', () => {
+test('a renewal stopped between writing the key and putting it in place leaves a file git ignores and Vite will not serve', needsShell, () => {
   const cwd = folder('renew-stopped')
   // Node stopped at once, as by launchd's SIGTERM or a power cut, after the key is written beside its place.
   const hook = join(folder('renew-hook'), 'stop-at-rename.mjs')

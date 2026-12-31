@@ -238,9 +238,12 @@ test.describe('when a walk can\'t start', () => {
 
   test('A32d: a phone that can\'t scan as you walk: what was tried and the three ways that need no live scanning', async ({ page }) => {
     await scanServer(page)
+    // Nothing to scan with: no ARCore, a browser session the phone can't give and an engine whose file doesn't load. The
+    // page forces neither, since a phone sent to the browser's engine (?ar=webxr) isn't asked about ARCore.
+    await page.route(/\/xr(?:extras)?\.js/, (route) => route.abort())
     await phoneApp(page, { supported: false })
     await noSession(page, 'NotSupportedError', 'The specified session configuration is not supported.')
-    await openHome(page, '/?ar=webxr&onboarding=0&project=home')
+    await openHome(page, '/?onboarding=0&project=home')
     await failToStart(page, 'no-live', 'android')
     await shot(page, 'cant-start-no-live')
     const details = page.locator('#cant-start-details')
@@ -255,7 +258,7 @@ test.describe('when a walk can\'t start', () => {
     await page.goBack()
     // Home knows the phone now: Tripod control leads and the walks are set apart.
     await expect(page.locator('#home-way-tripod')).toHaveClass(/is-lead/)
-    await expect(page.locator('#home-ways-off')).toBeVisible()
+    await expect(page.locator('#home-ways-off-why')).toBeVisible()
   })
 
   test('A32c: motion access refused: the camera doesn\'t open', async ({ page }) => {

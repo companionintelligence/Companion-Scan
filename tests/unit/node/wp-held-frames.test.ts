@@ -14,10 +14,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DENSE_KEYFRAMES_HELD, KeyframeStreamer, SignInRequiredError, type HeldFramePort } from '../../../src/capture/keyframes.ts'
 import { HeldFrames, MAX_HELD_FRAMES, dropFramesOfEarlierRuns, type FrameToHold, type HeldRecord, type HeldStore, type HeldSummary } from '../../../src/capture/held-frames.ts'
-import { KeyframeConsent, KeyframeSessionLedger, confirmDeleteText, keyframeStatusText, waitingDeletedText, type ConsentStorage } from '../../../src/capture/keyframe-consent.ts'
+import { KeyframeConsent, KeyframeSessionLedger, confirmDeleteText, deleteSentFrames, keyframeStatusText, waitingDeletedText, type ConsentStorage } from '../../../src/capture/keyframe-consent.ts'
 import { KeyframeConsentController } from '../../../src/capture/keyframe-consent-controller.ts'
 import { heldBannerText, mergedHeld, queueNoticeLines } from '../../../src/ui/queue-notice.ts'
 import { MAX_HELD_AGE_MS } from '../../../src/page-upload-queue.ts'
+import type { ScanDestination } from '../../../src/shared/scan-destination.ts'
 import type { ARProvider, Pose, RawFrame } from '../../../src/ar/provider.ts'
 
 // ─── Browser globals the streamer touches ──────────────────────────────────
@@ -73,6 +74,8 @@ const server = {
   /** What a refused frame's answer says: the route's own, or a proxy's. */
   frameBody: {} as object,
   finalize: 200,
+  /** What a refused finalize's answer says: the route's own, or a proxy's. */
+  finalizeBody: {} as object,
   sessions: 0,
   /** While set, a frame and a finalize get no answer, or the offline queue's. */
   down: false as false | 'no answer' | 'queued',
@@ -84,6 +87,7 @@ const server = {
     this.frame = 200
     this.frameBody = {}
     this.finalize = 200
+    this.finalizeBody = {}
     this.sessions = 0
     this.down = false
     this.gate = null
@@ -102,7 +106,7 @@ const answer = (status: number, body: unknown = {}): Response => new Response(JS
   if (server.gate && !finalize) await server.gate
   if (server.down === 'no answer') throw new TypeError('Failed to fetch')
   if (server.down === 'queued') return QUEUED()
-  return answer(finalize ? server.finalize : server.frame, finalize ? {} : server.frameBody)
+  return answer(finalize ? server.finalize : server.frame, finalize ? server.finalizeBody : server.frameBody)
 }
 
 const settle = (ms = 15): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
@@ -660,6 +664,45 @@ test('a finalize refused for sign-in is kept; one accepted, with nothing kept, i
   assert.deepEqual(accepted.held.finalizes, [])
 })
 
+for (const [what, fail] of [
+  ['answered 500', () => { server.finalize = 500 }],
+  ['answered 502', () => { server.finalize = 502 }],
+  ['answered 503', () => { server.finalize = 503 }],
+  ['answered with a proxy\'s 404', () => { server.finalize = 404 }],
+  ['not answered', () => { server.down = 'no answer' }],
+] as Array<[string, () => void]>) {
+  test(`a walk's last finalize that is ${what} is kept, so that deleting the scan still takes the frames after its last export`, async (t) => {
+    const rig = await streaming(t)
+    await rig.walk()
+    await rig.stream.rotate({ glbFilename: 'walk.glb' })
+    await rig.walk()
+    assert.deepEqual(rig.held.finalizes, [], 'the first session was closed with its scan')
+    fail()
+    await rig.stream.stop()
+    assert.deepEqual(rig.held.finalizes, [{ sessionId: 'sess-2', body: { followsGlbFilename: 'walk.glb' } }])
+    assert.deepEqual(rig.held.frames, [], 'the server has every frame')
+  })
+}
+
+test('a finalize the server refused itself is not kept: the session is gone, or its body would be refused again', async (t) => {
+  for (const [status, body] of [[404, { error: 'Session not found' }], [400, { error: 'Invalid sessionId' }]] as Array<[number, object]>) {
+    const rig = await streaming(t)
+    await rig.walk()
+    server.finalize = status
+    server.finalizeBody = body
+    await rig.stream.stop({ glbFilename: 'walk.glb' })
+    assert.deepEqual(rig.held.finalizes, [], String(status))
+  }
+})
+
+test('a finalize the offline queue took is that queue\'s to send, and is not kept here as well', async (t) => {
+  const rig = await streaming(t)
+  await rig.walk()
+  server.down = 'queued'
+  await rig.stream.stop({ glbFilename: 'walk.glb' })
+  assert.deepEqual(rig.held.finalizes, [])
+})
+
 test('a stop for a withdrawn yes keeps no picture, and keeps the close the server refused', async (t) => {
   const rig = await streaming(t)
   const answered = gate()
@@ -781,9 +824,14 @@ function memoryStore(): HeldStore & { rows: Map<string, HeldRecord>, putGate: Pr
 
 interface Sent { url: string, form?: FormData, json?: unknown, headers: Record<string, string>, signal: AbortSignal }
 
-/** One page's store: `run` is the run of the app it belongs to. */
-function holder(store = memoryStore()) {
+/** What a server with no accounts says of whoever is signed in. */
+const NO_ACCOUNTS: ScanDestination = { server: 'https://scan.example', subject: null }
+const signedIn = (account: () => ScanDestination | null) => ({ walk: async () => account(), now: async () => account(), last: account })
+
+/** One page's store: `run` is the run of the app it belongs to, and `account` whoever is signed in. */
+function holder(store = memoryStore(), ledger?: KeyframeSessionLedger) {
   const state = {
+    account: NO_ACCOUNTS as ScanDestination | null,
     consent: 'granted' as 'granted' | 'withdrawn' | 'unset',
     server: 'https://scan.example',
     now: 1_000_000,
@@ -800,6 +848,8 @@ function holder(store = memoryStore()) {
     store,
     consent: () => state.consent,
     server: () => state.server,
+    account: signedIn(() => state.account),
+    ledger,
     run: async () => state.run,
     runNow: () => state.run,
     url: (path) => `${state.server}${path}`,
@@ -830,6 +880,32 @@ const frame = (index: number, sessionId = 'sess-a', depth = false): FrameToHold 
   image: new Blob([`jpeg ${index}`]),
   meta: { index, timestamp: 9 },
   ...(depth ? { depth: { blob: new Blob(['depth']), meta: { width: 2 } } } : {}),
+})
+
+test('a walk the server takes nothing of now holds no other walk up: its record there is damaged, or it is another account\'s', async () => {
+  for (const status of [500, 503, 403]) {
+    const { held, store, state, sent } = holder()
+    for (const [sessionId, frames] of [['sess-a', 2], ['sess-b', 1], ['sess-c', 0]] as const) {
+      for (let index = 0; index < frames; index++) await held.holdFrame(frame(index, sessionId))
+      await held.holdFinalize(sessionId, {})
+      state.now += 1000
+    }
+    // For as long as that is so.
+    state.reply = ({ url }) => url.includes('/sess-a/') ? Response.json({ error: 'Not now.' }, { status }) : answer(200)
+    await held.send()
+    assert.deepEqual([...store.rows.values()].map((record) => record.sessionId), ['sess-a', 'sess-a', 'sess-a'], `${status}: the other walks are sent and closed`)
+    assert.equal(sent.filter(({ url }) => url.includes('/sess-a/')).length, 1, `${status}: it is asked once`)
+  }
+})
+
+test('a server that takes nothing of any walk now is asked once, not for each of them', async () => {
+  for (const reply of [() => answer(401), () => answer(502), () => new Response('404 page not found', { status: 404 }), () => { throw new TypeError('Failed to fetch') }]) {
+    const { held, store, state, sent } = holder()
+    for (const sessionId of ['sess-a', 'sess-b']) await held.holdFinalize(sessionId, {})
+    state.reply = reply
+    await held.send()
+    assert.deepEqual([sent.length, store.rows.size], [1, 2])
+  }
 })
 
 // ─── Kept in the turn a page is left in ────────────────────────────────────
@@ -910,7 +986,7 @@ test('the finalize kept as the page is left goes after the frames, with its sess
 
 test('nothing is kept as the page is left where the run is not known yet, or the store cannot start a write', () => {
   const store = memoryStore()
-  const options = { store, consent: () => 'granted' as const, server: () => 'https://scan.example', run: async () => 'run-1', url: (path: string) => path }
+  const options = { store, consent: () => 'granted' as const, server: () => 'https://scan.example', account: signedIn(() => NO_ACCOUNTS), run: async () => 'run-1', url: (path: string) => path }
   assert.equal(new HeldFrames({ ...options, runNow: () => null }).holdFrameNow(frame(0)), false, 'the run is not worked out yet')
   assert.equal(new HeldFrames(options).holdFrameNow(frame(0)), false, 'a page that cannot say it')
   const without: HeldStore = { ...store, putNow: undefined }
@@ -922,7 +998,7 @@ test('nothing is kept as the page is left where the run is not known yet, or the
 test('the store is asked to get ready when the page is, so that a write can start when it is left', () => {
   let warmed = 0
   const store = Object.assign(memoryStore(), { warm: () => { warmed++ } })
-  new HeldFrames({ store, consent: () => 'granted', server: () => '', run: async () => 'run-1', url: (path) => path })
+  new HeldFrames({ store, consent: () => 'granted', server: () => '', account: signedIn(() => NO_ACCOUNTS), run: async () => 'run-1', url: (path) => path })
   assert.equal(warmed, 1)
 })
 
@@ -1093,8 +1169,9 @@ test('another server set while a pass runs gets none of what was kept for the fi
 const ID = /^sess-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 /** The real store under a stream whose start finds no server, as a phone offline does. `up` brings one back. */
-async function offlineWalk(t: { after(fn: () => unknown): void }, opened: (asked: string) => string = (asked) => asked) {
+async function offlineWalk(t: { after(fn: () => unknown): void }, opened: (asked: string) => string = (asked) => asked, account: ScanDestination = NO_ACCOUNTS) {
   const page = holder()
+  page.state.account = account
   let up = false
   page.state.reply = (sent) => {
     if (!up) throw new TypeError('Failed to fetch')
@@ -1150,6 +1227,20 @@ test('a walk that begins with no server keeps its photos, and the server gets th
   assert.equal(walk.store.rows.size, 0)
 })
 
+test('all that is kept of a walk names the account the walk began under, whoever signs in while it goes on', async (t) => {
+  const walk = await offlineWalk(t, undefined, { server: 'https://scan.example', subject: 'anna' })
+  await walk.walk(2)
+  walk.state.account = { server: 'https://scan.example', subject: 'ben' }
+  await walk.walk(1)
+  await walk.stream.stop({ glbFilename: 'room.glb' })
+  assert.equal(walk.store.rows.size, 4)
+  for (const id of walk.store.rows.keys()) assert.equal(id.split('|').slice(4).join(' for '), `https://scan.example for ${encodeURIComponent('["anna",null]')}`)
+  walk.up()
+  walk.sent.length = 0
+  await walk.held.send()
+  assert.deepEqual([walk.sent.length, walk.store.rows.size], [0, 4])
+})
+
 test('a server that comes back during the walk is found by the next photo, and the ones after it are sent live', async (t) => {
   const walk = await offlineWalk(t)
   walk.stream.held = Object.assign(walk.held, {})
@@ -1176,6 +1267,69 @@ test('a server too old to be told an id opens its own, and the photos and the cl
   assert.deepEqual(walk.sent.slice(-2).map((sent) => new URL(sent.url).pathname), ['/sessions/sess-its-own/keyframes', '/sessions/sess-its-own/keyframes'])
   assert.deepEqual(walk.live, ['/sessions/sess-its-own/keyframes', '/sessions/sess-its-own/finalize'])
 })
+
+test('a page opened again goes on in the session an old server made of its own, and what this phone sent is deleted there', async () => {
+  const [own, theirs] = ['sess-11111111-1111-4111-8111-111111111111', 'sess-99999999-9999-4999-8999-999999999999']
+  const data = new Map<string, string>()
+  const storage: ConsentStorage = { getItem: (key) => data.get(key) ?? null, setItem: (key, value) => void data.set(key, value), removeItem: (key) => void data.delete(key) }
+  const ledger = () => new KeyframeSessionLedger({ storage, server: () => 'https://scan.example' })
+  // As the scanner notes it when the walk begins.
+  ledger().add(own)
+  const store = memoryStore()
+  const page = () => {
+    const opened = holder(store, ledger())
+    opened.state.reply = (sent) => sent.url.endsWith('/sessions') ? answer(201, { sessionId: theirs }) : answer(200)
+    return opened
+  }
+  const first = page()
+  await first.held.holdFrame({ ...frame(0, own), unopened: true })
+  await first.held.send()
+  await first.held.holdFrame({ ...frame(1, own), unopened: true })
+  await first.held.holdFinalize(own, { glbFilename: 'room.glb' })
+
+  const again = page()
+  await again.held.send()
+  assert.deepEqual(again.sent.map((sent) => new URL(sent.url).pathname), [`/sessions/${theirs}/keyframes`, `/sessions/${theirs}/finalize`], 'no second session')
+  assert.equal(store.rows.size, 0)
+
+  assert.equal(ledger().count, 1, 'one walk, though it has two ids')
+  const asked: string[] = []
+  const deleted = await deleteSentFrames(ledger(), (async (input: string) => {
+    asked.push(input)
+    return input.includes(theirs) ? answer(200, { ok: true }) : answer(404, { error: 'Session not found' })
+  }) as typeof fetch)
+  assert.deepEqual(asked, [`/sessions/${own}`, `/sessions/${theirs}`])
+  assert.deepEqual([deleted.deleted, deleted.alreadyGone, ledger().ids()], [1, 0, []])
+})
+
+for (const status of [500, 503, 403]) {
+  test(`a walk whose photos the server answers with ${status} keeps them here, and those of the other walks go`, async () => {
+    const { held, store, state, sent, dropped } = holder()
+    for (const walk of ['sess-a', 'sess-b']) {
+      for (const index of [0, 1]) {
+        await held.holdFrame({ ...frame(index, walk), unopened: true })
+        state.now++
+      }
+      await held.holdFinalize(walk, {})
+      state.now++
+    }
+    let damaged = true
+    state.reply = (request) => {
+      if (request.url.endsWith('/sessions')) return answer(200, request.json)
+      return answer(damaged && request.url.includes('sess-a') ? status : 200)
+    }
+    const paths = () => sent.splice(0).map((request) => new URL(request.url).pathname.replace('/sessions', '') + (request.json && request.url.endsWith('/sessions') ? (request.json as { sessionId: string }).sessionId : ''))
+    await held.send()
+    assert.deepEqual(paths(), ['sess-a', '/sess-a/keyframes', 'sess-b', '/sess-b/keyframes', '/sess-b/keyframes', '/sess-b/finalize'], 'asked once for the first walk')
+    assert.equal([...store.rows.keys()].filter((id) => id.includes('sess-a')).length, 3)
+    // It is opened again before its photos are tried: that is where the server puts a damaged record right.
+    damaged = false
+    await held.send()
+    assert.deepEqual(paths(), ['sess-a', '/sess-a/keyframes', '/sess-a/keyframes', '/sess-a/finalize'])
+    assert.equal(store.rows.size, 0)
+    assert.deepEqual(dropped, [])
+  })
+}
 
 test('a walk with no server and no yes opens no session, and its close waits for its photos', async (t) => {
   const walk = await offlineWalk(t)
@@ -1381,6 +1535,12 @@ test('a kept frame the server has after all is let go of, and said', async () =>
   assert.equal(summaries.at(-1)!.count, 2)
   assert.deepEqual(summaries.at(-1)!.sessions, { 'sess-a': 1, 'sess-a.1': 1 })
   assert.equal(await held.waitingCount(), 2)
+  const elsewhere = 'https://other.example'
+  await held.holdFrame({ ...frame(10), server: elsewhere })
+  await held.holdFinalize('sess-a', {}, elsewhere)
+  await held.holdFinalize('sess-a', {})
+  await held.release('sess-a', 10)
+  assert.equal([...store.rows.keys()].filter(id => id.endsWith(elsewhere)).length, 2, 'both records on the other server stay')
 })
 
 test('a frame is for the server named with it, or the one in use when it was handed over', async () => {
@@ -1548,7 +1708,7 @@ test('a device that will not store says failed', async () => {
 for (const stopped of ['a sign-in ran out', 'the server was out of reach'] as const) {
   test(`a walk during which ${stopped} arrives whole afterwards`, async (t) => {
     const store = memoryStore()
-    const sender = new HeldFrames({ store, consent: () => 'granted', server: () => '', run: async () => 'run-1', url: (path) => path })
+    const sender = new HeldFrames({ store, consent: () => 'granted', server: () => '', account: signedIn(() => NO_ACCOUNTS), run: async () => 'run-1', url: (path) => path })
     server.reset()
     page.visibilityState = 'visible'
     const provider = camera()
@@ -1687,6 +1847,54 @@ test('the switch says what it really deleted, and claims nothing where the delet
   assert.deepEqual(told, [3, 0])
 })
 
+const walkOf = async (it: ReturnType<typeof holder>, sessionId = 'sess-a'): Promise<void> => {
+  const server = await it.held.serverNow()
+  for (const index of [0, 1, 2]) assert.equal(await it.held.holdFrame({ ...frame(index, sessionId), server }), 'held')
+}
+
+test('in an app, photos turned off are deleted at once, before the server says who is signed in', async (t) => {
+  const world = globalThis as { Capacitor?: unknown }
+  world.Capacitor = { isNativePlatform: () => true }
+  t.after(() => { delete world.Capacitor })
+  const store = memoryStore()
+  const anna: ScanDestination = { server: 'https://scan.example', subject: 'anna' }
+  const never = gate()
+  const held = new HeldFrames({
+    store, consent: () => 'granted', server: () => anna.server, run: async () => 'run-1', url: (path) => path, fetch: async () => answer(200),
+    account: { walk: async () => anna, now: async () => { await never.promise; return anna }, last: () => anna },
+  })
+  const server = await held.serverNow()
+  assert.equal(await held.holdFrame({ ...frame(0), server }), 'held')
+  const clearing = held.clear()
+  await settle()
+  assert.equal(store.rows.size, 0, 'a page left now leaves nothing to be sent after a later yes')
+  never.open()
+  assert.equal(await clearing, 1)
+})
+
+test('photos of a sign-in behind a Hub that ran out are not sent under the next one, and the person is told and can delete them', async () => {
+  const it = holder()
+  it.state.account = { server: 'https://scan.example', subject: null, hubScope: 'login-a' }
+  await walkOf(it)
+  it.state.account = { server: 'https://scan.example', subject: null, hubScope: 'login-b' }
+  await it.held.send()
+  assert.deepEqual([it.sent.length, it.summaries.at(-1)?.count, it.summaries.at(-1)?.why], [0, 3, 'account'])
+  assert.equal(await it.held.waitingCount(), 3)
+  assert.equal(await it.held.clear(), 3)
+})
+
+test('photos shown as waiting for another server go when photos are turned off', async () => {
+  const it = holder()
+  it.state.account = { server: 'https://scan.example', subject: 'anna' }
+  await walkOf(it)
+  it.state.server = 'https://other.example'
+  it.state.account = { server: 'https://other.example', subject: 'anna' }
+  await it.held.send()
+  assert.deepEqual([it.sent.length, it.summaries.at(-1)?.elsewhere], [0, ['scan.example']])
+  assert.equal(await it.held.waitingCount(), 3)
+  assert.equal(await it.held.clear(), 3)
+})
+
 test('the delete question and its result say the frames that wait here go too', () => {
   assert.match(confirmDeleteText({ sessions: 1, streaming: false, waiting: 1 }), / The 1 camera frame still waiting on this phone is deleted too, unsent\.$/)
   assert.match(confirmDeleteText({ sessions: 2, streaming: true, waiting: 30 }), / The 30 camera frames still waiting on this phone are deleted too, unsent\. Sending stops now\.$/)
@@ -1735,4 +1943,189 @@ test('the status line says a wait when it begins, and that the device keeps no m
   assert.equal(queueNoticeLines({ ...frames, why: 'sign-in', added: false }), null, 'said once, when the wait begins')
   assert.equal(queueNoticeLines({ type: 'frames-full' })?.status, 'This device keeps no more camera frames\n• New ones are not kept until these are sent')
   assert.equal(queueNoticeLines({ type: 'frames-dropped', message: 'Dropped 2 camera frames.' })?.status, 'Dropped 2 camera frames.')
+})
+
+test('a signed-in lost JPEG reply is recovered on replay without resending or confirming live geometry', async t => {
+  const { createHash } = await import('node:crypto')
+  const sha = (value: string) => createHash('sha256').update(value).digest('hex')
+  const { held, sent, state, store, arrived } = holder()
+  const sessionId = 'sess-lost'
+  const sub = 'local-test-owner'
+  const arRunId = 'walk.2'
+  const stream = new KeyframeStreamer(camera(), { runId: () => arRunId, minIntervalMs: 0, pollIntervalMs: 3_600_000 })
+  stream.held = held
+  let confirmations = 0
+  stream.onAcceptedView = () => confirmations++
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url === '/sessions') return answer(201, { sessionId, frameReceipt: 1, owner: { sub, email: 'private@example.com' } })
+    if (url.endsWith('/keyframes')) throw new TypeError('Lost response')
+    return answer(200)
+  })
+  t.after(() => stream.stop())
+  await stream.start()
+  await (stream as unknown as { _tick(): Promise<void> })._tick()
+  for (let i = 0; i < 100 && !store.rows.size; i++) await settle(5)
+  assert.equal(store.rows.size, 1)
+  assert.doesNotMatch(JSON.stringify([...store.rows.values()]), /local-test-owner|private@example/)
+  const proof = { index: 0, epoch: 0, imageSha256: sha('jpeg'), arRunSha256: sha(arRunId) }
+  state.reply = ({ url }) => {
+    if (url.endsWith('/api/scan/v1')) return answer(200, { captureProtocol: { frameReceipt: 1 } })
+    if (url.endsWith('/authenticate/whoami')) return answer(200, { sub })
+    if (url.endsWith('/capture/receipts/sess-lost?frameIndex=0')) return answer(200, { id: sessionId, acceptedFrame: proof })
+    return answer(500)
+  }
+  await held.send()
+  assert.equal(store.rows.size, 0)
+  assert.deepEqual(arrived, [{ [sessionId]: 1 }])
+  assert.equal(confirmations, 0)
+  assert.equal(sent.length, 3)
+  assert.ok(sent.every(r => !r.form && !r.json && !r.url.includes(sub)))
+})
+
+test('a signed-in walk without the receipt flag retries directly without a stored owner digest', async t => {
+  const { held, sent, store, arrived } = holder()
+  const stream = new KeyframeStreamer(camera(), { runId: () => 'walk.2', minIntervalMs: 0, pollIntervalMs: 3_600_000 })
+  stream.held = held
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url === '/sessions') return answer(201, { sessionId: 'sess-default', owner: { sub: 'local-test-owner' } })
+    if (url.endsWith('/keyframes')) throw new TypeError('Lost response')
+    return answer(200)
+  })
+  t.after(() => stream.stop())
+  await stream.start()
+  await (stream as unknown as { _tick(): Promise<void> })._tick()
+  for (let i = 0; i < 100 && !store.rows.size; i++) await settle(5)
+  assert.equal(store.rows.size, 1)
+  assert.doesNotMatch(JSON.stringify([...store.rows.values()]), /local-test-owner|receiptOwner/)
+  await held.send()
+  assert.equal(sent.length, 1)
+  assert.ok(sent[0].form?.has('image'))
+  assert.deepEqual(arrived, [{ 'sess-default': 1 }])
+  assert.equal(store.rows.size, 0)
+})
+
+test('receipt replay requires matching identity, tracking, bytes and current consent', async () => {
+  const { createHash } = await import('node:crypto')
+  const sha = (value: string) => createHash('sha256').update(value).digest('hex')
+  for (const scenario of ['match', 'image', 'run', 'index', 'epoch', 'unknown', 'session', 'account', 'server',
+                          'withdraw', 'clear', 'offline', 'missing', 'disabled', 'depth', 'depth-account',
+                          'deferred', 'deferred-account', 'missing-walk']) {
+    const { held, state, sent, store, arrived } = holder()
+    const original = frame(3, 'sess-a', scenario.startsWith('depth'))
+    const receiptOwner = sha(JSON.stringify([state.server, original.sessionId, 'owner']))
+    const candidate = { ...original, receiptOwner, uploadOnly: scenario.startsWith('deferred'),
+      meta: { ...original.meta, epoch: 7, arRunId: 'run' } }
+    assert.ok(held.holdFrameNow(candidate))
+    let post = 0
+    state.reply = async ({ url, signal, form }) => {
+      if (form) { post++; return answer(200) }
+      if (url.endsWith('/api/scan/v1')) return answer(200, { captureProtocol: { frameReceipt: scenario === 'disabled' ? 0 : 1 } })
+      if (url.endsWith('/authenticate/whoami')) return answer(200, { sub: scenario.endsWith('account') ? 'other' : 'owner' })
+      if (scenario === 'server') state.server = 'https://another.example'
+      if (scenario === 'withdraw') state.consent = 'withdrawn'
+      if (scenario === 'clear') { await held.clear(); assert.equal(signal.aborted, true) }
+      if (scenario === 'offline') return QUEUED()
+      if (scenario === 'missing-walk') return answer(404)
+      if (scenario === 'missing') return url.endsWith('/sess-a') ? answer(200, { id: 'sess-a' }) : answer(404)
+      return answer(200, { id: scenario === 'session' ? 'sess-b' : 'sess-a', acceptedFrame: {
+        index: scenario === 'index' ? 0 : 3,
+        epoch: scenario === 'unknown' ? null : scenario === 'epoch' ? 8 : 7,
+        imageSha256: sha(scenario === 'image' ? 'different' : 'jpeg 3'),
+        arRunSha256: sha(scenario === 'run' ? 'different' : 'run'),
+      } })
+    }
+    await held.send()
+    const resend = ['depth', 'disabled', 'missing', 'deferred'].includes(scenario)
+    assert.equal(post, resend ? 1 : 0, scenario)
+    assert.equal(arrived.length, resend || scenario === 'match' ? 1 : 0, scenario)
+    assert.equal(store.rows.size, resend || scenario === 'match' || scenario === 'clear' ? 0 : 1, scenario)
+    if (scenario === 'depth' || scenario === 'deferred') {
+      assert.equal(sent.at(-1)?.form?.has('depth'), scenario === 'depth')
+      assert.ok(sent.every(r => !r.url.includes('receipts')))
+    }
+    if (scenario.endsWith('account')) assert.ok(sent.every(r => !r.url.includes('sess-a')))
+  }
+})
+
+test('a hybrid receipt stays on one native sign-in, including a change while reading the receipt', async () => {
+  const { createHash } = await import('node:crypto')
+  const { SCAN_SERVER_KEY, SHELL_SESSION_KEY } = await import('../../../src/shared/storage-keys.ts')
+  const sha = (value: string) => createHash('sha256').update(value).digest('hex')
+  const saved = new Map([[SCAN_SERVER_KEY, 'https://scan.example']])
+  const stand = {
+    location: new URL('https://localhost/'),
+    Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android' },
+    localStorage: { getItem: (key: string) => saved.get(key) ?? null },
+  }
+  const before = Object.keys(stand).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
+  for (const [name, value] of Object.entries(stand)) Object.defineProperty(globalThis, name, { value, configurable: true })
+  try {
+    for (const changed of [false, true]) {
+      saved.set(SHELL_SESSION_KEY, 'synthetic-first')
+      const { held, state, sent, store, arrived } = holder()
+      const receiptOwner = sha(JSON.stringify([state.server, 'sess-a', 'owner']))
+      assert.ok(held.holdFrameNow({ ...frame(3), receiptOwner, meta: { index: 3, epoch: 2, arRunId: 'run' } }))
+      state.reply = ({ url }) => {
+        if (url.endsWith('/api/scan/v1')) return answer(200, { captureProtocol: { frameReceipt: 1 } })
+        if (url.endsWith('/authenticate/whoami')) return answer(200, { sub: 'owner' })
+        if (changed) saved.set(SHELL_SESSION_KEY, 'synthetic-second')
+        return answer(200, { id: 'sess-a', acceptedFrame: {
+          index: 3, epoch: 2, imageSha256: sha('jpeg 3'), arRunSha256: sha('run'),
+        } })
+      }
+      await held.send()
+      assert.equal(sent.length, 3)
+      assert.ok(sent.every(r => new Headers(r.headers).get('Authorization') === 'Bearer synthetic-first' && !r.form))
+      assert.equal(arrived.length, changed ? 0 : 1)
+      assert.equal(store.rows.size, changed ? 1 : 0)
+      assert.ok(!JSON.stringify([...store.rows.values()]).includes('synthetic-'))
+    }
+  } finally {
+    for (const [name, had] of before) {
+      if (had) Object.defineProperty(globalThis, name, had)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+  }
+})
+
+test('an account switch during a fallback POST cannot consume the photo or hand its finalize to another owner', async () => {
+  const { createHash } = await import('node:crypto')
+  const { forgetPlaceAccess } = await import('../../../src/shared/place-access.ts')
+  const sha = (value: string) => createHash('sha256').update(value).digest('hex')
+  const { held, state, sent, store, arrived } = holder()
+  const receiptOwner = sha(JSON.stringify([state.server, 'sess-a', 'owner']))
+  const photo = { ...frame(3), receiptOwner, meta: { index: 3, epoch: 2, arRunId: 'run' } }
+  assert.equal(await held.holdFrame(photo), 'held')
+  assert.ok(await held.holdFinalize('sess-a', { glbFilename: 'walk.glb' }, state.server, receiptOwner))
+  let sub = 'owner'
+  let uploads = 0
+  let closes = 0
+  const switchAccount = () => { sub = 'other'; forgetPlaceAccess() }
+  state.reply = ({ url, form, json }) => {
+    if (url.endsWith('/authenticate/whoami')) return answer(200, { sub })
+    if (url.endsWith('/api/scan/v1')) return answer(200, { captureProtocol: { frameReceipt: 1 } })
+    if (url.endsWith('?frameIndex=3')) {
+      return uploads === 0 ? answer(404) : answer(200, { id: 'sess-a', acceptedFrame: {
+        index: 3, epoch: 2, imageSha256: sha('jpeg 3'), arRunSha256: sha('run'),
+      } })
+    }
+    if (url.endsWith('/capture/receipts/sess-a')) return answer(200, { id: 'sess-a' })
+    if (form) { uploads++; switchAccount() }
+    if (json && ++closes === 1) switchAccount()
+    return answer(200)
+  }
+  await held.send()
+  assert.deepEqual([uploads, closes, store.rows.size, arrived.length], [1, 0, 2, 0])
+  await held.send()
+  assert.ok(sent.at(-1)?.url.endsWith('/authenticate/whoami'))
+  sub = 'owner'
+  await held.send()
+  assert.deepEqual([uploads, closes, store.rows.size, arrived.length], [1, 1, 1, 1])
+  await held.send()
+  assert.ok(sent.at(-1)?.url.endsWith('/authenticate/whoami'))
+  assert.equal(closes, 1, 'a pending finalize is owner-bound even after its frames have gone')
+  sub = 'owner'
+  await held.send()
+  assert.deepEqual([uploads, closes, store.rows.size, arrived], [1, 2, 0, [{ 'sess-a': 1 }]])
+  assert.deepEqual(sent.at(-1)?.json, { glbFilename: 'walk.glb' })
 })

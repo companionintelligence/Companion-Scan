@@ -19,7 +19,7 @@ const ASK_AGAIN = 'no-cache'
 const A_DAY = 'public, max-age=86400'
 
 test('static cache: every page, and the one stylesheet, is asked for again on a load', () => {
-  for (const path of ['/index.html', '/viewer.html', '/scanner.html', '/webxr.html', '/smoke.html', '/404.html', '/styles/app.css']) {
+  for (const path of ['/index.html', '/viewer.html', '/scanner.html', '/webxr.html', '/smoke.html', '/404.html', '/PAIR.HTML', '/styles/app.css']) {
     assertEquals(staticCacheControl(path), ASK_AGAIN, path)
   }
 })

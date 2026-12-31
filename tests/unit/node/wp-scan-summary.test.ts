@@ -7,7 +7,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { rememberSavedScan, savedNews, takeSavedScan, tallyLine, type SavedScan } from '../../../src/ui/scan-summary.ts'
+import { readAgainAfter, rememberSavedScan, savedNews, takeSavedScan, tallyLine, type SavedScan } from '../../../src/ui/scan-summary.ts'
 import { LAST_SAVED_SCAN_KEY } from '../../../src/shared/storage-keys.ts'
 import { NOT_KEPT_LINE } from '../../../src/ui/fp/finish-copy.ts'
 
@@ -70,6 +70,18 @@ test('the scanner hands the saved room and its toast to Home and the sheet names
   assert.match(main, /const roomToOpen = \(end: WalkEnd\): string => \(end\.areaId \? end\.name : ''\)/)
   assert.equal(main.match(/kind: 'offline', name: roomToOpen\(end\)/g)?.length, 2)
   assert.equal(main.match(/kind: 'kept-model', partialRoom: savedPartialRoom, name: roomToOpen\(end\)/g)?.length, 1)
+})
+
+test('Home reads the Place again after a walk whose photos the server was still taking, and not after another', () => {
+  assert.deepEqual(readAgainAfter({ held: 0 }), [])
+  const later = readAgainAfter({ held: 0, stillClosing: true })
+  assert.ok(later.length > 1 && later.every((ms, index) => ms > (later[index - 1] ?? 0)))
+  assert.deepEqual(readAgainAfter({ held: 3 }), later, 'photos kept on the phone are sent after the reload')
+  const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
+  const close = main.slice(main.indexOf('function closeWalk('), main.indexOf('async function goHome('))
+  assert.match(close, /draining\.then\(\(\) => \{ closed = true \}, \(\) => \{\}\)[\s\S]*if \(end && !closed\) end\.stillClosing = true/)
+  assert.match(main, /\.\.\.\(end\.stillClosing \? \{ stillClosing: true \} : \{\}\),/)
+  assert.match(main, /for \(const ms of saved \? readAgainAfter\(saved\) : \[\]\) \{\n +setTimeout\(\(\) => \{\n[^\n]*homeScreen\?\.refresh\(\)/)
 })
 
 test('a completed save still warns about photos that failed recognition', () => {

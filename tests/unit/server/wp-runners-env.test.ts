@@ -68,5 +68,9 @@ test('isValidSessionDir: one check, re-exported under every old name', () => {
     assertEquals(check('/scans/sessions/sess-video-20260101-000000-abcd1234'), true)
     assertEquals(check('/scans/sessions/session-old-client-shape'), false)
     assertEquals(check('/scans/sessions/../etc'), false)
+    // The runners pass a resolved path, and Windows resolves with backslashes.
+    assertEquals(check('D:\\scans\\sessions\\sess-video-20260101-000000-abcd1234'), true)
+    assertEquals(check('D:\\scans\\sessions\\session-old-client-shape'), false)
+    assertEquals(check('D:\\scans\\sessions\\..\\etc'), false)
   }
 })

@@ -187,11 +187,17 @@ export const UNPUBLISHED_UPLOAD_MAX_AGE_MS = 60 * 60 * 1000
  * now: its sidecar is in place before its `.part` is renamed to `.glb`, so for a moment it names sessions and is
  * not listed. Deleting another scan that shares one of them must not take the frames of a scan a moment from being
  * published. Only the files at the top of the directory are read, so nothing under `sessions/` or `projects/` is.
+ *
+ * Throws while a sidecar is there and cannot be read, as while another program holds it: it may name a session, and what a
+ * deletion takes is gone for good. A damaged one names none: it never mends by itself, and must not keep every other scan
+ * with frames. The sidecar of the scan `leaving`, the one being deleted, never throws: what it does not say is no reason to
+ * keep its scan.
  */
 export async function collectScanSessionLinks(
   scansDir: string,
   index: SessionIndex,
   now: number = Date.now(),
+  leaving?: string,
 ): Promise<Map<string, string[]>> {
   const glbs = new Set<string>()
   const uploadSidecars: string[] = []
@@ -218,7 +224,14 @@ export async function collectScanSessionLinks(
   }
   const links = new Map<string, string[]>()
   await mapBounded(filenames, async (filename) => {
-    const meta = await readSidecar(`${scansDir}/${filename.replace(/\.glb$/, '.json')}`)
+    const path = `${scansDir}/${filename.replace(/\.glb$/, '.json')}`
+    const meta = await readJsonObject(path).catch(async (error: unknown): Promise<Record<string, unknown>> => {
+      if (isNotFound(error) || filename === leaving) return {}
+      const damaged = error instanceof SyntaxError
+      console.warn(`[scan delete] the sidecar of ${filename} ${damaged ? 'is damaged' : `cannot be read (${errorKind(error)})`}, so it is not known which sessions it names`)
+      if (damaged) return {}
+      throw error
+    })
     links.set(filename, sessionIdsLinkedToScan(index, filename, meta))
   })
   return links
@@ -414,13 +427,14 @@ async function planForScan(opts: { scansDir: string; sessionsDir: string; filena
   const index = await loadSessionIndex(sessionsDir)
   const meta = await readSidecar(`${scansDir}/${filename.replace(/\.glb$/, '.json')}`)
   const own = sessionIdsLinkedToScan(index, filename, meta)
-  const links = own.length > 0 ? await collectScanSessionLinks(scansDir, index) : new Map<string, string[]>()
+  const links = own.length > 0 ? await collectScanSessionLinks(scansDir, index, Date.now(), filename) : new Map<string, string[]>()
   return planScanSessionDeletion(own, links, filename)
 }
 
 /**
  * Removes the sessions that only the scan `filename` names. Reads the scan's sidecar itself (missing or
  * unreadable counts as empty, so a scan whose sidecar is already gone still finds the sessions that name it).
+ * Throws, and removes nothing, while it cannot be told what another scan uses (`collectScanSessionLinks`).
  */
 export async function deleteScanSessions(opts: {
   scansDir: string
@@ -773,6 +787,8 @@ export interface SessionWithScansDeps {
    * of the scan's world), or null when it may. Asked of every scan this deletion would delete, before anything is deleted.
    */
   refusal(filename: string): Promise<ScanRefusal | null>
+  /** Whether a scan that may be this session's is still being received (server/withdrawn_sessions.ts). Asked last. */
+  arriving?(): boolean
 }
 
 /** A scan `DELETE /sessions/:id?withScans=1` keeps: the status and the words `DELETE /scans/:filename` would refuse it with. */
@@ -787,7 +803,7 @@ export interface ScanRefusal {
  * each deleted as its own route deletes it. A phone that withdraws its consent asks for this, so that a scan it uploaded and
  * never learnt the name of (the reply was lost) goes too. The deletions run together, so a job working on the scan and on
  * the frames is waited for once. The answer is the worst of them: 500 when one could not be done, 202 while one waits for a
- * job or a scan made from the frames is still being stored (asked again, it is deleted then), 200 when something was
+ * job or a scan made from the frames is still being received or stored (asked again, it is gone then), 200 when something was
  * deleted, and 404 when nothing was there. An invalid id is a 400, and the session of an upload a 409, as without it.
  *
  * A scan the caller may not delete (`refusal`) is kept while the rest goes on. The frames are deleted, as `DELETE /sessions/:id`
@@ -852,7 +868,11 @@ export async function deleteSessionWithScans(id: string, deps: SessionWithScansD
   const scans = deleting.map((filename, i) => ({ filename, status: replies[i]!.status }))
   // Not beside the deletions above: its own cleans up after the same gone session, and two at once can fail on each other.
   // A 404 says nothing of that name was there, so it is not a scan made from the session.
-  if (byName && !isKept(byName)) {
+  // With no file of that name, defer the cleanup probe until the other scans can be identified.
+  // A missing scans folder or unreadable sidecar can make that probe fail and mask the retryable 503 below.
+  const deferProbe = byName !== null && !asked.includes(byName) &&
+    (found.noScansFolder || !!found.unreadSidecars?.length)
+  if (byName && !isKept(byName) && !deferProbe) {
     const { status } = await deps.deleteScan(byName)
     if (status !== 404) scans.push({ filename: byName, status })
   }
@@ -863,7 +883,7 @@ export async function deleteSessionWithScans(id: string, deps: SessionWithScansD
       ? { status: 500, body: { ...session.body, scans, ...keptBody } }
       : { status: 500, body: { error: 'Could not delete every scan made from this session. Try again.', sessionId: id, scans, ...keptBody } }
   }
-  if (statuses.includes(202) || found.arriving) {
+  if (statuses.includes(202) || found.arriving || deps.arriving?.()) {
     return {
       status: 202,
       body: {

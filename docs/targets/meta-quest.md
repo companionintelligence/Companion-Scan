@@ -16,9 +16,10 @@ Plan: [wave 13](../factory/13-device-targets/README.md), tickets 0005 and 0006.
   - It switches locomotion off, so the viewer pose is a physical head pose.
   - Its hand panel holds sign-in, capture controls, [Scene](#use-scene-on-quest) and the splat viewer.
 - **Frames** come from the left passthrough camera through Camera2. **Scan QR** and **Enable camera**
-  request missing camera permissions. The app checks `horizonos.permission.HEADSET_CAMERA` before
-  opening the camera and requests `android.permission.CAMERA` alongside it. See
-  [the permission flow](../../meta/app/src/main/java/com/companionintelligence/scan/quest/ImmersiveActivity.kt)
+  ask for `horizonos.permission.HEADSET_CAMERA` alone. Asked together with `android.permission.CAMERA`,
+  Horizon OS ticks only its virtual cameras, so **Allow** would not open the headset camera. The app asks for
+  `android.permission.CAMERA` only if the headset camera is allowed and still refuses to open. See
+  [the permission rule](../../meta/app/src/main/java/com/companionintelligence/scan/quest/CameraAccess.kt)
   and [panel tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt).
   - The stream is YUV_420_888. The app asks for 1280×960; when the camera does not offer that
     size, it takes the offered size closest to it in area and says so on the panel
@@ -113,7 +114,8 @@ the JVM tests and builds the debug APK.
 JDK 21, the Android SDK (platform 36), NDK 27.3.13750724 and CMake 3.22.1 are needed: the build compiles the MX Ink
 stylus's OpenXR API layer from `meta/app/src/main/cpp/` (`externalNativeBuild` in `meta/app/build.gradle.kts`). The
 SDK Manager installs both (`sdkmanager "ndk;27.3.13750724" "cmake;3.22.1"`). The layer's decisions also have host
-tests, which need only clang++: `sh meta/app/src/test/cpp/run_host_tests.sh`.
+tests, which need only clang++: `sh meta/app/src/test/cpp/run_host_tests.sh`. On Windows, run it in Git Bash with
+`CXX` naming a compiler that builds Windows programs.
 
 ```bash
 cd meta
@@ -249,6 +251,11 @@ and [the notice generator tests](../../tests/unit/node/quest_notices.test.ts).
    pair of floor marks, [finish the pair or save separately](#use-scene-on-quest). Check the upload count
    and wait for the saved confirmation. B cannot approve sharing room geometry. See the
    [controller checks](../../meta/app/src/test/java/com/companionintelligence/scan/quest/StopShortcutTest.kt).
+   A photo the server refuses for good, for example as too large, does not stop the save: the scan
+   keeps the others, and the panel says how many are missing. After three such photos in a row the
+   rest wait on the headset until you choose **Retry save**. When the scan reaches the server's size
+   limit, the panel says "Scan full · Stop to save it", and Stop saves what the server has. See the
+   [refused photo checks](../../meta/app/src/test/java/com/companionintelligence/scan/quest/upload/PendingWalkTest.kt).
    A registered walk with at least eight keyframes queues the COLMAP camera solve. Check the
    job result and the GLB, since a missing [COLMAP runtime](../operations/COLMAP_SETUP.md)
    can leave the solve skipped. Request splat training separately in the editor.

@@ -1,5 +1,6 @@
 package com.companionintelligence.scan.quest.upload
 
+import com.companionintelligence.scan.quest.auth.ScanSignInNotRenewed
 import com.companionintelligence.scan.quest.auth.ScanSignInRequired
 import com.companionintelligence.scan.quest.auth.SentAs
 import kotlinx.serialization.json.Json
@@ -53,8 +54,11 @@ internal class ObjectDescriber(authenticated: OkHttpClient) {
             .tag(SentAs::class.java, owner).post(body).build()
         return client.newCall(request).apply {
             enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) =
-                    done(if (e is ScanSignInRequired) SIGN_IN_ENDED else UNREACHABLE)
+                override fun onFailure(call: Call, e: IOException) = done(when (e) {
+                    is ScanSignInRequired -> SIGN_IN_ENDED
+                    is ScanSignInNotRenewed -> Described.Failed(SIGN_IN_WAITS, e.received)
+                    else -> UNREACHABLE
+                })
 
                 override fun onResponse(call: Call, response: Response) {
                     done(runCatching {
@@ -78,6 +82,7 @@ internal class ObjectDescriber(authenticated: OkHttpClient) {
         val SIGN_IN_EXPIRED = answered("Sign-in expired. Finish this scan, then sign in again.")
         val SIGN_IN_ENDED = Described.Failed("Sign-in ended. Finish this scan, then sign in again.")
         val ACCOUNT_REFUSED = answered("Your server refused this account.")
+        const val SIGN_IN_WAITS = "Your sign-in could not be renewed yet. Pinch it again shortly."
         val UNREACHABLE = Described.Failed("Could not reach your Scan server.")
         val UNREADABLE = answered("Your server's answer could not be read.")
         val OLD_SERVER = answered("Update your Scan server to identify objects.")

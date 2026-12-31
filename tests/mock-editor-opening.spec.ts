@@ -9,7 +9,7 @@
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { homePlace, homeWorld, ROOMS, sampleHome, sampleHomeDrawn, WINDOWS } from './support/sample-home'
 import { roomGlb } from './support/room-glb'
-import { unfold } from './support/editor-page'
+import { openEditorTab, openPlaceSettings, openRoom, unfold } from './support/editor-page'
 
 test.use({ serviceWorkers: 'block' })
 
@@ -124,6 +124,44 @@ test.describe('a place opening', () => {
       await expect(page.locator('#rooms-list .ed-wait')).toHaveCount(0)
       expect(await roomButton?.evaluate(el => el.isConnected), 'loading room updates keep the press target attached').toBe(true)
       await expect(page.locator('#strip-rooms')).toBeHidden()
+    })
+
+    test('a room opened while its scan is on its way is still open once the place is, whatever room the address names', async ({ page }) => {
+      await sampleHome(page)
+      const bedroom = await holdRoom(page, 's-bedroom')
+      await page.goto('/editor?project=home&mock=editor')
+      await openRoom(page, 'Bedroom')
+      const here = page.locator('#home-here h1')
+      await expect(here).toHaveText('Bedroom')
+      await expect(page.locator('body')).toHaveClass(/\bis-opening\b/)
+      bedroom()
+      await sampleHomeDrawn(page)
+      await expect(here).toHaveText('Bedroom')
+      await expect(page).toHaveURL(/[?&]room=bedroom(&|$)/)
+      // Its scan is the one picked, not the newest of the place.
+      await openEditorTab(page, 'scans')
+      await expect(page.locator('.scan-item.active')).toHaveAttribute('data-filename', 's-bedroom.glb')
+
+      // A reload opens on the Bedroom, which the address names, unless another room is opened before the scans are in.
+      const hall = await holdRoom(page, 's-hall')
+      await page.reload()
+      await openRoom(page, 'Kitchen')
+      await expect(page.locator('body')).toHaveClass(/\bis-opening\b/)
+      hall()
+      await sampleHomeDrawn(page)
+      await expect(here).toHaveText('Kitchen')
+    })
+
+    test('Place settings opened while a scan is on its way are still open once the place is', async ({ page }) => {
+      await sampleHome(page)
+      const bedroom = await holdRoom(page, 's-bedroom')
+      await page.goto('/editor?project=home&mock=editor')
+      await page.locator('#rooms-list [data-room="bedroom"] .ed-row-main').waitFor({ state: 'attached' })
+      await openPlaceSettings(page)
+      await expect(page.locator('body')).toHaveClass(/\bis-opening\b/)
+      bedroom()
+      await sampleHomeDrawn(page)
+      await expect(page.locator('#picked-place')).toBeVisible()
     })
 
     test("a room that didn't open says so on its row, over the tools and in search, and Try again brings it", async ({ page }) => {

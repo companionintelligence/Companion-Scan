@@ -1,5 +1,9 @@
 import type { Context, Hono } from 'hono'
 import * as fs from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { withSessionRecordLock } from './session_deletion.ts'
+import { FRAME_RECEIPTS_ENABLED, KEYFRAME_LOG_MAX_BYTES } from './wp-a-keyframes.ts'
 import type { WorldProject, WorldJob } from '../src/world/types.ts'
 import { computeStatus } from './compute/pool.ts'
 import type { RecognitionPool } from './recognition_pool.ts'
@@ -40,6 +44,43 @@ async function readSmall(file: string, max: number) {
   }
   return {}
 }
+/** Read only after checking ownership, under the same lock as upload and finalize.
+ * A retry replaces the line and JPEG. An old hashless line, interrupted write,
+ * duplicate index or changed photo cannot certify the named frame. */
+async function acceptedFrameAt(dir: string, index: number) {
+  const name = 'kf-' + String(index).padStart(5, '0') + '.jpg'
+  try {
+    const log = dir + '/keyframes.jsonl'
+    const stat = await fs.lstat(log)
+    if (!stat.isFile() || stat.size > KEYFRAME_LOG_MAX_BYTES) return null
+    let found: Row | undefined
+    for (const line of (await fs.readFile(log, 'utf8')).split('\n')) {
+      if (!line) continue
+      const record = row(JSON.parse(line))
+      if (record.index !== index && record.file !== name) continue
+      if (found || record.index !== index || record.file !== name) return null
+      found = record
+    }
+    if (!found || typeof found.imageSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(found.imageSha256)) return null
+    const image = dir + '/' + name
+    const photo = await fs.lstat(image)
+    if (!photo.isFile() || !photo.size || photo.size !== found.bytes) return null
+    const digest = createHash('sha256')
+    for await (const chunk of createReadStream(image)) digest.update(chunk)
+    if (digest.digest('hex') !== found.imageSha256) return null
+    const epoch = found.epoch
+    return {
+      index,
+      epoch: typeof epoch === 'number' && Number.isSafeInteger(epoch) && epoch >= 0 ? epoch : null,
+      imageSha256: found.imageSha256,
+      arRunSha256: typeof found.arRunId === 'string' && found.arRunId
+        ? createHash('sha256').update(found.arRunId).digest('hex') : null,
+    }
+  } catch {
+    return null
+  }
+}
+
 export function canRetry(job: WorldJob, jobs: WorldJob[]) {
   return (
     !!job.scanId &&
@@ -145,9 +186,21 @@ export function registerCaptureReceipts(app: Hono, d: Details) {
     const owner = await d.owner(c)
     if (!owner) return login(c)
     const id = c.req.param('id')
+    const indices = c.req.queries('frameIndex')
+    if (!indices) return details(c, owner, id)
+    if (!FRAME_RECEIPTS_ENABLED || !valid(id)) return absent(c)
+    if (indices.length !== 1 || !/^(0|[1-9][0-9]{0,4})$/.test(indices[0]!)) {
+      return c.json({ error: 'Specify a single frame index.' }, 400)
+    }
+    return withSessionRecordLock(id, () => details(c, owner, id, Number(indices[0])))
+  })
+
+  async function details(c: Context, owner: ScanOwner, id: string, index?: number) {
     const capture = await session(owner, id)
     if (!capture) return absent(c)
     const { record, dir, link } = capture
+    const acceptedFrame = index === undefined ? null : await acceptedFrameAt(dir, index)
+    if (index !== undefined && !acceptedFrame) return absent(c)
     const photos = await d.count(dir)
     const meta = link?.meta ?? {}
     const graph = row(meta.sceneGraph)
@@ -184,6 +237,7 @@ export function registerCaptureReceipts(app: Hono, d: Details) {
       }))
     return c.json({
       ...summary(id, record),
+      ...(acceptedFrame ? { acceptedFrame } : {}),
       photos,
       registered: !!scan,
       planes: Array.isArray(graph.planes) ? graph.planes.length : 0,
@@ -206,7 +260,7 @@ export function registerCaptureReceipts(app: Hono, d: Details) {
       },
       stages,
     })
-  })
+  }
   app.post('/capture/receipts/:id/retry', async (c) => {
     const owner = await d.owner(c)
     if (!owner) return login(c)

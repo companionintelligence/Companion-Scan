@@ -382,3 +382,17 @@ test('trimWorldJobHistory: keeps all active jobs, trims completed/failed to the 
   // …and the oldest 100 are dropped.
   for (let i = 100; i < 200; i++) assert(!trimmed.includes(settled[i]))
 })
+
+test('trimWorldJobHistory: failed pushes that the server makes again by itself never push out what a scan was built into', () => {
+  const built = makeJob({ jobId: 'built', type: 'splat-train', status: 'completed' })
+  const asked = makeJob({ jobId: 'asked', type: 'memory-push', status: 'failed' })
+  let jobs = [asked, built]
+  for (let i = 0; i < 250; i++) {
+    const again = makeJob({ jobId: `again-${i}`, type: 'memory-push', status: 'failed', payload: { keepVersion: 'one' } })
+    jobs = trimWorldJobHistory([again, ...jobs])
+  }
+  assert(jobs.length <= MAX_WORLD_JOB_HISTORY)
+  // The list stays newest first, and the push a person asked for stays too.
+  assertEquals(jobs[0]!.jobId, 'again-249')
+  assertEquals(jobs.slice(-2).map((job) => job.jobId), ['asked', 'built'])
+})

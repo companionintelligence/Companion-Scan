@@ -8,13 +8,16 @@
  *
  * The Place picker and the start screen's editor card went with the start
  * screen (docs/factory/29-footprint-redesign/0004). Their two checks hold for
- * what replaced them: Back leaves Your places (the place switcher) without
+ * what replaced them: Back leaves Places (the place switcher) without
  * starting a scan, and a blank New place save says why.
  */
 import { test, expect } from '@playwright/test'
-import { startArScan } from './support/start-scan'
+import { startArScan, withoutSavedPlaces } from './support/start-scan'
 import { openScanSheet } from './support/scan-sheet'
 import { openYourPlaces } from './support/home'
+
+// A Place that another test left on the shared server must not open its alignment over the walk.
+test.beforeEach(withoutSavedPlaces)
 
 test('the scanner page has no gimbal link: Gimbal Control is a Developer tool', async ({ page }) => {
   await page.goto('/?mock=xr8')
@@ -28,7 +31,7 @@ test('the first-run copy names the prompt the phone shows', async ({ page }) => 
   await expect(copy).not.toContainText('Tap Allow')
 })
 
-test('Back leaves Your places without starting a scan', async ({ page }) => {
+test('Back leaves Places without starting a scan', async ({ page }) => {
   await page.goto('/?mock=xr8')
   const places = await openYourPlaces(page)
   await page.goBack()

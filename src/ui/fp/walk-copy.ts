@@ -115,10 +115,20 @@ export function sendingStopped(server: string): string {
   return `Stopped. Photos already sent stay on ${server} until you delete them.`
 }
 
-/** A14c2's body. With no server (''), no photo was sent anywhere, so it says nothing of them. */
-export function discardBody(count: number, server: string, device: 'phone' | 'headset' = 'phone'): string {
-  const here = `The walk and its ${things(count)} are deleted from this ${device}.`
-  return server ? `${here} Photos already sent for 3D stay on ${server} until you delete them in Settings.` : here
+/**
+ * A14c2's body. `photosSent` is how many photos for 3D of the walk reach the server: the ones it took, over every
+ * keyframe session the walk opened (an autosave starts a new one), and the ones kept on this phone until it answers.
+ * The photo sentence shows only when there are some, for a server it can name. A walk that found nothing doesn't count
+ * its 0 things.
+ */
+export function discardBody(count: number, server: string, photosSent: number, device: 'phone' | 'headset' = 'phone'): string {
+  const here = count > 0 ? `The walk and its ${things(count)} are deleted from this ${device}.` : `The walk is deleted from this ${device}.`
+  return server && photosSent > 0 ? `${here} Photos already sent for 3D stay on ${server} until you delete them in Settings.` : here
+}
+
+/** Said after it when the app has saved the walk so far on the server, which Discard leaves there. */
+export function discardSavedLine(server: string): string {
+  return `Copies of the walk already saved on ${server} stay there until you delete them.`
 }
 
 /** A name as a row or a card shows it: its first letter a capital. */

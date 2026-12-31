@@ -22,7 +22,7 @@ class RoomSetupTest {
         assertEquals(RoomSetup.SETUP, setup(state = RoomRecovery.SETUP))
         assertEquals(RoomSetup.NONE, setup(state = RoomRecovery.RELOAD))
         assertEquals(RoomSetup.RETRY, setup(state = RoomRecovery.RETRY))
-        assertEquals(RoomSetup.ACCESS, setup(state = RoomRecovery.RETRY, permission = false))
+        assertEquals(RoomSetup.REFUSED, setup(state = RoomRecovery.RETRY, permission = false))
         assertEquals(RoomSetup.WAIT, setup(state = RoomRecovery.CHECK, permission = false))
     }
 

@@ -52,10 +52,13 @@ function validate(packet: Packet, stage: Stage, direction: Direction) {
 }
 
 /** Files are ordinary files only. A dataset link must be resolved and checked by the caller. */
-export async function preparePacket(stage: Stage, direction: Direction, options: Packet['options'], sources: Source[]) {
+export async function preparePacket(stage: Stage, direction: Direction, options: Packet['options'], sources: Source[],
+  signal?: AbortSignal) {
+  signal?.throwIfAborted()
   const files: Item[] = []
   for (const { path, name } of sources) {
     const stat = await fs.lstat(path)
+    signal?.throwIfAborted()
     if (!stat.isFile()) throw Error('Expected a file')
     files.push({ name, size: stat.size })
   }

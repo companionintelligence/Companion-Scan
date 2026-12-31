@@ -67,10 +67,10 @@ class ScanStarts(private val consent: ScanConsent, private val uploader: Keyfram
         return true
     }
 
-    internal fun retrySave(current: SentAs?): Boolean {
+    internal fun retrySave(current: SentAs?, asNew: Boolean = false): Boolean {
         if (reviewHidden || current == null || reviewOwner != current) return false
         val id = consent.grantId(current.server, current.consentAccount) ?: return false
-        return uploader.retrySave(current, id)
+        return uploader.retrySave(current, id, asNew)
     }
 
     data class Grant(val server: String, val account: String?)

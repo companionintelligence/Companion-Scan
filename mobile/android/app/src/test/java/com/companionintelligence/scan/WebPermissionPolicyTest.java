@@ -48,4 +48,15 @@ public class WebPermissionPolicyTest {
         assertFalse(WebPermissionQueue.allGranted(capture.permissions(), Map.of(CAMERA, true, RECORD_AUDIO, false)));
         assertTrue(WebPermissionQueue.allGranted(capture.permissions(), Map.of(CAMERA, true, RECORD_AUDIO, true)));
     }
+
+    @Test public void approximateLocationAloneIsEnoughFromAndroid12() {
+        assertTrue(WebPermissionPolicy.locationEnough(true, true, 30));
+        assertTrue(WebPermissionPolicy.locationEnough(true, true, 37));
+        // Approximate only: enough from API 31, where Android lets the person choose it. Asking again shows "switch to precise".
+        assertTrue(WebPermissionPolicy.locationEnough(false, true, 31));
+        assertTrue(WebPermissionPolicy.locationEnough(false, true, 37));
+        assertFalse(WebPermissionPolicy.locationEnough(false, true, 30));
+        assertFalse(WebPermissionPolicy.locationEnough(false, false, 37));
+        assertFalse(WebPermissionPolicy.locationEnough(true, false, 37));
+    }
 }
