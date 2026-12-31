@@ -20,7 +20,7 @@ const main = readFileSync(join(ROOT, 'src/main.ts'), 'utf8')
 const calibration = readFileSync(join(ROOT, 'src/ar/project-calibration.ts'), 'utf8')
 
 test('the scan has one epoch log, made before anything can reset or export it', () => {
-  assert.match(main, /import \{ ScanFrameEpochLog \} from '\.\/ar\/frame-epoch'/)
+  assert.match(main, /import \{ ScanFrameEpochLog, MAX_CAPTURE_POSE_AGE_MS \} from '\.\/ar\/frame-epoch'/)
   const made = main.indexOf('const scanFrameEpochs = new ScanFrameEpochLog()')
   assert.ok(made > 0, 'one log, one per page')
   assert.ok(made < main.indexOf('function resetScanner('), 'a Clear can reach it as soon as the page is up')
