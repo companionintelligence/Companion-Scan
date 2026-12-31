@@ -36,6 +36,8 @@ export interface PhoneServerPanelOptions {
 export const PHONE_SERVER_HINT = 'Phones on the same network open the scanner from this computer, over HTTPS.'
 export const PHONE_SERVER_NO_SERVER = 'Set the Scan server first: phones send their scans to it through this computer.'
 export const PHONE_SERVER_WARNING = "A phone's browser warns about this computer's certificate: continue past it once."
+/** Windows and macOS ask when the server starts. The code is shown either way, and phones get no answer. */
+export const PHONE_SERVER_FIREWALL = 'If this computer asks whether Companion Scan Editor may use the network, allow it. Phones cannot connect otherwise.'
 /** The caption of a code that carries no access of its own: it opens the scanner and nothing more. */
 export const PHONE_SERVER_PLAIN_CAPTION = 'Opens the scanner on a phone on the same network.'
 
@@ -99,12 +101,15 @@ export function createPhoneServerPanel(options: PhoneServerPanelOptions): { setS
     head.append(element('span', '', 'Phone on this network'), element('small', '', status ? PHONE_SERVER_WARNING : PHONE_SERVER_HINT))
     const actions = element('div', 'ed-wrap')
     const addresses = status?.urls.map((url) => element('code', 'phone-server-url', url)) ?? []
+    const firewall = element('small', 'phone-server-note', PHONE_SERVER_FIREWALL)
     block.append(head, ...addresses, actions)
     if (!status) {
       const start = button('ed-btn is-fill is-small', busy ? 'Starting…' : 'Start', () => { void run(true) })
       if (!server()) {
         start.disabled = true
         block.append(element('small', 'phone-server-note', PHONE_SERVER_NO_SERVER))
+      } else {
+        block.append(firewall)
       }
       actions.append(start)
     } else if (status.urls.length === 0) {
@@ -117,7 +122,7 @@ export function createPhoneServerPanel(options: PhoneServerPanelOptions): { setS
       const copyButton = button('ed-btn is-line is-small', 'Copy', () => {})
       copy(copyButton, link.url, link.grantsAccess)
       actions.append(code.button, copyButton, button('ed-btn is-line is-small', 'Stop', () => { void stop() }))
-      block.append(code.panel)
+      block.append(code.panel, firewall)
     }
     if (error) block.append(element('small', 'phone-server-note phone-server-error', error))
     host.replaceChildren(block)

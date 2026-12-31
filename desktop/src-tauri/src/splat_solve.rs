@@ -189,7 +189,9 @@ fn check_solver() -> Status {
         return unavailable("This build of the app has no splat solver.");
     };
     let cannot_run = "The solver cannot run on this Mac. It needs Apple silicon and macOS 15 or later.";
-    let Ok(mut child) = Command::new(path).arg("--check").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else {
+    let Ok(mut child) =
+        Command::new(path).arg("--check").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
+    else {
         return unavailable(cannot_run);
     };
     let deadline = Instant::now() + CHECK_TIMEOUT;
@@ -223,9 +225,7 @@ pub async fn splat_solve_status(solver: State<'_, Solver>) -> Result<Status, Sol
     if let Some(status) = lock(&solver.status).clone() {
         return Ok(status);
     }
-    let status = tauri::async_runtime::spawn_blocking(check_solver)
-        .await
-        .map_err(|e| error("solve-failed", e.to_string()))?;
+    let status = tauri::async_runtime::spawn_blocking(check_solver).await.map_err(|e| error("solve-failed", e.to_string()))?;
     // Only a yes is kept: a busy GPU can fail the check once, and the next page asks again.
     if status.available {
         *lock(&solver.status) = Some(status.clone());
@@ -332,12 +332,7 @@ fn follow(stdout: impl Read, on_event: &Channel<Value>) -> Outcome {
 }
 
 fn failure(outcome: &Outcome, status: ExitStatus) -> SolveError {
-    let message = outcome
-        .error
-        .as_ref()
-        .and_then(|event| event.get("message"))
-        .and_then(Value::as_str)
-        .map(str::to_string);
+    let message = outcome.error.as_ref().and_then(|event| event.get("message")).and_then(Value::as_str).map(str::to_string);
     match message {
         Some(message) => error("solve-failed", message),
         None => error("solve-failed", format!("The solver stopped unexpectedly ({status}).")),
@@ -346,11 +341,7 @@ fn failure(outcome: &Outcome, status: ExitStatus) -> SolveError {
 
 /// Solves the job's frames, reporting on `on_event`; the solver's summary of the splat.
 #[tauri::command]
-pub async fn splat_solve_run(
-    solver: State<'_, Solver>,
-    job: String,
-    on_event: Channel<Value>,
-) -> Result<Value, SolveError> {
+pub async fn splat_solve_run(solver: State<'_, Solver>, job: String, on_event: Channel<Value>) -> Result<Value, SolveError> {
     let path = solver_path().ok_or_else(|| error("unavailable", "This build of the app has no splat solver."))?;
     let jobs = Arc::clone(&solver.job);
     let (child, running, dir) = {
@@ -432,9 +423,7 @@ fn settle(
 /// Stops the job: a running solver is asked to end (and killed if it does not); a job still receiving frames goes.
 #[tauri::command]
 pub async fn splat_solve_cancel(solver: State<'_, Solver>, job: String) -> Result<(), SolveError> {
-    let unfinished = lock(&solver.job)
-        .as_ref()
-        .is_some_and(|current| current.id == job && current.phase != Phase::Done);
+    let unfinished = lock(&solver.job).as_ref().is_some_and(|current| current.id == job && current.phase != Phase::Done);
     if unfinished {
         end(&solver.job);
     }
@@ -565,7 +554,8 @@ mod tests {
             "event": "done", "gaussians": 42, "frames": 60, "iterations": 12000, "seconds": 196.2, "name": "splat-x",
             "holdout": { "heldOut": { "psnr": 27.308, "ssim": 0.9151 }, "training": { "psnr": 28.936, "ssim": 0.9432 } },
         });
-        let plain = json!({ "event": "done", "gaussians": 42, "frames": 60, "iterations": 12000, "seconds": 196.2, "name": "splat-y" });
+        let plain =
+            json!({ "event": "done", "gaussians": 42, "frames": 60, "iterations": 12000, "seconds": 196.2, "name": "splat-y" });
         for (name, done, expected) in [("scored", scored.clone(), scored["holdout"].clone()), ("plain", plain, Value::Null)] {
             let (jobs, dir) = finished_job(name);
             let outcome = Outcome { done: Some(done), error: None };
