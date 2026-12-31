@@ -79,7 +79,7 @@ test('a version is sent once: an edit, a resave, another room or its new name ma
   assert.notEqual(keepVersion(w, { ...scan('a'), areaId: 'kitchen' } as ScanManifest, null), due!.version)
 })
 
-test('a push that went without a 3D file is noted as that, and is not tried again by itself', () => {
+test('a permanently refused 3D file stays incomplete until a manual resend', () => {
   const w = world()
   const [due] = scansDue(w, facts())
   noteSent(w, pushed(due!.version, { leftOut: ['splat'] }))
@@ -101,10 +101,14 @@ test('the yes stays on the server, and a client cannot mark a push as the server
 async function memoryServer() {
   const got: string[] = []
   const events: { source_id: string; payload: { scan_id: string; glb_file_id: string | null } }[] = []
-  const state = { got, events, down: false, noFiles: false, tries: 0 }
+  const state = { got, events, down: false, noFiles: false, fileDown: false, uploads: 0, tries: 0 }
   const server = await serveFetch(async (request) => {
     const path = new URL(request.url).pathname
-    if (path === '/files/upload') return state.noFiles ? new Response('too big', { status: 413 }) : Response.json([{ id: 'file' }])
+    if (path === '/files/upload') {
+      state.uploads++
+      if (state.fileDown) return new Response('unavailable', { status: 503 })
+      return state.noFiles ? new Response('too big', { status: 413 }) : Response.json([{ id: 'file' }])
+    }
     if (path !== '/v1/events') return Response.json({ ok: true })
     state.tries += 1
     if (state.down) return new Response('down', { status: 503 })
@@ -325,6 +329,78 @@ test('a yes to the older words sends nothing after the update, and is asked agai
   await until(() => memory.got.length === 2, server)
 })
 
+test('a temporary model failure stays incomplete, schedules one retry, and recovers after the next job', async (t) => {
+  const memory = await memoryServer()
+  t.after(() => memory.close())
+  memory.state.fileDown = true
+  const server = await startServer({
+    CI_SERVER_URL: memory.url, CI_SERVER_TOKEN: 'fixture', NODE_OPTIONS: `--import=${RECORD_LONG_WAITS}`, WORLD_JOB_DEADLINE_MS: '599000',
+  }, (dirs) => files(dirs, { '1800000000000_a': null }))
+  t.after(() => server.stop())
+  const bearer = (await builtWorldTokens(server, 'project-place')).editor!
+  await server.post(keep, YES, { bearer })
+  const waits = () => fs.readFile(`${server.root}/long-waits.txt`, 'utf8').catch(() => '')
+  await until(async () => !!await waits() && await idle(server, bearer), server)
+  assert.equal(await waits(), '10\n')
+  assert.deepEqual((await server.get(keep, { bearer })).json(), { on: true, again: null, sent: 0, incomplete: 1, retrying: 1, others: 0, scans: 1 })
+  assert.equal(memory.state.uploads, 1)
+  memory.state.fileDown = false
+  await server.post(jobs, { type: 'thing-correspondence' }, { bearer })
+  await until(async () => await sentCount(server, bearer) === 1 && await idle(server, bearer), server)
+  assert.deepEqual((await server.get(keep, { bearer })).json(), { on: true, again: null, sent: 1, incomplete: 0, others: 0, scans: 1 })
+  assert.equal(memory.state.uploads, 2)
+  assert.deepEqual(memory.state.events.map(event => event.payload.glb_file_id), [null, 'file'])
+})
+
+test('turning sharing off during a model retry stops the event and all subsequent requests', async (t) => {
+  const paths: string[] = []
+  let uploads = 0
+  let resume!: () => void
+  const hold = new Promise<void>(resolve => { resume = resolve })
+  const memory = await serveFetch(async request => {
+    const path = new URL(request.url).pathname
+    paths.push(path)
+    if (path === '/files/upload') {
+      await request.arrayBuffer()
+      if (++uploads === 1) return new Response(null, { status: 503 })
+      await hold
+      return Response.json([{ id: 'accepted' }])
+    }
+    return Response.json({ ingested: 1 })
+  })
+  t.after(() => memory.close())
+  const server = await startServer({ CI_SERVER_URL: memory.url, CI_SERVER_TOKEN: 'fixture' }, dirs => files(dirs, { '1800000000000_a': null }))
+  t.after(() => server.stop())
+  const bearer = (await builtWorldTokens(server, 'project-place')).editor!
+  await server.post(keep, YES, { bearer })
+  await until(async () => (await server.get(keep, { bearer })).json<{ retrying?: number }>().retrying === 1, server)
+  await server.post(jobs, { type: 'thing-correspondence' }, { bearer })
+  await until(() => uploads === 2, server)
+  try {
+    assert.equal((await server.post(keep, { on: false }, { bearer })).status, 200)
+  } finally {
+    resume()
+  }
+  await until(() => idle(server, bearer), server)
+  assert.deepEqual(paths, ['/files/upload', '/v1/events', '/v1/ingest/finish', '/files/upload'])
+})
+
+test('a pending model retry still requires permission for the same owner, Memory and version', () => {
+  const me = { sub: 'me', email: 'me@example.com' }
+  const w = world({ scans: [scan('a')], memoryKeep: said({ by: me }) })
+  const version = scansDue(w, facts())[0]!.version
+  noteSent(w, pushed(version, { leftOut: ['glb'], retryFiles: true }))
+  const restored = JSON.parse(JSON.stringify(w))
+  assert.deepEqual(ids(restored), ['a'])
+  assert.deepEqual(ids(restored, facts({ accounts: true, owner: () => ({ owner: { ...me, sub: 'them' } }) })), [])
+  assert.deepEqual(ids(restored, facts({ accounts: true, owner: () => 'unknown' })), [])
+  assert.deepEqual(ids(restored, facts({ to: 'elsewhere' })), [])
+  assert.deepEqual(ids({ ...restored, memoryKeep: undefined }), [])
+  noteSent(restored, pushed(version, { leftOut: ['glb'] }))
+  assert.deepEqual(ids(restored), [])
+  assert.deepEqual(ids(restored, facts({ made: () => ['.sog 8 1'] })), ['a'])
+})
+
 test('a scan counts as sent only as it is now and with its 3D files, and a person can send it again', async (t) => {
   const memory = await memoryServer()
   t.after(() => memory.close())
@@ -348,6 +424,9 @@ test('a scan counts as sent only as it is now and with its 3D files, and a perso
   assert.deepEqual(await counts(), { on: true, again: null, sent: 0, incomplete: 2 })
 
   memory.state.noFiles = false
+  // Another ordinary job must not try the permanently rejected model.
+  assert.deepEqual((await server.post(keep, YES, { bearer })).json(), { on: true, queued: 0 })
+  assert.equal(memory.state.uploads, 2)
   const { scans } = (await server.get('/worlds/project-place', { bearer })).json<WorldProject>()
   for (const { scanId } of scans) assert.equal((await server.post(jobs, { type: 'memory-push', scanId }, { bearer })).status, 202)
   await ended(4)
