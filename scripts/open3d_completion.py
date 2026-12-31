@@ -145,7 +145,7 @@ def add_followup(folder, frames, support, base, followup, fixed, accepted, excha
 
 
 def complete_detail(folder, frames, support, v, faces, colors, base_count, max_faces,
-                    *, followup=(), accepted=None, floor=(), guide=None, metadata=None):
+                    *, followup=(), accepted=None, floor=(), sweep=(), guide=None, metadata=None):
     """Test the assembled, quantized mesh against the currently accepted result."""
     fallback = v, faces, colors
     # A prior budget contraction may have reordered the base. Leave it alone.
@@ -157,6 +157,8 @@ def complete_detail(folder, frames, support, v, faces, colors, base_count, max_f
     points, triangles, preserved = repair_floor(folder, frames, support, source, faces, base_count, max_faces, guide)
     if preserved is not None:
         base_count = preserved
+    # Only the original prefix can be compacted. Track where new ceiling detail begins.
+    prefix_detail = len(triangles) - base_count
     points, triangles = repair_ceiling(folder, frames, support, points, triangles)
     pixels = missing_pixels(folder, frames, support, points, triangles)
     if pixels is not None:
@@ -203,12 +205,34 @@ def complete_detail(folder, frames, support, v, faces, colors, base_count, max_f
         if exchange:
             retained = exchange[0]
             overhead = followup
-    if not floor or 'target' not in guide:
-        return fixed
-    return add_floor(folder, frames, support, retained, floor, guide['target'], fixed, metadata, overhead)
+    groups = [(folder, frames)]
+    if overhead:
+        groups.append((folder / 'followup', overhead))
+    if floor and 'target' in guide:
+        exchange = []
+        fixed = add_floor(folder, frames, support, retained, floor, guide['target'], fixed,
+                          metadata, overhead, exchange=exchange)
+        if exchange:
+            retained = exchange[0]
+            groups.append((folder / 'floor', floor))
+    if overhead and sweep:
+        from open3d_sweep import measured_return
+        proposal = measured_return(groups, sweep, fixed, retained + prefix_detail, max_faces)
+        if proposal is not None:
+            points, triangles = proposal
+            if (valid_gain(folder / 'sweep', sweep, *fixed[:2], points, triangles)
+                    and all(valid_gain(path, views, *fixed[:2], points, triangles, allow_equal=True)
+                            for path, views in groups)):
+                distance, ids = support.query(points)
+                missing = distance > .055
+                ids[missing] = support.n
+                if metadata is not None:
+                    metadata.update(sweepFrames=len(sweep), uncolored=int(missing.sum()))
+                return points, triangles, ids
+    return fixed
 
 
-def add_floor(folder, frames, support, base, floor, target, fixed, metadata, overhead=()):
+def add_floor(folder, frames, support, base, floor, target, fixed, metadata, overhead=(), *, exchange=None):
     """Fit a separately measured floor return without moving the accepted surface."""
     source, faces, _ = fixed
     path = folder / 'floor'
@@ -219,6 +243,7 @@ def add_floor(folder, frames, support, base, floor, target, fixed, metadata, ove
     fit = fit_completion(p, t, base, len(faces), already_bounded=True)
     if fit is None:
         return fixed
+    requested = len(t)
     p, t = fit
     if not valid_gain(folder, frames, source, faces, p, t):
         return fixed
@@ -234,4 +259,6 @@ def add_floor(folder, frames, support, base, floor, target, fixed, metadata, ove
     ids[missing] = support.n
     if metadata is not None:
         metadata.update(floorFrames=len(floor), uncolored=int(missing.sum()))
+    if exchange is not None:
+        exchange.append(base - (requested - len(t)))
     return p, t, ids

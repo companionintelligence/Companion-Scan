@@ -273,7 +273,7 @@ connected, unsupported boundary region and keeps directly observed side
 faces. Short triangles between measured floor points fill local gaps.
 See the [floor tests](../../tests/unit/python/test_open3d_floor.py).
 
-The combined proposal keeps prior patches and can simplify closed, flat
+The initial completion proposal keeps prior patches and can simplify closed, flat
 interiors to keep the total within the original base count plus 65,536
 triangles and the overall face limit. It falls back to the previous mesh
 if it cannot fit or any sampled input view loses hits. Per-view coverage
@@ -396,8 +396,9 @@ unseen camera paths before generalizing the measured improvements.
 
 The [depth plan tests](../../tests/unit/server/open3d_depth_plan.test.ts)
 cover which views qualify. When a walk has more depth frames than the
-48 base views, the worker can also check up to 12 steep upward and 4
-downward views from the same tracking run. Each group needs at least
+48 base views, the worker can also check up to 12 steep upward views,
+four downward views and a further 18 steep upward views from the same
+tracking run. The sweep uses only frames left over after the first selection. Each group needs at least
 two eligible frames. A [bad optional calibration](../../tests/unit/python/test_open3d_geometry.py)
 leaves the primary reconstruction available. A 48-frame capture alone
 does not get additional measurements in production.
@@ -412,6 +413,22 @@ depth agree. An ordinary floor-only walk may never activate this path.
 per-view sampling, support, face limits and retaining an earlier ceiling
 repair. These checks cannot guarantee depth accuracy from an unseen angle.
 
+The optional [return sweep](../../scripts/open3d_sweep.py) runs only
+after the first overhead repair passes. It compares the new observations
+with existing detail. Near a conflict, it proposes small continuous
+surfaces and [edge footprints](../../scripts/open3d_return_edges.py)
+independently. It clips triangles that block measured sightlines, tests
+for repeated disagreement from different viewpoints, then checks again
+in case removing a front patch exposed an error behind it.
+
+The sweep appends up to 65,536 further triangles within the overall
+500,000 face and 750,000 vertex limits. It never removes earlier
+triangles. The [sweep tests](../../tests/unit/python/test_open3d_sweep.py)
+cover depth breaks, occlusion, partial clipping and budget fallback.
+More geometry can still put the wrong surface first from another angle.
+Compare the exact sets of newly inaccurate, corrected and missing pixels
+alongside the totals. Report changes for each camera.
+
 In the simulator, keep the original room meshes in `ROOMS`, the 48-frame
 fixture sets in `RGBD` and the registration clouds in `CLOUDS`. Set
 `SCAN_TSDF_PYTHON` to the Open3D interpreter. Choose new output paths for
@@ -425,15 +442,22 @@ simulator can revisit a spot that a person might not be able to reach.
 node tests/support/supplemental-overhead.mjs "$ROOMS" "$RGBD" returns
 python3 tests/support/replay-fused-depth.py "$RGBD" guide-run --supplemental returns
 node tests/support/supplemental-floor.mjs "$ROOMS" "$RGBD" returns guide-run
+node tests/support/supplemental-sweep.mjs "$ROOMS" "$RGBD" returns
 python3 tests/support/replay-fused-depth.py "$RGBD" with-returns --supplemental returns
 "$SCAN_TSDF_PYTHON" tests/support/score-fused-depth.py with-returns "$CLOUDS" score.json "$RGBD" --also-second --supplemental returns
 ```
+
+The [simulated sweep](../../tests/support/supplemental-sweep.mjs) adds 18
+depth-only exposures for a clipped ceiling. It selects poses from the
+first camera ring before rendering. To measure the effect of extra views,
+also run the replay after the floor step and before generating the sweep.
 
 For a fair comparison, separately run the same solver without
 `--supplemental` and report the number of extra exposures. The
 [replay checks](../../tests/unit/python/test_replay_fused_depth.py)
 bind the optional frames and guide to the first pass. Review
-`fusedDepth.followupFrames` and `fusedDepth.floorFrames` for accepted
+`fusedDepth.followupFrames`, `fusedDepth.floorFrames` and
+`fusedDepth.sweepFrames` for accepted
 exposures. `fusedDepth.uncolored` counts neutral gray vertices that lack
 a nearby RGB sample. The [scorer](../../tests/unit/python/test_score_fused_depth.py)
 checks these against registered return depth at the same 5.5 cm support

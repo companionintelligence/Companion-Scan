@@ -164,3 +164,18 @@ class FollowupTests(unittest.TestCase):
                 bad_depth.astype('<u2').tofile(d / '1.u16')
                 with self.assertRaises(ValueError):
                     geometry.followup_depth(root)
+
+    def test_optional_sweep_is_bounded_and_independent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            d = root / 'sweep'
+            d.mkdir()
+            frame = [4, 4, 4, 4, 2, 2, [[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0, 0, 0, 1]]]
+            for i in range(18):
+                np.full((4, 4), 900, dtype='<u2').tofile(d / f'{i}.u16')
+            (d / 'frames.json').write_text(json.dumps([frame] * 18))
+            self.assertEqual(geometry.optional_depth(root, sweep=True), [frame] * 18)
+            self.assertFalse(geometry.optional_depth(root))
+            for bad in [[frame] * 19, [frame], [frame, frame[:6] + [np.eye(4).tolist()]]]:
+                (d / 'frames.json').write_text(json.dumps(bad))
+                self.assertFalse(geometry.optional_depth(root, sweep=True))

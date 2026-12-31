@@ -23,7 +23,7 @@ function validatedDepthRows(records: KeyframeRecord[]) {
   return rows
 }
 
-function uniform(rows: KeyframeRecord[], limit: 48 | 12 | 4) {
+function uniform(rows: KeyframeRecord[], limit: 48 | 12 | 4 | 18) {
   if (rows.length <= limit) return rows
   return Array.from({ length: limit }, (_, i) => rows[Math.round(i * (rows.length - 1) / (limit - 1))])
 }
@@ -44,15 +44,15 @@ function elevation(row: KeyframeRecord) {
 }
 
 /** Keep the original TSDF walk intact. Recover steep views skipped anywhere in it. */
-export function depthPlan(records: KeyframeRecord[]): { rows: KeyframeRecord[], followup: KeyframeRecord[], floor: KeyframeRecord[] } {
+export function depthPlan(records: KeyframeRecord[]): { rows: KeyframeRecord[], followup: KeyframeRecord[], floor: KeyframeRecord[], sweep: KeyframeRecord[] } {
   const candidates = validatedDepthRows(records)
   const rows = uniform(candidates, 48)
-  if (rows.length === candidates.length) return { rows, followup: [], floor: [] }
+  if (rows.length === candidates.length) return { rows, followup: [], floor: [], sweep: [] }
   // Even a color-only row can indicate a tracking reset between depth frames.
   const epoch = recordEpoch(rows[0])
   const run = rows[0].arRunId
   if (records.length !== candidates.length && records.some(row => recordEpoch(row) !== epoch || row.arRunId !== run)) {
-    return { rows, followup: [], floor: [] }
+    return { rows, followup: [], floor: [], sweep: [] }
   }
   const selected = new Set(rows)
   const up: KeyframeRecord[] = [], down: KeyframeRecord[] = []
@@ -62,7 +62,12 @@ export function depthPlan(records: KeyframeRecord[]): { rows: KeyframeRecord[], 
     if (y > .85) up.push(row)
     if (y < -.70) down.push(row)
   }
-  return { rows, followup: uniform(up, 12), floor: uniform(down, 4) }
+  // The return sweep uses only additional, independently captured views.
+  // Never replace a base view or reuse a member of the initial ceiling pass.
+  const followup = uniform(up, 12)
+  const used = new Set(followup)
+  const sweep = uniform(up.filter(row => !used.has(row)), 18)
+  return { rows, followup, floor: uniform(down, 4), sweep }
 }
 
 async function writeFrames(dir: string, session: string, rows: KeyframeRecord[], signal?: AbortSignal) {
@@ -102,11 +107,11 @@ export function surfaceColors(source: Float32Array, ids: Uint32Array, uncolored?
 
 /** Only the validated raster and normalized calibration leave the parent. */
 export async function fuseSurface(python: string, session: string, records: KeyframeRecord[], cloud: FusedCloud, workspace: string, signal?: AbortSignal) {
-  const { rows, followup, floor } = depthPlan(records)
+  const { rows, followup, floor, sweep } = depthPlan(records)
   if (!rows.length || cloud.truncated || !cloud.positions.length) return
   return withGeometry(python, 'fuse', signal, async dir => {
     await writeFrames(dir, session, rows, signal)
-    for (const [name, selected] of [['followup', followup], ['floor', floor]] as const) {
+    for (const [name, selected] of [['followup', followup], ['floor', floor], ['sweep', sweep]] as const) {
       if (selected.length < 2) continue
       const extra = join(dir, name)
       await mkdir(extra)
@@ -128,20 +133,23 @@ export async function fuseSurface(python: string, session: string, records: Keyf
     }
     const metadata = join(dir, 'fusion.json')
     if ((await stat(metadata)).size > 256) throw Error('Invalid geometry metadata size')
-    const { voxelM, truncationM, followupFrames, floorFrames, uncolored }: Record<string, unknown> = JSON.parse(await readFile(metadata, 'utf8'))
+    const { voxelM, truncationM, followupFrames, floorFrames, sweepFrames, uncolored }: Record<string, unknown> = JSON.parse(await readFile(metadata, 'utf8'))
     if ((voxelM !== .032 && voxelM !== .04) || truncationM !== .14) throw Error('Invalid geometry resolution')
     if (followupFrames !== undefined && (typeof followupFrames !== 'number' || !Number.isInteger(followupFrames)
       || followupFrames < 2 || followupFrames > 12)) throw Error('Invalid follow-up count')
     if (floorFrames !== undefined && (typeof floorFrames !== 'number' || !Number.isInteger(floorFrames)
       || floorFrames < 2 || floorFrames > 4)) throw Error('Invalid floor frame count')
+    if (sweepFrames !== undefined && (!followupFrames || typeof sweepFrames !== 'number'
+      || !Number.isInteger(sweepFrames) || sweepFrames < 2 || sweepFrames > 18)) throw Error('Invalid sweep count')
     const positions = new Float32Array(await bytes('vertices.f32', 750000 * 12))
     const ids = new Uint32Array(await bytes('colors.u32', 750000 * 4))
     const faces = new Uint32Array(await bytes('faces.u32', 500000 * 12))
     if (faces.length % 3 || ids.length * 3 !== positions.length || !positions.every(Number.isFinite)
       || faces.some(i => i >= ids.length)) throw Error('Invalid geometry')
-    if (floorFrames ? !Number.isSafeInteger(uncolored) : uncolored !== undefined) throw Error('Invalid floor metadata')
+    if ((floorFrames || sweepFrames) ? !Number.isSafeInteger(uncolored) : uncolored !== undefined) throw Error('Invalid depth color metadata')
     const colors = surfaceColors(cloud.colors, ids, uncolored)
     return { positions, colors, faces, frames: rows.length, ...(followupFrames ? { followupFrames } : {}),
-      ...(floorFrames ? { floorFrames, uncolored } : {}), voxelM, truncationM }
+      ...(floorFrames ? { floorFrames } : {}), ...(sweepFrames ? { sweepFrames } : {}),
+      ...(floorFrames || sweepFrames ? { uncolored } : {}), voxelM, truncationM }
   }, workspace)
 }

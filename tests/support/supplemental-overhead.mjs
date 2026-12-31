@@ -60,7 +60,7 @@ export function supplementalPlan(frames, room) {
   return cameras.length ? { anchor: trigger.anchor, cameras } : null
 }
 
-export async function captureSupplement(rooms, inputs, output, room) {
+export async function readSupplementFrames(inputs, room) {
   const source = join(inputs, room, 'first')
   const manifest = await boundedFile(join(source, 'keyframes.jsonl'), 4 << 20)
   const rows = manifest.toString().trim().split('\n').map(JSON.parse)
@@ -70,28 +70,36 @@ export async function captureSupplement(rooms, inputs, output, room) {
     const { depth } = await readFrame(source, i, row)
     frames.push({ row, depth })
   }
+  return { manifest, frames }
+}
+
+export async function captureSupplement(rooms, inputs, output, room) {
+  const { manifest, frames } = await readSupplementFrames(inputs, room)
   const plan = supplementalPlan(frames, room)
   if (!plan) return null
   const mesh = await boundedFile(join(rooms, room, 'room.json'), 64 << 20)
+  return writeSupplement(join(output, room), 'simulator-overhead-depth-v1', room, manifest, mesh, plan)
+}
+
+export async function writeSupplement(dest, kind, room, manifest, mesh, plan) {
   const faces = asFaces(JSON.parse(mesh).mesh)
   assert(faces.length, 'Missing virtual room geometry')
-  const dest = join(output, room)
   await mkdir(dest, { mode: 0o700 })
   const write = (name, bytes) => writeFile(join(dest, name), bytes, { flag: 'wx', mode: 0o600 })
   const poses = [], captures = []
-  for (const { sourceIndex, side, camera } of plan.cameras) {
+  for (const { camera, ...source } of plan.cameras) {
     const { w, h, fx, fy, cx, cy, transform } = camera
     const z = depthBuffer(faces, camera)
     const depth = registeredDepth(z, z.map(v => v <= 6 ? 1 : 0))
     const file = poses.length + '.u16'
     await write(file, depth)
     poses.push([w, h, fx, fy, cx, cy, transform])
-    captures.push({ sourceIndex, side, file, depthSha256: hash(depth) })
+    captures.push({ ...source, file, depthSha256: hash(depth) })
   }
   const data = JSON.stringify(poses)
   await write('frames.json', data)
   const provenance = {
-    kind: 'simulator-overhead-depth-v1', room, anchor: plan.anchor, type: 'uint16le', unit: 'millimetre',
+    kind, room, anchor: plan.anchor, type: 'uint16le', unit: 'millimetre',
     firstPassSha256: hash(manifest), sourceMeshSha256: hash(mesh), framesSha256: hash(data), captures,
   }
   await write('provenance.json', JSON.stringify(provenance, null, 2))

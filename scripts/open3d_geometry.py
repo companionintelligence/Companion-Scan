@@ -183,12 +183,12 @@ def calibrated_depth(folder, i, frame):
     return pose, depth
 
 
-def followup_depth(folder, *, floor=False):
-    path = folder / ('floor' if floor else 'followup')
+def followup_depth(folder, *, floor=False, sweep=False):
+    path = folder / ('sweep' if sweep else 'floor' if floor else 'followup')
     if not path.is_dir():
         return []
     frames = json.loads((path / 'frames.json').read_text())
-    if not 2 <= len(frames) <= (4 if floor else 12):
+    if not 2 <= len(frames) <= (18 if sweep else 4 if floor else 12):
         raise ValueError("Invalid supplemental frame count")
     for i, frame in enumerate(frames):
         pose, _ = calibrated_depth(path, i, frame)
@@ -199,10 +199,10 @@ def followup_depth(folder, *, floor=False):
     return frames
 
 
-def optional_depth(folder, *, floor=False):
+def optional_depth(folder, *, floor=False, sweep=False):
     """A rejected return must never suppress the original calibrated walk."""
     try:
-        return followup_depth(folder, floor=floor)
+        return followup_depth(folder, floor=floor, sweep=sweep)
     except (OSError, TypeError, ValueError, OverflowError, KeyError):
         return []
 
@@ -243,7 +243,7 @@ def integrate(folder, frames, support, voxel_m):
     points, triangles, colors = complete_detail(
         folder, frames, support, points, triangles, colors, len(faces), MAX_FACES,
         followup=optional_depth(folder), accepted=accepted, floor=optional_depth(folder, floor=True),
-        guide=guide, metadata=metadata)
+        sweep=optional_depth(folder, sweep=True), guide=guide, metadata=metadata)
     points.astype('<f4').tofile(folder/'vertices.f32')
     colors.astype('<u4').tofile(folder/'colors.u32')
     triangles.astype('<u4').tofile(folder/'faces.u32')

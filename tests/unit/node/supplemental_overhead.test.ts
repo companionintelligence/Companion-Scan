@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { Matrix4, Quaternion } from 'three'
 import { captureSupplement, supplementalPlan } from '../../support/supplemental-overhead.mjs'
+import { captureSweep, sweepPlan } from '../../support/supplemental-sweep.mjs'
 
 const room = 'example'
 const width = 480, height = 360
@@ -30,6 +31,7 @@ test('both near signals and a steep heading are required', () => {
   const frames = walk()
   frames[30]!.depth = empty
   assert.equal(supplementalPlan(frames, room), null)
+  assert.equal(sweepPlan(frames, room), null)
   frames[30]!.depth = clipped
   frames[45]!.depth = empty
   assert.equal(supplementalPlan(frames, room), null)
@@ -113,7 +115,46 @@ test('depth-only output links the unmodified first pass, source mesh, cameras an
     assert.equal(data.length, width * height * 2)
     assert(data.readUInt16LE(2 * (180 * width + 240)) > 0)
   }
+  await writeFile(join(rooms, room, 'room.json'), Buffer.concat([geometry, Buffer.from(' ')]))
+  await assert.rejects(captureSweep(rooms, input, output, room), /different mesh/)
+  await writeFile(join(rooms, room, 'room.json'), geometry)
+  const sweep = await captureSweep(rooms, input, output, room)
+  assert(sweep)
+  assert.equal(sweep.kind, 'simulator-sweep-depth-v1')
+  assert.equal(sweep.firstPassSha256, sha(manifest))
+  assert.equal(sweep.sourceMeshSha256, sha(geometry))
+  assert.equal(sweep.framesSha256, sha(await readFile(join(dest, 'sweep', 'frames.json'))))
+  assert.equal(sweep.captures.length, 18)
+  for (const [i, record] of sweep.captures.entries()) {
+    assert.equal(record.sourceIndex, i)
+    assert.equal(record.depthSha256, sha(await readFile(join(dest, 'sweep', i + '.u16'))))
+  }
+  await assert.rejects(captureSweep(rooms, input, output, room), /EEXIST/)
   assert.deepEqual(await readFile(join(first, 'keyframes.jsonl')), manifest)
   await writeFile(join(first, 'kf-00030.depth'), Buffer.alloc(width * height * 2))
   await assert.rejects(captureSupplement(rooms, input, output, room), /strictly equal/)
+})
+
+test('sweep cameras bisect each ring segment, alternate radius and tilt inward at 68°', () => {
+  const frames = walk()
+  for (let i = 0; i < 18; i++) {
+    const theta = i * Math.PI / 9
+    frames[i]!.row.pose.position = { x: 1 + Math.sin(theta), y: 1.6, z: 2 + Math.cos(theta) }
+  }
+  const sweep = sweepPlan(frames, room)
+  assert(sweep)
+  assert.equal(sweep.cameras.length, 18)
+  for (const [i, { camera, sourceIndex }] of sweep.cameras.entries()) {
+    assert.equal(i, sourceIndex)
+    const theta = (i + .5) * Math.PI / 9
+    const radius = (i % 2 ? .68 : .53) * Math.cos(Math.PI / 18)
+    const pitch = 68 * Math.PI / 180
+    const [x, y, z] = camera.position
+    assert(Math.abs(x - (1 + radius * Math.sin(theta))) < 1e-10)
+    assert(Math.abs(y - 1.53) < 1e-10)
+    assert(Math.abs(z - (2 + radius * Math.cos(theta))) < 1e-10)
+    assert(Math.abs(camera.transform[0][2] - Math.sin(theta) * Math.cos(pitch)) < 1e-10)
+    assert(Math.abs(camera.transform[1][2] + Math.sin(pitch)) < 1e-10)
+    assert(Math.abs(camera.transform[2][2] - Math.cos(theta) * Math.cos(pitch)) < 1e-10)
+  }
 })
