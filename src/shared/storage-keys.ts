@@ -435,6 +435,11 @@ export const FIELD_OBSERVATIONS_DB_NAME = 'companion-scan-field-observations'
  * to name. A model's entry goes with it. Renaming the key shows the models by date alone. */
 export const KEPT_MODEL_NAMES_KEY = 'companion-scan-kept-model-names'
 
+/** localStorage: the origin of the server that last said sign-in is off (src/shared/scan-destination.ts). Any other answer of
+ * the server, or a sign-out, removes it. Renaming the key forgets it: until that server answers again, a scan made after the
+ * app was opened stays on this device and is not sent later. */
+export const OPEN_SERVER_KEY = 'companion-scan-open-server'
+
 /** localStorage: the places this phone has been asked about sending to Companion Memory (src/ui/fp/memory-keep.ts), as a JSON
  * list of their ids. One asked once more has the time of the yes that no longer held after its id. Renaming the key asks
  * again. */

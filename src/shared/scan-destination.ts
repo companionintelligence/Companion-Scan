@@ -2,6 +2,7 @@
  * origin, stable subject and an optional random local login scope may be
  * serialized. Credentials never enter a queue. */
 import { hubLoginScope } from './place-access.ts'
+import { OPEN_SERVER_KEY } from './storage-keys.ts'
 import {
   apiBase,
   apiCredentials,
@@ -51,6 +52,15 @@ type Runtime = {
   openServer?: { get(): string | null; set(server: string | null): void }
 }
 
+/**
+ * A proxy or tunnel in front of the Scan server answers with these while the server is down (502 to 504, and Cloudflare's
+ * 520 to 527 and 530). They say nothing about the server's accounts, so they count as no answer. A 404 or 500 can be the
+ * server's own.
+ */
+function serverNotReached(status: number): boolean {
+  return (status >= 502 && status <= 504) || (status >= 520 && status <= 527) || status === 530
+}
+
 export function destinationGuard(env: Runtime) {
   let last: { destination: ScanDestination; current: () => boolean } | null = null
   let request: Promise<ScanDestination | null> | null = null
@@ -77,7 +87,7 @@ export function destinationGuard(env: Runtime) {
     const valid = () => ticket === generation && server === env.origin() && session.current()
     if (!valid()) return null
     const reply = await env.read('/authenticate/whoami?optional=1')
-    if (!valid()) return null
+    if (!valid() || serverNotReached(reply.status)) return null
     last = null // Any real response supersedes the previous identity, including an unreadable one.
     env.openServer?.set(null)
     let subject: string | null
@@ -171,12 +181,6 @@ export function destinationServer(): string | null {
     return null
   }
 }
-
-/**
- * localStorage: the origin of the server that last said sign-in is off. Any other answer, another server or a sign-out
- * removes it. In sessionStorage it was gone once the app had been closed, and a scan made then could never be sent.
- */
-const OPEN_SERVER_KEY = 'companion-scan-open-server'
 
 const guard = destinationGuard({
   origin: destinationServer,

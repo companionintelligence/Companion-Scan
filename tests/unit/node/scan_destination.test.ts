@@ -263,6 +263,49 @@ test('a scan is listed while the server is away only where it has no accounts, a
   assert.equal(reloaded(account).guard.unanswered(), null)
 })
 
+test('a proxy that answers for a stopped server counts as no answer', async () => {
+  for (const answer of [502, 503, 504, 520, 522, 527, 530]) {
+    const first = context()
+    first.active.session = ''
+    first.active.status = 404
+    first.active.enabled = false
+    const open = await first.guard.prime()
+    assert.ok(open)
+    first.active.status = answer
+    assert.equal(await first.guard.prime(), null)
+    assert.deepEqual(await first.guard.start(), open, `after a ${answer}`)
+    // The app closed and opened again, with the proxy still answering.
+    const { guard, active } = reloaded(first)
+    const taken = await guard.start()
+    assert.deepEqual(taken, open, `opened again after a ${answer}`)
+    assert.ok(taken)
+    assert.equal(guard.known(taken), true)
+    assert.equal(await guard.verify(taken), false, 'nothing is sent on a proxy\'s answer')
+    active.status = 404
+    assert.equal(await guard.verify(taken), true)
+    // The server is back with sign-in on: the scan is held.
+    active.status = 200
+    assert.equal(await guard.verify(taken), false)
+  }
+})
+
+test('a proxy\'s answer keeps a verified native account, and no other', async () => {
+  const { active, guard } = context()
+  const mine = await guard.prime()
+  assert.ok(mine)
+  active.status = 502
+  assert.deepEqual(await guard.start(), mine)
+  assert.equal(await guard.verify(mine), false)
+  active.session = 'new'
+  assert.equal(await guard.start(), null)
+  // A browser's cookie can change without notice, so its account is never assumed.
+  const browser = context()
+  browser.active.session = ''
+  await browser.guard.prime()
+  browser.active.status = 502
+  assert.equal(await browser.guard.start(), null)
+})
+
 test('a reloaded page does not take a server it was not told was open', async () => {
   // A signed-in account: nothing is kept, so a reload offline has no destination.
   const signed = context()

@@ -5,6 +5,7 @@ import { mountScanOutbox } from '../../../src/ui/scan-outbox-ui.ts'
 import type { ScanOutbox, ScanOutboxRecord } from '../../../src/capture/scan-outbox.ts'
 import { forgetDestination, primeDestination } from '../../../src/shared/scan-destination.ts'
 import { PLACE_ACCESS_ENDED } from '../../../src/shared/place-access.ts'
+import { OPEN_SERVER_KEY } from '../../../src/shared/storage-keys.ts'
 import { RETRY_HELD_EVENT } from '../../../src/page-upload-queue.ts'
 
 test('the scanner badge counts only this login and cannot reappear after a delayed read across logout', async t => {
@@ -60,7 +61,7 @@ test('the scanner badge counts only this login and cannot reappear after a delay
 test('the badge counts the scans of a server without accounts while that server is away', async t => {
   const env = globalThis as unknown as { location?: URL, localStorage?: unknown, fetch: typeof fetch }
   const { fetch: previousFetch, localStorage: previousStorage } = env
-  const kept = new Map([['companion-scan-open-server', 'https://home.example']])
+  const kept = new Map([[OPEN_SERVER_KEY, 'https://home.example']])
   const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value) }, removeItem: (key: string) => { kept.delete(key) } }
   Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true, writable: true })
   env.location = new URL('https://home.example')
