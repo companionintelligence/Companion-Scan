@@ -158,7 +158,7 @@ test('a missing python is skipped with a remediation, never an error', async () 
 test('a missing worker script is skipped with a remediation', async () => {
   const dir = await makeTempDir()
   try {
-    const m = await runPanopticScan({ sessionDir: dir, python: '/bin/sh', panopticDir: `${dir}/nope` })
+    const m = await runPanopticScan({ sessionDir: dir, python: process.execPath, panopticDir: `${dir}/nope` })
     assertEquals(m.status, 'skipped')
     assertStringIncludes(m.skippedReason ?? '', 'panoptic_worker.py')
   } finally {
@@ -170,7 +170,7 @@ test('a session with no keyframes is skipped, and says how to fix it', async () 
   const dir = await makeTempDir()
   try {
     await fs.writeFile(`${dir}/panoptic_worker.py`, '')
-    const m = await runPanopticScan({ sessionDir: dir, python: '/bin/sh', panopticDir: dir })
+    const m = await runPanopticScan({ sessionDir: dir, python: process.execPath, panopticDir: dir })
     assertEquals(m.status, 'skipped')
     assertStringIncludes(m.remediation ?? '', 'Stream keyframes')
   } finally {
@@ -203,7 +203,7 @@ test('a worker crash is an error carrying the stderr tail', async () => {
     await fs.writeFile(`${dir}/kf-00000.jpg`, 'x')
     const m = await runPanopticScan({
       sessionDir: dir,
-      python: '/bin/sh',
+      python: process.execPath,
       panopticDir: dir,
       _spawn: () => Promise.resolve({ code: 1, stderr: 'Traceback\ntorch.OutOfMemoryError: CUDA out of memory' }),
     })
@@ -223,7 +223,7 @@ test('exiting 0 while writing nothing is an error, not an empty success', async 
     await fs.writeFile(`${dir}/kf-00000.jpg`, 'x')
     const m = await runPanopticScan({
       sessionDir: dir,
-      python: '/bin/sh',
+      python: process.execPath,
       panopticDir: dir,
       _spawn: () => Promise.resolve({ code: 0, stderr: '' }),
     })
@@ -241,7 +241,7 @@ test('a good run counts things and stuff separately', async () => {
     await fs.writeFile(`${dir}/kf-00000.jpg`, 'x')
     const m = await runPanopticScan({
       sessionDir: dir,
-      python: '/bin/sh',
+      python: process.execPath,
       panopticDir: dir,
       _spawn: async () => {
         await fs.writeFile(`${dir}/panoptic.segments.json`, JSON.stringify({
@@ -301,7 +301,7 @@ test('the frame cap is honoured and passed to the worker', async () => {
     let seenArgs: string[] = []
     await runPanopticScan({
       sessionDir: dir,
-      python: '/bin/sh',
+      python: process.execPath,
       panopticDir: dir,
       maxFrames: 2,
       _spawn: (_bin, args) => {
@@ -354,7 +354,7 @@ test('the default run spawns the worker with no --device at all', async () => {
     let seenArgs: string[] = []
     await runPanopticScan({
       sessionDir: dir,
-      python: '/bin/sh',
+      python: process.execPath,
       panopticDir: dir,
       _spawn: (_bin, args) => {
         seenArgs = args
@@ -381,7 +381,7 @@ test('a non-auto device reaches the worker, indexed CUDA included', async () => 
       let seenArgs: string[] = []
       const m = await runPanopticScan({
         sessionDir: dir,
-        python: '/bin/sh',
+        python: process.execPath,
         panopticDir: dir,
         device,
         _spawn: (_bin, args) => {
@@ -404,7 +404,7 @@ test('an unrecognised device is skipped with a remediation, not handed to torch'
   try {
     const m = await runPanopticScan({
       sessionDir: dir,
-      python: '/bin/sh',
+      python: process.execPath,
       panopticDir: dir,
       device: 'cude' as never,
     })
@@ -448,7 +448,7 @@ test('a good run records which backend actually ran', async () => {
     await fs.writeFile(`${dir}/kf-00000.jpg`, 'x')
     const m = await runPanopticScan({
       sessionDir: dir,
-      python: '/bin/sh',
+      python: process.execPath,
       panopticDir: dir,
       _spawn: async () => {
         await fs.writeFile(`${dir}/panoptic.segments.json`, JSON.stringify({
@@ -477,7 +477,7 @@ test('a failed run still records the backend — that is when it matters most', 
     await fs.writeFile(`${dir}/kf-00000.jpg`, 'x')
     const m = await runPanopticScan({
       sessionDir: dir,
-      python: '/bin/sh',
+      python: process.execPath,
       panopticDir: dir,
       _spawn: () =>
         Promise.resolve({
