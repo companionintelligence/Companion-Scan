@@ -1392,8 +1392,12 @@ async function main() {
   // late status (uploads still draining) must not write the count back; an open
   // stream clears it again.
   let keyframeCountClosed = false
-  // A photo for 3D went out on this walk. The count above is the open session's, and an autosave opens a new one.
-  let walkSentPhotos = false
+  // What the server took of each keyframe session this page opened. latestKeyframeCount is the open session's count
+  // only. It starts again at 0 whenever a session opens, after every autosave that rotates the stream or when Photos for
+  // 3D is turned back on. What the sessions before it sent stays on the server all the same, so Discard reads the sum.
+  const photosSentBySession = new Map<string, number>()
+  let photosSession: string | null = null
+  const walkPhotosSent = (): number => [...photosSentBySession.values()].reduce((sum, sent) => sum + sent, 0)
 
   // The geo indicator and the walk record follow fixes from this walk only.
   geoTracker.onUpdate = (fix) => updateGeoIndicator(fix)
@@ -1976,7 +1980,8 @@ async function main() {
   const cameraRetry = 'Camera timed out. Restart the scan to retry.'
   keyframes = new KeyframeStreamer(provider, {
     objectWalk: () => walkKind === 'object',
-    hold: () => appHasNoServer() || reanchor.recordingHeld || photosPaused || endingScan || finishSheet !== null || cameraTimedOut(),
+    hold: () => appHasNoServer() || reanchor.recordingHeld || photosPaused || endingScan || finishSheet !== null || discardAsks !== null ||
+      cameraTimedOut(),
     runId: () => store.arRunId,
   })
   const arOverlay = new AROverlay(store, use8thWall, provider)
@@ -3031,7 +3036,9 @@ async function main() {
     if (refused) overlay.setStatus(refused, 'sticky')
     if (s.active) keyframeCountClosed = false
     if (!keyframeCountClosed) latestKeyframeCount = s.sent
-    if (s.sent > 0) walkSentPhotos = true
+    // A closed session's status names none, and its count (held frames sent late included) is still that session's.
+    photosSession = s.sessionId ?? photosSession
+    if (photosSession) photosSentBySession.set(photosSession, Math.max(photosSentBySession.get(photosSession) ?? 0, s.sent))
     // More's Photos for 3D switch (#stream-btn) and the count beside it, which the headset panel reads, and the Sending sheet.
     walkMore?.refresh()
     const countEl = document.getElementById('stream-count')
@@ -4063,9 +4070,10 @@ async function main() {
     discardAsks = 'open'
     // A save still on its way counts as saved: Discard can't call back an upload the server is taking.
     const saved = Boolean(sessionScanEntry?.scanFilename || pendingAutosaveEntry)
+    const photos = walkPhotosSent() + kfStreamer.waiting
     const discard = await confirmSheet(document, {
       title: WALK_COPY.discardTitle,
-      body: discardBody(walkDetections().size, walkSentPhotos ? walkServerName() : '', headsetGuidance() ? 'headset' : 'phone'),
+      body: discardBody(walkDetections().size, walkServerName(), photos, headsetGuidance() ? 'headset' : 'phone'),
       action: WALK_COPY.discard,
       keep: xrEnded ? 'Back to review' : WALK_COPY.keepScanning,
       also: saved ? discardSavedLine(walkServerName()) : undefined,
@@ -4309,6 +4317,8 @@ async function main() {
   document.getElementById('start-screen')?.remove()
   settleFirstWalk(true)
   // The camera's walk begins: the Recording timer starts now and the coach takes over from the loading line (A09).
+  photosSentBySession.clear()
+  photosSession = null
   roomSweep.reset()
   roomPhotoViews.reset()
   noServerPhotoLines.reset()
