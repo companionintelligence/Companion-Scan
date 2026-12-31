@@ -101,10 +101,16 @@ def fit_completion(points, faces, base_count, max_faces, *, already_bounded=Fals
     return points[used].astype("f4"), indices.reshape(-1, 3)
 
 
-def valid_gain(folder, frames, source, faces, points, triangles, *, allow_equal=False):
+def valid_gain(folder, frames, source, faces, points, triangles, *, allow_equal=False, preserve_samples=False):
     baseline, proposed = [], []
-    before = detail.first_hits(folder, frames, source, faces, coverage=baseline)
-    after = detail.first_hits(folder, frames, points, triangles, coverage=proposed)
+    old, new = [], []
+    before = detail.first_hits(folder, frames, source, faces, coverage=baseline,
+                               **({'masks': old} if preserve_samples else {}))
+    after = detail.first_hits(folder, frames, points, triangles, coverage=proposed,
+                              **({'masks': new} if preserve_samples else {}))
+    if preserve_samples and (len(old) != len(new) or any(
+            a.shape != b.shape or (a & ~b).any() for a, b in zip(old, new))):
+        return False
     return (len(baseline) == len(proposed)
             and all(new >= old for old, new in zip(baseline, proposed))
             and (detail.improves(before, after) or (allow_equal and before == after)))
@@ -145,7 +151,7 @@ def add_followup(folder, frames, support, base, followup, fixed, accepted, excha
 
 
 def complete_detail(folder, frames, support, v, faces, colors, base_count, max_faces,
-                    *, followup=(), accepted=None, floor=(), sweep=(), guide=None, metadata=None):
+                    *, followup=(), accepted=None, floor=(), sweep=(), parallax=(), guide=None, metadata=None):
     """Test the assembled, quantized mesh against the currently accepted result."""
     fallback = v, faces, colors
     # A prior budget contraction may have reordered the base. Leave it alone.
@@ -223,6 +229,16 @@ def complete_detail(folder, frames, support, v, faces, colors, base_count, max_f
             if (valid_gain(folder / 'sweep', sweep, *fixed[:2], points, triangles)
                     and all(valid_gain(path, views, *fixed[:2], points, triangles, allow_equal=True)
                             for path, views in groups)):
+                if parallax:
+                    from open3d_parallax import refine
+                    checks = [(folder / 'parallax', parallax), (folder / 'sweep', sweep), *groups]
+                    updated = refine(checks, fixed[:2], proposal, max_faces, support)
+                    if updated is not None and all(
+                            valid_gain(path, views, points, triangles, *updated, allow_equal=i > 0, preserve_samples=True)
+                            for i, (path, views) in enumerate(checks)):
+                        points, triangles = updated
+                        if metadata is not None:
+                            metadata.update(parallaxFrames=len(parallax))
                 distance, ids = support.query(points)
                 missing = distance > .055
                 ids[missing] = support.n

@@ -48,13 +48,15 @@ def measured_rays(folder, frames):
         yield o3d.core.Tensor(rays), depth[y, x] * 0.001
 
 
-def first_hits(folder, frames, points, faces, *, visible=None, coverage=None):
+def first_hits(folder, frames, points, faces, *, visible=None, coverage=None, masks=None):
     mesh = scene(points, faces)
     hits = close = wrong = 0
     for rays, z in measured_rays(folder, frames):
         cast = mesh.cast_rays(rays, nthreads=2)
         t = cast["t_hit"].numpy()
         measured = np.isfinite(t)
+        if masks is not None:
+            masks.append(measured)
         if visible is not None:
             visible[cast["primitive_ids"].numpy()[measured]] = True
         error = np.abs(t[measured] - z[measured])

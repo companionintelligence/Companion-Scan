@@ -183,26 +183,28 @@ def calibrated_depth(folder, i, frame):
     return pose, depth
 
 
-def followup_depth(folder, *, floor=False, sweep=False):
-    path = folder / ('sweep' if sweep else 'floor' if floor else 'followup')
+def followup_depth(folder, *, floor=False, sweep=False, parallax=False):
+    path = folder / ('parallax' if parallax else 'sweep' if sweep else 'floor' if floor else 'followup')
     if not path.is_dir():
         return []
     frames = json.loads((path / 'frames.json').read_text())
-    if not 2 <= len(frames) <= (18 if sweep else 4 if floor else 12):
+    if not 2 <= len(frames) <= (18 if sweep or parallax else 4 if floor else 12):
         raise ValueError("Invalid supplemental frame count")
     for i, frame in enumerate(frames):
         pose, _ = calibrated_depth(path, i, frame)
         if floor and pose[1, 2] < .70:
             raise ValueError('Expected downward depth')
-        if not floor and pose[1, 2] > -.85:
+        if parallax and not -.85 <= pose[1, 2] < -.70:
+            raise ValueError("Expected oblique depth")
+        if not floor and not parallax and pose[1, 2] > -.85:
             raise ValueError("Expected upward depth")
     return frames
 
 
-def optional_depth(folder, *, floor=False, sweep=False):
+def optional_depth(folder, *, floor=False, sweep=False, parallax=False):
     """A rejected return must never suppress the original calibrated walk."""
     try:
-        return followup_depth(folder, floor=floor, sweep=sweep)
+        return followup_depth(folder, floor=floor, sweep=sweep, parallax=parallax)
     except (OSError, TypeError, ValueError, OverflowError, KeyError):
         return []
 
@@ -243,7 +245,8 @@ def integrate(folder, frames, support, voxel_m):
     points, triangles, colors = complete_detail(
         folder, frames, support, points, triangles, colors, len(faces), MAX_FACES,
         followup=optional_depth(folder), accepted=accepted, floor=optional_depth(folder, floor=True),
-        sweep=optional_depth(folder, sweep=True), guide=guide, metadata=metadata)
+        sweep=optional_depth(folder, sweep=True), parallax=optional_depth(folder, parallax=True),
+        guide=guide, metadata=metadata)
     points.astype('<f4').tofile(folder/'vertices.f32')
     colors.astype('<u4').tofile(folder/'colors.u32')
     triangles.astype('<u4').tofile(folder/'faces.u32')
