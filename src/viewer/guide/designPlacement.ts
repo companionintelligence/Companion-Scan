@@ -92,7 +92,7 @@ export function placementTools(
     if (!d || !plan || store.busy()) return 'Wait for Memory or reload this design.'
     return anchorIssue(d, plan) || (store.dirty() ? 'Save design before placing this layout.' : '')
   }
-  function binding(focus?: string) {
+  function binding(focus?: string, furnished = false) {
     const plan = editor.plan()
     if (!plan || issue()) return
     end()
@@ -103,6 +103,7 @@ export function placementTools(
       plan,
       record,
       focus,
+      furnished,
       current: () => editor.active() && record === editor.record() && editor.plan() === plan,
       invalidate: () => {
         failed = true

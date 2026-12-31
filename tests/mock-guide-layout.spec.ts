@@ -1,5 +1,7 @@
+import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
 import { join } from 'node:path'
+import { importRoom } from '../src/viewer/guide/reconstruction-import.ts'
 import { roomFile } from './support/guide-room.ts'
 import { memoryFixture } from './support/guide-design.ts'
 
@@ -168,4 +170,84 @@ test('an imported room keeps all four views reachable on a small phone', async (
     if (width === 1280) await capture(editor, 'import')
   }
   expect(await page.evaluate(() => window.anchorReview.calls)).not.toContain('room-save')
+})
+
+test('furnished proposals stay local and export only relative, editable furniture', async ({
+  page,
+  baseURL,
+}) => {
+  const editor = await open(page, baseURL!)
+  const btn = (name: string) => editor.getByRole('button', { name, exact: true })
+  const view = btn('Furnished view')
+  await expect(view).toHaveAttribute('aria-pressed', 'false')
+  await view.click()
+  await expect(view).toHaveAttribute('aria-pressed', 'true')
+  await expect(editor.locator('.sg-help')).toContainText('Illustrative finishes')
+  await btn('Fit room').click()
+  await capture(editor, 'furnished')
+  const exportButton = btn('Export furniture')
+  let count = 0
+  editor.on('download', () => count++)
+  editor.once('dialog', (dialog) => dialog.dismiss())
+  await exportButton.click()
+  await expect(exportButton).toBeEnabled()
+  expect(count).toBe(0)
+  editor.once('dialog', (dialog) => dialog.accept())
+  const ready = editor.waitForEvent('download')
+  await exportButton.click()
+  const file = await ready
+  expect(file.suggestedFilename()).toBe('proposed-furniture.glb')
+  const data = await readFile(await file.path())
+  expect(data.subarray(0, 4).toString()).toBe('glTF')
+  expect(() => importRoom(new Uint8Array(data).buffer)).toThrow()
+  const json = data.subarray(20, 20 + data.readUInt32LE(12)).toString()
+  const model = JSON.parse(json)
+  const scene = model.scenes[model.scene]
+  expect(scene.extras).toMatchObject({ measured: false, units: 'metres' })
+  expect(scene.nodes).toHaveLength(6)
+  const pieces = scene.nodes.map((n: number) => model.nodes[n])
+  expect(pieces[0].matrix?.slice(12, 15) ?? [0, 0, 0]).toEqual([0, 0, 0])
+  expect(pieces[1].matrix[12]).toBeCloseTo(1)
+  for (const piece of pieces) {
+    expect(piece.extras.proposed).toBe(true)
+    expect(piece.children.length).toBeGreaterThan(1)
+  }
+  expect(json).not.toMatch(
+    /Island layout|registration|kitchen|marks|notes|scope|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}/i,
+  )
+  for (const key of ['textures', 'images', 'cameras']) expect(model[key]).toBeUndefined()
+  expect(model.buffers[0].uri).toBeUndefined()
+  await view.click()
+  await expect(view).toHaveAttribute('aria-pressed', 'false')
+  expect(await page.evaluate(() => window.anchorReview.calls)).not.toContain('design-save')
+})
+
+test('revocation cancels a pending editable export', async ({ page, baseURL }) => {
+  const editor = await open(page, baseURL!)
+  // Hold the binary writer, independent of Vite or release chunk names.
+  await editor.evaluate(() => {
+    FileReader.prototype.readAsArrayBuffer = function (blob: Blob) {
+      document.body.dataset.writing = 'true'
+      document.addEventListener(
+        'finish-export',
+        async () => {
+          Object.defineProperty(this, 'result', { value: await blob.arrayBuffer() })
+          this.dispatchEvent(new ProgressEvent('loadend'))
+        },
+        { once: true },
+      )
+    }
+    URL.createObjectURL = () => {
+      document.body.dataset.downloaded = 'true'
+      return 'blob:disabled'
+    }
+  })
+  editor.once('dialog', (dialog) => dialog.accept())
+  await editor.getByRole('button', { name: 'Export furniture' }).click()
+  await expect(editor.locator('body')).toHaveAttribute('data-writing', 'true')
+  await page.evaluate(() => window.anchorReview.revoke())
+  await expect(editor.getByText('This review has ended.')).toBeVisible()
+  await editor.evaluate(() => document.dispatchEvent(new Event('finish-export')))
+  await editor.waitForTimeout(250)
+  expect(await editor.locator('body').getAttribute('data-downloaded')).toBeNull()
 })

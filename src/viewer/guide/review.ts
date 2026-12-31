@@ -262,7 +262,9 @@ export function openReview() {
           design.anchor?.prompt() ||
           (design.placing()
             ? 'Tap the plan to move the selected item.'
-            : 'What if · Proposed only. Orange highlights possible conflicts.')
+            : design.furnished()
+              ? 'What if · Illustrative finishes. Orange marks conflicts. Gold panels show clearance.'
+              : 'What if · Proposed only. Orange highlights possible conflicts.')
         return
       }
       help.textContent =
@@ -446,6 +448,7 @@ export function openReview() {
     }
     if (selection.dialogue?.design) {
       design = designPanel({
+        webgl: !!stage3d,
         api: selection.dialogue.design,
         ...(selection.dialogue.room && {
           placement: {

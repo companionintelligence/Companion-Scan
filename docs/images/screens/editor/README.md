@@ -38,6 +38,8 @@ A [**3D room**](import.png) needs a separate source of geometry. Follow [Save an
 
 ## 2. Try a change
 
+[Furnished view](furnished.png) shows illustrative finishes. [See how to edit the pieces in Blender](../../../product/EDITABLE_DESIGN.md).
+
 Select **What if** and choose a layout. Use **Fit room** to see depth, **Top view** to judge the floor space and **Face guide** for a conversation. Numbered circles are floor references. The furniture belongs to the proposed layout. Confirm obstacles and clearances on site.
 
 | Fit room | Top view |

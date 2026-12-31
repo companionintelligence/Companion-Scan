@@ -553,4 +553,9 @@ export function designStore(api: DesignAPI, current: () => boolean, changed: () 
     state: () => state,
   }
 }
-export type Proposal = { items: DesignItem[]; focus?: string; report: ReturnType<typeof auditLayout> }
+export type Proposal = {
+  furnished?: boolean
+  items: DesignItem[]
+  focus?: string
+  report: ReturnType<typeof auditLayout>
+}
