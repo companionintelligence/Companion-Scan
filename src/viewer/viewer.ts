@@ -310,6 +310,7 @@ import { liveScanPlacementPatches } from '../world/scan-placement.ts'
 import { aboutScanName, ownScanName, shownScanName, type ScanNameAbout } from '../world/scan-name.ts'
 import type { NeighbourMatchAnswer } from '../world/neighbour-match.ts'
 import { followTheme } from '../ui/theme.ts'
+import { followSystemBars } from '../ui/system-bars.ts'
 import { matrixOf } from './stitch-session'
 import { matricesClose, plainServerError } from './transform-tools'
 import { scanARPlugin, type NativeSplat } from '../ar/native-bridge.ts'
@@ -11529,6 +11530,7 @@ function mountLineUpHost(): void {
   if (!LINE_UP_ON) return
   document.body.classList.add('page-scan', 'line-up-body')
   followTheme()
+  followSystemBars()
   lineUpView = mountLineUpView(document, lineUpHost())
 }
 
