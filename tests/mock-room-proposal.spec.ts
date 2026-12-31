@@ -37,6 +37,22 @@ test('a shared Place link never hands a token to the local proposal picker', asy
   await expect(page.locator('[href="/room-proposal.html"]')).toHaveCount(0)
 })
 
+test('Android can pick a room reported as generic binary and only validated bytes open', async ({ page }) => {
+  await page.goto('/room-proposal.html')
+  async function pick(buffer: Buffer) {
+    const dialog = page.waitForEvent('filechooser')
+    await page.locator('#open').click()
+    const chooser = await dialog
+    expect(await chooser.element().getAttribute('accept')).toBeNull()
+    await chooser.setFiles({ name: 'room.glb', mimeType: 'application/octet-stream', buffer })
+  }
+  await pick(Buffer.from('invalid binary'))
+  await expect(page.locator('#status')).toContainText('Could not open this file')
+  await expect(page.locator('canvas')).toHaveCount(0)
+  await pick(readFileSync(fixture))
+  await expect(page.locator('#counts')).toHaveText('1 movable · 1 fixed')
+})
+
 for (const [width, height] of [
   [1440, 900],
   [390, 844],

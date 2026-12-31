@@ -15,7 +15,8 @@
       <span class="badge">Local only</span>
       <button type="button" id="another" hidden>Open another</button>
       <button type="button" id="export" class="primary" hidden>Export copy</button>
-      <input id="file" type="file" accept=".glb,model/gltf-binary" hidden />
+      <!-- Android can classify room.glb as generic binary. Validate its bytes after selection. -->
+      <input id="file" type="file" hidden />
     </header>
 
     <main id="intro">
