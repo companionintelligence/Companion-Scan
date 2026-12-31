@@ -49,18 +49,18 @@ test.describe('FTUE: Home\'s ways in', () => {
     await expect(video).toBeVisible()
     await expect(photos).toBeVisible()
 
-    // Scan a room is pinned in Home's foot, and Video and Photos are among the ways to scan above it.
-    await expect(scan).toHaveText(/^Scan a room/)
+    // All in the grid at Home's foot: Scan a room is the Space tile, and Photos and Video share the Media tile.
+    await expect(scan).toHaveText(/^Space\s*Scan a room/)
     await expect(page.locator('#start-screen .fp-pinned #start-ar-btn')).toHaveCount(1)
     await expect(page.locator('#home-ways #home-way-video')).toHaveCount(1)
     await expect(page.locator('#home-ways #home-way-photos')).toHaveCount(1)
-    await expect(video.locator('.fp-row-title')).toHaveText('Video')
-    await expect(photos.locator('.fp-row-title')).toHaveText('Photos')
+    await expect(video.locator('.fp-way-title')).toHaveText('Video')
+    await expect(photos.locator('.fp-way-title')).toHaveText('Photos')
 
-    // The design's tap targets: a 52 px button, and rows of at least 56 px.
+    // The tap targets: a tile of at least 52 px, and its parts of at least 48 px.
     expect((await scan.boundingBox())!.height).toBeGreaterThanOrEqual(52)
-    expect((await video.boundingBox())!.height).toBeGreaterThanOrEqual(56)
-    expect((await photos.boundingBox())!.height).toBeGreaterThanOrEqual(56)
+    expect((await video.boundingBox())!.height).toBeGreaterThanOrEqual(48)
+    expect((await photos.boundingBox())!.height).toBeGreaterThanOrEqual(48)
 
     expect(await video.evaluate((el) => el.tagName)).toBe('BUTTON')
     expect(await photos.evaluate((el) => el.tagName)).toBe('BUTTON')
@@ -88,8 +88,8 @@ test.describe('FTUE: Home\'s ways in', () => {
     await expect(scan).toBeEnabled({ timeout: 30_000 })
     await expect(scan).not.toHaveAttribute('aria-busy', 'true')
     // The "Preparing…" line is words for a screen reader while the button can't be pressed. Once it can, the button
-    // is named Scan a room and nothing else.
-    await expect(scan).toHaveAccessibleName('Scan a room')
+    // is named by its tile and what it does, and nothing else.
+    await expect(scan).toHaveAccessibleName('Space Scan a room')
   })
 
   test('Scan path starts live AR and points accumulate', async ({ page }) => {

@@ -60,10 +60,9 @@
   background: var(--wrist-glass, linear-gradient(111deg, #ffffff29 53%, transparent 53%)),
     var(--wrist-active, #4fd1b5);
   color: #05232b;
-  border: 1px solid #18836e;
   box-shadow: inset 0 2px 1px #ffffff61, inset 0 -2px 2px #001c2526;
-  font-weight: 700;
 }
+.page-scan .fp-home #start-ar-btn:not(:disabled) :is(.fp-icon, .fp-way-title, .fp-btn-label) { color: inherit; }
 .page-scan .fp-home #start-ar-btn:active:not(:disabled) { filter: brightness(.88); }
 .page-scan .fp-home .fp-home-look {
   background: var(--card);

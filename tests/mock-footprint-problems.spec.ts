@@ -209,8 +209,7 @@ test.describe('when a walk can\'t start', () => {
     expect(await kept(page, 'starts')).toBe('2')
     await page.locator('#cant-start-other').click()
     await expect(cantStart(page)).toHaveCount(0)
-    await expect(page.locator('#home-ways-heading')).toBeInViewport()
-    await expect(page.locator('#home-way-video')).toBeVisible()
+    await expect(page.locator('#home-way-video')).toBeInViewport()
   })
 
   test('A32b: a start that fails once: Try again starts the walk', async ({ page }) => {
@@ -254,8 +253,8 @@ test.describe('when a walk can\'t start', () => {
     await expect(cantStart(page)).toHaveCount(0)
     await expect(page.locator('#upload-choose')).toBeVisible({ timeout: 15_000 })
     await page.goBack()
-    // Home knows the phone now: Tripod is the pinned way and the walks are set apart.
-    await expect(page.locator('#home-use-tripod')).toBeVisible()
+    // Home knows the phone now: Tripod control leads and the walks are set apart.
+    await expect(page.locator('#home-way-tripod')).toHaveClass(/is-lead/)
     await expect(page.locator('#home-ways-off')).toBeVisible()
   })
 

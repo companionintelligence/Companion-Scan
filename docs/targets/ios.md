@@ -31,12 +31,12 @@ is [mobile/README.md](../../mobile/README.md).
   lens, exposure and a motion-blur estimate), exact hit tests (`hitTest`), pose, feature-point and
   hit-grid events, and, on a phone with a LiDAR scanner, its scene depth: with each keyframe in a
   build made with `VITE_ENABLE_KEYFRAME_DEPTH=true`, and as the LiDAR layer below.
-- **The LiDAR layer** (off by default). Where `capabilities()` says `lidar` (ARKit has scene depth),
+- **The LiDAR layer** (on by default). Where `capabilities()` says `lidar` (ARKit has scene depth),
   the start screen offers a **LiDAR depth points** switch. With it on, the plugin sends the
   scanner's depth about twice a second as coloured points with ARKit's confidence, the page keeps
   them (one to a 2 cm cell in each tracking epoch, a million at most), and the scan's GLB carries
   them as the `lidar-points` group, which the editor lists as Depth. The reader, the page, the file
-  and the editor are in [mobile/README.md](../../mobile/README.md#the-lidar-layer-ios-off-by-default);
+  and the editor are in [mobile/README.md](../../mobile/README.md#the-lidar-layer-ios-on-by-default);
   what it keeps and where it goes is in [PRIVACY.md](../operations/PRIVACY.md). Tests:
   `tests/unit/node/lidar_layer_ios.test.ts` (the plugin's source), `tests/unit/node/lidar_layer_glb.test.ts`
   (the file) and `tests/mock-lidar-layer.spec.ts` (a page with the plugin stood in, at an iPhone's

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+  <!-- Companion Scan's own icon: a cube held in a camera's four corners, the mark at the top left of the editor
+       (viewer.html, .editor-symbol) in the editor's mint, #64e7c4. The background, #041620, is added by
+       scripts/generate-icons.mjs. The ink is a square, 161.68 of the 200 x 200 box, centred, and
+       scripts/icon-source/badges.mjs places a badged icon by those numbers (SOURCE_MARK). -->
+  <g transform="translate(11.811 11.811) scale(7.34909)"><path d="M2 8V2h6m8 0h6v6m0 8v6h-6M8 22H2v-6" fill="none" stroke="#64e7c4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="m12 6 5.2 3-5.2 3-5.2-3zM6.8 10.4l4.6 2.7v5.2l-4.6-2.7zm10.4 0-4.6 2.7v5.2l4.6-2.7z" fill="#64e7c4"/></g>
+</svg>

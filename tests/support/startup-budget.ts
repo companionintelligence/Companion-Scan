@@ -151,7 +151,8 @@ import { PHONE_CODE_LABEL, SCAN_QR_LABEL } from '../../src/ui/pair-entry.ts'
  * in the apps. Nothing is left over on the first run: a new line of copy there has to replace one.
  *
  * The shared-room row adds ten words. Keeping experimental person capture off removes seven.
- * Including boot help, the default Home now reaches 123 words in browsers and 150 in the apps.
+ * Including boot help, the default Home then reached 123 words in browsers and 150 in the apps.
+ * On 2026-12-30 the list of ways became four tiles and lost its sentences: 97 words in browsers and 124 in the apps.
  * The first-run copy and its ceiling do not change.
  * The phone apps' first run has its own ceiling, APP_FIRST_RUN_WORDS_MAX.
  */
@@ -421,7 +422,9 @@ export const HOME_MIRRORS = {
   kept: { words: '3D models on this phone (1)', file: 'src/ui/kept-models.ts', anchor: '`3D models on this phone (${models.length})`' },
   /** The scans this phone keeps until the server has them, shown while one waits. */
   outbox: { words: 'Scans on this phone (1)', file: 'src/ui/scan-outbox-ui.ts', anchor: '`Scans on this phone (${waiting})`' },
-  /** The LiDAR switch's state word, Off in the markup and On once turned on (src/main.ts). */
+  /** Home's block button above the grid. */
+  quick: { words: 'Quick capture', file: 'src/ui/fp/home.ts', anchor: "label: 'Quick capture'" },
+  /** The LiDAR switch's state word, On in the markup and Off once turned off (src/main.ts). */
   lidarOn: { words: 'On', file: 'src/main.ts', anchor: "state.textContent = on ? 'On' : 'Off'" },
 } as const
 
@@ -471,7 +474,7 @@ export interface HomeState {
   noServer: boolean
   /** The server's other cards (A33, src/project/server-problem.ts), one at a time; null with none. */
   problem: ServerCard | null
-  /** This phone scans as you walk (liveOn()). Without, A06b1: Whole home and Object set apart, Use a tripod pinned. */
+  /** This phone scans as you walk (liveOn()). Without, A06b1: Space and Object set apart, Tripod control first. */
   live: boolean
   /** The server's answer on building rooms from Tripod, Video and Photos: 'no' adds a line under Photos. */
   rebuilds: 'yes' | 'no' | 'unknown'
@@ -507,7 +510,7 @@ const HOME_SERVER_NAME = 'beta-red'
  * Everything Home says in one state, in reading order: the top bar, the banner, the place and its line, the empty plan,
  * Ways to scan (the ones that can't run here as titles under one reason), the simulated room's link, the kept extras
  * and the pinned button.
- * The rows' second lines in the set-apart group are not shown (app.css `.fp-ways-off`), so only their titles count.
+ * The tiles' second lines in the set-apart group are not shown (app.css `.fp-ways-off`), so only their titles count.
  */
 export function homeText(state: HomeState, extras: HomeExtrasCopy = homeExtrasCopy()): string[] {
   const shown = WAYS.filter((way) => way.id !== 'iphone' || state.iphone)
@@ -523,12 +526,7 @@ export function homeText(state: HomeState, extras: HomeExtrasCopy = homeExtrasCo
     ...(state.read ? [placeMeta(0, 0)] : []),
     HOME_COPY.sharedRoom, HOME_COPY.sharedRoomLine,
     ...(state.read ? [HOME_COPY.emptyPlan] : []),
-    HOME_COPY.ways,
-    ...on.flatMap((way) => [
-      way.title, way.line,
-      ...(way.id === 'photos' && state.rebuilds === 'no' ? [cantRebuildLine(HOME_SERVER_NAME)] : []),
-    ]),
-    ...(off.length ? [...off.map((way) => way.title), HOME_COPY.noLiveScanning] : []),
+    HOME_MIRRORS.quick.words,
     SIMULATION_LINK_LABEL,
     ...(state.lidar === 'hidden' ? [] : [
       extras.lidarLabel,
@@ -538,7 +536,12 @@ export function homeText(state: HomeState, extras: HomeExtrasCopy = homeExtrasCo
     ...(state.kept ? [HOME_MIRRORS.kept.words] : []),
     ...(state.outbox ? [HOME_MIRRORS.outbox.words] : []),
     ...(state.privacy ? [extras.privacy] : []),
-    state.live ? HOME_COPY.scanRoom : HOME_COPY.useTripod,
+    // The grid pinned at the foot, under its heading for a screen reader.
+    HOME_COPY.ways, HOME_COPY.space, HOME_COPY.media,
+    ...on.flatMap((way) => [way.title, way.line]),
+    ...(state.live ? [HOME_COPY.scanRoom] : []),
+    ...(off.length ? [...off.map((way) => way.title), HOME_COPY.noLiveScanning] : []),
+    ...(state.rebuilds === 'no' ? [cantRebuildLine(HOME_SERVER_NAME)] : []),
   ]
 }
 
