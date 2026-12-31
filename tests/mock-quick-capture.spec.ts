@@ -86,6 +86,8 @@ test('Quick capture keeps an offline mark and review private until a matching ow
   await page.locator('#home-quick-capture').click()
   await button(page, 'Inbox').click()
   await expect(page.getByText('No captures yet.')).toBeVisible()
+  // The page of observer-b is gone before the answer changes, so it sends nothing more.
+  await page.goto('about:blank')
   owner = 'observer-a'
   await home()
   await button(page, 'Inbox').click()
@@ -114,8 +116,8 @@ test('Quick capture keeps an offline mark and review private until a matching ow
   expect(deleted).toBe(false)
   await button(page, 'Delete from server and device').click()
   await button(page, 'Delete capture').click()
-  await expect(page.locator('#home-quick-capture')).toBeVisible()
-  expect(deleted).toBe(true)
+  await expect.poll(() => deleted).toBe(true)
+  await expect(page.locator('.fp-observation')).toHaveCount(0)
   await page.locator('#home-quick-capture').click()
   await button(page, 'Inbox').click()
   await expect(page.getByText('No captures yet.')).toBeVisible()

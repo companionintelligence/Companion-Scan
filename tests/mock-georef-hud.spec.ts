@@ -426,7 +426,7 @@ test.describe('the location readout and the Place location panel on a mocked Pla
     await expect(flag).toBeVisible()
     await expect(flag).toContainText('Mirrored placement: 1 scan')
     await expect(flag.getByRole('button', { name: 'Re-place by GPS' })).toBeVisible()
-    expect((await readout(page))[0], 'an older world has no georeference to print').toBe('Local (no georeference)')
+    await expect.poll(async () => (await readout(page))[0], { message: 'an older world has no georeference to print' }).toBe('Local (no georeference)')
     // The scan list says how that scan was placed, and that it is not in the Place frame.
     await expect(page.locator('#scan-list')).toContainText('Placed by GPS and compass, approximate to about 12 m')
     await expect(page.locator('#scan-list')).toContainText('Not in the Place frame')
@@ -494,7 +494,7 @@ test.describe('the location readout and the Place location panel on a mocked Pla
     })
     const pageErrors = await openEditor(page, store)
     // The world does not use the location, so it reads Local: the flag says why and where to put it right.
-    expect((await readout(page))[0]).toBe('Local (no georeference)')
+    await expect.poll(async () => (await readout(page))[0]).toBe('Local (no georeference)')
     const flag = page.locator('#placement-flag')
     await expect(flag).toBeVisible()
     await expect(flag).toContainText('Location is for an earlier alignment')
