@@ -74,6 +74,8 @@ export interface HomeScreenOptions {
   serverName(): string
   /** The scans this phone keeps and hasn't sent, by place and room. */
   waiting(): Promise<WaitingScan[]>
+  /** Whether a scan made now, with no answer from the server, is sent once it answers. Absent: yes. */
+  sendsLater?(): boolean
   /** The rooms those scans bring, which their places may not have yet. */
   waitingRooms?: () => Promise<readonly NewRoom[]>
   /** `POST /projects` with this body, never queued; null when it couldn't be sent or `signal` gave up on it. */
@@ -322,6 +324,7 @@ export function createHomeScreen(options: HomeScreenOptions): HomeScreen {
       noServer: options.noServer(),
       problem: problemNow(),
       serverAddress: options.server().address,
+      sendsLater: options.sendsLater?.() ?? true,
       live: options.live(),
       rebuilds,
       serverName: options.serverName(),

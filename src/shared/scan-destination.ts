@@ -47,7 +47,7 @@ type Runtime = {
   /** Only for checking a change during an asynchronous read. */
   session(): { signed: boolean; current(): boolean }
   read(path: string): Promise<Response>
-  /** The server that last said sign-in is off, kept for this tab through a reload. Only its origin is kept. */
+  /** The server that last said sign-in is off, kept through a reload and a restart of the app. Only its origin is kept. */
   openServer?: { get(): string | null; set(server: string | null): void }
 }
 
@@ -129,8 +129,9 @@ export function destinationGuard(env: Runtime) {
   // unchanged, verified native credential, or this server saying sign-in is
   // off, which leaves no account to change. Each send asks the server again,
   // so a server that turned sign-in on since holds the scan. Every walk ends
-  // in a reload, so the open server's answer is also kept for this tab: a
-  // second walk started offline after a save gets it too.
+  // in a reload, and the app may be opened while its server is away, so the
+  // open server's answer is also kept on this device: a walk started offline
+  // after either gets it too.
   async function start(): Promise<ScanDestination | null> {
     const ticket = generation
     const server = env.origin()
@@ -138,14 +139,26 @@ export function destinationGuard(env: Runtime) {
     if (ticket !== generation || server !== env.origin()) return null
     const result = await prime()
     if (ticket !== generation || server !== env.origin()) return null
-    if (result) return result
+    return result ?? unanswered()
+  }
+  /** What a walk started now is bound to while the server doesn't answer, or null: its scan then stays on this device. */
+  function unanswered(): ScanDestination | null {
     const known = capture()
     if (known) return env.session().signed || known.subject === null ? known : null
     if (env.session().signed) return null
     const open = env.openServer?.get() ?? null
-    return open !== null && open === server ? { server: open, subject: null } : null
+    return open !== null && open === env.origin() ? { server: open, subject: null } : null
   }
-  return { prime, start, capture, verify, current, forget, pending: () => request }
+  /**
+   * Whether a kept scan is this server's and this person's as far as the phone knows, to list and count it while the
+   * server is away. Never enough to send it: that takes the server's answer ({@link verify}).
+   */
+  function known(expected: ScanDestination): boolean {
+    if (current(expected)) return true
+    const taken = unanswered()
+    return !!expected && !!taken && sameDestination(taken, expected)
+  }
+  return { prime, start, capture, verify, current, known, unanswered, forget, pending: () => request }
 }
 
 /** The origin of the Scan server the app uses now, or null with none. */
@@ -159,7 +172,10 @@ export function destinationServer(): string | null {
   }
 }
 
-/** sessionStorage: the origin of the server that last said sign-in is off in this tab. */
+/**
+ * localStorage: the origin of the server that last said sign-in is off. Any other answer, another server or a sign-out
+ * removes it. In sessionStorage it was gone once the app had been closed, and a scan made then could never be sent.
+ */
 const OPEN_SERVER_KEY = 'companion-scan-open-server'
 
 const guard = destinationGuard({
@@ -177,15 +193,15 @@ const guard = destinationGuard({
   openServer: {
     get: () => {
       try {
-        return globalThis.sessionStorage?.getItem(OPEN_SERVER_KEY) ?? null
+        return globalThis.localStorage?.getItem(OPEN_SERVER_KEY) ?? null
       } catch {
         return null
       }
     },
     set: (server) => {
       try {
-        if (server === null) globalThis.sessionStorage?.removeItem(OPEN_SERVER_KEY)
-        else globalThis.sessionStorage?.setItem(OPEN_SERVER_KEY, server)
+        if (server === null) globalThis.localStorage?.removeItem(OPEN_SERVER_KEY)
+        else globalThis.localStorage?.setItem(OPEN_SERVER_KEY, server)
       } catch {
         // No storage: the answer lasts until the next reload, as it did before.
       }
@@ -195,6 +211,8 @@ const guard = destinationGuard({
 export const startDestination = guard.start
 export const captureDestination = guard.capture
 export const destinationCurrent = guard.current
+export const destinationKnown = guard.known
+export const unansweredDestination = guard.unanswered
 /** Join a check already in progress without starting a new login lookup.
  * The caller must still recheck its original session and destination. */
 export const pendingDestination = guard.pending

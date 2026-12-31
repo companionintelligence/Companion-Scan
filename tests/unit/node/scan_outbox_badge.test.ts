@@ -56,3 +56,30 @@ test('the scanner badge counts only this login and cannot reappear after a delay
   assert.equal(button.textContent, 'Scans on this phone (1)')
   assert.equal(button.hidden, false)
 })
+
+test('the badge counts the scans of a server without accounts while that server is away', async t => {
+  const env = globalThis as unknown as { location?: URL, localStorage?: unknown, fetch: typeof fetch }
+  const { fetch: previousFetch, localStorage: previousStorage } = env
+  const kept = new Map([['companion-scan-open-server', 'https://home.example']])
+  const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value) }, removeItem: (key: string) => { kept.delete(key) } }
+  Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true, writable: true })
+  env.location = new URL('https://home.example')
+  env.fetch = async () => { throw new TypeError('Failed to fetch') }
+  t.after(() => {
+    forgetDestination()
+    env.fetch = previousFetch
+    delete env.location
+    Object.defineProperty(globalThis, 'localStorage', { value: previousStorage, configurable: true, writable: true })
+  })
+  const button = { hidden: true, textContent: '', addEventListener() {} }
+  const ui = { defaultView: new EventTarget(), getElementById: () => button } as unknown as Document
+  const rows = [
+    { state: 'queued', destination: { server: 'https://home.example', subject: null } },
+    { state: 'queued', destination: { server: 'https://home.example', subject: 'A' } },
+    { state: 'queued', destination: { server: 'https://other.example', subject: null } },
+  ] as ScanOutboxRecord[]
+  mountScanOutbox({ list: async () => rows, subscribe: () => () => {} } as unknown as ScanOutbox, () => {}, ui)
+  await tick()
+  assert.equal(button.textContent, 'Scans on this phone (1)')
+  assert.equal(button.hidden, false)
+})

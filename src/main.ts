@@ -212,7 +212,7 @@ import { walkLiveRoom } from './rtc/live-room.ts'
 import { registerPWA } from './pwa'
 import { installPageUploadQueue, RETRY_HELD_EVENT, type QueueNotice } from './page-upload-queue.ts'
 import { PLACE_ACCESS_ENDED, legacyWalkAccess } from './shared/place-access.ts'
-import { localCaptureOwner, startDestination, verifyDestination, destinationCurrent, captureDestination, primeDestination, placeOwnerHeaders, type ScanDestination } from './shared/scan-destination.ts'
+import { localCaptureOwner, startDestination, verifyDestination, destinationCurrent, destinationKnown, unansweredDestination, captureDestination, primeDestination, placeOwnerHeaders, type ScanDestination } from './shared/scan-destination.ts'
 import { addBoundRoom, openScanOutbox } from './capture/scan-outbox-page.ts'
 import { forgetWalks, type ForgetOptions } from './capture/walk-records.ts'
 import { sayFramesFromBeforeLaunch, showQueueNotice } from './ui/queue-notice.ts'
@@ -889,6 +889,7 @@ async function main() {
       rebuilds: () => (appHasNoServer() ? Promise.resolve('unknown' as const) : serverBuilds3d()),
       serverName: () => serverName(new URL(apiUrl('/'), location.href).href),
       waiting: () => unsentScans(projectStore),
+      sendsLater: () => unansweredDestination() !== null,
       waitingRooms: async () => {
         await outboxOpened
         return waitingRooms()
@@ -5763,10 +5764,11 @@ async function dropScansHere(sessionIds: readonly string[]): Promise<number> {
 let outboxScanName: (row: ScanOutboxRecord) => Promise<string | null> = async () => null
 
 // Queued scans stay on the device. Only show an account-bound scan under
-// its verified destination. A legacy unbound item may be managed by date
+// its verified destination. One of a server without accounts shows while
+// that server is away too. A legacy unbound item may be managed by date
 // and size, but must not look up a place or reveal a room name.
 function visibleOutboxRow(row: ScanOutboxRecord): boolean {
-  return !row.destination || destinationCurrent(row.destination)
+  return !row.destination || destinationKnown(row.destination)
 }
 
 /**
@@ -5789,7 +5791,7 @@ function openOutboxPage(back = 'Back', closed?: () => void): void {
       return result
     },
     subscribe: (listener) => outbox.subscribe(listener),
-    nameOf: async (row) => row.destination && destinationCurrent(row.destination) ? outboxScanName(row) : null,
+    nameOf: async (row) => row.destination && destinationKnown(row.destination) ? outboxScanName(row) : null,
     server: () => serverName(new URL(apiUrl('/'), location.href).href),
     now: () => Date.now(),
     back,
@@ -5809,7 +5811,7 @@ function scanServerOrigin(): string {
 
 /** The rooms the scans on this phone bring to their places. None before the outbox is open. */
 async function waitingRooms(): Promise<NewRoom[]> {
-  return scanOutbox ? waitingRoomsOf((await scanOutbox.list().catch(() => [])).filter(row => row.destination && destinationCurrent(row.destination))) : []
+  return scanOutbox ? waitingRoomsOf((await scanOutbox.list().catch(() => [])).filter(row => row.destination && destinationKnown(row.destination))) : []
 }
 
 /**
@@ -5819,7 +5821,7 @@ async function waitingRooms(): Promise<NewRoom[]> {
  */
 async function unsentScans(projectStore: ProjectStore): Promise<WaitingScan[]> {
   if (!scanOutbox) return []
-  const rows = (await scanOutbox.list()).filter(row => row.destination && destinationCurrent(row.destination) && rowGoesLater(row))
+  const rows = (await scanOutbox.list()).filter(row => row.destination && destinationKnown(row.destination) && rowGoesLater(row))
   return Promise.all(rows.map(async (row): Promise<WaitingScan> => {
     const entry = row.scanKey ? await projectStore.getScan(row.scanKey).catch(() => null) : null
     return { projectId: rowPlace(row, entry), areaId: rowArea(row, entry), ...(row.state === 'uploading' ? { sending: true } : {}), ...(scanWaits(row) ? { waits: true } : {}) }

@@ -6,7 +6,7 @@
 import type { ScanOutbox, ScanOutboxRecord } from '../capture/scan-outbox.ts'
 import { SCAN_SERVER_CHANGE_EVENT } from '../shared/api-base.ts'
 import { PLACE_ACCESS_ENDED } from '../shared/place-access.ts'
-import { captureDestination, destinationCurrent, primeDestination } from '../shared/scan-destination.ts'
+import { captureDestination, destinationKnown, primeDestination } from '../shared/scan-destination.ts'
 import { RETRY_HELD_EVENT } from '../page-upload-queue.ts'
 
 const BUTTON_ID = 'scan-outbox-btn'
@@ -29,10 +29,11 @@ export function mountScanOutbox(outbox: ScanOutbox, open: () => void, doc: Docum
     const rows = notSent(await outbox.list())
     if (ticket !== revision) return
     // Share the pending identity check with the outbox at startup. A cached
-    // count is never a grant, even if IndexedDB resolves after sign-out.
+    // count is never a grant, even if IndexedDB resolves after sign-out. With
+    // no answer, the scans of a server without accounts still count.
     if (rows.some(row => row.destination) && !captureDestination()) await primeDestination()
     if (ticket !== revision) return
-    const waiting = rows.filter(row => !row.destination || destinationCurrent(row.destination)).length
+    const waiting = rows.filter(row => !row.destination || destinationKnown(row.destination)).length
     if (!waiting) return clear()
     button.textContent = `Scans on this phone (${waiting})`
     button.hidden = false
