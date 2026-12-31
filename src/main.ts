@@ -4223,11 +4223,11 @@ async function main() {
   document.getElementById('start-screen')?.remove()
   settleFirstWalk(true)
   // The camera's walk begins: the Recording timer starts now and the coach takes over from the loading line (A09).
+  photosSentBySession.clear()
+  photosSession = null
   roomSweep.reset()
   roomPhotoViews.reset()
   noServerPhotoLines.reset()
-  photosSentBySession.clear()
-  photosSession = null
   walkStartedAt = performance.now()
   cameraHud?.show()
   const cameraBar = cameraHud?.element.querySelector('.fp-cam-top')

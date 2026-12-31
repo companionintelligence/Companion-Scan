@@ -252,8 +252,9 @@ test('keyframes are not taken while it is held, and each carries the run the sto
   const made = main.slice(main.indexOf('keyframes = new KeyframeStreamer(provider, {'))
   const options = made.slice(0, made.indexOf('\n  })'))
   // More's Pause photos (wave 29's A14) holds them too. So does the Finish sheet: on a real walk 14 of 92 photos were
-  // taken after the tap on Finish, with the phone already pointing at the floor.
-  assert.match(options, /hold: \(\) => appHasNoServer\(\) \|\| reanchor\.recordingHeld \|\| photosPaused \|\| endingScan \|\| finishSheet !== null \|\| cameraTimedOut\(\),/)
+  // taken after the tap on Finish, with the phone already pointing at the floor. Discard this scan? holds them while it
+  // asks, so what it says stays on the server is still all there is when the person taps.
+  assert.match(options, /hold: \(\) => appHasNoServer\(\) \|\| reanchor\.recordingHeld \|\| photosPaused \|\| endingScan \|\| finishSheet !== null \|\| discardAsking \|\|\n\s+cameraTimedOut\(\),/)
   assert.match(options, /runId: \(\) => store\.arRunId,/)
 })
 

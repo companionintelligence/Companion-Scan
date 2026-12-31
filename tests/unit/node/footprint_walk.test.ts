@@ -101,7 +101,7 @@ test('Discard counts the photos kept on the phone and holds photos for 3D while 
   assert.match(ask, /discardAsking = true\n[\s\S]*confirmSheet\(document,[\s\S]*\} finally \{\n\s+discardAsking = false\n/)
   assert.match(main, /hold: \(\) => [^\n]*finishSheet !== null \|\| discardAsking \|\|/)
   // Each walk counts its own sessions: the tally starts again where the walk's other counts do.
-  assert.match(main, /noServerPhotoLines\.reset\(\)\n\s+photosSentBySession\.clear\(\)\n\s+photosSession = null\n\s+walkStartedAt = performance\.now\(\)/)
+  assert.match(main, /store\.startArRun\(\)[\s\S]{0,700}photosSentBySession\.clear\(\)\n\s+photosSession = null\n\s+roomSweep\.reset\(\)/)
 })
 
 test('the question on an unsure find takes a or an, and a name in capitals keeps them', () => {
