@@ -80,7 +80,7 @@ test('a viewer link may inspect the current room without a PNG action', async ({
   await expect(page.locator('#viewport > #viewer-canvas')).toBeVisible()
 })
 
-test('an editor link cannot save a local image or bypass the layer guard', async ({ page }) => {
+test('an editor link cannot save a local image', async ({ page }) => {
   await sampleHome(page, {
     world: { members: [{ memberId: 'editor', role: 'editor', token: 'editor-key' }] },
     share: { status: 200, json: { role: 'editor' } },
@@ -88,13 +88,6 @@ test('an editor link cannot save a local image or bypass the layer guard', async
   await openSampleHome(page, '&token=editor-key')
   const dialog = await preview(page)
   await expect(dialog.locator('#preview-save')).toBeHidden()
-  await page.keyboard.press('Escape')
-  await page.locator('#show-menu > summary').click()
-  await page.locator('#view-toggle-map-plane').evaluate((input) => {
-    ;(input as HTMLInputElement).checked = true
-  })
-  await page.locator('#preview-open').click()
-  await expect(dialog).toBeHidden()
 })
 
 test('a Place opened without a token waits for its server role before offering a PNG', async ({ page }) => {

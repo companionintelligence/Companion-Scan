@@ -5,6 +5,7 @@
  *   VITE_URL=https://localhost:5199 npx playwright test --project=chromium-mock mock-editor-street-map
  */
 import { test, expect, type Locator, type Page } from '@playwright/test'
+import sharp from 'sharp'
 import { askPage, closeShow, openAsk, openLeftPanel, openShow, showSwitch } from './support/editor-page'
 import { homeWorld, openSampleHome, sampleHome } from './support/sample-home'
 
@@ -69,6 +70,39 @@ for (const viewport of [{ width: 1440, height: 860 }, { width: 390, height: 844 
     await expect(panel).toBeHidden()
   })
 }
+
+test('Scene preview is drawn without the street map, which is back in the editor', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 860 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await sampleHome(page, { world: LOCATED })
+  await tileServer(page)
+  await openSampleHome(page)
+  const panel = page.locator('#map-plane-panel')
+  await panel.getByRole('button', { name: 'Show map' }).click()
+  const credit = panel.getByRole('link', { name: '© Example maps' })
+  await expect(credit).toBeVisible({ timeout: 20_000 })
+  const dialog = page.getByRole('dialog', { name: 'Scene preview' })
+  const picture = async () => {
+    await openShow(page)
+    await page.getByRole('button', { name: 'Scene preview', exact: true }).click()
+    await expect(dialog.locator('canvas')).toBeInViewport()
+    await expect(dialog.locator('#preview-save')).toBeVisible()
+    const shot = await sharp(await dialog.locator('canvas').screenshot()).removeAlpha().raw().toBuffer()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    return shot
+  }
+  const withMapOn = await picture()
+  await expect(credit).toBeVisible()
+  await openShow(page)
+  await expect(showSwitch(page, 'streetMap')).toBeChecked()
+  await showSwitch(page, 'streetMap').uncheck()
+  await expect(panel).toBeHidden()
+  const withMapOff = await picture()
+  // A line's edge may land a shade apart between two drawings.
+  expect(withMapOff.length).toBe(withMapOn.length)
+  expect(withMapOff.filter((value, i) => Math.abs(value - withMapOn[i]!) > 16).length, 'the same picture as with the map switched off').toBe(0)
+})
 
 /** A press in the middle of it, and at each end, reaches it: nothing cuts it off or lies over it. */
 const whole = (item: Locator) => expect.poll(() => item.evaluate((el) => {

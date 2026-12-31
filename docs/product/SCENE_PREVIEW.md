@@ -1,6 +1,6 @@
 # Inspect a scan without the editor panels
 
-In a Place with a visible scan, select **Show → Scene preview**. Finish active tools and save pending edits first. Turn off **Map under the scans** so map imagery stays with its attribution.
+In a Place with a visible scan, select **Show → Scene preview**. Finish active tools and save pending edits first. The street map is left out of the preview and its picture: map imagery stays with its attribution, and it shows where the Place is. It is back when you return to the editor.
 
 | Action | Phone or tablet | Desktop |
 | --- | --- | --- |

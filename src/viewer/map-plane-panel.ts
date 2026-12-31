@@ -243,6 +243,8 @@ export interface EditorMapPlane {
   drawing(): boolean
   /** The person turned it on or off. */
   choose(on: boolean): void
+  /** Takes it out of the scene until the next frame(): for a picture drawn away from its credit. */
+  leaveOut(): void
   /** Before each draw of the 3D view. */
   frame(): void
   /** The server holds `placement` for a scan, from a save here or on the map dialog: a nudge made before it ends. */
@@ -422,6 +424,7 @@ export function createEditorMapPlane(host: EditorMapPlaneHost, doc: Document = d
       driver?.choose(on)
       signature = ''
     },
+    leaveOut: () => driver?.plane.setVisible(false),
     frame() {
       const scene = host.scene()
       const camera = host.camera()

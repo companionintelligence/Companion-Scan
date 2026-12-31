@@ -9578,16 +9578,14 @@ document.getElementById('preview-open')!.addEventListener('click', () => {
   const project = world
   const source = scene
   const permission = shareRole
-  const map = document.getElementById('view-toggle-map-plane') as HTMLInputElement
-  const mapPanel = document.getElementById('map-plane-panel')!
   const current = () => world === project && scene === source && placeIsRead() && !worldLoadFailed &&
     worldGen === generation && companionLoaded === generation && scanDeletionRevision === revision &&
-    scope === placeWriteScope && !!scope?.current() && !scansRefused && !map.checked && mapPanel.hidden === true
+    scope === placeWriteScope && !!scope?.current() && !scansRefused && !mapPlane.drawing()
   if (!DESK_ON || scenePreview || !source || !project) return
-  if (map.checked || !mapPanel.hidden) {
-    say({ message: 'Turn off Map under the scans before opening the preview.', kind: 'err' })
-    return
-  }
+  // The street map stays with its credit, and says where the Place is: the picture is made without it, over the floor
+  // grid it hides. The editor's next frame puts it back.
+  mapPlane.leaveOut()
+  if (groundGrid) groundGrid.visible = floorOn
   if (!current() || !scansOnScreen().length) {
     say({ message: 'Open a visible scan before previewing.', kind: 'err' })
     return
