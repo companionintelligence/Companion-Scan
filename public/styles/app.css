@@ -7571,8 +7571,30 @@ html:has(> body.page-explore) {
   }
 }
 
-/* Desktop dialogs use the available height and keep the heading and actions
-   on screen. Touch devices retain bottom sheets with their drag handles. */
+/* A tablet or a larger window: a sheet is a card in the middle of the visible area (above the on-screen keyboard), no wider
+   than its words read well. A phone, either way up, keeps the sheet at the foot of the screen, under the thumb. */
+@media (min-width: 700px) and (min-height: 560px) {
+  .page-scan .fp-sheet {
+    top: var(--vv-top, 0px); margin: auto; max-width: 480px; height: fit-content;
+    max-height: min(720px, var(--vv-h, 100dvh) - 48px); padding-bottom: 0; border-radius: var(--radius-2xl);
+  }
+  .page-scan .fp-sheet.is-full { height: min(720px, var(--vv-h, 100dvh) - 48px); max-height: none; }
+  .page-scan .fp-sheet:is(.fp-server-sign-in, .fp-pair-sheet) { max-height: calc(var(--vv-h, 100dvh) - 48px); }
+  .page-scan .fp-sheet.fp-cam-map { max-width: 640px; max-height: calc(var(--vv-h, 100dvh) - 48px); }
+  .page-scan .fp-sheet[open] { animation: fp-fade-in var(--scan-dur-fade) linear; }
+  .page-scan .fp-sheet.is-closing { animation: fp-fade-out var(--scan-dur-fade) linear forwards; }
+  /* Nothing to pull down: it closes with Close, Back or a tap beside it. */
+  .page-scan .fp-sheet-grab { visibility: hidden; height: 10px; }
+  /* A page keeps to one readable column, as Settings and Your first room do (which set their own). Home lays itself out. */
+  .page-scan .fp-page:not(.fp-home, .fp-settings, .fp-first-room) > :is(.fp-page-body, .fp-pinned) { padding-inline: max(var(--scan-gutter), 50% - 340px); }
+  .cs-dialog { width: min(480px, 100vw - 32px); }
+  .cs-dialog.cs-sheet {
+    margin: auto; width: min(480px, 100vw - 32px); max-height: calc(100dvh - 48px); border-radius: 12px;
+    border-bottom: 1px solid var(--scan-control-line, #4c9aa3);
+  }
+}
+
+/* On a computer the walk's dialogs use the available height and keep the heading and actions on screen. */
 @media (min-width: 900px) and (min-height: 560px) and (orientation: landscape) and (pointer: fine) {
   .page-scan:has(.fp-camera:is([data-layout="overlay"], [data-layout="sides"]):not([hidden])) .fp-sheet[open] {
     top: var(--vv-top, 0px); margin: auto; max-height: calc(var(--vv-h, 100dvh) - 64px);
