@@ -22,11 +22,12 @@ import com.getcapacitor.util.PermissionHelper;
  *
  * The rest (file choosers, dialogs, the console) stays Capacitor's. Only the bundled app may ask for permissions:
  * the camera for video, the microphone for audio, fine and coarse location for a position. One already granted is
- * answered at once without waiting for a question on screen, approximate location alone included.
+ * answered at once without waiting for a question on screen, and so is approximate location alone since Android 12.
  */
 public class ScanWebChromeClient extends BridgeWebChromeClient {
     private static final String[] LOCATION = { Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION };
     private static final String[] COARSE_LOCATION = { Manifest.permission.ACCESS_COARSE_LOCATION };
+    private static final String[] FINE_LOCATION = { Manifest.permission.ACCESS_FINE_LOCATION };
 
     private final Bridge bridge;
     private ActivityResultLauncher<String[]> launcher;
@@ -82,8 +83,8 @@ public class ScanWebChromeClient extends BridgeWebChromeClient {
             callback.invoke(origin, false, false);
             return;
         }
-        // Asked again, approximate location alone would bring up Android's question to change it to precise.
-        if (PermissionHelper.hasPermissions(bridge.getContext(), LOCATION) || approximateAllowed()) {
+        // Approximate location alone is answered here too: asking Android again would show its switch to precise (#965).
+        if (locationEnough()) {
             callback.invoke(origin, true, false);
             return;
         }
@@ -97,7 +98,7 @@ public class ScanWebChromeClient extends BridgeWebChromeClient {
                 locationOrigin = null;
             }
             // Since Android 12 the person may allow approximate location only: the page then gets that.
-            callback.invoke(origin, granted || approximateAllowed(), false);
+            callback.invoke(origin, granted || locationEnough(), false);
         });
     }
 
@@ -130,7 +131,11 @@ public class ScanWebChromeClient extends BridgeWebChromeClient {
         callback.invoke(origin, false, false);
     }
 
-    private boolean approximateAllowed() {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && PermissionHelper.hasPermissions(bridge.getContext(), COARSE_LOCATION);
+    /** Fine and coarse location, or approximate alone since Android 12 (WebPermissionPolicy.locationEnough). */
+    private boolean locationEnough() {
+        return WebPermissionPolicy.locationEnough(
+            PermissionHelper.hasPermissions(bridge.getContext(), FINE_LOCATION),
+            PermissionHelper.hasPermissions(bridge.getContext(), COARSE_LOCATION),
+            Build.VERSION.SDK_INT);
     }
 }
