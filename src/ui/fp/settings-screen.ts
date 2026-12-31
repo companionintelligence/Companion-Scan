@@ -387,6 +387,8 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
         // With none remembered, the toast says what isn't on this phone's list, as the panel's button does.
         const said = await settingsPhotos().deleteSent(options.dropScans)
         if (said) showToast(doc, { message: said })
+        // The scans went with their photos, so Home reads its rooms again.
+        options.changed()
         // The Server row says why nothing was, with the button that helps.
         read()
       })()

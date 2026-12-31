@@ -272,8 +272,11 @@ test.describe('Settings', () => {
     await expect(confirm).toContainText('This deletes the photos for 3D from the 2 walks this phone remembers sending to localhost. The scans made from them are deleted too. That includes photos and scans still waiting on this phone. Walks this phone doesn\'t remember and walks from other phones aren\'t touched.')
     await expect(confirm.getByRole('button', { name: 'Keep them' })).toBeFocused()
     await expect(confirm).toContainText('Companion Memory keeps any copy sent to it. Delete that there too, on its Memory page.')
+    let listed = 0
+    page.on('request', (request) => { if (new URL(request.url()).pathname === '/projects' && state.deleted?.length === 2) listed += 1 })
     await confirm.getByRole('button', { name: 'Delete photos and scans' }).click()
     await expect.poll(() => state.deleted).toEqual(['sess-one?withScans=1', 'sess-two?withScans=1'])
+    await expect.poll(() => listed, { message: 'Home reads its rooms again, without the deleted scans' }).toBeGreaterThan(0)
     await expect(page.locator('.fp-toast')).toBeVisible()
     expect(await page.evaluate((key) => localStorage.getItem(key), KEYFRAME_SESSIONS_KEY)).toBeNull()
   })
