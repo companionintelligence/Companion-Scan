@@ -18,7 +18,7 @@ test('private home history links three owned visits by evidence, survives a relo
   const other = 'guest@example.com'
   const owner = { sub: 'sub-' + TEST_EMAIL, email: TEST_EMAIL }
   const second = { sub: 'sub-' + other, email: other }
-  const records = [
+  const records: Array<Record<string, unknown>> = [
     ...inputs.map((i) => i.meta),
     { ...inputs[1].meta, sessionId: 'walk-3', capturedAt: '2026-12-03T09:00:00.000Z' },
   ].map((meta) => ({ ...meta, owner }))
