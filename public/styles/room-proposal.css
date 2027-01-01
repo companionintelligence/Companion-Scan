@@ -160,3 +160,8 @@ dialog::backdrop { background: #03151caa; }
   nav { max-width: calc(100% - 16px); flex-wrap: wrap; }
   nav button { font-size: 12px; }
 }
+
+label[for="appearance"] { display: block; margin: 14px 0 6px; font-size: 14px; }
+#appearance { display: block; width: 100%; min-height: 44px; max-width: 100%; }
+#detail-count { display: block; margin-top: 5px; font-size: 12px; color: #aececa; }
+#detail-count:empty { display: none; }

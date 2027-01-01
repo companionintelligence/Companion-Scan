@@ -1,11 +1,13 @@
 # Capture a return pass
 
+For several rooms, see [Whole home](whole-home-capture.md) and the [offline capture test](../../tests/mock-room-checkpoint.spec.ts).
+
 Open **Scan a room** and start a walk. Follow the floor and ceiling prompts. Then keep a corner or other fixed feature in view as you move between surfaces. If the path is clear, revisit the same corner near the end of the loop. Stop and face your starting view before finishing.
 
 ## What the prompts mean
 
 - **Turn slowly** suggests a direction where the camera has yet to pause. With automatic photos off, a fresh native or WebXR metric pose can guide this turn. A heading says nothing about image quality, successful saving or wall completeness. See the [pose-only tests](../../tests/unit/node/live_revisit.test.ts).
-- **Step sideways** asks for another view of a nearby wall, table, counter, shelf or desk. The [surface tests](../../tests/unit/node/live_revisit.test.ts) exercise the latest acknowledged photo, mapped surface, native depth when available, openings and obstructions. This prompt requires a connected photo stream. Where no photos are being sent, it stays off.
+- **Step sideways** asks for another view of a nearby wall, table, counter, shelf or desk. The [surface tests](../../tests/unit/node/live_revisit.test.ts) exercise the latest acknowledged photo, mapped surface, native depth when available, openings and obstructions. A [standalone walk](../../tests/mock-room-checkpoint.spec.ts) can use retained local photos when calibrated poses and surfaces are available. Connected walks use acknowledged photos.
 - **Pause here** gives the camera time to collect another angle. Seeing the prompt does not confirm a photograph. The [same tests](../../tests/unit/node/live_revisit.test.ts) check multiple small steps, receipt order, a second accepted angle and a return between two existing angles.
 - **Revisit your starting spot** can appear once you have held four level headings and moved at least 1.5 m from the starting spot on a continuous metric walk. Near the start, match your original heading and height. The prompt retires after a steady return. The [room-loop tests](../../tests/unit/node/live_revisit.test.ts) check these conditions and resets. A return alone cannot verify alignment between visits.
 

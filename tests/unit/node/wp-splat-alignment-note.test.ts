@@ -24,7 +24,7 @@ import {
   type ScanSplatLayer,
   type SplatAlignment,
 } from '../../../src/viewer/splat-layer.ts'
-import { splatState } from '../../../src/viewer/quality-tier.ts'
+import { photoAdvice, splatState } from '../../../src/viewer/quality-tier.ts'
 import { drawPhotoCheck } from '../../../src/viewer/splat-object-review.ts'
 import { splatLoadFailureText } from '../../../src/viewer/world-rules.ts'
 
@@ -86,7 +86,7 @@ function editor(held: Record<string, ScanSplatLayer>, ask: () => Promise<ScanSpl
   const covered = new Set<string>()
   const disposed: ScanSplatLayer[] = []
   const scope = {
-    splatState,
+    splatState, photoAdvice,
     scanLayers: { drawnSplat: (scanId: string) => (covered.has(scanId) ? {} : null) },
     selectedScanId: 'a',
     describeSplatRefusal,

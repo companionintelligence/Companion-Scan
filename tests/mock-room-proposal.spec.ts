@@ -27,6 +27,8 @@ test('the Place menu opens an independent proposal page without carrying the Pla
   await expect(page.locator('#command')).toHaveText(
     'python3 scripts/video-room.py --frames DIRECTORY OUTPUTDIR',
   )
+  await page.locator('#finish').selectOption('photo')
+  await expect(page.locator('#command')).toHaveText('python3 scripts/video-room.py --dense --photo-detail --frames DIRECTORY OUTPUTDIR')
   await open(page)
   expect(home.writes).toEqual([])
 })
@@ -81,6 +83,8 @@ for (const [width, height] of [
         await expect(button).toBeInViewport({ ratio: 0.99 })
         expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44)
       }
+      await page.locator('#appearance').selectOption('light')
+      await expect(page.locator('#detail-count')).toContainText('surface splats')
       await page.locator('#top').click()
       await page.locator('#fit').click()
       await page.locator('#x').press('ArrowRight')

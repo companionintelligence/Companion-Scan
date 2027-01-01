@@ -234,7 +234,8 @@ test('advice expires immediately on loss and yields to capture warnings, deliber
 
 test('the real scanner supplies only current, unpaused poses to the live camera coach', () => {
   const main = readFileSync(new URL('../../../src/main.ts', import.meta.url), 'utf8')
-  assert.match(main, /const active = fresh && recordingPose && walkKind === 'room'/)
+  assert.match(main, /const active = fresh && recordingPose && walkKind !== 'object'/)
+  assert.match(main, /active && metric && walkKind === 'whole-home'/)
   assert.match(main, /active \? frame\.pose : null, frame\.timestampMs, !kfStreamer.active/)
   assert.match(main, /revisit: recordingEpoch === undefined \? undefined : coverage\?\.revisit/)
 })

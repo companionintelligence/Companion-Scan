@@ -22,7 +22,12 @@ import { buildForcedRuntime, chooseNativeRuntime, pageForcedRuntime, settleNativ
 import { FallbackARProvider } from './ar/fallback-provider'
 import { createWebXRProvider, WebXRProvider, isImmersiveARSupported } from './ar/webxr'
 import { pressedByXrPanel } from './ar/xr-session-panel'
-import { RoomPhotoViews } from './capture/room-photo-views'
+import { RoomPhotoViews, type AcceptedView } from './capture/room-photo-views'
+import { RoomCheckpoints } from './capture/room-checkpoint.ts'
+import { createHomeStitch, homeStitchSketch } from './capture/home-stitch.ts'
+import { readDetail, photoDetail, type DetailSample, type DetailMap } from './capture/photo-detail.ts'
+import { detailPanel, photoDownload } from './ui/fp/photo-checkpoint.ts'
+import './ui/fp/photo-checkpoint.css'
 import { RoomSweep } from './capture/room-sweep'
 import { ReturnPass } from './capture/return-pass'
 import { roomCoverage, type RoomCoverage } from './capture/room-coverage'
@@ -1072,6 +1077,24 @@ async function main() {
   const roomSweep = new RoomSweep()
   const returnPass = new ReturnPass()
   const roomPhotoViews = new RoomPhotoViews()
+  const localAngles = new RoomPhotoViews()
+  const checkpoints = new RoomCheckpoints()
+  const homeStitch = createHomeStitch()
+  let roomSinceRequest = 0
+  let newestImageRequest = 0
+  let photoGeneration = 0
+  let lastSample: DetailSample | undefined
+  let lastDetail: DetailMap | undefined
+  let detailHud: ReturnType<typeof detailPanel> | undefined
+  let detailsInMap: ReturnType<typeof detailPanel> | undefined
+  let updateRoomPanel: (() => void) | undefined
+  const resetPhotoDetail = () => {
+    photoGeneration++
+    lastSample = lastDetail = undefined
+    localAngles.reset()
+    detailHud?.show()
+    detailsInMap?.show()
+  }
   /** What a walk with no Scan server has said of its photos: on auto, why one is dropped is said once a walk. */
   const noServerPhotoLines = new NoServerPhotoLines()
   /**
@@ -1671,6 +1694,11 @@ async function main() {
     keptBeforeRoom = null
     roomSweep.reset()
     roomPhotoViews.reset()
+    resetPhotoDetail()
+    checkpoints.reset()
+    homeStitch.reset()
+    returnPass.reset()
+    roomSinceRequest = newestImageRequest = 0
     qualityMonitor.reset()
     scanFrameEpochs.reset()
     reanchor.noteScanReset()
@@ -2057,6 +2085,9 @@ async function main() {
     const photoEngine = nativeDetection(photoMode) ? 'nanodet' : router.path
     const photoProfile = captureProfile
     const photoRun = store.arRunId
+    const photoRoom = checkpoints.room
+    const localPhoto = (appHasNoServer() || staticScanSite()) && !readOnlyScanner && !helperProjectId &&
+      !isGuestLink(document) && walkKind !== 'object' && capturePlaceRequest()
     // The person pressed the shutter for this photo: auto-capture is off. Read now, as Finish turns auto off while a
     // photo it took may still be on its way. A dropped one then says why on every tap (NoServerPhotoLines).
     const photoTapped = !autoCapture.enabled
@@ -2087,7 +2118,7 @@ async function main() {
     const stillThisCapture = (captureId: string) => isSameRecord(store.getCapture(captureId), storedCapture)
     try {
       awaitingPhotoIndex = true
-      const { blob, pose, timestamp, capturedAt, frameWidth, frameHeight, frameEpoch = 0 } = await capture.capture(CAPTURE_FRAME_TIMEOUT_MS)
+      const { blob, pose, timestamp, capturedAt, frameWidth, frameHeight, frameEpoch = 0, photoLens } = await capture.capture(CAPTURE_FRAME_TIMEOUT_MS)
       console.log(`[main] Captured blob: ${blob.size} bytes, type=${blob.type}, pose=`, pose)
 
       // The frustum the photo was taken through. Built here, before inference, from the
@@ -2124,7 +2155,12 @@ async function main() {
       // already has no flash, haptic or sound to cover latency
       // (../docs/product/UI_MANUAL.md:169-176). It is reconciled before the detections land.
       // Even after a failure, the record identifies the chosen path (wave 05 ticket 0004 provenance).
-      const capturePersisted = store.putCapture({ captureIndex, timestamp, pose, blob, engine: photoEngine })
+      const checkpoint = localPhoto && localPhoto() && poseValid && poseIsFinite(pose) &&
+        photoRun && photoRun === store.arRunId && photoRoom === checkpoints.room &&
+        frameEpoch === scanFrameEpochs.currentEpoch && !endingScan && !photosPaused && !reanchor.recordingHeld &&
+        trackingIsUsable(provider.trackingStatus())
+        ? { room: photoRoom, epoch: frameEpoch, lens: photoLens, scaleMode: provider.scaleMode?.() } : undefined
+      const capturePersisted = store.putCapture({ captureIndex, timestamp, pose, blob, checkpoint, engine: photoEngine })
       void capturePersisted.then(record => {
         if (record && record.sessionId === store.sessionId && store.hasUnsavedPhotos) {
           overlay.setStatus('Some photos are only in memory. Keep Scan open and free up storage.', 'sticky')
@@ -2151,6 +2187,41 @@ async function main() {
       // needs its verdict to decide whether this frame is worth retaining.
       frameQuality = qualityMonitor.analyseFrame(blob)
       const quality = await frameQuality
+      // This JPEG was already captured. Keep its pose and room with that same
+      // record and index it for recovery even when offline recognition fails.
+      if (checkpoint && localPhoto && photoRun) {
+        const generation = photoGeneration
+        void capturePersisted
+          .then((record) => {
+            if (
+              !record ||
+              !record.checkpoint ||
+              record.sessionId !== store.sessionId ||
+              !localPhoto() ||
+              store.getCapture(record.captureId) !== record ||
+              store.arRunId !== photoRun
+            )
+              return
+            void store.saveSnapshot().catch(() => {})
+            if (generation !== photoGeneration || record.blob !== blob) return
+            observeDetail(
+              {
+                pose,
+                epoch: frameEpoch,
+                requested: captureIndex,
+                arRunId: photoRun,
+                capturedAt,
+                scaleMode: checkpoint.scaleMode,
+                intrinsics: photoLens,
+              },
+              blob,
+              !isFrameUnusable(quality),
+              () =>
+                localPhoto() && store.getCapture(record.captureId) === record && record.sessionId === store.sessionId,
+            )
+          })
+          .catch(() => {})
+      }
       updateCamera(qualityMonitor.tick(provider, pointCloud))
       if (quality.uniformFrame) {
         const said = uniformFrameStatus(quality)
@@ -3053,8 +3124,52 @@ async function main() {
     })
   }
   kfStreamer.coverageTarget = () => arOverlay.patch
+  function observeDetail(view: AcceptedView, jpeg: Blob, kept: boolean, current: () => boolean) {
+    const allowed = () =>
+      !readOnlyScanner &&
+      walkKind !== 'object' &&
+      !endingScan &&
+      !arStopped &&
+      !photosPaused &&
+      !finishSheet?.open &&
+      !reanchor.recordingHeld &&
+      !cameraTimedOut() &&
+      !headsetPreview(provider) &&
+      !!view.arRunId &&
+      view.arRunId === store.arRunId &&
+      view.epoch === scanFrameEpochs.currentEpoch &&
+      current()
+    if (!allowed()) return
+    const generation = ++photoGeneration
+    void readDetail(jpeg, view)
+      .then((sample) => {
+        if (!sample || generation !== photoGeneration || !allowed()) return
+        lastDetail = photoDetail(sample, lastSample)
+        if (!kept) lastDetail = { ...lastDetail, advice: 'Retake in soft, even light.' }
+        detailHud?.show(lastDetail)
+        detailsInMap?.show(lastDetail)
+        if (!kept || lastDetail.tiles.filter((t) => t === 'detail' || t === 'overlap').length < 3) return
+        lastSample = sample
+        if (!kfStreamer.active) localAngles.accept(view, view.epoch, store.arRunId)
+        if (walkKind === 'whole-home') void homeStitch.photo(view, jpeg)
+      })
+      .catch(() => {
+        /* A missed preview must never undo a captured photo. */
+      })
+  }
+  kfStreamer.onAcceptedImage = (view, jpeg) => {
+    const current = capturePlaceRequest()
+    if (!view.requested || view.requested <= roomSinceRequest || view.requested <= newestImageRequest) return
+    newestImageRequest = view.requested
+    observeDetail(
+      view,
+      jpeg,
+      true,
+      () => current() && kfStreamer.active && !keyframeCountClosed && !sendingWatch.away(navigator.onLine),
+    )
+  }
   kfStreamer.onAcceptedView = (view) => {
-    if (!keyframeCountClosed) {
+    if (!keyframeCountClosed && (!roomSinceRequest || (view.requested ?? 0) > roomSinceRequest)) {
       roomPhotoViews.accept(view, scanFrameEpochs.currentEpoch, store.arRunId)
     }
   }
@@ -4363,6 +4478,73 @@ async function main() {
   noServerPhotoLines.reset()
   walkStartedAt = performance.now()
   cameraHud?.show()
+  function roomBoundary(doorId?: string) {
+    if (!doorId) checkpoints.advance(performance.now())
+    returnPass.reset()
+    roomSweep.reset()
+    roomSinceRequest = kfStreamer.requestsStarted
+    roomPhotoViews.reset()
+    resetPhotoDetail()
+    rescanGuide?.close()
+    const room = checkpoints.room
+    if (store.captureCounts('run').total) void store.saveSnapshot().catch(() => {})
+    cameraHud?.say('Room ' + room + ' · ' + (doorId ? 'Crossed a doorway' : 'New pass'), 'info')
+    updateRoomPanel?.()
+  }
+
+  if (cameraHud && !readOnlyScanner && walkKind !== 'object') {
+    detailHud = detailPanel(document)
+    cameraHud.element.querySelector('.fp-coach')?.append(detailHud.panel)
+    cameraHud.roomActions = () => {
+      const box = document.createElement('div')
+      box.className = 'fp-checkpoint'
+      if (walkKind === 'whole-home' && !headsetPreview(provider)) {
+        const status = document.createElement('div')
+        const map = document.createElement('div')
+        const next = document.createElement('button')
+        next.type = 'button'
+        next.className = 'fp-btn is-secondary'
+        next.textContent = 'Start next room'
+        updateRoomPanel = () => {
+          const report = homeStitch.report()
+          if (box.isConnected || !map.firstChild) map.replaceChildren(homeStitchSketch(document, report))
+          const id = report.rooms.find((r) => r.visits.includes(checkpoints.room))?.id ?? checkpoints.room
+          status.textContent =
+            'Room ' +
+            id +
+            ' · ' +
+            report.doors.length +
+            ' confirmed links · ' +
+            report.pending +
+            ' pending · ' +
+            report.loops +
+            ' returns. ' +
+            report.hint
+        }
+        updateRoomPanel()
+        next.onclick = () => {
+          if (
+            !endingScan &&
+            !arStopped &&
+            !reanchor.recordingHeld &&
+            !finishSheet?.open &&
+            !headsetPreview(provider)
+          )
+            roomBoundary()
+        }
+        box.append(status, next, map)
+      }
+      detailsInMap = detailPanel(document)
+      detailsInMap.show(lastDetail)
+      const key = document.createElement('div')
+      key.textContent = '! Retake   · Detail   ✓ Possible overlap'
+      key.hidden = !lastDetail
+      box.append(detailsInMap.panel, key)
+      const download = photoDownload(document, store, store.sessionId)
+      if (download) box.append(download)
+      return box
+    }
+  }
   // Home, Back or the device can end a WebXR session under the scan. A new one would start a new map, so the scan goes to
   // the review that Finish & exit opens. A review already open is opened again, without Keep scanning.
   activeWebXR(provider)?.onSessionLost((handheld) => {
@@ -4662,14 +4844,30 @@ async function main() {
     const age = provider.getPoseAgeMs?.()
     const fresh = age != null && age >= 0 && age <= MAX_CAPTURE_POSE_AGE_MS &&
       (provider.getFrameEpoch?.() ?? frame.epoch) === frame.epoch
-    const active = fresh && recordingPose && walkKind === 'room' && !headsetPreview(provider) &&
+    const active = fresh && recordingPose && walkKind !== 'object' && !headsetPreview(provider) &&
       !readOnlyScanner && !cameraTimedOut() && !rescanGuide?.guiding() && frame.epoch === scanFrameEpochs.currentEpoch
+    const metric = mode === 'native-metric' || mode === 'webxr-metric'
+    if (active && metric && walkKind === 'whole-home') {
+      const step = {
+        planes: planes ?? [],
+        pose: frame.pose,
+        epoch: frame.epoch,
+        timestampMs: frame.timestampMs,
+        points: frame.points,
+      }
+      const doorId = checkpoints.observe(step)
+      if (doorId) roomBoundary(doorId)
+      homeStitch.push({ ...step, room: checkpoints.room, doorId })
+      updateRoomPanel?.()
+    } else checkpoints.interrupt()
+    if ((!recordingPose || (lastSample && lastSample.view.epoch !== frame.epoch)) && (lastSample || lastDetail))
+      resetPhotoDetail()
     const back = returnPass.observe(store.arRunId, frame.epoch, mode,
       active ? frame.pose : null, frame.timestampMs, !kfStreamer.active)
-    const angle = active && (mode === 'native-metric' || mode === 'webxr-metric') &&
-      kfStreamer.active && sendingWatch.state(performance.now(), navigator.onLine) === 'sending' &&
-      !sendingWatch.away(navigator.onLine)
-      ? roomPhotoViews.secondAngle(planes, frame.epoch, store.arRunId, frame.pose) : undefined
+    const accepted = kfStreamer.active && sendingWatch.state(performance.now(), navigator.onLine) === 'sending' &&
+      !sendingWatch.away(navigator.onLine) ? roomPhotoViews
+      : !kfStreamer.active && (appHasNoServer() || staticScanSite()) ? localAngles : null
+    const angle = active && metric ? accepted?.secondAngle(planes, frame.epoch, store.arRunId, frame.pose) : undefined
     const photos = photoGuide(planes)
     updateCamera(snap, walkKind === 'object' ? undefined : roomCoverage({
       planes,
@@ -5159,7 +5357,8 @@ async function main() {
       coach: line,
       hint: heldHint,
       frameNotice: !previewHint && selectedProject && pendingAlignments.has(selectedProject) ? FRAME_NOT_SYNCED_TEXT : null,
-      context: previewHint?.text ?? contextText(selectedProject?.name ?? null, helperProjectId !== null, walkKind === 'object'),
+      context: previewHint?.text ?? (walkKind === 'whole-home' ? 'Room '+checkpoints.room+' · Map for next room'
+        : contextText(selectedProject?.name ?? null, helperProjectId !== null, walkKind === 'object')),
       things: walkDetections().size,
       verdict: verdictShown,
       points: pointCloud.count,

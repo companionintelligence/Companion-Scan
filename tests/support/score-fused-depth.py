@@ -94,7 +94,7 @@ def accepted_returns(folder, room, output):
     overhead = replay['supplemental_files'](folder, session)
     replay['supplemental_summary'](fused, len(overhead) - 1)
     groups = {}
-    for name in ('floor', 'sweep'):
+    for name in ('floor', 'sweep', 'parallax'):
         path = folder / name
         flag = {name: True}
         files = replay['supplemental_files'](path, session, **flag) if path.exists() or path.is_symlink() else {}
@@ -123,7 +123,7 @@ def check_support(vertices, distances, colors=None, returns=None):
         raise ValueError('Unexpected uncolored vertices')
     remaining = vertices[missing]
     for name, files in groups.items():
-        if name not in ('floor', 'sweep'):
+        if name not in ('floor', 'sweep', 'parallax'):
             raise ValueError('Invalid depth return group')
         remaining = unsupported(remaining, files, name)
     if len(remaining):
@@ -134,6 +134,8 @@ def unsupported(remaining, files, name):
     """Discard supported vertices incrementally to bound the depth search index."""
     for i, (w, h, fx, fy, cx, cy, transform) in enumerate(json.loads(files['frames.json'])):
         pose = np.asarray(transform)
+        if name == 'parallax' and not -.85 <= pose[1, 2] < -.70:
+            raise ValueError('Expected upward parallax depth')
         if name == 'sweep' and pose[1, 2] > -.85:
             raise ValueError('Expected upward supplemental depth')
         if name == 'floor' and pose[1, 2] < .70:
@@ -145,7 +147,7 @@ def unsupported(remaining, files, name):
         z = depth[y, x] * .001
         camera = np.column_stack(((x+.5-cx)*z/fx, (cy-y-.5)*z/fy, -z))
         measured = camera @ pose[:3, :3].T + pose[:3, 3]
-        nearest = cKDTree(measured).query(remaining)[0]
+        nearest = cKDTree(measured).query(remaining, distance_upper_bound=.056)[0]
         remaining = remaining[nearest > .05501]
     return remaining
 

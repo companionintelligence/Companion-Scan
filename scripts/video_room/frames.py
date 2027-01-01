@@ -96,16 +96,49 @@ def _read(path: Path):
     return image
 
 
-def prepare(source: Path, folder: bool, scratch: Path, count: int) -> Walk:
+def _tail_checks(files, chosen, train_paths, shape, scratch):
+    """Freeze the predetermined checks. No substitution, ranking, or filtering."""
+    used = [sample.thumbnail for sample in chosen]
+    for path in train_paths:
+        gray = cv2.cvtColor(_read(path), cv2.COLOR_BGR2GRAY)
+        used.append(cv2.resize(gray, (96, 72), interpolation=cv2.INTER_AREA))
+    checks = []
+    for i, source in enumerate(files):
+        # Keep the exact bytes we validated until evaluation. The solver only
+        # sees the separate list of staged training images.
+        path = scratch / f'check-{i:02}{source.suffix}'
+        with source.open('rb') as f:
+            data = f.read(32*1024**2 + 1)
+        if len(data) > 32*1024**2:
+            raise ValueError('Use individual frames smaller than 32 MiB.')
+        with path.open('xb') as f:
+            f.write(data)
+        image = _read(path)
+        if image.shape != shape:
+            raise ValueError('Use the same lens, aspect ratio and orientation for every check.')
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        thumb = cv2.resize(gray, (96, 72), interpolation=cv2.INTER_AREA)
+        if any(cv2.absdiff(old, thumb).mean() < 1.6 for old in used):
+            raise ValueError('Repeated holdout or training view. Provide ten distinct final frames.')
+        used.append(thumb)
+        checks.append((path, list(range(len(chosen)-1, len(chosen)-6, -1))))
+    return checks
+
+
+def prepare(source: Path, folder: bool, scratch: Path, count: int, *, check_views=False) -> Walk:
     if not 8 <= count <= 96:
         raise ValueError('Choose 8–96 keyframes.')
     if source.is_symlink():
         raise ValueError('Choose an ordinary input path.')
     source = source.resolve()
     files = _photos(source) if folder else _video(source, scratch, count)
+    if check_views and len(files) < 18:
+        raise ValueError('Need at least 18 images for eight training frames and ten withheld views.')
+    # Split before sharpness, de-duplication or even training bin assignment.
+    training = files[:-10] if check_views else files
     samples = []
     shape = None
-    for i, file in enumerate(files):
+    for i, file in enumerate(training):
         image = _read(file)
         if shape is None:
             shape = image.shape
@@ -118,6 +151,8 @@ def prepare(source: Path, folder: bool, scratch: Path, count: int) -> Walk:
         if sharpness < 4 or (samples and cv2.absdiff(samples[-1].thumbnail, thumb).mean() < 1.6):
             continue
         samples.append(Sample(file, i, float(sharpness), thumb))
+    if check_views and len(samples) < 8:
+        raise ValueError('Need eight sharp training views before the ten withheld frames.')
     if len(samples) < 6:
         raise ValueError('Too few distinct, sharp views. Walk sideways and keep the same surfaces visible.')
     # One clear observation per time bin. Avoid over-weighting motion or
@@ -141,6 +176,11 @@ def prepare(source: Path, folder: bool, scratch: Path, count: int) -> Walk:
         else:
             sample.path.replace(target)
         train_paths.append(target)
+    if check_views:
+        checks = _tail_checks(files[-10:], chosen, train_paths, shape, scratch)
+        return Walk(train_paths, checks, dict(input='frames' if folder else 'video',
+                    decoded=len(files), selected=len(chosen), skipped_blur_or_repeat=len(training)-len(samples),
+                    withheld=10, holdout='tail-10'))
     checks = []
     used = [sample.thumbnail for sample in chosen]
     # A loop can return to an earlier view. Check all training thumbnails

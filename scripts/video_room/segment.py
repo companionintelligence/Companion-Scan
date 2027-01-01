@@ -262,6 +262,10 @@ def consensus(xyz, poses, votes):
     return np.where(supported & ~conflict, best, 0)
 
 
+class TooManyParts(ValueError):
+    """The proposed partition does not fit the editor's node budget."""
+
+
 def group(mesh, parts, votes, poses):
     """Partition triangles, preserving all unassigned geometry and original locks."""
     xyz, uv, source, names, _ = mesh
@@ -296,7 +300,8 @@ def group(mesh, parts, votes, poses):
         ids = np.flatnonzero((source == i) & (labels == 0))
         if len(ids):
             entries.append(('surface' if i in protected else 'component', xyz[ids], uv[ids]))
-    require(len(entries) <= MAX_NODES, 'Too many parts. Reduce the number of outlines.')
+    if len(entries) > MAX_NODES:
+        raise TooManyParts('Too many parts. Reduce the number of outlines.')
     return entries, info, dict(registeredViews=len(poses), labeledTriangles=assigned,
                                unassignedTriangles=len(xyz)-assigned)
 

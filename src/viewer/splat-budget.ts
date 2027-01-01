@@ -100,3 +100,48 @@ export function isSplatAuthError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
   return /Failed to fetch "[^"]*": (401|403)\b/.test(message)
 }
+
+/** Conservative share of the aggregate detail budget. Unknown costs occupy a full slot.
+ * These are declared artifact sizes, never a claim about resident GPU memory. */
+export function roomCost(size: SplatArtifactSize, budget: SplatBudget): SplatBudget {
+  const cost = (n: number | null, limit: number) => n !== null && Number.isSafeInteger(n) && n > 0 ? n : limit
+  return { maxBytes: cost(size.bytes, budget.maxBytes), maxSplats: cost(size.splats, budget.maxSplats) }
+}
+
+/** Preserve every higher priority room. If the new room cannot fit, leave the cache unchanged. */
+export function roomEvictions(priority: string[], resident: ReadonlyMap<string, SplatArtifactSize>, id: string,
+  incoming: SplatArtifactSize, budget: SplatBudget): string[] | null {
+  const rank = new Map(priority.map((key, i) => [key, i]))
+  const weight = (key: string) => rank.get(key) ?? Infinity
+  if (!rank.has(id)) return null
+  const total = roomCost(incoming, budget)
+  for (const [key, size] of resident) {
+    if (key === id) continue
+    const part = roomCost(size, budget)
+    total.maxBytes += part.maxBytes
+    total.maxSplats += part.maxSplats
+  }
+  const evict: string[] = []
+  const fits = () => total.maxBytes <= budget.maxBytes && total.maxSplats <= budget.maxSplats
+  for (const key of [...resident.keys()].sort((a, b) => weight(b) - weight(a))) {
+    if (fits()) break
+    if (weight(key) <= weight(id)) return null
+    const part = roomCost(resident.get(key)!, budget)
+    total.maxBytes -= part.maxBytes
+    total.maxSplats -= part.maxSplats
+    evict.push(key)
+  }
+  return fits() ? evict : null
+}
+
+/** Let independent manifest requests overlap. Serialize only decode through cache insertion. */
+export class RoomDecodeQueue {
+  private tail: Promise<void> = Promise.resolve()
+  async acquire(): Promise<() => void> {
+    const prior = this.tail
+    let release!: () => void
+    this.tail = new Promise<void>(resolve => { release = resolve })
+    await prior
+    return release
+  }
+}
