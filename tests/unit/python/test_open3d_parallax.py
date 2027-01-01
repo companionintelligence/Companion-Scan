@@ -269,3 +269,39 @@ class ParallaxTests(unittest.TestCase):
                 actual = parallax._votes(points, views)
             for count, reference in zip(actual, expected):
                 np.testing.assert_array_equal(count, reference)
+
+    def test_virtual_probe_consensus_counts_views_and_vetoes_full_holes(self):
+        # A face has seven probes. Some are shared, and the failure at eye
+        # 32 is in the last partial batch after alternating the path ends.
+        class Backdrop:
+            def test_occlusions(self, rays, **_):
+                a = rays.numpy()
+                eye = a[..., 1]
+                probe = a[..., 3]
+                partial = ((eye == 0) | (eye == 64)) & (probe < 4)
+                extra = (eye == 32) & (probe == 7)
+                entire = (eye == 1) & (probe >= 14) & (probe < 21)
+                return parallax.o3d.core.Tensor(~(partial | extra | entire))
+
+        pts = np.zeros((28, 3))
+        pts[:, 0] = np.arange(len(pts))
+        faces = np.arange(28).reshape(4, 7)
+        faces[1, 1] = 0
+        eyes = np.zeros((65, 3))
+        eyes[:, 1] = np.arange(len(eyes))
+        veto = np.empty(4, bool)
+        missed = parallax._backdrop_misses(Backdrop(), pts, faces, eyes, veto_by_face=veto)
+        np.testing.assert_array_equal(missed[faces].any(1), [True, True, True, False])
+        np.testing.assert_array_equal(veto, [False, True, True, False])
+
+    def test_small_walk_cannot_request_an_alternate_backdrop(self):
+        q = self.tile[0, :3]
+        cells = np.tile(q, (300, 1, 1))
+        cells[:, :, 0] += np.arange(len(cells))[:, None] * .00217
+        origins = np.zeros((63, 3))
+        origins[:, 0] = np.arange(len(origins)) * .01
+        optional = []
+        keep = parallax.protected_edges(q * 1.5, np.array([[0, 1, 2]]), cells,
+                                        cells[:0], origins, consensus=optional)
+        self.assertEqual(optional, [])
+        self.assertTrue(keep.all())

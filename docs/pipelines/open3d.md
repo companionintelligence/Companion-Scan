@@ -526,7 +526,29 @@ passes use the [bounded ray checks](../../tests/unit/python/test_open3d_sweep.py
 to skip pixels outside a projected patch. After deleting a triangle, the
 worker retests rays that hit it, including rays that previously agreed.
 After subdivision it retests the entire batch. The [backdrop check](../../tests/unit/python/test_open3d_parallax.py)
-reuses results at identical witness points across neighbouring triangles. For evaluation,
+reuses results at identical witness points across neighbouring triangles.
+It batches at most 524,288 rays at a time. Large vote counts split the
+points across the worker's thread budget and keep all observations of a
+point together. Temporary depth checks can use separate triangle corners.
+The exported mesh still shares vertices.
+
+The strict cut retains the 5 mm border around any unsupported piece.
+This version determines which foreground edges to add. A second cut
+can remove a piece only when at least six distinct 1 cm camera cells
+measured depth more than 55 mm beyond it. The worker checks seven points
+per piece from recorded origins, interior positions and their mean.
+The alternative needs at least 65 clear viewpoints, including the mean.
+It permits a partial miss from at most one in 32 viewpoints, excluding
+the mean from the count used to set the limit, capped at four. A view
+that misses all seven points always vetoes the cut. Both variants keep a
+5 mm border around their respective unsupported pieces.
+
+The worker validates each cut separately against capture rays. Only
+after accepting the strict mesh and stitching measured edges can it
+transfer those additions onto the alternative. An edited prefix, shared
+indices, an exhausted mesh budget or failed per-camera checks keep the
+accepted stitched mesh. This preserves measured details that changing
+the triangulation order could otherwise drop. For evaluation,
 compare the same camera poses, count lost rays and distinguish newly
 filled gaps with incorrect depths from errors on existing hits.
 

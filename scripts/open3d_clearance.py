@@ -72,6 +72,19 @@ def outside_edge(points, observations):
     return outside
 
 
+def _validation_mesh(v, f, retained):
+    """Build one temporary depth-check mesh without welding its corners."""
+    corners = retained.reshape(-1, 3).astype('f4', copy=False)
+    # The transient scene needs only the depth. Preserve float32 geometry
+    # and facet order, including the established representative for ±0.
+    # Keep the original path for larger buffers. The final mesh still
+    # goes through extend(), retaining the same shared vertex ids.
+    if len(corners) > 1048576 or np.any((corners == 0) & np.signbit(corners)):
+        return sweep.extend(v, f, retained)
+    ids = np.arange(len(v), len(v) + len(corners), dtype='u4').reshape(-1, 3)
+    return np.vstack((v, corners)), np.vstack((f, ids))
+
+
 def required_by_capture(groups, v, f, retained, pending):
     """Restore the front layer if the next hit would be missing or less accurate.
 
@@ -80,7 +93,7 @@ def required_by_capture(groups, v, f, retained, pending):
     """
     from open3d_detail import scene
 
-    proposed = scene(*sweep.extend(v, f, retained))
+    proposed = scene(*_validation_mesh(v, f, retained))
     removed = scene(pending.reshape(-1, 3), np.arange(pending.size // 3).reshape(-1, 3))
     restore = np.zeros(len(pending), bool)
     bounds = sweep.patch_bounds(pending)
@@ -99,7 +112,7 @@ def required_by_capture(groups, v, f, retained, pending):
     return restore
 
 
-def trim(groups, proposal, start, end, max_faces, support, observations):
+def trim(groups, proposal, start, end, max_faces, support, observations, *, alternatives=None):
     """Leave all pre-sweep geometry and all newer measured additions intact."""
     v, f = proposal
     if not (0 <= start < end <= len(f) and end - start <= 65536) or len(f) >= max_faces:
@@ -129,8 +142,18 @@ def trim(groups, proposal, start, end, max_faces, support, observations):
     origins = np.unique([pose[:3, 3] for _, pose, *_ in observations], axis=0)
     mid = origins.mean(0)
     stable = np.vstack((f[:start], f[start:end][~uncertain], f[end:]))
+    # More permissive *virtual* probes require six separately measured
+    # camera locations to see through the foreground. Never relax the
+    # actual depth checks, even for these cells.
+    strong = conflicts[disputed] >= 6
+    consensus = [] if alternatives is not None and strong.any() else None
     backstop = parallax.protected_edges(v, stable, cells[disputed], cells[~disputed],
-                                        np.vstack((origins, .5 * (origins + mid))))
+                                        np.vstack((origins, .5 * (origins + mid))),
+                                        consensus=consensus)
+    extra = np.zeros_like(backstop)
+    if consensus:
+        extra = backstop & strong & ~consensus[0]
+        backstop = backstop & ~extra
     cut = np.zeros(len(cells), bool)
     # With no nearby surface evidence the boundary is unknown. Otherwise
     # require the passing sightline to be within 40% of the nearest measured distance.
@@ -144,6 +167,23 @@ def trim(groups, proposal, start, end, max_faces, support, observations):
         cut[marginal] = outside_edge(centres[marginal], observations)
     if not cut.any():
         return proposal
+    if (cut[disputed] & extra).any():
+        # Validate both cuts independently. Let the strict cut seed
+        # downstream triangulation to retain the original silhouettes.
+        extra_cut = cut.copy()
+        cut[disputed] &= ~extra
+        extended = _apply(groups, proposal, start, end, max_faces, support, uncertain, cells, extra_cut)
+        if extended is not proposal:
+            alternatives.append(extended)
+    if not cut.any():
+        return proposal
+    return _apply(groups, proposal, start, end, max_faces, support, uncertain, cells, cut)
+
+
+def _apply(groups, proposal, start, end, max_faces, support, uncertain, cells, cut):
+    v, f = proposal
+    pieces = v[f[start:end]]
+    stable = np.vstack((f[:start], f[start:end][~uncertain], f[end:]))
     cut[cut] = ~required_by_capture(groups, v, stable, cells[~cut], cells[cut])
     if not cut.any():
         return proposal
@@ -174,3 +214,22 @@ def trim(groups, proposal, start, end, max_faces, support, observations):
         return proposal
     points, faces = sweep.extend(v, remaining(), cells[children[touched[parents]]])
     return (points, faces) if len(points) <= 750000 else proposal
+
+
+def transfer_edges(base, extended, repaired, max_faces):
+    """Carry only appended measured edges across a provisional mesh exchange."""
+    v, f = extended
+    points, faces = repaired
+    if len(faces) <= len(base[1]) or len(faces) - len(base[1]) + len(f) > max_faces:
+        return repaired
+    # seal_gaps, revisit and stitch_edges append disjoint vertex blocks.
+    # Refuse a future implementation that edits or welds the prefix.
+    if (len(v) + len(points) - len(base[0]) > 750000
+            or not np.array_equal(points[:len(base[0])], base[0])
+            or not np.array_equal(faces[:len(base[1])], base[1])):
+        return repaired
+    tail = faces[len(base[1]):]
+    if tail.min() < len(base[0]) or tail.max() >= len(points):
+        return repaired
+    return (np.vstack((v, points[len(base[0]):])),
+            np.vstack((f, tail - len(base[0]) + len(v))))

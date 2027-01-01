@@ -154,3 +154,77 @@ class ClearanceTests(unittest.TestCase):
             self.assertEqual(len(f), 16)
             expected = parallax._quarter(parallax._quarter(points[source[1][1:]]))[1:]
             np.testing.assert_array_equal(v[f[1:]], expected)
+
+    def test_validation_mesh_preserves_all_triangle_coordinates_and_order(self):
+        bg = self.face * 1.3
+        shared = np.stack([self.face, self.face[::-1], self.face]).astype(float)
+        signed = shared.copy()
+        signed[1, 0, 0] = -0.
+        for extra in (shared, shared[:0], signed):
+            v, f = clearance._validation_mesh(bg, self.index, extra)
+            points, faces = clearance.sweep.extend(bg, self.index, extra)
+            self.assertEqual(v[f].tobytes(), points[faces].tobytes())
+            if extra is signed:
+                self.assertEqual(v.tobytes(), points.tobytes())
+                self.assertEqual(f.tobytes(), faces.tobytes())
+
+    def test_exchange_carries_only_newly_appended_vertices_and_faces(self):
+        base = self.face, self.index
+        ext = np.vstack((self.face, self.face * 1.1)), np.vstack((self.index, self.index + 3))
+        repair = np.vstack((self.face, self.face * 1.4)), np.vstack((self.index, self.index + 3))
+        x, y = clearance.transfer_edges(base, ext, repair, 3)
+        np.testing.assert_array_equal(x[y], np.stack([self.face, self.face * 1.1, self.face * 1.4]))
+        self.assertIs(clearance.transfer_edges(base, ext, repair, 2), repair)
+        self.assertIs(clearance.transfer_edges(base, ext, base, 3), base)
+        for bad in (0, 6):
+            welded = repair[0], repair[1].copy()
+            welded[1][1, 0] = bad
+            self.assertIs(clearance.transfer_edges(base, ext, welded, 3), welded)
+        moved = repair[0].copy(), repair[1]
+        moved[0][0, 0] -= .001
+        self.assertIs(clearance.transfer_edges(base, ext, moved, 3), moved)
+
+    def test_extra_clearance_requires_six_distinct_through_votes(self):
+        points = np.vstack([self.face, self.face * 1.1])
+        base = points, np.vstack((self.index, self.index + 3))
+        def veto(v, f, cells, fixed, origins, *, consensus):
+            consensus.append(np.zeros(len(cells), bool))
+            return np.arange(len(cells)) != 0
+
+        def votes(p, _):
+            through = np.full(len(p), 5)
+            through[1] = 6
+            return None, through
+
+        alternatives = []
+        with patch.object(parallax, '_votes', side_effect=votes), \
+                patch.object(clearance, 'distances', side_effect=lambda p, _: (np.zeros(len(p)), np.ones(len(p)))), \
+                patch.object(parallax, 'protected_edges', side_effect=veto), \
+                patch.object(clearance, 'required_by_capture', side_effect=lambda *a: np.zeros(len(a[-1]), bool)), \
+                patch.object(parallax, 'supported_faces', side_effect=lambda p, *_: np.ones(len(p), bool)):
+            _, strict = clearance.trim([], base, 1, 2, 100, None, [self.view(1.5)], alternatives=alternatives)
+        self.assertEqual(len(strict), 16)
+        self.assertEqual(len(alternatives), 1)
+        self.assertEqual(len(alternatives[0][1]), 15)
+
+    def test_rejected_alternate_retains_the_validated_stitches(self):
+        proposal, surface, filled, trimmed, repaired, stitched, enhanced = [
+            (self.face * i, self.index) for i in range(1, 8)]
+        def samples(*args, residuals, **kwargs):
+            residuals.append(True)
+            return filled
+        def first_trim(*args, alternatives):
+            alternatives.append(trimmed)
+            return trimmed
+        for passes in (True, False):
+            with patch.object(parallax, 'refine', return_value=(surface, 1, [])), \
+                    patch.object(occlusion, 'refine', side_effect=samples), \
+                    patch.object(clearance, 'trim', side_effect=first_trim), \
+                    patch.object(occlusion, 'revisit', return_value=repaired), \
+                    patch.object(occlusion, 'stitch_edges', return_value=stitched), \
+                    patch.object(clearance, 'transfer_edges', return_value=enhanced), \
+                    patch.object(completion, '_valid_groups', side_effect=[True]*4+[passes]) as valid:
+                result = completion.refine_return([], proposal, proposal, 100, None)
+                self.assertIs(result, enhanced if passes else stitched)
+                self.assertIs(valid.call_args.args[1], stitched)
+                self.assertTrue(valid.call_args.kwargs['preserve_samples'])
