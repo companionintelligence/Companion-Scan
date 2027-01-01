@@ -17,18 +17,19 @@ name: Android Release
 # signing key. Without them everything stays unsigned and the sign job says so;
 # with only some of them it stops.
 #
-# upload (with sign) sends the signed app bundle to Google Play's internal testing track as a draft release, with
-# PLAY_SERVICE_ACCOUNT_JSON (also in android-signing). It never touches the production track, and sends no listing.
+# upload (with sign) sends the signed app bundle to Google Play's internal testing track, with
+# PLAY_SERVICE_ACCOUNT_JSON (also in android-signing). With release_status completed, the default, the internal
+# testers get it, as with the phone apps of Companion Hub and Companion Memory. With draft it waits for someone to
+# release it in the Play Console. It never touches the production track and sends no listing.
 # Google Play refuses a versionCode it has had: raise the versions first (scripts/native/check-versions.mjs).
 #
-# release.yml calls this workflow (workflow_call) with three more inputs: release_status completed, so internal testers
-# get the build without anyone releasing the draft; play_notes, the file with the release's "What's new" for Play
-# (docs/release/notes/<version>.play.txt); and strict, which makes a missing key or service account fail the run
-# instead of a warning, so a release never passes with nothing uploaded.
+# release.yml calls this workflow (workflow_call) with release_status completed and two more inputs: play_notes, the
+# file with the release's "What's new" for Play (docs/release/notes/<version>.play.txt); and strict, which makes a
+# missing key or service account fail the run instead of a warning, so a release never passes with nothing uploaded.
 #
-# Only the sign and upload jobs see the secrets. Create the environment (Settings, Environments) with a required
-# reviewer and main as its only deployment branch before adding them: GitHub creates a missing environment on first
-# use, with no protection.
+# Only the sign and upload jobs see the secrets. Create the environment (Settings, Environments) with main as its only
+# deployment branch before adding them: GitHub creates a missing environment on first use, with no protection. It has
+# no required reviewer, so a run of main signs and uploads without waiting for anyone.
 #
 # No VITE_API_BASE: the app asks for the person's own Scan server, and no address, key or secret is built in.
 on:
@@ -40,10 +41,18 @@ on:
         default: false
         type: boolean
       upload:
-        description: Send the signed app bundle to Google Play's internal testing track as a draft (needs sign)
+        description: Send the signed app bundle to Google Play's internal testing track (needs sign)
         required: false
         default: false
         type: boolean
+      release_status:
+        description: With upload, completed reaches the internal testers; draft waits for a release in the Play Console
+        required: false
+        default: completed
+        type: choice
+        options:
+          - completed
+          - draft
   workflow_call:
     inputs:
       sign:
@@ -57,9 +66,9 @@ on:
         default: false
         type: boolean
       release_status:
-        description: The internal testing release's status, draft or completed (completed reaches the testers)
+        description: The internal testing release's status, completed or draft (completed reaches the testers)
         required: false
-        default: draft
+        default: completed
         type: string
       play_notes:
         description: A file in the repository with Google Play's "What's new" for this build (empty sends none)
@@ -82,7 +91,7 @@ env:
   VITE_SENTRY_DSN: ${{ vars.SENTRY_DSN }}
   ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
-# A newer run cancels an older one, but never a signing run, which may be waiting for its environment's approval.
+# A newer run cancels an older one, but never a signing run, which may be part-way through signing or uploading.
 # github.workflow is the caller's name in a run release.yml started, so a dispatch here never cancels a release's run.
 concurrency:
   group: android-release-${{ github.workflow }}-${{ github.ref }}-${{ inputs.sign }}
@@ -399,14 +408,14 @@ jobs:
         with:
           name: scan-android-release-signed
           path: ${{ runner.temp }}/signed
-      # fastlane is part of the runner image. Internal testing only: a draft for a person to release, or with
-      # release_status completed (release.yml) a release the internal testers get. Never production. No listing or
-      # screenshot goes up: the only text is the release's "What's new" when play_notes names it.
+      # fastlane is part of the runner image. Internal testing only: a release the internal testers get, or with
+      # release_status draft one for a person to release. Never production. No listing or screenshot goes up: the
+      # only text is the release's "What's new" when play_notes names it.
       - name: Send the app bundle to the internal testing track
         if: steps.secrets.outputs.upload == 'true'
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-          RELEASE_STATUS: ${{ inputs.release_status || 'draft' }}
+          RELEASE_STATUS: ${{ inputs.release_status || 'completed' }}
           PLAY_NOTES: ${{ inputs.play_notes }}
           FASTLANE_SKIP_UPDATE_CHECK: 'true'
           FASTLANE_HIDE_CHANGELOG: 'true'

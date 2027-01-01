@@ -21,8 +21,9 @@ name: Release
 #                   android and ios set to auto ship an app only when something it contains changed since its tag.
 #   check           scripts/release/release-check.mjs: a table of where the release is and what to pin in CI-Marketplace.
 #
-# dry_run is on by default: every build and test runs. Nothing is signed, uploaded, tagged or published. The
-# signing jobs still wait for their environment's reviewer. Only main may sign. docs/release/README.md has the
+# dry_run is on by default: every build and test runs. Nothing is signed, uploaded, tagged or published. Only main
+# may sign. The signing environments have no required reviewer, so a release runs to the end without anyone
+# approving it, as Companion Hub's and Companion Memory's do. docs/release/README.md has the
 # command for a release, with -f dry_run=false.
 #
 # Still by hand afterwards: the CI-Marketplace pin PR and its deploys (the workflow token cannot write to
@@ -75,7 +76,7 @@ on:
 permissions:
   contents: read
 
-# One release at a time, never cancelled by the next: a release may be waiting for an environment's reviewer.
+# One release at a time, never cancelled by the next: one stopped part-way would leave some of its uploads undone.
 concurrency:
   group: scan-release
   cancel-in-progress: false

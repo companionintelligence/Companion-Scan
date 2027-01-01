@@ -462,7 +462,7 @@ test('each store release workflow starts by hand, signs only when asked on main,
   }
 })
 
-test('the Android release checks what Google Play asks and uploads only to internal testing, as a draft unless the Release workflow asks for more', () => {
+test('the Android release checks what Google Play asks and uploads only to internal testing, a release the testers get unless draft is asked for', () => {
   const wf = workflow('android-release.yml')
   const jobs = jobsOf(wf)
   const build = jobs.build ?? ''
@@ -478,9 +478,11 @@ test('the Android release checks what Google Play asks and uploads only to inter
   assert.match(upload, /^ {4}if: inputs\.upload && inputs\.sign && github\.ref == 'refs\/heads\/main' && needs\.sign\.outputs\.signed == 'true'\n/m)
   assert.match(upload, /^ {4}environment: android-signing\n/m)
   assert.match(upload, /--track internal --release_status "\$RELEASE_STATUS" /)
-  assert.ok(upload.includes("\n          RELEASE_STATUS: ${{ inputs.release_status || 'draft' }}\n"), 'a draft when started on its own')
-  assert.match(upload, /\n {12}draft\|completed\) ;;\n {12}\*\) echo "::error::[^\n]*"; exit 1 ;;\n/, 'completed only when release.yml asks, nothing else')
-  assert.match(wf, /\n {6}release_status:\n {8}description: [^\n]+\n {8}required: false\n {8}default: draft\n {8}type: string\n/)
+  assert.ok(upload.includes("\n          RELEASE_STATUS: ${{ inputs.release_status || 'completed' }}\n"), 'the testers get it when started on its own too')
+  assert.match(upload, /\n {12}draft\|completed\) ;;\n {12}\*\) echo "::error::[^\n]*"; exit 1 ;;\n/, 'completed or draft, nothing else')
+  assert.match(wf, /\n {6}release_status:\n {8}description: [^\n]+\n {8}required: false\n {8}default: completed\n {8}type: choice\n {8}options:\n {10}- completed\n {10}- draft\n/, 'a dispatch offers draft and defaults to completed')
+  assert.match(wf, /\n {6}release_status:\n {8}description: [^\n]+\n {8}required: false\n {8}default: completed\n {8}type: string\n/, 'a call defaults to completed')
+  assert.doesNotMatch(wf, /default: draft\n/, 'nothing starts as a draft by default')
   assert.doesNotMatch(wf, /--track (production|beta|alpha)\b|release_status (inProgress|halted)|--rollout/, 'never production, never a staged rollout')
 })
 
