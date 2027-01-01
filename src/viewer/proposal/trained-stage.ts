@@ -40,11 +40,29 @@ export async function trainedStage(
     renderer?.setAnimationLoop(null)
     void session?.end().catch(() => {})
     controls?.dispose()
+    renderer?.domElement.remove()
     scene.clear()
     mesh.dispose()
-    spark?.dispose()
-    renderer?.dispose()
-    renderer?.domElement.remove()
+    const release = () => {
+      spark?.dispose()
+      renderer?.dispose()
+    }
+    if (spark) {
+      // Spark 2.1 queues updates after XR frames. Stop those and any follow-up
+      // sort. A running sort still owns its worker and can write a GL texture.
+      spark.autoUpdate = false
+      clearTimeout(spark.updateTimeoutId)
+      clearTimeout(spark.sortTimeoutId)
+      spark.sortDirty = false
+      if (spark.sorting) {
+        // Completion sets dirty after clearing sorting. Re-arm the notification
+        // even if an earlier frame was dirty when the canvas was detached.
+        spark.dirty = false
+        spark.onDirty = () => queueMicrotask(release)
+        return
+      }
+    }
+    release()
   }
   try {
     await Promise.race([mesh.initialized, new Promise<never>((_, reject) => {
