@@ -1,5 +1,7 @@
 """Use oblique depth to recover returns beyond occlusion boundaries."""
 
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 import open3d as o3d
 import open3d_detail as detail
@@ -19,6 +21,18 @@ def independent_tiles(tiles, origin, earlier):
 
 def _votes(centres, observations):
     """Count agreeing depth observations and lines of sight through a tile."""
+    # The largest trim passes span many cameras and hundreds of
+    # thousands of samples. Each point has an independent vote count.
+    # Partition the point buffer, preserving every camera and pixel test.
+    if detail.RAY_THREADS > 1 and len(centres) >= 131072 and len(observations) >= 8:
+        chunks = np.array_split(centres, detail.RAY_THREADS)
+        with ThreadPoolExecutor(max_workers=detail.RAY_THREADS) as pool:
+            totals = list(pool.map(lambda part: _count_votes(part, observations), chunks))
+        return tuple(np.concatenate(counts) for counts in zip(*totals))
+    return _count_votes(centres, observations)
+
+
+def _count_votes(centres, observations):
     support = np.zeros(len(centres), dtype=np.int32)
     through = np.zeros(len(centres), dtype=np.int32)
     # Adjacent frames at the same camera position are not independent
@@ -34,8 +48,9 @@ def _votes(centres, observations):
             h, w = z.shape
             local = (centres - mat[:3, 3]) @ mat[:3, :3]
             depth = -local[:, 2]
-            x = cx + fx * local[:, 0] / np.maximum(depth, 0.1)
-            y = cy - fy * local[:, 1] / np.maximum(depth, 0.1)
+            scale = np.maximum(depth, 0.1)
+            x = cx + fx * local[:, 0] / scale
+            y = cy - fy * local[:, 1] / scale
             inside = np.flatnonzero((depth > 0.1) & (x >= 0) & (x < w) & (y >= 0) & (y < h))
             if not len(inside):
                 continue
@@ -180,6 +195,40 @@ def depth_tiles(observations, mesh, prefix, pieces, budget):
     return extra, conflict, through_rays
 
 
+def _backdrop_misses(mesh, points, reverse, path):
+    """Group nearby probes and cast bounded batches across clear origins."""
+    # np.unique sorts origins by XYZ. Visit
+    # opposite ends of that ordering together to discover exposed edges
+    # early. This is a permutation, including the final mean viewpoint.
+    i = np.arange(len(path))
+    path = path[np.where(i % 2, len(path) - 1 - i // 2, i // 2)]
+    order = cKDTree(points).indices
+    active = order
+    missed = np.zeros(len(points), bool)
+    faces = reverse.reshape(-1, 7)
+    # Cap the temporary ray buffer at 12 MiB. Each query still covers the
+    # final, possibly partial batch and all seven probes of every live face.
+    batch = min(8, 524288 // len(points))
+    for start in range(0, len(path), batch):
+        eyes = path[start:start + batch, None, :]
+        rays = np.empty((len(eyes), len(active), 6), dtype='f4')
+        rays[:, :, :3] = eyes
+        np.subtract(points[active], eyes, out=rays[:, :, 3:])
+        packed = o3d.core.Tensor.from_numpy(rays)
+        backed = mesh.test_occlusions(packed, nthreads=detail.RAY_THREADS).numpy()
+        missed[active] |= ~backed.all(0)
+        if start + batch < len(path):
+            # One miss protects the entire face. A shared probe must stay
+            # active until every face that references it has a witness.
+            live = ~missed[faces].any(axis=1)
+            if not live.any():
+                break
+            used = np.zeros(len(points), bool)
+            used[faces[live]] = True
+            active = order[used[order]]
+    return missed
+
+
 def protected_edges(v, f, disputed, fixed, origins):
     """Return a keep mask. Only directly contradicted facets may be retired.
 
@@ -212,21 +261,26 @@ def protected_edges(v, f, disputed, fixed, origins):
     if len(unique) >= 1024:
         distance = mesh.compute_distance(o3d.core.Tensor(path.astype('f4')), nthreads=2).numpy()
         clear = np.isfinite(distance) & (distance > .001)
-    for origin, any_hit in zip(path, clear):
-        active = np.flatnonzero(~protected)
-        if not len(active):
-            return keep
-        points = unique[active]
-        rays = np.empty((len(points), 6), dtype="f4")
-        rays[:, :3] = origin
-        rays[:, 3:] = points - origin
-        packed = o3d.core.Tensor.from_numpy(rays)
-        if any_hit:
-            backed = mesh.test_occlusions(packed, nthreads=detail.RAY_THREADS).numpy()
-        else:
-            hit = mesh.cast_rays(packed, nthreads=detail.RAY_THREADS)["t_hit"].numpy()
-            backed = np.isfinite(hit) & (hit > 0)
-        protected[active] |= ~backed
+    # Group only origins already known to be clear of the mesh. Preserve
+    # the explicit positive-depth check if any eye is near a surface.
+    if clear.all() and len(path) >= 8 and len(unique) <= 262144:
+        protected = _backdrop_misses(mesh, unique, reverse, path)
+    else:
+        for origin, any_hit in zip(path, clear):
+            active = np.flatnonzero(~protected)
+            if not len(active):
+                return keep
+            points = unique[active]
+            rays = np.empty((len(points), 6), dtype="f4")
+            rays[:, :3] = origin
+            rays[:, 3:] = points - origin
+            packed = o3d.core.Tensor.from_numpy(rays)
+            if any_hit:
+                backed = mesh.test_occlusions(packed, nthreads=detail.RAY_THREADS).numpy()
+            else:
+                hit = mesh.cast_rays(packed, nthreads=detail.RAY_THREADS)["t_hit"].numpy()
+                backed = np.isfinite(hit) & (hit > 0)
+            protected[active] |= ~backed
     protected = protected[reverse].reshape(-1, 7).any(axis=1)
     if protected.any():
         tree = cKDTree(disputed[protected].reshape(-1, 3))

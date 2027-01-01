@@ -278,20 +278,40 @@ def cast(mesh, rays):
     return result["t_hit"].numpy(), result["primitive_ids"].numpy()
 
 
+def pinhole_grid(h, w, fx, fy, cx, cy):
+    """Local directions at pixel centres before applying the camera pose."""
+    camera = np.empty((h, w, 3))
+    camera[:, :, 0] = (np.arange(w) + .5 - cx) / fx
+    camera[:, :, 1] = ((cy - np.arange(h) - .5) / fy)[:, None]
+    camera[:, :, 2] = -1.
+    return camera
+
+
 def candidates(mesh, path, sweep, start):
     """Localize additions to occlusion conflicts with the recent detail layer."""
     seeds, observed, cells, edges = [], [], [], []
     count = 0
+    previous = None
     for i, (w, h, fx, fy, cx, cy, transform) in enumerate(sweep):
         pose = np.asarray(transform)
-        y, x = np.mgrid[:h, :w]
-        dirs = (
-            np.stack(((x + 0.5 - cx) / fx, (cy - y - 0.5) / fy, -np.ones_like(x)), axis=-1) @ pose[:3, :3].T
-        )
+        lens = h, w, fx, fy, cx, cy
+        if lens != previous:
+            grid = pinhole_grid(*lens)
+            previous = lens
         pos = pose[:3, 3]
-        rays = np.concatenate((np.broadcast_to(pos, dirs.shape), dirs), axis=2)
-        pred, idx = cast(mesh, rays)
-        z = np.fromfile(path / f"{i}.u16", "<u2").reshape(h, w) * 0.001
+        dirs = grid @ pose[:3, :3].T
+        z = np.fromfile(path / f"{i}.u16", "<u2").reshape(h, w) * .001
+        # A depth outside the candidate interval cannot seed either
+        # mask. Keep the complete point grid for neighbouring corners.
+        selected = np.flatnonzero((z > .1) & (z < 1.9))
+        if not len(selected):
+            continue
+        rays = np.empty((len(selected), 6), dtype='f4')
+        rays[:, :3] = pos
+        rays[:, 3:] = dirs.reshape(-1, 3)[selected]
+        pred = np.zeros(z.shape, dtype='f4')
+        idx = np.zeros(z.shape, dtype='u4')
+        pred.ravel()[selected], idx.ravel()[selected] = cast(mesh, rays)
         xyz = pos + dirs * z[:, :, None]
         bias = (z > 0.10) & (z < 1.9) & (pred - z > 0.055)
         overlap = bias & np.isfinite(pred)
@@ -305,6 +325,8 @@ def candidates(mesh, path, sweep, start):
         count += len(cells[-1]) + len(edges[-1]) + len(observed[-1])
         if count > 250000:
             return None
+    if not seeds:
+        return None
     focus = np.vstack(seeds)
     if not len(focus):
         return None

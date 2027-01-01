@@ -265,3 +265,26 @@ class SweepTests(unittest.TestCase):
             [(rays, z)] = sweep.rays(Path(folder), [frame], stride=2)
         np.testing.assert_allclose(z, [.101, 6., 1.])
         np.testing.assert_allclose(rays[:, 3:], [[.02, 1., 0.], [.04, 1., 0.], [0., 1., -.02]])
+
+    def test_candidate_query_preserves_only_eligible_pixel_centres(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        z = np.array([[100, 101, 1899, 1900, 0], [1000, 0, 1200, 900, 2000]], '<u2')
+        pose = np.eye(4)
+        frames = [(5, 2, fx, 100, 2., .5, pose) for fx in (100, 100, 250)]
+        def cast(_, rays):
+            return np.ones(len(rays)) * .01, np.ones(len(rays), int)
+        with TemporaryDirectory() as root, patch.object(sweep, 'cast', side_effect=cast) as called:
+            folder = Path(root)
+            for i in range(len(frames)):
+                z.tofile(folder / f'{i}.u16')
+            self.assertIsNone(sweep.candidates(None, folder, frames, 1))
+            self.assertEqual(called.call_count, len(frames))
+            y, x = np.nonzero((z > 100) & (z < 1900))
+            for call, (_, _, fx, fy, cx, cy, _) in zip(called.call_args_list, frames):
+                expected = np.column_stack(((x + .5 - cx) / fx, (cy - .5 - y) / fy, -np.ones(len(y))))
+                np.testing.assert_array_equal(call.args[1][:, 3:], expected.astype('f4'))
+            np.zeros_like(z).tofile(folder / '0.u16')
+            self.assertIsNone(sweep.candidates(None, folder, frames[:1], 1))
+            self.assertEqual(called.call_count, len(frames))

@@ -29,18 +29,29 @@ def _samples(mesh, layer, prefix, observations, *, gaps=None, residuals=None):
     adjacent = []
     count = side_count = gap_count = residual_count = 0
     points, seeds, eyes = [], [], []
+    previous = None
     for frame, (depth, pose, fx, fy, cx, cy) in enumerate(observations):
         origin = pose[:3, 3]
-        # Keep the pixel grid as single flat indices until we know which
-        # measurements actually need coordinates or neighbour context.
+        # Cache one local pinhole grid for dense frames. Stay sparse
+        # on large images or sparse depth sensors (12 MiB cache limit).
         z = depth.ravel()
-        pixels = np.flatnonzero((z > .1) & (z < 3.8))
-        lens = fx, fy, cx, cy
-        w = depth.shape[1]
-        direction = _project(pose, lens, *np.divmod(pixels, w))
-        z = z[pixels]
+        valid = (z > .1) & (z < 3.8)
+        h, w = depth.shape
+        dense = z.size <= 524288 and valid.sum() * 2 >= z.size
+        if dense:
+            lens = h, w, fx, fy, cx, cy
+            if lens != previous:
+                grid = sweep.pinhole_grid(*lens).reshape(-1, 3)
+                previous = lens
+            direction = grid @ pose[:3, :3].T
+            eligible = valid
+        else:
+            pixels = np.flatnonzero(valid)
+            direction = _project(pose, (fx, fy, cx, cy), *np.divmod(pixels, w))
+            z = z[pixels]
+            eligible = True
         xyz = origin + direction * z[:, None]
-        valid = xyz[:, 1] > origin[1] + .1
+        valid = eligible & (xyz[:, 1] > origin[1] + .1)
         for axis in range(3):
             valid &= (xyz[:, axis] >= lower[axis]) & (xyz[:, axis] <= upper[axis])
         indices = np.flatnonzero(valid)
@@ -60,7 +71,7 @@ def _samples(mesh, layer, prefix, observations, *, gaps=None, residuals=None):
             if residual_count > 65536:
                 residuals.clear()
             elif len(ids_near):
-                residuals.append((frame, *np.divmod(pixels[ids_near], w)))
+                residuals.append((frame, *np.divmod(ids_near if dense else pixels[ids_near], w)))
         if gaps is not None and gap_count <= 65536:
             missing = indices[np.isposinf(hit)]
             if len(missing):
@@ -90,8 +101,9 @@ def _samples(mesh, layer, prefix, observations, *, gaps=None, residuals=None):
         if not len(selected):
             continue
         mask = np.zeros(depth.shape, dtype=bool)
-        mask.ravel()[pixels[selected]] = True
-        near = np.flatnonzero(maximum_filter(mask, 3).ravel()[pixels])
+        mask.ravel()[selected if dense else pixels[selected]] = True
+        region = maximum_filter(mask, 3).ravel()
+        near = np.flatnonzero((region & eligible) if dense else region[pixels])
         size = len(near)
         count += size
         if count > 65536:
@@ -101,7 +113,7 @@ def _samples(mesh, layer, prefix, observations, *, gaps=None, residuals=None):
                 residuals.clear()
             return None
         points.append(xyz[near])
-        seeds.append(mask.ravel()[pixels[near]])
+        seeds.append(mask.ravel()[near if dense else pixels[near]])
         eyes.append(np.broadcast_to(origin, (size, 3)))
     if not count:
         return None

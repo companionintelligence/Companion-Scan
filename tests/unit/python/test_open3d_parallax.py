@@ -231,3 +231,41 @@ class ParallaxTests(unittest.TestCase):
             cameras[0, 2] = -2.
             parallax.protected_edges(v, f, cells, cells[:0], cameras)
             self.assertEqual(methods[0], 'first')
+
+    def test_batched_backdrop_keeps_shared_probes_until_all_faces_are_protected(self):
+        # Two faces per square deliberately share edge probes. Compare the
+        # batched masks to an independent traversal from every eye.
+        rng = np.random.default_rng(28713)
+        v = self.tile[0] * [110, 110, 2]
+        f = np.array([[0, 1, 2], [1, 3, 2]])
+        mesh = parallax.detail.scene(v, f)
+        cells = self.tile + rng.uniform([-.35, -.35, -.02], [.35, .35, .02], (750, 1, 3))
+        q = cells[:, [0, 1, 2, 1, 3, 2]].reshape(-1, 3, 3)
+        mid = (q + np.roll(q, 1, axis=1)) * .5
+        pts = np.concatenate((q, mid, q.mean(1, keepdims=True)), axis=1)
+        points, reverse = np.unique(pts.reshape(-1, 3), axis=0, return_inverse=True)
+        path = rng.uniform([-.1, -.1, -.01], [.1, .1, .01], (27, 3))
+        missing = np.zeros(len(points), bool)
+        for eye in path:
+            rays = np.column_stack((np.broadcast_to(eye, points.shape), points - eye))
+            hits = mesh.cast_rays(parallax.o3d.core.Tensor(rays.astype('f4')), nthreads=1)
+            missing |= ~np.isfinite(hits['t_hit'].numpy())
+        reference = missing[reverse].reshape(-1, 7).any(1)
+        self.assertTrue(reference.any() and not reference.all())
+        actual = parallax._backdrop_misses(mesh, points, reverse, path)
+        np.testing.assert_array_equal(actual[reverse].reshape(-1, 7).any(1), reference)
+
+    def test_parallel_vote_slices_preserve_origin_groups_and_output_order(self):
+        from unittest.mock import patch
+        rng = np.random.default_rng(890)
+        points = rng.uniform([-.7, -.5, -1.2], [.7, .5, -.8], (131075, 3))
+        views = self.views(*np.linspace(.9, 1.1, 9))
+        # The same origin must never count twice, even with a contradiction.
+        views.append((np.full((6, 8), 1.2), *views[0][1:]))
+        with patch.object(parallax.detail, 'RAY_THREADS', 1):
+            expected = parallax._votes(points, views)
+        for cap in (2, 4):
+            with patch.object(parallax.detail, 'RAY_THREADS', cap):
+                actual = parallax._votes(points, views)
+            for count, reference in zip(actual, expected):
+                np.testing.assert_array_equal(count, reference)
