@@ -1,4 +1,4 @@
-"""Bounded image registration against training landmarks when optical flow fails.
+"""Bounded image registration against independently checked training landmarks.
 
 No held-out image can contribute points, update intrinsics or become an anchor.
 A second set of landmark matches must confirm a candidate before the existing
@@ -121,7 +121,7 @@ def make_retry(solution, frames):
             return None
         return _associated(_features(gray), solution['cameras'][i], solution['metrics']['sparse_points'])
 
-    def retry(image, anchors):
+    def match(image, anchors):
         if len(anchors) < 2:
             return None
         cam = solution['cameras'][anchors[0]]
@@ -137,4 +137,4 @@ def make_retry(solution, frames):
             return observed, *pose
         return None
 
-    return retry
+    return match
