@@ -16,6 +16,12 @@ python3 scripts/video-room.py --frames DIRECTORY OUTPUTDIR
 
 Scale and object boundaries are estimates. A chair may span several components, and unseen surfaces may be missing or stretched. Use the proposal to explore ideas and verify dimensions in the room before relying on them.
 
+## Estimate offsets in metres
+
+For a room with movable pieces, measure a long, clearly visible edge in the real room. Choose **Set length** and mark its two ends on unchanged surfaces in the model. Tap or click, or move the crosshair with the arrow keys and press Enter for each point. Hold Shift for smaller steps. Use **Undo point** to correct a mark, or **Cancel** to keep the prior estimate.
+
+Enter the actual distance in metres and select **Apply**. The three signed offsets now show approximate metres. **Clear estimate** restores model units. The reference lasts only while this model is open. A single reference cannot correct warped geometry. The GLB retains its original units and unverified status. See the [reference checks](../../tests/unit/node/room_reference.test.ts) and [mobile and desktop export tests](../../tests/mock-room-proposal.spec.ts).
+
 ## Open one room offline
 
 With Node.js 26.13 or newer and the Scan dependencies installed, run this in the checkout. Choose a new output filename.

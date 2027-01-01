@@ -120,29 +120,71 @@ export function makeStage(
   }
   const resize = new ResizeObserver(layout)
   resize.observe(host)
-  controls.addEventListener('change', draw)
+  controls.addEventListener('change', () => { stream.interact(); draw() })
   controls.addEventListener('start', () => {
     view = 'free'
   })
   const start = new THREE.Vector2()
-  canvas.onpointerdown = (event) => start.set(event.clientX, event.clientY)
-  canvas.onpointerup = (event) => {
-    if (session || !event.isPrimary || start.distanceTo(new THREE.Vector2(event.clientX, event.clientY)) > 5)
-      return
-    const rect = canvas.getBoundingClientRect()
+  const aim = document.getElementById('aim')!
+  const cursor = new THREE.Vector2(0.5, 0.5)
+  function aimAt(x: number, y: number) {
+    cursor.set(x, y).clampScalar(0, 1)
+    aim.style.left = cursor.x * 100 + '%'
+    aim.style.top = cursor.y * 100 + '%'
+  }
+  const marks = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({
+    color: 0xffca58, size: 10, sizeAttenuation: false, depthTest: false, depthWrite: false,
+  }))
+  marks.visible = false
+  marks.renderOrder = 20
+  const line = new THREE.Line(marks.geometry, new THREE.LineBasicMaterial({
+    color: 0xffca58, depthTest: false, depthWrite: false,
+  }))
+  line.visible = false
+  line.renderOrder = 19
+  scene.add(marks, line)
+  let point: ((p: Offset | null) => void) | undefined
+  function hitAt(x: number, y: number) {
     const ray = new THREE.Raycaster()
-    ray.setFromCamera(
-      new THREE.Vector2(
-        ((event.clientX - rect.left) / rect.width) * 2 - 1,
-        1 - ((event.clientY - rect.top) / rect.height) * 2,
-      ),
-      camera,
-    )
+    ray.setFromCamera(new THREE.Vector2(2 * x - 1, 1 - 2 * y), camera)
     const hit = ray.intersectObjects(meshes, false)[0]
-    if (!hit) return
+    if (!hit) return point?.(null)
     const index = meshes.indexOf(hit.object as (typeof meshes)[number])
+    if (point) {
+      const pos = proposal.parts[index].position
+      if (!meshes[index].position.equals(new THREE.Vector3(...pos))) return point(null)
+      return point(model.worldToLocal(hit.point).toArray())
+    }
     if (proposal.parts[index]?.editable) pick(index)
     else status('This surface is fixed. Choose a movable component from the list.')
+  }
+  canvas.onpointerdown = (event) => {
+    // A pinch can end back at the first finger's initial position.
+    if (event.isPrimary) start.set(event.clientX, event.clientY)
+    else start.set(Infinity, Infinity)
+  }
+  canvas.onpointerup = (event) => {
+    if (session || !event.isPrimary || event.button !== 0 || start.distanceTo(new THREE.Vector2(event.clientX, event.clientY)) > 5) return
+    const rect = canvas.getBoundingClientRect()
+    const x = (event.clientX - rect.left) / rect.width
+    const y = (event.clientY - rect.top) / rect.height
+    if (point) { aim.hidden = true; aimAt(x, y) }
+    hitAt(x, y)
+  }
+  canvas.onkeydown = (event) => {
+    if (!point || session) return
+    const step = event.shiftKey ? 0.005 : 0.03
+    const [x, y] = cursor.toArray()
+    switch (event.key) {
+      case 'ArrowLeft': aimAt(x-step,y); break
+      case 'ArrowRight': aimAt(x+step,y); break
+      case 'ArrowUp': aimAt(x,y-step); break
+      case 'ArrowDown': aimAt(x,y+step); break
+      case 'Enter': case ' ': hitAt(x,y); break
+      default: return
+    }
+    aim.hidden = !point || line.visible
+    event.preventDefault()
   }
   canvas.addEventListener('webglcontextlost', () =>
     status('3D paused. You can still export the current proposal.'),
@@ -194,6 +236,25 @@ export function makeStage(
   }
   return {
     span,
+    reference(points: Offset[], accept?: (p: Offset | null) => void) {
+      const begin = accept && !point
+      point = accept
+      marks.visible = points.length > 0
+      line.visible = points.length === 2
+      marks.geometry.dispose()
+      marks.geometry = line.geometry = new THREE.BufferGeometry().setFromPoints(
+        points.map(p => model.localToWorld(new THREE.Vector3(...p))),
+      )
+      canvas.tabIndex = point ? 0 : -1
+      canvas.style.cursor = point ? 'crosshair' : ''
+      aim.hidden = !point || line.visible
+      if (begin) {
+        aimAt(0.5, 0.5)
+        canvas.setAttribute('aria-describedby', 'ref-help ref-note')
+        canvas.focus({ preventScroll: true })
+      } else if (!point) canvas.removeAttribute('aria-describedby')
+      draw()
+    },
     style(next: Appearance) { style = next; refresh() },
     fit,
     enter,
@@ -207,6 +268,7 @@ export function makeStage(
       layout()
     },
     update(index: number, offsets: Offset[]) {
+      stream.interact()
       selected = index
       meshes.forEach((mesh, i) =>
         mesh.position.fromArray(proposal.parts[i].position).add(new THREE.Vector3(...offsets[i])),
@@ -222,6 +284,9 @@ export function makeStage(
       controls.dispose()
       stream.dispose()
       highlight.dispose()
+      marks.geometry.dispose()
+      marks.material.dispose()
+      line.material.dispose()
       material.dispose()
       atlas.dispose()
       meshes.forEach((mesh) => mesh.geometry.dispose())

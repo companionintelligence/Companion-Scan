@@ -523,7 +523,7 @@ function pageSources(dir: string): string[] {
 
 // Record the declared setting and actual call sites separately. The release owner
 // must review the system CryptoKit use in docs/targets/ios.md before submission.
-test('the iOS encryption inventory only allows system CryptoKit for private capture delivery', () => {
+test('iOS encryption inventory covers native delivery and local whole-home records', () => {
   const info = parsePlist(read('mobile/ios/App/App/Info.plist')) as { [key: string]: PlistValue }
   assert.equal(info.ITSAppUsesNonExemptEncryption, false, 'review any changed declaration with the release owner')
 
@@ -545,7 +545,14 @@ test('the iOS encryption inventory only allows system CryptoKit for private capt
   const page = [...pageSources('src'), ...readdirSync(ROOT).filter((name) => name.endsWith('.html'))]
   const webCrypto = page.flatMap((path) => [...read(path).matchAll(/\bsubtle\s*\.\s*(\w+)/g)].map((m) => `${path}: ${m[1]}`))
   assert.ok(webCrypto.length > 0, 'the WebCrypto calls were found (the sign-in hashes its PKCE verifier)')
-  assert.deepEqual(webCrypto.filter((use) => !use.endsWith(': digest')), [], 'the page uses WebCrypto only to hash')
+  const vault = 'src/scene/home-vault.ts'
+  assert.deepEqual(webCrypto.filter((use) => !use.endsWith(': digest')).sort(), [
+    vault + ': decrypt', vault + ': encrypt', vault + ': generateKey',
+  ], 'only the local home checkpoint module uses WebCrypto beyond hashing')
+  const script = read(vault)
+  assert.match(script, /subtle\.generateKey\(\{ name: 'AES-GCM', length: 256 \}, false, \['encrypt', 'decrypt'\]\)/)
+  assert.equal(script.match(/name: 'AES-GCM', iv, additionalData: context\((?:slot|row)\)/g)?.length, 2)
+  assert.match(script, /crypto\.getRandomValues\(new Uint8Array\(12\)\)/)
 })
 
 test('the Capacitor the app links has no cryptography but the SHA-256 hash of its app id', {

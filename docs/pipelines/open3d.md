@@ -371,6 +371,11 @@ individual losses and fails on lower room coverage, fewer accurate rays or
 more large errors in the selected group. Inspect the per-view losses even
 when the whole room improves. Append `--require-view-coverage` to the
 comparison command to also fail when any individual view loses coverage.
+Use `--require-ray-coverage` with the original PNGs next to each JSON file
+to [catch swapped hits within a view](../../tests/unit/node/offset_probes.test.ts).
+It verifies the reference mask, palette and per-class counts. The per-view
+output separates corrected errors, hidden errors, new errors in gaps and
+new errors on previously covered rays. Any lost hit fails this check.
 Verify that the first 18 poses and check paths match between runs. Equal
 counts alone cannot establish identical camera poses. Coverage includes wrong hits. Report missing
 depth separately from wrong depth.
@@ -445,6 +450,24 @@ pre-sweep surface. Uncoloured additions require a nearby measurement
 from one of the return passes. The [parallax tests](../../tests/unit/python/test_open3d_parallax.py)
 cover occlusion, missing depth, calibration, range support and budget
 fallback. A sampled coverage check cannot guarantee every unseen angle.
+
+The [foreground pass](../../scripts/open3d_occlusion.py) revisits rays
+where a provisional surface is at least 5.5 cm behind a measured return.
+It fits short triangles using those measurements and their immediate
+neighbours. A calibrated ray can veto a proposed occluder. No additional
+camera views or reference geometry are needed. The [foreground tests](../../tests/unit/python/test_open3d_occlusion.py)
+cover the existing mesh prefix, depth breaks and memory limits.
+
+The [edge pass](../../scripts/open3d_clearance.py) checks the opposite
+case. If two camera positions see through a provisional sweep face, the
+worker tests smaller pieces against nearby measurements. It keeps the
+original triangle when a new corner lacks support. It also checks the
+surface behind a proposed cut and restores pieces that protect measured
+depth. The [edge tests](../../tests/unit/python/test_open3d_clearance.py)
+cover these guards and the fallback to the last accepted mesh. Both
+passes cost additional CPU time on qualifying scans. For evaluation,
+compare the same camera poses, count lost rays and distinguish newly
+filled gaps with incorrect depths from errors on existing hits.
 
 In the simulator, keep the original room meshes in `ROOMS`, the 48-frame
 fixture sets in `RGBD` and the registration clouds in `CLOUDS`. Set

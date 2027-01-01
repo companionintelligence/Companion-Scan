@@ -202,7 +202,7 @@ export async function compareStage(
     controls.addEventListener('start', () => {
       preset = 'free'
     })
-    controls.addEventListener('change', draw)
+    controls.addEventListener('change', () => { stream.interact(); draw() })
     camera.updateProjectionMatrix()
     controls.update()
     draw()
@@ -399,6 +399,7 @@ export async function compareStage(
       }
     },
     slide(value: number) {
+      stream.interact()
       fraction = Math.max(0, Math.min(1, value))
       draw()
     },

@@ -6,6 +6,8 @@
  * individually selected/deselected, have their label, description and facts
  * edited, and be deleted.
  */
+import { homeHistory } from '../capture/home-history.ts'
+import { homeStitchSketch } from '../capture/home-stitch.ts'
 import type { DetectionStore, StoredDetection } from '../scene/store'
 import type { BackStack, LayerHandle } from './fp/back-stack.ts'
 import { photoDownload } from './fp/photo-checkpoint.ts'
@@ -44,6 +46,15 @@ export class SessionHistory {
    * Given the page's back stack (src/ui/fp/back-stack.ts), the open drawer is a
    * layer on it, as a sheet is: Back closes the drawer before anything under it.
    */
+  private continueHome?: (sessionId: string, room: number) => void
+  private standaloneHome?: () => boolean
+
+  enableHomeResume(resume: (sessionId: string, room: number) => void, available: () => boolean): void {
+    if (this.readOnly) return
+    this.continueHome = resume
+    this.standaloneHome = available
+  }
+
   constructor(
     private readonly store: DetectionStore,
     private readonly onScanReset: (detectionCount: number) => void = () => {},
@@ -292,6 +303,47 @@ export class SessionHistory {
     const photos = !this.readOnly && photoDownload(document, this.store, s.sessionId)
     wrap.append(header)
     if (photos) wrap.append(photos)
+    if (photos && this.continueHome && this.standaloneHome?.()) {
+      const id = s.sessionId
+      void this.store.standaloneRoom(id).then(ok => {
+        if (!ok || !this.standaloneHome?.() || !wrap.isConnected || this.readOnly || !this.isOpen) return
+        const { tracks, next } = homeHistory(this.store.localRoomPhotos(id))
+        if (!tracks.length) return
+        const panel = document.createElement('div')
+        panel.className = 'ui-hist-note'
+        tracks.forEach(({ rooms, epoch, graph }, index) => {
+          const text = document.createElement('p')
+          text.textContent = `Track ${index + 1} · Epoch ${epoch} · Rooms ${[...rooms].join(', ')} · ${graph?.doors.length ?? 0} checked links`
+          panel.append(text)
+          if (graph) panel.append(homeStitchSketch(document, graph))
+        })
+        const info = document.createElement('p')
+        info.textContent = 'Continuing starts a separate camera track. Earlier coordinates stay unaligned.'
+        const resume = document.createElement('button')
+        resume.className = 'ci-inline-btn ci-inline-btn--primary history-action'
+        resume.textContent = this.store.sessionId === id ? `Continue in room ${next}` : 'Load to continue'
+        resume.onclick = async () => {
+          const available = () => this.standaloneHome?.() && this.isOpen && wrap.isConnected && !this.readOnly && !this.store.arRunId &&
+            homeHistory(this.store.localRoomPhotos(id)).next === next
+          if (!available()) return
+          if (this.store.sessionId !== id) {
+            const leaving = this.store.currentRunDetections().size
+            resume.disabled = true
+            try {
+              if (!await this.store.standaloneRoom(id) || !available() || !await this.store.loadSession(id)) return
+              this.onScanReset(leaving)
+              resume.textContent = `Continue in room ${next}`
+            } catch {
+              info.textContent = 'Could not reopen this walk. Try again.'
+            } finally {
+              resume.disabled = false
+            }
+          } else this.continueHome?.(id, next)
+        }
+        panel.append(info, resume)
+        wrap.append(panel)
+      }).catch(() => {})
+    }
     wrap.append(detList)
     return wrap
   }
