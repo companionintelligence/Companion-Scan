@@ -476,6 +476,75 @@ def _extend_backed(groups, v, stable, pieces, use, faces, mask, widths, complete
     pieces[ids[~veto]] = trial[ids[~veto]]
 
 
+def _inset_edges(groups, proposal, start, witnessed, support, observations, origins):
+    """Recheck retained sweep edges whose midpoints project into open space."""
+    # This pass must run the captured-depth guard. Never accept a cut
+    # solely on virtual probes when no original input is available.
+    if not groups:
+        return proposal
+    v, f = proposal
+    # Require an independent through vote at an endpoint before probing
+    # along an edge. Only untouched sweep parents are in this index range.
+    parent, apex = np.where(np.roll(witnessed, 1, axis=1) | np.roll(witnessed, 2, axis=1))
+    if not 0 < len(parent) <= 32768:
+        return proposal
+    a, b, c = (v[f[start + parent, (apex + j) % 3]] for j in range(3))
+    # Resolve the midpoint first. Sample the two ends and both flanks
+    # only for edges where at least three different camera positions
+    # have already seen through the centre.
+    mid = _rim_evidence((b.astype(float) + c) / 2, observations, minimum=.0005)
+    candidates = np.flatnonzero(mid)
+    if not 0 < len(candidates) <= 8192:
+        return proposal
+    ends = b[candidates]
+    t = np.array([0., .2, .8, 1.])
+    probes = ends[:, None] + (c[candidates] - ends)[:, None] * t[None, :, None]
+    votes = _rim_evidence(probes.reshape(-1, 3), observations, minimum=.0005).reshape(-1, 4).sum(1)
+    # Two additional witnesses along the rim, one proposal per face.
+    # Stable order makes ties deterministic.
+    matches = np.flatnonzero(votes >= 2)
+    if not len(matches):
+        return proposal
+    ranked = candidates[matches[np.argsort(-votes[matches], kind='stable')]]
+    chosen = ranked[np.unique(parent[ranked], return_index=True)[1]]
+    if len(chosen) > 2048:
+        return proposal
+    edge = np.stack((b[chosen], c[chosen]), axis=1)
+    tip = a[chosen]
+    # This is a secondary correction on an intact face. Only inset
+    # one eighth and keep the opposite vertex, preserving the winding.
+    inset = edge + (tip[:, None] - edge) / 8
+    trial = np.stack((tip, inset[:, 0], inset[:, 1]), axis=1)
+    ok = _rim_evidence((edge.mean(1) + inset.mean(1)) * .5, observations, minimum=.0005)
+    if not ok.any():
+        return proposal
+    ids = start + parent[chosen]
+    eyes = _interior_views(origins)
+    if ok.sum() * len(eyes) * 20 > 2_000_000:
+        return proposal
+    stable = np.ones(len(f), bool)
+    stable[ids[ok]] = False
+    ok[ok] = _backed_corners(v, f[stable], v[f[ids[ok]]], origins)
+    if ok.any():
+        ok[ok] = parallax.supported_faces(trial[ok], support, groups[:2])
+    if not ok.any() or len(v) + 3 * ok.sum() > 750000:
+        return proposal
+    # Probe the entire strip on both sides of its midpoint and near the tips.
+    ids, trial, edge, inset = (part[ok] for part in (ids, trial, edge, inset))
+    probes = np.stack([((1 - u) * edge[:, 0] + u * edge[:, 1]) * (1 - t)
+                       + ((1 - u) * inset[:, 0] + u * inset[:, 1]) * t
+                       for u in (.05, .25, .5, .75, .95) for t in (.05, .3, .65, .95)], axis=1)
+    stable[:] = True
+    stable[ids] = False
+    veto = required_by_capture(groups, v, f[stable], trial, v[f[ids]], cut_checks=(probes, eyes))
+    if veto.all():
+        return proposal
+    points, faces = sweep.fit(trial[~veto])
+    output = f.copy()
+    output[ids[~veto]] = len(v) + faces
+    return np.vstack((v, points)), output
+
+
 def trim_corners(groups, proposal, start, witnessed, max_faces, support, observations):
     """Check protruding corners on sweep parents whose centres were retained."""
     v, f = proposal
@@ -572,4 +641,8 @@ def trim_corners(groups, proposal, start, witnessed, max_faces, support, observa
     _extend_backed(groups, v, f[keep], pieces, use, triangles[ids[ok]], corners[ids[ok]],
                    widths[ok], complete[ok], support, observations, origins)
     result = sweep.extend(v, f[keep], pieces[use])
-    return result if len(result[0]) <= 750000 else proposal
+    if len(result[0]) > 750000:
+        return proposal
+    # sweep.extend appends the accepted corner splits. Only the retained
+    # parents in the original contiguous span are eligible for a rim cut.
+    return _inset_edges(groups, result, start, witnessed[keep[start:end]], support, observations, origins)

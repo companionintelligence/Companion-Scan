@@ -482,3 +482,48 @@ class ClearanceTests(unittest.TestCase):
             checks = np.array([[[0., 0., -1.]]]), np.zeros((1, 3))
             self.assertFalse(clearance.required_by_capture(*args)[0])
             self.assertTrue(clearance.required_by_capture(*args, cut_checks=checks)[0])
+
+    def test_rim_inset_only_changes_confirmed_edge_and_keeps_winding(self):
+        # Two candidate edges on the first face. The second has more
+        # support. A neighbouring parent is vetoed by a measured ray.
+        source = np.vstack([self.face * d for d in (3, 1, 2, 4)])
+        indices = np.arange(len(source), dtype='u4').reshape(-1, 3)
+        origins = np.zeros((4, 3))
+        mask = np.array([[True, False, False], [True, False, False]])
+        evidence = [
+            np.array([True, True, True, False]),
+            np.array([1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0], dtype=bool),
+            np.array([True, True]),
+        ]
+
+        def check(groups, v, f, trial, parents, *, cut_checks):
+            np.testing.assert_array_equal(f, indices[[0, 3]])
+            np.testing.assert_array_equal(parents, source[indices[1:3]])
+            probes, views = cut_checks
+            self.assertEqual(probes.shape, (2, 20, 3))
+            self.assertEqual(len(views), 9)
+            return np.array([False, True])
+
+        with patch.object(clearance, '_rim_evidence', side_effect=evidence), \
+                patch.object(clearance, '_backed_corners', return_value=np.ones(2, bool)), \
+                patch.object(parallax, 'supported_faces', return_value=np.ones(2, bool)), \
+                patch.object(clearance, 'required_by_capture', side_effect=check):
+            v, f = clearance._inset_edges([(None, [])], (source, indices), 1, mask, None, [], origins)
+        np.testing.assert_array_equal(f[[0, 2, 3]], indices[[0, 2, 3]])
+        np.testing.assert_array_equal(v[:len(source)], source)
+        a, b, c = self.face
+        np.testing.assert_allclose(v[f[1]], [c, a + (c - a) / 8, b + (c - b) / 8])
+
+    def test_rim_inset_needs_footage_and_clearance_across_the_strip(self):
+        surface = (self.face, self.index)
+        mask = np.array([[True, False, False]])
+        origins = np.zeros((4, 3))
+        self.assertIs(clearance._inset_edges([], surface, 0, mask, None, [], origins), surface)
+        mid = np.array([True, False])
+        for evidence in ([np.zeros(2, bool)], [mid, np.array([True, False, False, False])],
+                         [mid, np.ones(4, bool), np.zeros(1, bool)]):
+            with patch.object(clearance, '_rim_evidence', side_effect=evidence), \
+                    patch.object(clearance, '_backed_corners') as backed:
+                result = clearance._inset_edges([(None, [])], surface, 0, mask, None, [], origins)
+                self.assertIs(result, surface)
+                backed.assert_not_called()
