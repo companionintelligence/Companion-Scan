@@ -5,7 +5,7 @@
  */
 import { readFile } from 'node:fs/promises'
 import { test, expect, type Page } from '@playwright/test'
-import { closeShow, openScanPanel, openShow, showSwitch } from './support/editor-page'
+import { closeShow, openScanPanel, openShow, showSwitch, unfold } from './support/editor-page'
 import { openSampleHome, sampleHome } from './support/sample-home'
 
 test.use({ serviceWorkers: 'block' })
@@ -93,6 +93,41 @@ test('a click on the furniture picks the thing it stands for', async ({ page }) 
   const name = (await page.locator('.label3d', { hasText: 'Table' }).boundingBox())!
   await page.mouse.click(name.x, name.y + name.height + 20)
   await expect(page.locator('#picked-title')).toHaveText('Table')
+})
+
+/** Where the sofa's stand-in is, across the room. Null when it isn't drawn. */
+const sofaAt = (page: Page) => page.evaluate(() => {
+  interface Node3D { name: string, userData: Record<string, unknown>, children: Node3D[], matrixWorld: { elements: number[] }, traverse(visit: (node: Node3D) => void): void }
+  const scene = (window as never as { __measureTool: { getScene(): Node3D } }).__measureTool.getScene()
+  const found: number[] = []
+  scene.traverse((node) => {
+    if (node.userData['part'] === 'thing' && node.name === 'sofa') node.traverse((mesh) => { const { geometry } = mesh as never as { geometry?: { computeBoundingBox(): void, boundingBox: { min: { x: number }, max: { x: number } } } }; if (geometry) { geometry.computeBoundingBox(); found.push((geometry.boundingBox.min.x + geometry.boundingBox.max.x) / 2 + mesh.matrixWorld.elements[12]!) } })
+  })
+  return found[0] === undefined ? null : Math.round(found[0] * 100) / 100
+})
+
+test('a thing that is moved takes its stand-in along, and a move taken back brings it back', async ({ page }) => {
+  await sampleHome(page)
+  await plans(page, ['s-living'])
+  await openSampleHome(page)
+  await openShow(page)
+  await look(page, 'home').click()
+  await closeShow(page)
+  await page.locator('#find-thing').fill('sofa')
+  await page.locator('#find-results [role="option"]').first().click()
+  const before = await sofaAt(page)
+  expect(before).not.toBeNull()
+  await page.click('#thing-by-numbers')
+  await unfold(page, '#picked-move', ['move-more'])
+  await page.fill('#xf-position-x', '0.9')
+  await page.press('#xf-position-x', 'Enter')
+  await expect.poll(() => sofaAt(page)).not.toBe(before)
+  await page.click('#move-cancel')
+  await expect.poll(() => sofaAt(page)).toBe(before)
+  // Show reads the homes: the one drawn stays.
+  await openShow(page)
+  await expect(page.locator('#show-look-say')).toContainText('Drawn from the measured plan')
+  expect((await drawn(page)).parts).toContain('thing:sofa')
 })
 
 test('the scan\'s files have the solid home as one 3D file', async ({ page }) => {

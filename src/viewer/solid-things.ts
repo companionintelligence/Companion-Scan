@@ -203,8 +203,9 @@ const ROOM_WORDS = /\b(wall|floor|ceiling|door|doorway|window|opening|baseboard|
 /** What stands in for a thing called this. Null for what none does: part of the room or, when it wasn't measured, a small thing. */
 export function thingKind(label: string, measured: boolean): ThingKind | null {
   const word = label.toLowerCase().replace(/[_-]+/g, ' ').trim()
-  const noun = word.replace(/\(.*?\)/g, ' ').replace(/\bchest of drawers\b/, 'dresser').split(/ (?:with|of|in|on|under|by|for) /)[0]!
-    .replace(/( units?|[\s#\d.,:]+)+$/, '').trim()
+  // A detector can give every name for a thing, the usual one first: "wardrobe, closet, press".
+  const noun = word.replace(/\(.*?\)/g, ' ').split(',')[0]!.replace(/\bchest of drawers\b/, 'dresser').replace(/\b(hair|hand) dryer\b/, 'hairdryer')
+    .split(/ (?:with|of|in|on|under|by|for) /)[0]!.replace(/( units?| (?:set|frame|top|bowl|[a-z])|[\s#\d.,:]+)+$/, '').trim()
   const kind = WORDS.find(([is]) => new RegExp(`(?:${is.source})$`).test(noun))?.[1]
   if (kind) return measured || RECIPES[kind].usual ? kind : null
   return measured && word && !ROOM_WORDS.test(word) ? 'block' : null

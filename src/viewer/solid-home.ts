@@ -78,6 +78,8 @@ const middle = (values: readonly number[]): number => [...values].sort((a, b) =>
 /** A ceiling is this far over the floor at least, and one this much over the lowest is a floor above. */
 const LEAST_CEILING_M = 1.8
 const SAME_STOREY_M = 1.2
+/** Floors this near in height are one storey's: a sunken room, or a phone's drift. */
+const SAME_FLOOR_M = 0.6
 
 /** The height of this storey's ceiling: its lowest one, as no wall goes on past it, without a box round a pipe or a beam. */
 function ceilingOf(planes: ReadonlyArray<{ y: number, area: number }>, floorY: number | null): number | null {
@@ -99,19 +101,24 @@ export function homeInput(data: ScanMapData, file: PlanFileData | null): HomeInp
   })
   const walls = upright('wall')
   const openings = (['door', 'window'] as const).flatMap((kind) => upright(kind).map((opening) => ({ ...opening, kind })))
-  const floors = data.planes.filter(({ kind, outline }) => kind === 'floor' && outline.length >= 3).map(({ outline }) => outline.map(planPointOf))
-  const floorY = data.floorY ?? usable?.floorY ?? null
-  const ceilings = data.planes.filter(({ kind, outline }) => kind === 'ceiling' && outline.length > 0).map(({ outline }) => ({
-    y: outline.reduce((sum, p) => sum + p.y, 0) / outline.length,
-    area: areaOf(outline.map(planPointOf).map(({ u, v }) => [u, v] as const)),
-  }))
+  const flat = (kind: string): Array<{ loop: PlanPoint[], y: number, area: number }> => data.planes.filter((plane) => plane.kind === kind && plane.outline.length >= 3).map(({ outline }) => {
+    const loop = outline.map(planPointOf)
+    return { loop, y: outline.reduce((sum, p) => sum + p.y, 0) / outline.length, area: areaOf(loop.map(({ u, v }) => [u, v] as const)) }
+  })
+  // A walk up the stairs finds the floor of two storeys. The home is of the one with the biggest floor: `data.floorY` is
+  // the height between the two.
+  const tracked = flat('floor')
+  const main = tracked.reduce<typeof tracked[number] | null>((most, one) => (most && most.area >= one.area ? most : one), null)
+  const storey = tracked.filter(({ y }) => Math.abs(y - main!.y) <= SAME_FLOOR_M)
+  const floors = storey.map(({ loop }) => loop)
+  const floorY = storey.length > 0 ? storey.reduce((sum, { y }) => sum + y, 0) / storey.length : data.floorY ?? usable?.floorY ?? null
   return {
     walls: walls.length > 0 || !usable ? walls : usable.walls.map(([a, b], i) => ({ a, b, heights: usable.wallHeights?.[i] ?? null })),
     // The file says which doorway has no door in it. The planes don't.
     openings: usable?.openings.length ? usable.openings : openings,
     floors: floors.length > 0 || !usable ? floors : usable.rooms,
     floorY,
-    ceilingY: usable?.ceilingY ?? ceilingOf(ceilings, floorY),
+    ceilingY: usable?.ceilingY ?? ceilingOf(flat('ceiling'), floorY),
   }
 }
 
@@ -295,12 +302,14 @@ const DOOR_GAP_M = 0.8
 /**
  * The walls with the bits only their openings show. A phone finds no wall where there is glass or a way through, so a window
  * is often in a gap. A window is in a wall by what it is. A door counts where a wall runs up to it: one that stood open was
- * seen as its leaf, out in the room. One that lies in a wall already adds nothing.
+ * seen as its leaf, out in the room. One that lies in a wall already adds nothing, and one over the end of a wall, or over
+ * where two pieces of it meet, makes them one wall.
  */
 function withOpenings(walls: readonly PlanWall[], openings: readonly LaidOpening[]): PlanWall[] {
+  const all = [...walls]
   const runsTo = ([x1, z1, x2, z2]: PlanWall): boolean => {
     const width = Math.hypot(x2 - x1, z2 - z1)
-    return walls.some(([ax, az, bx, bz]) => {
+    return all.some(([ax, az, bx, bz]) => {
       const length = Math.hypot(bx - ax, bz - az)
       const [ux, uz] = [(bx - ax) / length, (bz - az) / length]
       const off = (x: number, z: number): number => Math.abs((z - az) * ux - (x - ax) * uz)
@@ -308,15 +317,37 @@ function withOpenings(walls: readonly PlanWall[], openings: readonly LaidOpening
       return Math.max(off(x1, z1), off(x2, z2)) <= DOOR_LINE_M + width * 0.1 && along[0]! <= length + DOOR_GAP_M && along[1]! >= -DOOR_GAP_M
     })
   }
-  const tiled = walls.map(inTiles)
   const inWall = (line: PlanWall): boolean => {
-    const fitted = openingInWall(inTiles(line), tiled)
+    const fitted = openingInWall(inTiles(line), all.map(inTiles))
     return fitted !== null && lengthOf(fitted) >= lengthOf(inTiles(line)) * 0.9
   }
-  return [...walls, ...openings.filter(({ kind, line }) => !inWall(line) && (kind === 'window' || runsTo(line))).map(({ line }) => line)]
+  for (const { kind, line } of openings) {
+    if (inWall(line) || (kind === 'door' && !runsTo(line))) continue
+    const pieces = all.filter((wall) => { const on = onLine(line, wall); return on !== null && on[0] <= lengthOf(wall) + JAMB_M && on[1] >= -JAMB_M })
+    const longest = pieces.reduce<PlanWall | null>((most, wall) => (most && lengthOf(most) >= lengthOf(wall) ? most : wall), null)
+    if (!longest) { all.push(line); continue }
+    const one = pieces.filter((wall) => onLine(wall, longest))
+    const ends = [line, ...one].flatMap((wall) => onLine(wall, longest) ?? [])
+    const [x1, z1, x2, z2] = longest
+    const [ux, uz] = [(x2 - x1) / lengthOf(longest), (z2 - z1) / lengthOf(longest)]
+    const [from, to] = [Math.min(...ends), Math.max(...ends)]
+    all.splice(0, all.length, ...all.filter((wall) => !one.includes(wall)), [x1 + ux * from, z1 + uz * from, x1 + ux * to, z1 + uz * to])
+  }
+  return all
 }
 
-/** The openings of each wall, along it and up from the floor. Two that run into each other are one: the door, or the two together. */
+/** Where a line runs along a wall, from the wall's start. Null when it isn't on the wall's own line. */
+function onLine([x1, z1, x2, z2]: PlanWall, wall: PlanWall): readonly [number, number] | null {
+  const [ax, az, bx, bz] = wall
+  const [ux, uz] = [(bx - ax) / lengthOf(wall), (bz - az) / lengthOf(wall)]
+  const width = Math.hypot(x2 - x1, z2 - z1)
+  const off = (x: number, z: number): number => Math.abs((z - az) * ux - (x - ax) * uz)
+  if (Math.max(off(x1, z1), off(x2, z2)) > DOOR_LINE_M || Math.abs(ux * (z2 - z1) - uz * (x2 - x1)) > width * 0.26) return null
+  const along = [(x1 - ax) * ux + (z1 - az) * uz, (x2 - ax) * ux + (z2 - az) * uz]
+  return [Math.min(...along), Math.max(...along)]
+}
+
+/** The openings of each wall, along it and up from the floor. Two of a kind that run into each other are one. A window that runs into a door is what is beside the door. */
 function holesIn(walls: readonly PlanWall[], openings: readonly LaidOpening[], floorY: number, height: number): Hole[][] {
   const holes: Hole[][] = walls.map(() => [])
   const tiled = walls.map(inTiles)
@@ -350,6 +381,14 @@ function holesIn(walls: readonly PlanWall[], openings: readonly LaidOpening[], f
   return holes.map((found) => {
     const kept: Hole[] = []
     for (const hole of found.sort((a, b) => Number(b.kind === 'door') - Number(a.kind === 'door') || (b.to - b.from) - (a.to - a.from))) {
+      const whole = hole.to - hole.from
+      for (const door of hole.kind === 'window' ? kept : []) {
+        if (door.kind !== 'door' || hole.from >= door.to + JAMB_M || hole.to <= door.from - JAMB_M) continue
+        if (door.from - hole.from > hole.to - door.to) hole.to = door.from - JAMB_M
+        else hole.from = door.to + JAMB_M
+      }
+      // Most of it is the door: the glass in it, seen as a window too.
+      if (hole.to - hole.from < Math.max(whole / 2, hole.kind === 'window' ? WINDOW_WIDE_M : 0)) continue
       const over = kept.find((other) => hole.from < other.to + JAMB_M && hole.to > other.from - JAMB_M)
       if (!over) kept.push(hole)
       else if (over.kind === hole.kind) {
@@ -493,39 +532,59 @@ function standThing(thing: SeenThing, turn: number, floorY: number, height: numb
   const usual = usualSize(kind)!
   const size = usual.map((side, i) => (thing.about ? Math.min(Math.max(thing.about[i]!, side * ABOUT[0]), side * ABOUT[1]) : side)) as unknown as Size
   const stood: Stood = { thing, kind, size, x: at.x, y: kind === 'wallCabinet' ? Math.min(Math.max(up - size[1] / 2, 1.3), height - size[1]) : 0, z: at.z, turn: 0, guessed: true }
-  if (near && standsAtWall(kind) && near.off <= AT_WALL_M) {
-    // What was seen is the front of it, so its middle is worked out from the wall. It stays within the wall's ends and
-    // short of any wall that meets this one.
-    const out = WALL_M / 2 + size[2] / 2 + 0.01
-    const [nx, nz] = [-near.uz * near.side, near.ux * near.side]
-    let [from, to] = [0, near.length]
-    for (const [x1, z1, x2, z2] of walls) {
-      const on = (x: number, z: number): readonly [number, number] => [(x - near.x) * near.ux + (z - near.z) * near.uz, (x - near.x) * nx + (z - near.z) * nz]
-      const [[a1, o1], [a2, o2]] = [on(x1, z1), on(x2, z2)]
-      if (Math.max(o1, o2) < WALL_M || Math.min(o1, o2) > out + size[2] / 2) continue
-      if (Math.min(a1, a2) > near.along) to = Math.min(to, Math.min(a1, a2) - WALL_M / 2)
-      else if (Math.max(a1, a2) < near.along) from = Math.max(from, Math.max(a1, a2) + WALL_M / 2)
-    }
-    if (to - from < size[0] * LEAST_WIDE) return null
-    const wide = Math.min(size[0], to - from)
-    stood.size = [wide, size[1], size[2]]
-    const along = Math.min(Math.max(near.along, from + wide / 2), to - wide / 2)
-    stood.x = near.x + near.ux * along + nx * out
-    stood.z = near.z + near.uz * along + nz * out
-    stood.turn = Math.atan2(nx, nz)
-  } else {
-    // Out of every wall it was seen at, on the side it was seen on.
-    for (const wall of walls) {
-      const by = nearestWall(at.x, at.z, [wall])
-      if (!by) continue
-      const off = ((stood.z - by.z) * by.ux - (stood.x - by.x) * by.uz) * by.side
-      const inside = WALL_M / 2 + Math.abs(by.uz) * size[0] / 2 + Math.abs(by.ux) * size[2] / 2 - off
-      if (inside <= 0) continue
-      stood.x -= by.uz * by.side * inside
-      stood.z += by.ux * by.side * inside
+  const backed = near && standsAtWall(kind) && near.off <= AT_WALL_M ? atWall(stood, near, walls) : 'free'
+  return backed === 'free' ? inTheOpen(stood, walls) : backed
+}
+
+/**
+ * With its back to the wall it was seen at. What was seen is the front of it, so its middle is worked out from the wall. It
+ * stays within the wall's ends and short of any wall that meets this one. Null when that leaves no room for it, and 'free'
+ * when a wall across from this one does.
+ */
+function atWall(stood: Stood, near: Nearest, walls: readonly PlanWall[]): Stood | 'free' | null {
+  const { size } = stood
+  const out = WALL_M / 2 + size[2] / 2 + 0.01
+  const [nx, nz] = [-near.uz * near.side, near.ux * near.side]
+  let [from, to] = [0, near.length]
+  for (const [x1, z1, x2, z2] of walls) {
+    const on = (x: number, z: number): readonly [number, number] => [(x - near.x) * near.ux + (z - near.z) * near.uz, (x - near.x) * nx + (z - near.z) * nz]
+    const [[a1, o1], [a2, o2]] = [on(x1, z1), on(x2, z2)]
+    if (Math.max(o1, o2) < WALL_M || Math.min(o1, o2) > out + size[2] / 2 + WALL_M / 2) continue
+    if (Math.min(a1, a2) > near.along) to = Math.min(to, Math.min(a1, a2) - WALL_M / 2)
+    else if (Math.max(a1, a2) < near.along) from = Math.max(from, Math.max(a1, a2) + WALL_M / 2)
+    else return 'free'
+  }
+  if (to - from < size[0] * LEAST_WIDE) return null
+  const wide = Math.min(size[0], to - from)
+  const along = Math.min(Math.max(near.along, from + wide / 2), to - wide / 2)
+  return {
+    ...stood, size: [wide, size[1], size[2]], turn: Math.atan2(nx, nz),
+    x: near.x + near.ux * along + nx * out, z: near.z + near.uz * along + nz * out,
+  }
+}
+
+/** Where it was seen, out of every wall on the side it was seen on. Turned a quarter when it only fits so, and null when it fits neither way. */
+function inTheOpen(stood: Stood, walls: readonly PlanWall[]): Stood | null {
+  for (const turn of [0, Math.PI / 2]) {
+    const [rx, rz] = reach({ size: stood.size, turn })
+    let { x, z } = stood
+    // Out of one wall can be into the next, so they are gone over again until it is in none.
+    for (let pass = 0; pass < 4; pass++) {
+      let moved = false
+      for (const wall of walls) {
+        const by = nearestWall(stood.x, stood.z, [wall])
+        if (!by) continue
+        const off = ((z - by.z) * by.ux - (x - by.x) * by.uz) * by.side
+        const inside = WALL_M / 2 + Math.abs(by.uz) * rx + Math.abs(by.ux) * rz - off
+        if (inside <= 1e-6) continue
+        x -= by.uz * by.side * inside
+        z += by.ux * by.side * inside
+        moved = true
+      }
+      if (!moved) return { ...stood, x, z, turn }
     }
   }
-  return stood
+  return null
 }
 
 function thingParts(things: readonly SeenThing[], turn: number, floorY: number, height: number, walls: readonly PlanWall[], floor: FloorGrid | null): SolidPart[] {

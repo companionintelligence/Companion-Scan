@@ -205,6 +205,63 @@ test('a floor measured up to its walls is no guess', () => {
   assert.equal(parts(built(room({ floors: [[at(0, 0), at(5, 0), at(5, 4), at(0, 4)]] })), 'floor')[0]!.guess, undefined)
 })
 
+test('a walk over two floors gives the home of the bigger one', () => {
+  const level = (kind: 'ceiling' | 'floor', y: number, w: number, d: number) => ({ kind, outline: [[0, 0], [w, 0], [w, d], [0, d]].map(([x, z]) => ({ x: x!, y, z: z! })) })
+  const upright = (kind: 'wall' | 'door', x1: number, z1: number, x2: number, z2: number, top: number) => ({ kind, outline: [{ x: x1, y: 0, z: z1 }, { x: x2, y: 0, z: z2 }, { x: x2, y: top, z: z2 }, { x: x1, y: top, z: z1 }] })
+  for (const other of [2.8, -2.8]) {
+    const home = solidHome(homeInput({
+      planes: [level('floor', 0, 5, 4), level('floor', other, 2, 2), level('ceiling', 2.5, 5, 4), upright('wall', 0, 0, 5, 0, 2.5), upright('wall', 5, 0, 5, 4, 2.5), upright('wall', 5, 4, 0, 4, 2.5), upright('wall', 0, 4, 0, 0, 2.5), upright('door', 2, 0, 2.9, 0, 2)],
+      estimatedFloor: null, floorY: other / 2,
+    }, null), [{ key: 's', label: 'sofa', at: { x: 2.5, y: 0.4, z: 2 } }])!
+    assert.deepEqual([home.floorY, home.height, parts(home, 'door').length, parts(home, 'thing').length], [0, 2.5, 1, 1], `${other}`)
+  }
+})
+
+test('a wall found in pieces is one wall where an opening is over the join or past its end', () => {
+  const on = (s: number) => at(6 - s / Math.SQRT2, 3 + s / Math.SQRT2)
+  const piece = (from: number, to: number) => ({ ...wall(0, 0, 1, 0), a: on(from), b: on(to) })
+  const length = 3 * Math.SQRT2
+  const cases = [
+    { pieces: [piece(0, 2.1), piece(2.1, length)], kind: 'window', from: 1.4, to: 2.8 },
+    { pieces: [piece(0, 2.1), piece(2.1, length)], kind: 'door', from: 1.65, to: 2.55 },
+    { pieces: [piece(0, 3.4)], kind: 'window', from: 2, to: 3.6 },
+  ] as const
+  for (const { pieces, kind, from, to } of cases) {
+    const home = built(room({
+      walls: [wall(0, 0, 6, 0), wall(6, 0, 6, 3), ...pieces, wall(3, 6, 0, 6), wall(0, 6, 0, 0)],
+      floors: [[at(0, 0), at(6, 0), at(6, 3), at(3, 6), at(0, 6)]],
+      openings: [{ a: on(from), b: on(to), kind, heights: kind === 'door' ? [FLOOR, FLOOR + 2] : [FLOOR + 0.9, FLOOR + 2.1] }],
+    }))
+    assert.deepEqual([parts(home, 'wall').length, parts(home, kind).length], [5, 1], `${kind} ${from}`)
+    for (const s of [from + 0.15, (from + to) / 2, to - 0.15]) {
+      const spot = inHome(home, 6 - s / Math.SQRT2, 3 + s / Math.SQRT2)
+      assert.equal(over(all(home, 'wall'), spot.x, 1.5, spot.z).length, 0, `${kind} ${from} at ${s}`)
+    }
+  }
+})
+
+test('a window right beside a door is drawn, and the glass of a door is no window', () => {
+  const window = (from: number, to: number) => ({ a: at(from, 0), b: at(to, 0), kind: 'window' as const, heights: [FLOOR + 0.9, FLOOR + 2.1] as const })
+  const of = (from: number, to: number) => { const home = built(room({ openings: [door(0.5, 0, 1.4, 0), window(from, to)] })); return [parts(home, 'door').length, parts(home, 'window').length] }
+  assert.deepEqual(of(1.4, 3), [1, 1])
+  assert.deepEqual(of(1.45, 3), [1, 1])
+  assert.deepEqual(of(0.6, 1.3), [1, 0])
+})
+
+test('in a narrow room a guessed thing stands between the walls', () => {
+  const narrow = (w: number, d: number) => room({ walls: [wall(0, 0, w, 0), wall(w, 0, w, d), wall(w, d, 0, d), wall(0, d, 0, 0)], floors: [[at(0, 0), at(w, 0), at(w, d), at(0, d)]] })
+  for (const [label, w, d, x, z] of [['table', 1.3, 4, 0.5, 2], ['bed', 1.9, 3.5, 0.8, 1.7]] as const) {
+    const home = built(narrow(w, d), [thing(label, x, z)])
+    for (const box of parts(home, 'thing')[0]!.boxes) {
+      for (const [i, j] of [[-1, -1], [-1, 1], [1, -1], [1, 1]] as const) {
+        const corner = turned(i * box.w / 2, j * box.d / 2, box.turn)
+        const { x: px } = turned(box.x + corner.x, box.z + corner.z, -home.turn)
+        assert.ok(px > WALL_M / 2 - 0.01 && px < w - WALL_M / 2 + 0.01, `${label} at ${px} of ${w}`)
+      }
+    }
+  }
+})
+
 test('one thing seen twice is one, a chair stays under its table, and what is off the floor or part of the room is left out', () => {
   const home = built(room(), [
     thing('table', 2.5, 2), thing('table', 2.7, 2.1), thing('chair', 2.5, 2.5), thing('chair', 8, 2), thing('spoon', 1, 1), thing('door', 2.5, 4), thing('rug', 2, 2),
@@ -262,6 +319,9 @@ test('every stand-in fits the size it is given', () => {
 test('words name the stand-in, and a small thing has one only when it was measured', () => {
   assert.deepEqual(['coffee table', 'armchair', 'dining_table', 'TV stand', 'wall', 'picture', 'spoon'].map((word) => thingKind(word, false)), ['lowTable', 'armchair', 'table', 'cabinet', null, null, null])
   assert.deepEqual([thingKind('spoon', true), thingKind('mirror', true)], ['block', null])
+  assert.deepEqual(['wardrobe, closet, press', 'refrigerator, icebox', 'toilet, can, stool, throne', 'bed frame', 'sofa set', 'stove top', 'Sofa A', 'toilet bowl'].map((word) => thingKind(word, false)),
+    ['wardrobe', 'fridge', 'toilet', 'bed', 'sofa', 'oven', 'sofa', 'toilet'])
+  assert.deepEqual([thingKind('hair dryer', false), thingKind('hair dryer', true), thingKind('dryer', false), thingKind('bed sheet', false)], [null, 'block', 'washer', null])
   // A name ends in what the thing is.
   for (const word of ['table lamp', 'desk lamp', 'toilet paper', 'bath towel', 'sofa cushion', 'game console', 'closet door', 'cabinet door']) assert.equal(thingKind(word, false), null, word)
   assert.deepEqual(['chair with armrests', 'table with chairs', 'kitchen island', 'chest of drawers', 'sofa bed', 'office chair (2)', 'storage unit', 'Desk 3'].map((word) => thingKind(word, false)),

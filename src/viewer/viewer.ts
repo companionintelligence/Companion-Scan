@@ -5011,7 +5011,11 @@ async function loadModelDots(scan: ScanManifest): Promise<LingBotMapOverlay | nu
   overlay.pointsGroup.visible = lingbotShowPoints
   overlay.pathGroup.visible = lingbotShowPath
   standModelDots(scan.scanId)
-  applyLayerVisibility()
+  // Asked for over the solid home while they loaded, they take its place.
+  if (homeOn && lingbotShowPoints && overlay.manifest.status === 'ok') {
+    lookAsked = 'model'
+    drawLook('model')
+  } else applyLayerVisibility()
   return overlay
 }
 
@@ -5464,8 +5468,11 @@ function standSplat(scan: ScanManifest, layer: ScanSplatLayer | null): void {
   attachSparkRenderer(renderer, scene)
   root.add(layer!.loaded!.mesh)
   // What can be shown by itself changed with it. One asked for in the Splat tools while it loaded takes the outlines' place.
-  if (editor.mode === 'wireframe' && lookNow() === 'photoReal') drawLook('photoReal')
-  else applyLayerVisibility()
+  // So does one asked for over the solid home, which nothing else shows a splat with.
+  if ((editor.mode === 'wireframe' && lookNow() === 'photoReal') || (homeOn && trainedSplatShown(scan.scanId))) {
+    lookAsked = 'photoReal'
+    drawLook('photoReal')
+  } else applyLayerVisibility()
 }
 
 async function refreshSplatLayerPanel(scanId: string): Promise<void> {
@@ -9627,7 +9634,8 @@ function solidHomeOf(id: string, on: readonly string[]): SolidHome | null {
   const { root } = loadedScans.get(id)!
   const file = floorPlanFiles.get(id)
   const found = on.flatMap((other) => thingsSeen(thingNodes(loadedScans.get(other)!.root), root))
-  const of = JSON.stringify([root.uuid, file?.loading ?? null, found.map(({ thing }) => thing)])
+  // To a tenth of a millimetre: a room that is moved changes the last digits of where its things are in it.
+  const of = JSON.stringify([root.uuid, file?.loading ?? null, found.map(({ thing }) => thing)], (_, value) => (typeof value === 'number' ? Math.round(value * 1e4) / 1e4 : value))
   const before = solidHomes.get(id)
   // Each read of a plan file is another object, so a plan worked out again is told from the one before.
   const plan = file?.plan ?? null
@@ -9673,6 +9681,8 @@ function drawHomes(): void {
 function homeWords(): string | null {
   // A plan file says how high the ceiling is and which doorway has no door, and has the walls of a scan that came with none.
   void ensureFloorPlanFiles(plannedRooms().flatMap(({ on }) => on))
+  // Reading a home that is out of date takes the old one down, so the new one is drawn first.
+  if (homeOn) drawHomes()
   const homes = plannedRooms().flatMap(({ id, on }) => solidHomeOf(id, on) ?? [])
   return homes.length > 0 ? solidHomeText(homes) : null
 }
@@ -10526,6 +10536,7 @@ async function connectServerEvents(): Promise<void> {
         // Plan reads the new one the next time it draws that scan.
         if (t === 'floor-plan' && wj.status === 'completed' && wj.scanId) {
           floorPlanFiles.delete(wj.scanId)
+          if (homeOn) void ensureFloorPlanFiles([wj.scanId])
           drawPlan()
         }
         // A failed run writes its manifest too, and the panel says why it failed ("Splat train error: …"; a failed finish
@@ -10969,6 +10980,8 @@ function initStitchTools(): void {
     changed: () => {
       updateTransformReadout()
       updateWorldHud()
+      // Cancel, Discard and a step of Line up send the gizmo no event.
+      if (homeOn && !isTransformDragging) drawHomes()
     },
     styled: () => frameReference.apply(),
     matchWith: () => (doing?.kind === 'lineup' ? doing.neighbour : undefined),
@@ -13246,6 +13259,7 @@ async function keepMove(): Promise<void> {
           matrixOf(target).some((n, i) => n !== saved[i])) return staleUndo()
       applyMatrix(target, undoTo)
       updateTransformReadout()
+      if (homeOn) drawHomes()
       void savingMove(saveMove(target))
     }))
   say({ message: thingMoved(ended.name), kind: 'ok', ...(undo ? { action: { label: VIEW_COPY.undo, run: undo } } : {}) })
