@@ -331,6 +331,26 @@ class OcclusionTests(unittest.TestCase):
         self.assertTrue(expected.any() and not expected.all())
         np.testing.assert_array_equal(occlusion._sightlines(mesh, centres, eyes), expected)
 
+    def test_sightline_prefilter_keeps_threshold_rays_and_counts_misses(self):
+        from unittest.mock import patch
+
+        mesh = occlusion.detail.scene(*self.original)
+        # One trivial hit, three around the displacement boundary, one
+        # complete miss. The fifth eye also exercises a partial batch.
+        ratios = np.array([1., 1.051, 1.05499, 1.05501, 1.2])
+        centres = np.zeros((len(ratios), 3), dtype='f4')
+        centres[:, 1] = 1.12 / ratios
+        centres[-1, 0] = .5
+        eyes = np.zeros((5, 3))
+        with patch.object(occlusion.sweep, 'cast', wraps=occlusion.sweep.cast) as cast:
+            keep = occlusion._sightlines(mesh, centres, eyes)
+            self.assertEqual(keep.tolist(), [False, False, False, True, False])
+            self.assertEqual([call.args[1].shape for call in cast.call_args_list], [(16, 6), (4, 6)])
+            cast.reset_mock()
+            self.assertFalse(occlusion._sightlines(mesh, centres[:1], eyes).any())
+            cast.assert_not_called()
+        self.assertTrue(occlusion._sightlines(mesh, centres[3:4], eyes).all())
+
     def test_edges_use_only_the_nearer_side_of_a_measured_depth_break(self):
         view = self.view(1.)
         tree = cKDTree([[0., 1., 0.]])
