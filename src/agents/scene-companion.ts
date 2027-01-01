@@ -15,6 +15,7 @@ import { askScene, FINISH_QUESTION, GUIDE_QUESTION, PLAN_QUESTION, REVIEW_QUESTI
   observationSummary, type PreviousLive, type WalkTarget } from './scene-client.ts'
 import { localWalkChange } from './walk-context.ts'
 import { liveTagPicker } from './live-tag-picker.ts'
+import { asksForChecks, sceneHandoff } from './scene-handoff.ts'
 import { renderSighting, type EvidenceView, type SightingCard } from './scene-evidence.ts'
 import { shotControls, type SaveShot, type Shot } from './scene-shot.ts'
 import './scene-companion.css'
@@ -79,7 +80,7 @@ export type SceneCompanionOptions = {
   guiding?: () => boolean
   surface: 'editor' | 'scanner'
   /** Change the key when the conversation would refer to another Place, visit, walk or account. */
-  scope: () => { key: string; label: string; walkKey?: string; limitedMs?: number; canCompare?: boolean; preview?: boolean; allowModels?: boolean } | null
+  scope: () => { key: string; label: string; slug?: string; scanIds?: string[] | null; checkOwner?: Promise<import('../shared/scan-destination.ts').ScanDestination | null>; walkKey?: string; limitedMs?: number; canCompare?: boolean; preview?: boolean; allowModels?: boolean } | null
   /** Live tag names for the on-device picker only. Never add them to a turn. */
   walkLabels?: () => string[]
   saveShot?: SaveShot
@@ -181,10 +182,15 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   mic.className = 'sc-mic'
   mic.hidden = true
   form.querySelector('.sc-composer')!.append(mic, submit, stop)
+  let followUps: ReturnType<typeof sceneHandoff> | null = null
+  const resumeChecks = control('My follow-ups', 'grid-2x2-check')
+  resumeChecks.hidden = true
+  resumeChecks.onclick = () => followUps?.open()
   const clear = control('Clear conversation', 'trash-2')
   const dismiss = control('Close companion', 'x')
   const orb = makeOrb()
   header.prepend(orb)
+  if (surface === 'editor' && onSighting) header.append(resumeChecks)
   header.append(clear)
   if (!drawer) header.append(dismiss)
   const reader = localReader(orb)
@@ -474,6 +480,9 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     log.inert = !!listening
     if (!reader.playing()) orb.dataset.state = active ? 'thinking' : listening || input.value ? 'listening' : 'idle'
     ideas.hidden = !key || !!log.childElementCount || !!status.textContent
+    // Keep the checks accessible after the initial suggestions collapse.
+    resumeChecks.hidden = !ideas.hidden || !key || !followUps?.available()
+    resumeChecks.disabled = !!active || !!listening
   }
   function cancelDictation() {
     if (!listening) return
@@ -508,7 +517,17 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
       scroller.scrollTop = scroller.scrollHeight
     })
   }
+  followUps = surface === 'editor' && onSighting ? sceneHandoff({
+    scope, log, inspect,
+    enabled: () => !active && !listening && !panel.hidden && !document.hidden && !!key && key === scope()?.key,
+    reveal(entry) {
+      status.textContent = ''
+      update()
+      scroller.scrollTop += entry.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 8
+    },
+  }) : null
   function reset() {
+    followUps?.reset()
     models.reset()
     checking?.abort()
     xr?.reset()
@@ -592,6 +611,11 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     const score = (hints: string[]) => hints.filter(tag => labels.has(tag)).length
     const ranked = examples.slice().sort((a, b) => score(b[3]) - score(a[3]))
     let slots = 3
+    const checks = followUps?.shortcut()
+    if (checks) {
+      more.before(checks)
+      slots--
+    }
     if (empty) {
       addPrompt('scan-line', 'Plan a room scan', PLAN_QUESTION, false)
       slots = 0
@@ -656,7 +680,9 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
       title.append('Saved sightings (' + reply.citations.length + ')')
       group.append(title)
       for (const citation of reply.citations) {
-        group.append(renderSighting(document, citation, view => void inspect(entry, citation, view)))
+        const card = renderSighting(document, citation, view => void inspect(entry, citation, view))
+        followUps?.add(card, citation.reference)
+        group.append(card)
       }
       entry.append(group)
     }
@@ -752,6 +778,11 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
       return
     }
     reader.stop()
+    if (!immersive && followUps?.available() && asksForChecks(question)) {
+      input.value = ''
+      followUps.open()
+      return
+    }
     const request = new AbortController()
     active = request
     pendingQuestion = question

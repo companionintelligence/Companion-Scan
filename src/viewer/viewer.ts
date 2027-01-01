@@ -14253,6 +14253,7 @@ if (solvedSplatId) {
       canCompare: scanIds?.length === 2,
       // The model catalog requires an account, never a Place edit link.
       allowModels: accountState === 'signed-in' && !accessToken,
+      checkOwner: placeWriteScope.owner,
       key: JSON.stringify([server, worldGen, world.worldId, activeProjectId, room, scanIds, accountState]),
       label: homePanelHost.placeName() + ' · ' + label,
     }

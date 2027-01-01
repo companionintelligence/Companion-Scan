@@ -8,6 +8,22 @@ Check the name under **Ask Companion** before asking. Open a room to narrow the 
 
 A useful first question is “What should I scan next?” Move to another part of the room and ask again. Each send takes a new snapshot. After saving, open that room in the editor and ask “Which objects still need review?” A saved answer can use positioned objects and measurements that a live walk lacks. The conversation starts fresh when the selected space changes. [Scope tests](../../tests/mock-scene-companion.spec.ts) and [evidence tests](../../tests/unit/node/scene_client.test.ts)
 
+## Follow one item
+
+During a walk, tap a tracked tag, choose **Ask about this** and ask “Which one did I select?” With two cameras you can pick the one at the edge while looking at the other. Use **Show camera tag 2** to find the selected tag. **Clear selection** returns to a room question. Numbers identify tags for this turn. Two tags can describe the same object. [Selection replay](../../tests/mock-selected-ask.spec.ts) · [Ask inputs](../../tests/unit/server/scene_agent_instance.test.ts)
+
+Try “Rescan this one” and “Did you get it?” The guide looks for a fresh observation of the selected tag. A new view of the other camera cannot confirm it. Pick again after a tracking reset or a replaced tag. The temporary selection ends with the walk. [Guided rescan](../../tests/unit/node/walk_selection.test.ts) · [Randomized checks](../../tests/unit/node/walk_focus_stress.test.ts)
+
+### Pick up a saved check
+
+1. Sign in with editing access to the Place. Ask “Where is my lamp?” and open **Saved sightings**. Choose **Follow up** under the dated view you recognize. Select **Identify this item**, **Compare visits** or **Check a handoff**. Start from a saved sighting even if you chose a similar tag during capture.
+2. On another signed-in editor, open the same Place. Choose **My follow-ups** or type “Resume my checks”. Include both walks in the selection. When two views qualify, choose **Compare two sightings** to inspect the recorded sources. Check a distinguishing detail before drawing a conclusion.
+3. Choose **I checked it** to record your own review. **Reopen** undoes that mark. A changed comparison requires review again. **Remove** deletes that follow-up only. You can keep up to 12 per account and Place.
+
+[Editor walkthrough](../../tests/mock-editor-checks.spec.ts) · [Accounts, stale evidence and limits](../../tests/unit/server/scene_checks.test.ts) · [View the object or photo](../../tests/mock-editor-ask-sightings.spec.ts)
+
+A comparison needs two dated measurements linked to the same item in separate aligned walks. An unknown measurement error leaves movement unverified. A personal review cannot establish the current location or prove that a handoff happened. To ask an external assistant, see [Resume a check](AGENT_MCP.md#resume-a-check). [Measurement tests](../../tests/unit/server/agent_mcp_server.test.ts)
+
 ## Continue a conversation
 
 **During a walk**, leave the green orb panel open after an answer and take another view. Ask “What changed?” for a comparison on this device. A different angle or a correction can change a count. To ask the Scan server about the last view, follow [Compare live counts](#compare-live-counts). [Local comparison tests](../../tests/mock-rescan-guide.spec.ts)
