@@ -257,7 +257,7 @@ class ClearanceTests(unittest.TestCase):
         def attempt(*, keep=False, support=True, surface=.003, inside=.002, cap=4, views=rows):
             witnessed = np.array([[True, False, False]])
             with patch.object(clearance, 'distances', side_effect=[
-                        (np.array([.0005]), np.array([s])) for s in (surface, inside)]), \
+                        (np.array([.0005]), np.array([s])) for s in (surface, inside, inside)]), \
                     patch.object(clearance, '_backed_corners', return_value=np.array([True])), \
                     patch.object(parallax, 'supported_faces', return_value=np.full(2, support)), \
                     patch.object(clearance, 'required_by_capture', return_value=np.array([keep])):
@@ -269,6 +269,62 @@ class ClearanceTests(unittest.TestCase):
         for args in (dict(keep=True), dict(support=False), dict(surface=np.inf),
                      dict(inside=.0003), dict(cap=3), dict(views=rows[:1] * 5)):
             self.assertIs(attempt(**args), mesh)
+
+    def test_tip_clearance_only_uses_finite_witnesses_and_checks_the_interior(self):
+        faces = np.repeat(self.face[None], 6, axis=0)
+        gaps = np.array([[.0015, 0, 0], [.003, .002, 0], [np.inf, 0, 0],
+                         [.0009, 0, 0], [.0015, .0015, .0015], [.002, 0, 0]])
+        # Only the first, second and sixth faces have eligible tips.
+        # The last of those fails the free-space check inside its cut.
+        with patch.object(clearance, 'distances', return_value=(
+                np.array([.0001, .0001, .002]), np.full(3, .002))):
+            ids, mask, widths = clearance._adaptive_tips(faces, gaps, [])
+        np.testing.assert_array_equal(ids, [0, 1])
+        _, axes = clearance._section(faces[ids], mask[ids])
+        np.testing.assert_allclose(np.linalg.norm(axes, axis=1) * widths, np.array([.0015, .002]) * (2 / 3))
+        probes = clearance._lateral_probes(faces[ids], mask[ids], widths)
+        self.assertEqual(probes.shape, (2, 9, 3))
+        self.assertTrue(np.isfinite(probes).all())
+
+    def test_variable_widths_keep_winding_and_limit_the_cut(self):
+        faces = np.repeat(self.face[None], 2, axis=0) * .001
+        gaps = np.array([[.002, 0, 0], [.002, .003, 0]])
+        with patch.object(clearance, 'distances', return_value=(np.zeros(2), np.full(2, .002))):
+            ids, mask, widths = clearance._adaptive_tips(faces, gaps, [])
+        np.testing.assert_allclose(widths, [1 / 3, 1 / 3])
+        parts, use = clearance._corner_splits(faces, mask, np.array([.2, .3]))
+        def area(t):
+            return np.cross(t[..., 1, :] - t[..., 0, :], t[..., 2, :] - t[..., 0, :])[..., 1]
+        ratio = area(parts) / area(faces)[:, None]
+        self.assertTrue((ratio[use] > 0).all())
+        np.testing.assert_allclose((ratio * use).sum(1), [.96, .49], atol=1e-6)
+
+    def test_off_centre_miss_restores_only_the_corresponding_tip(self):
+        eyes = np.zeros((9, 3))
+        eyes[-1, 0] = -.2
+        centre = np.array([[[0., 1., 0.]]] * 2)
+        extra = np.array([[[.125, 1., -.15]]])
+        removed = np.repeat(self.face[None], 2, axis=0)
+        restore = clearance.required_by_capture(
+            [], self.face * 2, self.index, removed[:0], removed,
+            cut_checks=(centre, eyes), cross_checks=(np.array([False, True]), extra))
+        self.assertEqual(restore.tolist(), [False, True])
+
+    def test_tip_only_and_mixed_budget_keep_the_correct_parent(self):
+        rows = [self.view(1.5, x) for x in np.linspace(-.01, .01, 4)]
+        mesh = np.vstack([self.face * i for i in (1, 2, 3)]), np.arange(9, dtype='u4').reshape(3, 3)
+        witnessed = np.array([[True, False, False]] * 2)
+        for measured, expected in [([.0015, .0005], 1), ([.003, .0015], 1)]:
+            # Only one extra face fits. In the mixed case the original
+            # fixed-width correction takes precedence over the new one.
+            evidence = [(np.zeros(2), np.array(measured))] + [(np.zeros(1), np.full(1, .002))] * 2
+            with patch.object(clearance, 'distances', side_effect=evidence), \
+                    patch.object(clearance, '_backed_corners', side_effect=lambda v, f, t, o: np.ones(len(t), bool)), \
+                    patch.object(parallax, 'supported_faces', return_value=np.full(2, True)), \
+                    patch.object(clearance, 'required_by_capture', return_value=np.array([False])):
+                v, f = clearance.trim_corners([], mesh, 0, witnessed, 4, None, rows)
+            self.assertEqual(len(f), 4)
+            np.testing.assert_array_equal(f[:2], mesh[1][expected:])
 
     def test_corner_recheck_uses_refined_surface_as_fallback(self):
         refined, split = (self.face, self.index), (self.face * 2, self.index)
