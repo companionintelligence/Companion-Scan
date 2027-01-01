@@ -11,7 +11,15 @@ import open3d_sweep as sweep
 def _samples(mesh, layer, prefix, observations):
     """One pixel of context around observed foreground residuals, with no extrapolation."""
     nearby = cKDTree(layer.mean(axis=1))
-    count = 0
+    # Any seed within 18 cm of a layer centroid must be in this expanded
+    # box. Filter the expensive mesh queries only. Keep the original
+    # sample grid for the one-pixel neighbourhood at the edge of the box.
+    lower, upper = nearby.mins - .18, nearby.maxes + .18
+    # A foreground edge can move in front of the older mesh in the next
+    # view. Keep such samples separately, so they cannot seed the first
+    # fit, crowd out its samples or change its triangulation.
+    adjacent = []
+    count = side_count = 0
     points, seeds, eyes = [], [], []
     for depth, pose, fx, fy, cx, cy in observations:
         y, x = np.nonzero((depth > .1) & (depth < 3.8))
@@ -20,12 +28,27 @@ def _samples(mesh, layer, prefix, observations):
         direction = pixels @ pose[:3, :3].T
         xyz = origin + direction * depth[y, x, None]
         valid = xyz[:, 1] > origin[1] + .1
+        for axis in range(3):
+            valid &= (xyz[:, axis] >= lower[axis]) & (xyz[:, axis] <= upper[axis])
         if not valid.any():
             continue
         visible = direction[valid]
         rays = np.column_stack((np.broadcast_to(origin, visible.shape), visible))
         hit, ids = sweep.cast(mesh, rays)
-        behind = (ids >= prefix) & np.isfinite(hit) & (hit - depth[y[valid], x[valid]] > .055)
+        closer = np.isfinite(hit) & (hit - depth[y[valid], x[valid]] > .055)
+        behind = (ids >= prefix) & closer
+        # Only actual returns close to this layer (one maximum triangle
+        # span) can continue an edge. An empty pixel is never a seed.
+        if side_count <= 32768:
+            side = np.flatnonzero(valid)[(ids < prefix) & closer]
+            if len(side):
+                distance = nearby.query(xyz[side], distance_upper_bound=.014)[0]
+                side = side[np.isfinite(distance)]
+                side_count += len(side)
+                if side_count > 32768:
+                    adjacent.clear()
+                elif len(side):
+                    adjacent.append((xyz[side], np.broadcast_to(origin, (len(side), 3))))
         selected = np.flatnonzero(valid)[behind]
         if not len(selected):
             continue
@@ -44,7 +67,7 @@ def _samples(mesh, layer, prefix, observations):
         eyes.append(np.broadcast_to(origin, (size, 3)))
     if not count:
         return None
-    return np.vstack(points), np.concatenate(seeds), np.vstack(eyes)
+    return (np.vstack(points), np.concatenate(seeds), np.vstack(eyes)), adjacent
 
 
 def _connect(points, seeds, eyes):
@@ -86,38 +109,83 @@ def _connect(points, seeds, eyes):
     return q.astype('f4')
 
 
-def refine(groups, proposal, prefix, max_faces, support, observations):
-    """Append supported facets. Preserve the original proposal on any budget failure."""
+def _continuation(samples, adjacent, original):
+    """Use the first fit as context. Every new face needs a new measurement."""
+    if not adjacent:
+        return None
+    points, _, eyes = samples
+    extra, origins = map(np.vstack, zip(*adjacent))
+    if len(extra) + len(points) > 98304:
+        return None
+    seed = np.arange(len(extra) + len(points)) < len(extra)
+    triangles = _connect(np.vstack((extra, points)), seed, np.vstack((origins, eyes)))
+    if triangles is None or len(triangles) > 65536:
+        return None
+    # A sample can also be part of a first-pass pixel's neighbourhood.
+    # De-duplicate by vertex identity, independent of winding.
+    _, faces = sweep.fit(np.concatenate((original, triangles)))
+    _, first = np.unique(np.sort(faces, axis=1), axis=0, return_index=True)
+    return triangles[first[first >= len(original)] - len(original)]
+
+
+def _verified(mesh, patches, groups, observations, support, observed, *, extension=False):
+    """Check anchors and calibrated lines of sight for both foreground fits."""
     from open3d_parallax import _votes, supported_tiles
 
+    if patches is None or not 0 < len(patches) <= 65536:
+        return None
+    votes, through = _votes(patches.mean(1), observations)
+    quorum = 3 if extension else 1
+    patches = patches[(votes >= quorum) & (through < votes) & (through <= 6)]
+    if not len(patches):
+        return None
+    patches = supported_tiles(patches, support, groups[:2])
+    if not len(patches):
+        return None
+    # The extensions reach beyond the original occlusion. Probe a small
+    # margin for grazing rays, retaining only the unexpanded triangles.
+    # Include the actual patches in the query to cover float32 edge cases.
+    if extension:
+        centre = patches.mean(1, keepdims=True)
+        probes = centre + 1.15 * (patches - centre)
+        checks = sweep.affected_rays(mesh, np.concatenate((patches, probes)), groups)
+    else:
+        checks = sweep.affected_rays(mesh, patches, groups)
+    if checks is None:
+        return None
+    if extension:
+        patches = sweep.clip_return_patches(patches, checks, observed, subdivide=False, probes=probes)
+    # Every original ray that would see an addition still has a veto.
+    return sweep.clip_return_patches(patches, checks, observed, subdivide=False)
+
+
+def refine(groups, proposal, prefix, max_faces, support, observations):
+    """Append supported facets, falling back one layer at a time."""
     v, f = proposal
     budget = min(65536, max_faces - len(f))
     if (budget <= 0 or not 0 <= prefix < len(f) or len(f) - prefix > 250000
             or not groups or not observations or sum(obs[0].size for obs in observations) > 21000000):
         return proposal
     mesh = detail.scene(v, f)
-    samples = _samples(mesh, v[f[prefix:]], prefix, observations)
-    if samples is None:
+    gathered = _samples(mesh, v[f[prefix:]], prefix, observations)
+    if gathered is None:
         return proposal
-    patches = _connect(*samples)
-    if patches is None or len(patches) > 65536:
+    samples, adjacent = gathered
+    patches = _verified(mesh, _connect(*samples), groups, observations, support, samples[0])
+    if patches is None or not 0 < len(patches) <= budget:
         return proposal
-    # A majority of agreeing cameras is only a proposal. A direct measured
-    # ray that sees through the new face vetoes it in the recast below.
-    votes, through = _votes(patches.mean(1), observations)
-    patches = patches[(through < votes) & (through <= 6)]
-    if not len(patches):
+    initial = sweep.extend(v, f, patches)
+    if len(initial[0]) > 750000:
         return proposal
-    patches = supported_tiles(patches, support, groups[:2])
-    if not len(patches):
-        return proposal
-    checks = sweep.affected_rays(mesh, patches, groups)
-    if checks is None:
-        return proposal
-    patches = sweep.clip_return_patches(patches, checks, samples[0], subdivide=False)
-    if not 0 < len(patches) <= budget:
-        return proposal
-    vertices, faces = sweep.extend(v, f, patches)
-    if len(vertices) > 750000 or len(faces) > max_faces:
-        return proposal
-    return vertices, faces
+    remaining = budget - len(patches)
+    if remaining <= 0 or not adjacent:
+        return initial
+    extra = _continuation(samples, adjacent, patches)
+    if extra is None or not len(extra):
+        return initial
+    extra = _verified(detail.scene(*initial), extra, groups, observations,
+                      support, samples[0], extension=True)
+    if extra is None or not 0 < len(extra) <= remaining:
+        return initial
+    result = sweep.extend(*initial, extra)
+    return result if len(result[0]) <= 750000 else initial
