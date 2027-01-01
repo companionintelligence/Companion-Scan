@@ -234,13 +234,15 @@ if (standalone) {
 } else {
   const source = el<HTMLSelectElement>('source')
   const command = el('command')
-  source.disabled = button('open').disabled = button('copy').disabled = false
-  source.onchange = () => {
-    command.textContent =
-      source.value === 'photos'
-        ? 'python3 scripts/video-room.py --frames DIRECTORY OUTPUTDIR'
-        : 'python3 scripts/video-room.py VIDEO OUTPUTDIR'
+  const finish = el<HTMLSelectElement>('finish')
+  finish.disabled = source.disabled = button('open').disabled = button('copy').disabled = false
+  const updateCommand = () => {
+    const mode = finish.value === 'photo' ? ' --dense --photo-detail' : ''
+    const input = source.value === 'photos' ? ' --frames DIRECTORY' : ' VIDEO'
+    command.textContent = 'python3 scripts/video-room.py' + mode + input + ' OUTPUTDIR'
   }
+  source.onchange = finish.onchange = updateCommand
+  updateCommand()
   button('copy').onclick = async () => {
     try {
       await navigator.clipboard.writeText(command.textContent ?? '')

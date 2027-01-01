@@ -194,6 +194,7 @@ export type SplatAlignment =
   }
 
 export interface ScanSplatLayer {
+  cost?: SplatArtifactSize
   scanId: string
   manifest: SplatTrainManifest
   /** The splat-finish manifest, when the finish job has run for this scan. */
@@ -222,6 +223,7 @@ export interface ScanSplatLayer {
 
 /** What {@link fetchScanSplatLayer} takes from its surroundings; the tests replace the first two. */
 export interface SplatLoadPolicy {
+  admit?: (size: SplatArtifactSize) => Promise<boolean>
   /** Defaults to what the primary pointer says (`detectSplatDeviceClass`). */
   deviceClass?: SplatDeviceClass
   /** Defaults to `loadSplat`. */
@@ -830,7 +832,7 @@ export async function fetchScanSplatLayer(
    * the server's origin alone (`apiUrl`).
    */
   resolveUrl: (path: string) => string = apiUrl,
-  { deviceClass = detectSplatDeviceClass(), load = loadSplat, place }: SplatLoadPolicy = {},
+  { deviceClass = detectSplatDeviceClass(), load = loadSplat, place, admit }: SplatLoadPolicy = {},
 ): Promise<ScanSplatLayer | null> {
   const manifestResp = await fetcher(splatManifestUrl(scan))
   if (!manifestResp.ok || manifestResp.status === 204) return null
@@ -892,6 +894,7 @@ export async function fetchScanSplatLayer(
       refused.push(refusal)
       continue
     }
+    if (admit && !await admit(splatArtifactSize(candidate.source, manifest, finish))) return null
     try {
       // Spark performs its own GET, outside our no-cache manifest fetch. Filenames survive
       // a retrain, so give the browser a distinct cache key for the new bytes.
@@ -932,7 +935,7 @@ export async function fetchScanSplatLayer(
   const placement = resolveSplatPlacement(manifest, align, scan, place)
   placement.place(loaded.mesh)
 
-  return {
+  return { cost: splatArtifactSize(loadedFrom.source, manifest, finish),
     scanId: scan.scanId,
     manifest,
     finish,

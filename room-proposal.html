@@ -38,6 +38,9 @@
         <p>From the Scan repository, choose one command and replace the example paths. Run it in your own terminal only if you want to process this footage. Copying the command here never runs it.</p>
         <label for="source">Input</label>
         <select id="source" disabled><option value="video">Video file</option><option value="photos">Photo folder</option></select>
+        <label for="finish">Surface</label>
+        <select id="finish" disabled><option value="fast">Quick reconstruction</option><option value="photo">Dense mesh with photo detail</option></select>
+        <p class="fine">Photo detail takes longer. Use sharp, overlapping views. Check the withheld images in review.json before relying on details. Scale still needs a reference.</p>
         <code id="command">python3 scripts/video-room.py VIDEO OUTPUTDIR</code>
         <button type="button" id="copy" disabled>Copy command</button>
         <p class="fine">Use a new output folder. If the reconstruction succeeds, open its room.glb above. Keep the output private. The model can contain recognizable images of the room.</p>
