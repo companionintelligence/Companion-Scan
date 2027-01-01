@@ -11,7 +11,7 @@
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-0a6358?style=flat-square)](LICENSE)
 [![Discord](https://img.shields.io/badge/chat-Discord-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.com/invite/yQp9hwpzAa)
 
-<p align="center"><a href="docs/product/SCAN_A_ROOM.md">Scan a room</a> · <a href="docs/README.md">Documentation</a> · <a href="docs/SIMULATION.md">Simulation</a> · <a href="#builds">Builds</a> · <a href="#device-targets">Device targets</a> · <a href="#screens">Screens</a> · <a href="#quick-setup">Get started</a> · <a href="#license">License</a> · <a href="https://docs.ci.computer/docs/reference/open-source-systems">Systems map</a></p>
+<p align="center"><a href="docs/product/SCAN_A_ROOM.md">Scan a room</a> · <a href="docs/pipelines/trained-phone-room.md">Train a room from a phone walk</a> · <a href="docs/README.md">Documentation</a> · <a href="docs/SIMULATION.md">Simulation</a> · <a href="#builds">Builds</a> · <a href="#device-targets">Device targets</a> · <a href="#screens">Screens</a> · <a href="#quick-setup">Get started</a> · <a href="#license">License</a> · <a href="https://docs.ci.computer/docs/reference/open-source-systems">Systems map</a></p>
 
 <p align="center">
   <a href="https://docs.ci.computer/docs/spatial-scan"><img src="https://img.shields.io/badge/Companion%20Scan%20docs-Companion%20Scan%20docs-0a6358?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Companion Scan docs" height="30"></a>
