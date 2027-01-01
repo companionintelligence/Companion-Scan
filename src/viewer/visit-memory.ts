@@ -6,6 +6,7 @@ import { noQueueHeaders } from '../project/frame-sync.ts'
 import { h, iconEl } from '../ui/fp/dom.ts'
 import { readWhoAmI } from '../ui/account-chip.ts'
 import { compareRefused } from './visit-access.ts'
+import { rememberSighting } from './activity-transfer.ts'
 import { transferControl } from './visit-transfer.ts'
 import { homeHistoryControls } from './home-history.ts'
 import { visitExport } from './visit-export.ts'
@@ -100,6 +101,7 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
     h(doc, 'summary', '', {}, [iconEl(doc, 'clock', 18), 'Compare visits', iconEl(doc, 'chevron-down', 18)]), body,
   ])
   panel.prepend(fold)
+  const refreshActivity = rememberSighting(panel, host.scene, host.highlight)
   let key: string | undefined
   let visits: Visit[] = []
   let dates: Visit[] = []
@@ -194,6 +196,7 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
         sessions.add(s.sessionId)
         return true
       })
+    refreshActivity(visits.map(option))
     later.replaceChildren(...visits.filter(b => previous(b).length > 0).map(option))
     earlier.replaceChildren()
     chooseEarlier()

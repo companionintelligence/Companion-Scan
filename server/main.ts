@@ -551,6 +551,7 @@ import { photoSessionMatches } from './photo_session.ts'
 import { readPhotoCandidates } from './agent_mcp/spatial_candidates.ts'
 import { createFilePlaceSource } from './agent_mcp/place_source.ts'
 import { registerSceneAgent } from './scene_agent/routes.ts'
+import { activityPacket, activityRequest, activitySelection } from './scene_agent/activity_transfer.ts'
 import { transferRequest, visitPair, versionPair } from './scene_agent/visit_transfer.ts'
 import { sceneHubConfigured } from './scene_agent/hub.ts'
 import { resolvePlacesFile } from './places_file.ts'
@@ -1149,6 +1150,17 @@ if (TRUSTED_PROXIES.ranges.length > 0) {
   console.log(`[server] Forwarded headers are believed from this machine and from ${TRUSTED_PROXIES_VARIABLE}: ${TRUSTED_PROXIES.ranges.join(', ')}`)
 }
 const FORWARDED = forwardedView({ proxies: TRUSTED_PROXIES, hosts: HOST_ALLOWLIST, warn: (line) => console.warn(`[server] ${line}`) })
+// This constant describes only the installed UI protocol. Never relay an app
+// response, credentials or account data to a cross-origin readiness check.
+app.get('/companion-activities.json', async c => {
+  c.header('Cache-Control', 'no-store')
+  c.header('Access-Control-Allow-Origin', '*')
+  const file = await fs.readFile(STATIC_DIR + '/companion-activities.json', 'utf8').catch(() => '')
+  const marker = { app:'ci-web-xr-scan', version:1 }
+  if (file.trim() !== JSON.stringify(marker)) return c.json({ error:'Unavailable.' }, 404)
+  return c.json(marker)
+})
+
 // A file of the bundle, as the static handler at the end of this file serves it, goes out without the headers the CORS
 // layer below adds to every answer (dropCorsHeaders in server/wp-a-static.ts says why). This runs ahead of the layer, so
 // it sees the answer after the layer has added them.
@@ -10393,6 +10405,60 @@ async function readSavedScene(slug: string): Promise<WorldProject | null> {
     throw err
   }
 }
+
+// An editor may remember only their own capture. A share link, server-wide owner
+// role, or access to the Hub alone never substitutes for the recording account.
+app.post('/worlds/:slug/activity-transfer', async c => {
+  c.header('Cache-Control', 'private, no-store')
+  const slug = c.req.param('slug')
+  if (!slug || slug !== safeSlug(slug) || c.req.query('token') !== undefined ||
+      !isJsonContentType(c.req.raw.headers.get('Content-Type'))) return c.json({error:'Invalid request.'}, 400)
+  const text = await readTextCapped(c.req.raw, 4096).catch(() => null)
+  const parsed = activityRequest.safeParse(parseVisitRequest(text ?? ''))
+  if (!parsed.success) return c.json({error:'Choose one sighting.'}, 400)
+  const account = await accountOf(c)
+  if (!account || !SESSION_GUARD_ON) return c.json({error:'Sign in with the recording account.'}, 403)
+  const changed = {error:'Recheck your saved scan, room and dated sightings.'}
+  try {
+    return await withWorldLock(slug, async () => {
+      const world = await readSavedScene(slug)
+      const scan = world?.scans.find(s => s.scanId === parsed.data.scanId)
+      if (!world || !scan || !safeScanName(scan.filename) || whatOfScanIsBeingDeleted(scan)) return c.json(changed, 409)
+      const canRead = async (record: WorldProject) => {
+        const { caller, denied } = await worldAccess(c, record, 'editor')
+        return !denied && !!caller.account && record.worldId === world.worldId && record.shareSlug === slug &&
+          isOwnedBy(account.owner, (await accountOf(c))?.owner ?? null) &&
+          isOwnedBy(account.owner, ownerFromRecord(await scanOwnershipRecord(scan.filename)))
+      }
+      if (!await canRead(world)) return c.json(changed, 409)
+      const source = createFilePlaceSource({
+        worldsDir: WORLDS_DIR, scansDir: SCANS_DIR, findWorld: readSavedScene, canRead,
+        sessionDir: resolveSessionDirFor, readPlaces: () => readRegistry(PROJECTS_FILE),
+        presentedTokens: worldRequestTokens(null, c.req.header('authorization')), beingDeleted: whatOfScanIsBeingDeleted,
+      })
+      const inputs = await source.scans({ ...world, scans: [scan] })
+      if (inputs.length !== 1) return c.json(changed, 409)
+      const result = activitySelection(world, account.owner.sub, inputs[0]!, await source.areas(world), parsed.data)
+      if (!result) return c.json(changed, 409)
+      const safe = await source.redact(result, [world])
+      if (!await source.observationsCurrent?.(world, inputs) || !await canRead(world)) return c.json(changed, 409)
+      const receiver = process.env.CI_MEMORY_WEB_ORIGIN?.trim()
+      if (receiver) {
+        const url = new URL(receiver)
+        if (url.origin === receiver && (url.protocol === 'https:' ||
+          (url.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(url.hostname)))) {
+          c.header('X-Companion-Memory-Origin', receiver)
+        }
+      }
+      if (!safe.visit) return c.json(safe)
+      const packet = activityPacket(world, safe)
+      await writeWorldUnlocked(world)
+      return c.json(packet)
+    })
+  } catch {
+    return c.json(changed, 409)
+  }
+})
 
 // Prepare the exact reviewed pair as its owner. No URL tokens, media, remote writes or shared Memory API key.
 app.post('/worlds/:slug/visit-transfer', async c => {
