@@ -31,7 +31,7 @@ export function fpBarButton(doc: Document, action: BarAction, back = false): HTM
     ...(action.iconOnly ? [] : [action.label]),
   ])
   if (action.iconOnly) {
-    button.classList.add('is-icon')
+    button.classList.add('is-icon', 'ci-icon-button')
     button.setAttribute('aria-label', action.label)
     button.title = action.label
   }
