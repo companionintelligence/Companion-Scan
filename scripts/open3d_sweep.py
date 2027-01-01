@@ -185,9 +185,12 @@ def extend(v, f, q):
 
 def _local_bounds(xyz, centres):
     """Keep separated edge repairs in distinct boxes, even at low density."""
-    # Only use the 6 cm cells to group triangles. Always enclose their
+    # Only use the cells to group triangles. Always enclose their
     # original float32 vertices, even when corners extend outside a cell.
-    grid = np.floor((centres - centres.min(0)) / .06)
+    # Sparse cuts can span the room. Use smaller cells where the
+    # occupancy cap permits and fall back to partitions if too spread out.
+    size = .02 if len(xyz) < 2048 else .06
+    grid = np.floor((centres - centres.min(0)) / size)
     if not np.all((grid >= 0) & (grid < 2048)):
         return None
     x, y, z = grid.astype(np.int64).T
@@ -212,10 +215,9 @@ def patch_bounds(faces):
     parts = np.arange(len(xyz))[None, :]
     if len(xyz) >= 128:
         centres = xyz.mean(1)
-        if len(xyz) >= 2048:
-            boxes = _local_bounds(xyz, centres)
-            if boxes is not None:
-                return boxes
+        boxes = _local_bounds(xyz, centres)
+        if boxes is not None:
+            return boxes
         # Partition all boxes in each level together. For odd counts
         # repeat one triangle in its own box so no vertex is dropped.
         while len(parts) < 32 or (parts.shape[1] > 48 and len(parts) < 1024):

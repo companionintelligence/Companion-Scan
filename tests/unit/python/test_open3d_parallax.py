@@ -91,6 +91,25 @@ class ParallaxTests(unittest.TestCase):
         np.testing.assert_array_equal(a, [1, 0, 0])
         np.testing.assert_array_equal(b, [1, 0, 0])
 
+    def test_cached_tile_prefix_and_newer_faces_must_clear_the_same_probe(self):
+        import open3d_sweep as sweep
+        # Each half on its own leaves two probes clear. Together they
+        # occlude all five of the central tile. Neither can be ignored.
+        halves = np.repeat(self.tile, 2, axis=0) * 2
+        halves[:, :, 0] += np.array([-.009, .009])[:, None]
+        halves[:, :, 2] = -.98
+        left, right = np.split(sweep.triangles(halves), 2)
+        tiles = np.vstack((self.tile, self.tile + [.05, 0, 0]))
+        cached = parallax._tile_scene(left)
+        for tail in (right, right[:0], right * 2):
+            full = parallax.independent_tiles(tiles, self.origin, np.vstack((left, tail)))
+            split = parallax.independent_tiles(tiles, self.origin, tail, prefix=cached)
+            np.testing.assert_array_equal(split, full)
+        self.assertEqual(len(parallax.independent_tiles(tiles, self.origin, left)), 2)
+        self.assertEqual(len(parallax.independent_tiles(tiles, self.origin, right)), 2)
+        np.testing.assert_array_equal(
+            parallax.independent_tiles(tiles, self.origin, right, prefix=cached), tiles[1:])
+
     def test_coincident_measurements_are_not_additive(self):
         large = np.array([[[-1, -1, -1], [1, -1, -1], [0, 1, -1]]], dtype='f4')
         self.assertFalse(len(parallax.independent_tiles(self.tile, self.origin, large)))

@@ -275,6 +275,25 @@ class SweepTests(unittest.TestCase):
         for x, y, _ in triangles[[0, -1]].reshape(-1, 3):
             self.assertTrue(mask[round(50 - 100 * y), round(80 + 100 * x)])
 
+    def test_sparse_cuts_skip_empty_space_between_isolated_facets(self):
+        # A single partition can otherwise bridge several thin repairs.
+        col, row = np.meshgrid(np.linspace(-.7, .7, 16), np.linspace(-.46, .46, 9))
+        centres = np.column_stack((col.ravel(), row.ravel(), np.zeros(col.size)))
+        triangles = self.tile * [.25, .25, 1.] + centres[:, None]
+        boxes = sweep.patch_bounds(triangles)
+        mask = sweep._windows(boxes, np.eye(4), 250, 250, 200, 140, 400, 280)
+        self.assertLess(mask.sum(), mask.size // 5)
+        y, x = np.indices(mask.shape)
+        rays = np.stack([np.zeros_like(x)] * 3 + [(x + .5 - 200) / 250,
+                          (140 - y - .5) / 250, -np.ones_like(x)], axis=-1)
+        mesh = sweep.detail.scene(*sweep.fit(triangles))
+        full, faces = sweep.cast(mesh, rays)
+        self.assertEqual(len(np.unique(faces[np.isfinite(full)])), len(triangles))
+        self.assertFalse(np.isfinite(full[~mask]).any())
+        subset, ids = sweep.cast(mesh, rays[mask])
+        np.testing.assert_array_equal(subset, full[mask])
+        np.testing.assert_array_equal(ids, faces[mask])
+
     def test_large_odd_patch_partitions_include_every_triangle(self):
         rng = np.random.default_rng(701)
         triangles = rng.normal(size=(3999, 3, 3)).astype('f4') * .003
