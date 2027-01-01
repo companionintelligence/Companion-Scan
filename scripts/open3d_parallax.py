@@ -234,7 +234,11 @@ def _backdrop_misses(mesh, points, reverse, path, *, veto_by_face=None, max_part
         # A single view losing the entire facet is always a veto.
         # Allow only isolated partial misses in the second mask.
         counts = np.zeros(len(faces), np.int32)
-        failed = np.zeros((batch, len(points)), bool)
+        # One bit per viewpoint. An OR counts each eye at most once
+        # even for a shared edge. An AND detects a complete hole.
+        failed = np.zeros(len(points), np.uint8)
+        probes = np.ascontiguousarray(faces.T, dtype=np.int32)
+        popcount = np.unpackbits(np.arange(256, dtype='u1')[:, None], axis=1).sum(axis=1, dtype='u1')
         limit = min(max_partial, (len(path) - 1) // 32)
     for start in range(0, len(path), batch):
         eyes = path[start:start + batch, None, :]
@@ -243,16 +247,17 @@ def _backdrop_misses(mesh, points, reverse, path, *, veto_by_face=None, max_part
         np.subtract(points[active], eyes, out=rays[:, :, 3:])
         packed = o3d.core.Tensor.from_numpy(rays)
         backed = mesh.test_occlusions(packed, nthreads=detail.RAY_THREADS).numpy()
-        missed[active] |= ~backed.all(0)
         if veto_by_face is not None:
-            current = failed[:len(eyes)]
-            current.fill(False)
-            current[:, active] = ~backed
-            missed_probes = current[:, faces]
-            counts += missed_probes.any(axis=2).sum(axis=0, dtype=np.int32)
-            counts[missed_probes.all(axis=2).any(axis=0)] = limit + 1
+            bits = np.packbits(~backed, axis=0)[0]
+            missed[active] |= bits != 0
+            failed.fill(0)
+            failed[active] = bits
+            masks = failed[probes]
+            counts += popcount[np.bitwise_or.reduce(masks, axis=0)]
+            counts[np.bitwise_and.reduce(masks, axis=0) != 0] = limit + 1
             live = counts <= limit
         else:
+            missed[active] |= ~backed.all(0)
             live = ~missed[faces].any(axis=1)
         if start + batch < len(path):
             # A shared probe stays active until all incident facets are protected.

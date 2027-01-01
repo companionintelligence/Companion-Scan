@@ -313,6 +313,38 @@ class ParallaxTests(unittest.TestCase):
         np.testing.assert_array_equal(missed[faces].any(1), [True, True, True, False])
         np.testing.assert_array_equal(veto, [False, True, True, False])
 
+    def test_partial_visibility_matches_unbatched_vote_per_eye(self):
+        # Many faces share probes. One vote per eye must survive
+        # partial final batches, including a full miss by the last eye.
+        rng = np.random.default_rng(1654)
+        points = np.zeros((860, 3))
+        points[:, 0] = np.arange(len(points))
+        faces = rng.integers(0, len(points), size=(500, 7))
+
+        class Backdrop:
+            def test_occlusions(self, rays, **_):
+                packed = rays.numpy()
+                eye = packed[..., 1].astype(int)
+                probe = packed[..., 3].astype(int)
+                return parallax.o3d.core.Tensor(~failures[eye, probe])
+
+        for count, cap in [(65, 4), (96, 2), (131, 4)]:
+            eyes = np.zeros((count, 3))
+            eyes[:, 1] = np.arange(count)
+            failures = rng.random((count, len(points))) < .004
+            failures[:, faces[0]] = False
+            failures[count // 2, faces[0]] = True
+            failures[:, faces[1]] = False
+            failures[0, faces[1, :6]] = True
+            missed = failures[:, faces]
+            partial = missed.any(axis=2).sum(axis=0)
+            expected = missed.all(axis=2).any(axis=0) | (partial > min(cap, (count - 1) // 32))
+            veto = np.empty(len(faces), bool)
+            result = parallax._backdrop_misses(Backdrop(), points, faces.ravel(), eyes,
+                                                veto_by_face=veto, max_partial=cap)
+            np.testing.assert_array_equal(veto, expected)
+            np.testing.assert_array_equal(result[faces].any(axis=1), partial > 0)
+
     def test_small_walk_cannot_request_an_alternate_backdrop(self):
         q = self.tile[0, :3]
         cells = np.tile(q, (300, 1, 1))
