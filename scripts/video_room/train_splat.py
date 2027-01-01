@@ -98,13 +98,51 @@ def fit(binary, train, work, count):
     return model
 
 
+def angle_check(frames):
+    """Count training frusta covering each direction in a 90 degree square.
+
+    Only rotation matters for directions at infinity. This diagnoses limited
+    angular capture, never depth, visibility, parallax or headset readiness.
+    """
+    n = 96
+    axis = (np.arange(n)+.5)*2/n-1
+    x, y = np.meshgrid(axis, -axis)
+    # OpenGL camera-to-world, +Y up and -Z ahead. Rows hold unit-plane rays.
+    matrices = np.asarray([frame['transform_matrix'] for frame in frames], dtype=float)
+    check(matrices.shape == (len(frames), 4, 4) and np.isfinite(matrices).all(),
+          'Invalid training poses.')
+    rotations = matrices[:, :3, :3]
+    check(np.allclose(rotations.transpose(0, 2, 1) @ rotations, np.eye(3), atol=1.e-5)
+          and np.all(np.linalg.det(rotations) > 0), 'Invalid training rotations.')
+    world = np.stack((x, y, -np.ones_like(x)), axis=-1) @ rotations[len(frames)//2].T
+    support = np.zeros(x.shape, dtype=int)
+    for frame, rotation in zip(frames, rotations, strict=True):
+        lens = [frame[k] for k in ('w', 'h', 'fl_x', 'fl_y', 'cx', 'cy')]
+        check(np.isfinite(lens).all() and min(lens[:4]) > 0, 'Invalid training lens.')
+        u, v, z = np.moveaxis(world @ rotation, -1, 0)
+        depth = -z
+        # Use pixel edges in the corrected images and avoid dividing by zero.
+        col = frame['fl_x']*u + frame['cx']*depth
+        row = -frame['fl_y']*v + frame['cy']*depth
+        support += ((depth > 0) & (col >= 0) & (col < frame['w']*depth) &
+                    (row >= 0) & (row < frame['h']*depth))
+    covered = support >= 2
+    third = n//3
+    bands = dict(top=covered[:third], bottom=covered[-third:],
+                 left=covered[:, :third], right=covered[:, -third:])
+    return dict(fieldDegrees=90, samples=covered.size, minimumPhotos=2,
+                supported=int(covered.sum()),
+                thinBands=[name for name, band in bands.items() if band.mean() < .9])
+
+
 def camera(train, count):
     document = json.loads(worker.read(train/'transforms.json', worker.MB))
     frames = document['frames']
     check(8 <= count == len(frames) <= 96, 'Inconsistent training set.')
     frame = frames[count//2]
-    return dict(transform=frame['transform_matrix'], height=frame['h'],
-                fovY=math.degrees(2*math.atan(frame['h']/(2*frame['fl_y']))))
+    initial = dict(transform=frame['transform_matrix'], height=frame['h'],
+                   fovY=math.degrees(2*math.atan(frame['h']/(2*frame['fl_y']))))
+    return initial, angle_check(frames)
 
 
 def build(source, folder, target, binary, limit):
@@ -114,7 +152,12 @@ def build(source, folder, target, binary, limit):
         print('Solving cameras with ten views set aside…', flush=True)
         train, views, metrics = prepare_splat(source, folder, work, count=limit)
         count = metrics['trainingFrames']
-        initial = camera(train, count)
+        initial, angles = camera(train, count)
+        print(f'At least two training photos face {angles["supported"]} of {angles["samples"]} '
+              'sampled directions in a 90-degree view. Visibility is unverified.', flush=True)
+        if angles['thinBands']:
+            print('VR may show gaps or streaks. Before the final ten photos, add overlapping '
+                  'passes toward these edges (' + ', '.join(angles['thinBands']) + ').', flush=True)
         seed = read_seed(train)
         check(len(views) == 10 and len(seed) <= MAX_SPLATS, 'Invalid split or seed.')
         print(f'Training {STEPS} steps on {count} cameras. {metrics["registeredChecks"]}/10 checks placed.',
@@ -127,7 +170,7 @@ def build(source, folder, target, binary, limit):
               'The model or its checks were inconsistent.')
         report = dict(schema='companion.trained-room.v1', bytes=model.stat().st_size,
                       sha256=worker.digest(worker.read(model, 128*worker.MB)), trainingFrames=count,
-                      iterations=STEPS, camera=initial, quality=result, trainer=VERSION,
+                      iterations=STEPS, camera=initial, quality=result, trainer=VERSION, wideView=angles,
                       split='tail-10', measured=False, missingViews=metrics['failures'])
         output = work/'result'
         output.mkdir(mode=0o700)
