@@ -35,11 +35,17 @@ async function editor(entry = 'page') {
         resolveId(source, importer) {
           if (!importer || !source.startsWith('.')) return
           const path = resolve(dirname(importer), source)
+          // The embedded editor has no pairing UI. Keep the receiver, its
+          // account imports and the upload client out of the offline script.
+          if (path === resolve(root, 'src/ui/gpu-room.ts')) return '\0room-file-no-gpu'
+          if (path === resolve(root, 'src/ui/gpu-room.css')) return '\0room-file-no-style'
           if (path === resolve(root, 'src/pwa.ts') || path === resolve(root, 'src/shared/api-base.ts')) {
             return '\0room-file-platform'
           }
         },
         load(id) {
+          if (id === '\0room-file-no-gpu') return 'export function gpuButton() {}'
+          if (id === '\0room-file-no-style') return ''
           if (id === '\0room-file-platform') {
             return 'export const isCapacitorShell = () => false; export function registerPWA() {}'
           }
