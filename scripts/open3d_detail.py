@@ -52,21 +52,30 @@ def measured_rays(folder, frames):
         rays = np.empty((len(x), 6), np.float32)
         rays[:, :3] = pose[:3, 3]
         rays[:, 3:] = camera @ pose[:3, :3].T
-        yield o3d.core.Tensor(rays), depth[y, x] * 0.001
+        yield o3d.core.Tensor.from_numpy(rays), depth[y, x] * 0.001
 
 
 def first_hits(folder, frames, points, faces, *, visible=None, coverage=None, masks=None, mesh=None):
     if mesh is None:
         mesh = scene(points, faces)
     hits = close = wrong = 0
-    for rays, z in measured_rays(folder, frames):
-        cast = mesh.cast_rays(rays, nthreads=RAY_THREADS)
-        t = cast["t_hit"].numpy()
+    # The stride caps the whole group at 524288 rays. Query a single
+    # tensor and split the returned depths at the original frame boundaries.
+    rows = list(measured_rays(folder, frames))
+    if not rows:
+        return 0, 0, 0
+    rays = np.vstack([r.numpy() for r, _ in rows])
+    cast = mesh.cast_rays(o3d.core.Tensor.from_numpy(rays), nthreads=RAY_THREADS)
+    offset = 0
+    depths = cast["t_hit"].numpy()
+    if visible is not None:
+        visible[cast["primitive_ids"].numpy()[np.isfinite(depths)]] = True
+    for _, z in rows:
+        t = depths[offset:offset + len(z)]
+        offset += len(z)
         measured = np.isfinite(t)
         if masks is not None:
             masks.append(measured)
-        if visible is not None:
-            visible[cast["primitive_ids"].numpy()[measured]] = True
         error = np.abs(t[measured] - z[measured])
         if coverage is not None:
             coverage.append(len(error))

@@ -251,3 +251,17 @@ class SweepTests(unittest.TestCase):
         low, high = boxes.min(1), boxes.max(1)
         inside = ((triangles.min(1)[:, None] >= low) & (triangles.max(1)[:, None] <= high))
         self.assertTrue(inside.all(2).any(1).all())
+
+    def test_flat_sweep_keeps_stride_pixel_centres_and_mm_boundaries(self):
+        from tempfile import TemporaryDirectory
+        pose = np.eye(4)
+        pose[1:3, 1:3] = [[0, -1], [1, 0]]
+        frame = (9, 3, 100, 100, .5, .5, pose)
+        depth = np.zeros((3, 9), '<u2')
+        depth[0, ::2] = [100, 101, 6000, 6001, 0]
+        depth[2, 0] = 1000
+        with TemporaryDirectory() as folder:
+            depth.tofile(Path(folder) / '0.u16')
+            [(rays, z)] = sweep.rays(Path(folder), [frame], stride=2)
+        np.testing.assert_allclose(z, [.101, 6., 1.])
+        np.testing.assert_allclose(rays[:, 3:], [[.02, 1., 0.], [.04, 1., 0.], [0., 1., -.02]])

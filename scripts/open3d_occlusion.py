@@ -1,5 +1,7 @@
 """Reconstruct measured foreground where a newly fitted layer is too far away."""
 
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 from scipy.ndimage import maximum_filter
 from scipy.spatial import cKDTree, Delaunay, QhullError
@@ -28,23 +30,28 @@ def _samples(mesh, layer, prefix, observations, *, gaps=None, residuals=None):
     count = side_count = gap_count = residual_count = 0
     points, seeds, eyes = [], [], []
     for frame, (depth, pose, fx, fy, cx, cy) in enumerate(observations):
-        y, x = np.nonzero((depth > .1) & (depth < 3.8))
         origin = pose[:3, 3]
-        direction = _project(pose, (fx, fy, cx, cy), y, x)
-        xyz = origin + direction * depth[y, x, None]
+        # Keep the pixel grid as single flat indices until we know which
+        # measurements actually need coordinates or neighbour context.
+        z = depth.ravel()
+        pixels = np.flatnonzero((z > .1) & (z < 3.8))
+        lens = fx, fy, cx, cy
+        w = depth.shape[1]
+        direction = _project(pose, lens, *np.divmod(pixels, w))
+        z = z[pixels]
+        xyz = origin + direction * z[:, None]
         valid = xyz[:, 1] > origin[1] + .1
         for axis in range(3):
             valid &= (xyz[:, axis] >= lower[axis]) & (xyz[:, axis] <= upper[axis])
-        if not valid.any():
-            continue
-        visible = direction[valid]
-        rays = np.column_stack((np.broadcast_to(origin, visible.shape), visible))
-        hit, ids = sweep.cast(mesh, rays)
-        closer = np.isfinite(hit) & (hit - depth[y[valid], x[valid]] > .055)
-        behind = (ids >= prefix) & closer
-        # A valid measured point can land just beyond the mesh silhouette.
-        # Store it separately. It must never seed or displace a primary fit.
         indices = np.flatnonzero(valid)
+        if not len(indices):
+            continue
+        rays = np.empty((len(indices), 6), dtype='f4')
+        rays[:, :3] = origin
+        rays[:, 3:] = direction[indices]
+        hit, ids = sweep.cast(mesh, rays)
+        closer = np.isfinite(hit) & (hit - z[indices] > .055)
+        behind = (ids >= prefix) & closer
         # Preserve pixel indices only. Once the original fits are complete,
         # a sparse recast separates resolved rays from residual foreground.
         if residuals is not None and residual_count <= 65536:
@@ -53,7 +60,7 @@ def _samples(mesh, layer, prefix, observations, *, gaps=None, residuals=None):
             if residual_count > 65536:
                 residuals.clear()
             elif len(ids_near):
-                residuals.append((frame, y[ids_near], x[ids_near]))
+                residuals.append((frame, *np.divmod(pixels[ids_near], w)))
         if gaps is not None and gap_count <= 65536:
             missing = indices[np.isposinf(hit)]
             if len(missing):
@@ -82,10 +89,10 @@ def _samples(mesh, layer, prefix, observations, *, gaps=None, residuals=None):
         selected = selected[np.isfinite(nearby.query(xyz[selected], distance_upper_bound=.18)[0])]
         if not len(selected):
             continue
-        mask = np.zeros_like(depth, dtype=bool)
-        mask[y[selected], x[selected]] = True
-        near = maximum_filter(mask, 3)[y, x]
-        size = int(near.sum())
+        mask = np.zeros(depth.shape, dtype=bool)
+        mask.ravel()[pixels[selected]] = True
+        near = np.flatnonzero(maximum_filter(mask, 3).ravel()[pixels])
+        size = len(near)
         count += size
         if count > 65536:
             # The camera walk was truncated. Do not revisit a biased
@@ -94,7 +101,7 @@ def _samples(mesh, layer, prefix, observations, *, gaps=None, residuals=None):
                 residuals.clear()
             return None
         points.append(xyz[near])
-        seeds.append(mask[y[near], x[near]])
+        seeds.append(mask.ravel()[pixels[near]])
         eyes.append(np.broadcast_to(origin, (size, 3)))
     if not count:
         return None
@@ -106,26 +113,42 @@ def _connect(points, seeds, eyes):
     # Offset the second 20 mm grid so a slab boundary cannot divide all
     # views of the same edge. Require a 14 mm maximum span, a projected
     # normal well away from grazing and at least 0.5 mm² of surface.
-    batches = []
-    for axis in range(3):
-        for offset in (0, .01):
-            cells = np.floor((points[:, axis] + offset) / .02)
-            order = np.argsort(cells, kind='stable')
-            for idx in np.split(order, np.flatnonzero(np.diff(cells[order])) + 1):
-                if len(idx) < 4 or not seeds[idx].any():
-                    continue
-                try:
-                    faces = idx[Delaunay(np.delete(points[idx], axis, axis=1)).simplices]
-                except QhullError:
-                    continue
-                faces = faces[seeds[faces].any(axis=1)]
-                q = points[faces]
-                span = np.linalg.norm(q - np.roll(q, 1, axis=1), axis=2).max(axis=1)
-                normal = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])
-                area = np.linalg.norm(normal, axis=1)
-                keep = (span < .014) & (area > 1e-6) & (np.abs(normal[:, axis]) > .55 * area)
-                if keep.any():
-                    batches.append(faces[keep])
+    def triangulate(slab):
+        axis, offset = slab
+        cells = np.floor((points[:, axis] + offset) / .02)
+        order = np.argsort(cells, kind='stable')
+        # Delaunay triangulation remains local to each slab. Apply the
+        # same face tests in one batch per axis and offset so narrow
+        # slabs do not each allocate normals and edge lengths.
+        candidates = []
+        for idx in np.split(order, np.flatnonzero(np.diff(cells[order])) + 1):
+            if len(idx) < 4 or not seeds[idx].any():
+                continue
+            try:
+                faces = idx[Delaunay(np.delete(points[idx], axis, axis=1)).simplices]
+            except QhullError:
+                continue
+            candidates.append(faces)
+        if not candidates:
+            return None
+        faces = np.vstack(candidates)
+        faces = faces[seeds[faces].any(axis=1)]
+        q = points[faces]
+        span = np.linalg.norm(q - np.roll(q, 1, axis=1), axis=2).max(axis=1)
+        normal = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])
+        area = np.linalg.norm(normal, axis=1)
+        keep = (span < .014) & (area > 1e-6) & (np.abs(normal[:, axis]) > .55 * area)
+        return faces[keep] if keep.any() else None
+
+    slabs = [(axis, offset) for axis in range(3) for offset in (0, .01)]
+    # Each slab uses only read-only measurements. Collect in the original
+    # order to keep identical face selection and winding across thread caps.
+    if detail.RAY_THREADS > 1 and len(points) >= 8192:
+        with ThreadPoolExecutor(max_workers=detail.RAY_THREADS) as workers:
+            results = list(workers.map(triangulate, slabs))
+    else:
+        results = list(map(triangulate, slabs))
+    batches = [faces for faces in results if faces is not None]
     if not batches:
         return None
     faces = np.vstack(batches)
