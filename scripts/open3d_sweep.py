@@ -154,8 +154,22 @@ def triangles(q):
 
 
 def fit(q):
-    pts, idx = np.unique(q.reshape(-1, 3).astype("f4"), axis=0, return_inverse=True)
-    return pts, idx.reshape(-1, 3).astype("u4")
+    # np.unique(axis=0) sorts records one at a time. Sort numeric columns
+    # directly in the same XYZ order, then scatter the shared vertex ids.
+    points = q.reshape(-1, 3).astype("f4", copy=False)
+    if not len(points) or np.any((points == 0) & np.signbit(points)):
+        # Preserve the original representative when +0 and -0 coincide.
+        pts, idx = np.unique(points, axis=0, return_inverse=True)
+    else:
+        order = np.lexsort(points.T[::-1])
+        ordered = points[order]
+        first = np.empty(len(points), dtype=bool)
+        first[0] = True
+        first[1:] = np.any(ordered[1:] != ordered[:-1], axis=1)
+        pts = ordered[first]
+        idx = np.empty(len(points), dtype='u4')
+        idx[order] = np.cumsum(first, dtype='u4') - 1
+    return pts, idx.reshape(-1, 3).astype("u4", copy=False)
 
 
 def extend(v, f, q):
@@ -164,29 +178,53 @@ def extend(v, f, q):
 
 
 def patch_bounds(faces):
-    """Eight corners enclosing the exact float32 vertices sent to Open3D."""
-    points = faces.reshape(-1, 3).astype("f4", copy=False)
+    """Enclose every float32 vertex, including corners of long triangles.
+
+    A single box around scattered edge repairs can cover an entire view.
+    Split by centroid, but bound the full triangles in each partition.
+    """
+    xyz = np.asarray(faces, dtype='f4')
+    parts = [np.arange(len(xyz))]
+    if len(xyz) >= 128:
+        centres = xyz.mean(1)
+        for _ in range(5):
+            children = []
+            for ids in parts:
+                points = centres[ids]
+                axis = np.ptp(points, axis=0).argmax()
+                split = len(ids) // 2
+                order = ids[np.argpartition(points[:, axis], split)]
+                children.extend((order[:split], order[split:]))
+            parts = children
     corners = np.indices((2, 2, 2)).reshape(3, -1).T
-    return np.where(corners, points.max(0), points.min(0))
+    boxes = []
+    for ids in parts:
+        points = xyz[ids].reshape(-1, 3)
+        boxes.append(np.where(corners, points.max(0), points.min(0)))
+    return np.array(boxes)
 
 
 def _windows(bounds, pose, fx, fy, cx, cy, w, h):
-    """Project a patch volume conservatively. A near-plane crossing or an
-    extreme lens falls back to the original full frame.
-    """
+    """Project all boxes. A near-plane crossing or extreme lens keeps every pixel."""
     origin = pose[:3, 3].astype('f4')
     local = (bounds - origin.astype(float)) @ np.linalg.inv(pose[:3, :3]).T
-    d = -local[:, 2]
+    d = -local[:, :, 2]
     if d.min() < .1 or max(fx, fy, w, h) > 4096:
-        return slice(0, h), slice(0, w)
+        return None
 
     def span(coord, limit):
         # Pad by two pixels to include float32 direction rounding.
-        first = np.clip(int(np.floor(coord.min())) - 2, 0, limit)
-        last = np.clip(int(np.floor(coord.max())) + 3, 0, limit)
-        return slice(first, last)
+        first = np.clip(np.floor(coord.min(1)) - 2, 0, limit).astype(int)
+        last = np.clip(np.floor(coord.max(1)) + 3, 0, limit).astype(int)
+        return first, last
 
-    return span(cy - fy * local[:, 1] / d, h), span(cx + fx * local[:, 0] / d, w)
+    top, bottom = span(cy - fy * local[:, :, 1] / d, h)
+    left, right = span(cx + fx * local[:, :, 0] / d, w)
+    # Union before sampling to avoid duplicate rays, preserving raster order.
+    mask = np.zeros((h, w), bool)
+    for y0, y1, x0, x1 in zip(top, bottom, left, right):
+        mask[y0:y1, x0:x1] = True
+    return mask
 
 
 def rays(folder, frames, stride=1, *, bounds=None):
@@ -195,14 +233,12 @@ def rays(folder, frames, stride=1, *, bounds=None):
         if m[1, 2] > -0.35:
             continue
         z = np.fromfile(folder / f"{i}.u16", "<u2").reshape(h, w)[::stride, ::stride] * 0.001
+        valid = (z > .10) & (z < 6.001)
         if bounds is not None and stride == 1:
-            rows, cols = _windows(bounds, m, fx, fy, cx, cy, w, h)
-            crop = z[rows, cols]
-            y, x = np.where((crop > .10) & (crop < 6.001))
-            y += rows.start
-            x += cols.start
-        else:
-            y, x = np.where((z > 0.10) & (z < 6.001))
+            mask = _windows(bounds, m, fx, fy, cx, cy, w, h)
+            if mask is not None:
+                valid &= mask
+        y, x = np.where(valid)
         if not len(y):
             continue
         depth = z[y, x]

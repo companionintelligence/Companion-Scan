@@ -34,6 +34,44 @@ class ParallaxTests(unittest.TestCase):
             observations.append((np.full((6, 8), depth), pose, *self.frame[2:]))
         return observations
 
+    def test_shared_centroid_queries_match_strict_boundary_and_cell_corners(self):
+        rng = np.random.default_rng(4217)
+        tree = parallax.cKDTree([[0., 0., 0.], [-2., -1., .4]])
+        # Negative cells, neighbouring points straddling .35m and exact
+        # equality must all have the same result as the original query.
+        edge = np.array([[np.nextafter(.35, 0.), 0., 0.], [.35, 0., 0.],
+                         [np.nextafter(.35, 1.), 0., 0.], [.33, .03, -.03]])
+        points = np.vstack((edge, rng.uniform(-.4, .4, (3500, 3)),
+                            rng.uniform(-.4, .4, (3500, 3)) + tree.data[1]))
+        for batch in (points[:0], edge, np.tile(edge, (100, 1)), points, points.astype('f4')):
+            expected = np.isfinite(tree.query(batch, distance_upper_bound=.35)[0])
+            np.testing.assert_array_equal(parallax._near_layer(tree, batch), expected)
+
+    def test_depth_rays_use_each_frames_intrinsics_and_pose(self):
+        from unittest.mock import patch
+        import open3d_sweep as sweep
+        expected = []
+        obs = []
+        for i, (w, h, fx, fy, cx, cy) in enumerate(((5, 7, 5., 6., 2., 3.), (5, 7, 5., 6., 2., 3.),
+                                                  (5, 7, 6., 7., 3., 2.), (7, 5, 6., 7., 3., 2.))):
+            pose = np.eye(4)
+            pose[0, 3] = i * .031
+            obs.append((np.ones((h, w)), pose, fx, fy, cx, cy))
+            y, x = np.mgrid[:h, :w]
+            direction = np.stack(((x + .5 - cx) / fx, (cy - y - .5) / fy, -np.ones_like(x)), axis=2)
+            expected.append(np.concatenate((np.broadcast_to(pose[:3, 3], direction.shape), direction), axis=2))
+
+        def cast(mesh, rays):
+            np.testing.assert_array_equal(rays, expected.pop(0).astype('f4'))
+            shape = rays.shape[:2]
+            return np.full(shape, .5), np.zeros(shape, dtype='u4')
+
+        with patch.object(sweep, 'cast', side_effect=cast):
+            _, conflict, packed = parallax.depth_tiles(obs, None, 0, self.tile[:, :3], 20)
+            self.assertTrue(conflict.all())
+            self.assertEqual([len(group) for group in packed], [35] * 4)
+            self.assertFalse(expected)
+
     def test_quorum_and_conflict(self):
         def accepted(distance, *depths):
             views = self.views(*depths)

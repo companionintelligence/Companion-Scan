@@ -5,7 +5,7 @@ import open3d as o3d
 
 import open3d_detail as detail
 from open3d_budget import compact_flats
-from open3d_ceiling import clear_sightlines, corroborated_tiles, repair_ceiling
+from open3d_ceiling import clear_sightlines, corroborated_tiles, prepare_ceiling, repair_ceiling
 from open3d_floor import repair_floor
 from open3d_rescan import rescan_depth_patch
 from open3d_silhouette import split_cells
@@ -101,19 +101,37 @@ def fit_completion(points, faces, base_count, max_faces, *, already_bounded=Fals
     return points[used].astype("f4"), indices.reshape(-1, 3)
 
 
-def valid_gain(folder, frames, source, faces, points, triangles, *, allow_equal=False, preserve_samples=False):
+def valid_gain(folder, frames, source, faces, points, triangles, *, allow_equal=False,
+               preserve_samples=False, scenes=None, saved_before=None, save_after=None):
     baseline, proposed = [], []
     old, new = [], []
-    before = detail.first_hits(folder, frames, source, faces, coverage=baseline,
-                               **({'masks': old} if preserve_samples else {}))
+    if saved_before is None:
+        before = detail.first_hits(folder, frames, source, faces, coverage=baseline,
+                                   **({'mesh': scenes[0]} if scenes else {}),
+                                   **({'masks': old} if preserve_samples else {}))
+    else:
+        before, baseline, old = saved_before
     after = detail.first_hits(folder, frames, points, triangles, coverage=proposed,
+                              **({'mesh': scenes[1]} if scenes else {}),
                               **({'masks': new} if preserve_samples else {}))
+    if save_after is not None:
+        save_after.append((after, proposed, new))
     if preserve_samples and (len(old) != len(new) or any(
             a.shape != b.shape or (a & ~b).any() for a, b in zip(old, new))):
         return False
     return (len(baseline) == len(proposed)
             and all(new >= old for old, new in zip(baseline, proposed))
             and (detail.improves(before, after) or (allow_equal and before == after)))
+
+
+def _valid_groups(groups, before, after, *, preserve_samples=False, saved_before=None, save_after=None):
+    # A pair of immutable meshes can serve all camera groups. Keep
+    # first-hit checks per group and release both scenes before editing.
+    scenes = (None if saved_before else detail.scene(*before)), detail.scene(*after)
+    return all(valid_gain(path, views, *before, *after, allow_equal=i > 0,
+                          preserve_samples=preserve_samples, scenes=scenes,
+                          saved_before=saved_before[i] if saved_before else None, save_after=save_after)
+               for i, (path, views) in enumerate(groups))
 
 
 def refine_return(groups, original, proposal, max_faces, support):
@@ -127,20 +145,24 @@ def refine_return(groups, original, proposal, max_faces, support):
         return None
     surface, end, observations = fitted
 
-    def improved(before, after):
-        return all(valid_gain(path, views, *before, *after, allow_equal=i > 0, preserve_samples=True)
-                   for i, (path, views) in enumerate(groups))
-
-    if not improved(proposal, surface):
+    # Both alternatives use the same immutable surface and camera groups.
+    # Retain its totals, per-view coverage and pixel masks for this call only,
+    # never a scene or the measurements of a rejected alternative.
+    measured = []
+    if not _valid_groups(groups, proposal, surface, preserve_samples=True, save_after=measured):
         return None
+
+    def improved(candidate):
+        return _valid_groups(groups, surface, candidate, preserve_samples=True, saved_before=measured)
+
     # The original surface stays a prefix. Corrections may only re-cut
     # provisional sweep faces. All oblique and foreground faces are retained.
     start = len(original[1])
     filled = foreground(groups, surface, start, max_faces, support, observations)
     trimmed = trim(groups, filled, start, end, max_faces, support, observations)
-    if trimmed is not filled and improved(surface, trimmed):
+    if trimmed is not filled and improved(trimmed):
         return trimmed
-    if filled is not surface and improved(surface, filled):
+    if filled is not surface and improved(filled):
         return filled
     return surface
 
@@ -194,7 +216,10 @@ def complete_detail(folder, frames, support, v, faces, colors, base_count, max_f
         base_count = preserved
     # Only the original prefix can be compacted. Track where new ceiling detail begins.
     prefix_detail = len(triangles) - base_count
-    points, triangles = repair_ceiling(folder, frames, support, points, triangles)
+    # Both passes sample the same upward views. Share the triangulation,
+    # but re-evaluate every visibility and clearance test on the new mesh.
+    ceiling = prepare_ceiling(folder, frames, support)
+    points, triangles = repair_ceiling(folder, frames, support, points, triangles, prepared=ceiling)
     pixels = missing_pixels(folder, frames, support, points, triangles)
     if pixels is not None:
         extra, pairs = pixels
@@ -208,7 +233,8 @@ def complete_detail(folder, frames, support, v, faces, colors, base_count, max_f
     # Inspect the same unmodified surface from both passes. A coarse seam
     # must not obscure missing pixels before they can be tested.
     fine, cells = split_cells(folder, frames, support, points, triangles)
-    seams, stitched = repair_ceiling(folder, frames, support, points, triangles, detail_pass=True)
+    seams, stitched = repair_ceiling(folder, frames, support, points, triangles, detail_pass=True, prepared=ceiling)
+    del ceiling
     if len(stitched) <= len(triangles):
         seams, stitched = points, triangles
     if len(cells) > len(triangles):
@@ -255,9 +281,7 @@ def complete_detail(folder, frames, support, v, faces, colors, base_count, max_f
         proposal = measured_return(groups, sweep, fixed, retained + prefix_detail, max_faces)
         if proposal is not None:
             points, triangles = proposal
-            if (valid_gain(folder / 'sweep', sweep, *fixed[:2], points, triangles)
-                    and all(valid_gain(path, views, *fixed[:2], points, triangles, allow_equal=True)
-                            for path, views in groups)):
+            if _valid_groups([(folder / 'sweep', sweep), *groups], fixed[:2], proposal):
                 if parallax:
                     checks = [(folder / 'parallax', parallax), (folder / 'sweep', sweep), *groups]
                     updated = refine_return(checks, fixed[:2], proposal, max_faces, support)

@@ -481,6 +481,16 @@ reuses results at identical witness points across neighbouring triangles. For ev
 compare the same camera poses, count lost rays and distinguish newly
 filled gaps with incorrect depths from errors on existing hits.
 
+For scattered repairs, the [ray tests](../../tests/unit/python/test_open3d_sweep.py)
+compare the union of projected patch boxes with full-frame casts. Each
+box encloses every corner of its triangles. If a box crosses the near
+plane, the worker checks the full image. The [completion tests](../../tests/unit/python/test_open3d_completion.py)
+check that reusing visibility masks for the same surface cannot hide a
+lost sample. The masks expire at the end of the refinement. The
+[ceiling tests](../../tests/unit/python/test_open3d_ceiling.py) cover
+reuse of the triangulation across the two ceiling passes. Each pass
+still checks visibility against its own geometry.
+
 In the simulator, keep the original room meshes in `ROOMS`, the 48-frame
 fixture sets in `RGBD` and the registration clouds in `CLOUDS`. Set
 `SCAN_TSDF_PYTHON` to the Open3D interpreter. Choose new output paths for
