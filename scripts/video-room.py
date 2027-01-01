@@ -39,7 +39,7 @@ def run(args):
         raise ValueError('Choose a new output folder under an existing directory.')
     with TemporaryDirectory(prefix='.scan-work-', dir=target.parent) as temp:
         work = Path(temp)
-        walk = prepare(args.source, args.frames, work, args.max_frames)
+        walk = prepare(args.source, args.frames, work, args.max_frames, check_views=args.check_views)
         if args.best_segment:
             walk = strongest_segment(walk)
         print(f'Solving {len(walk.frames)} overlapping views locally…', file=sys.stderr, flush=True)
@@ -58,7 +58,15 @@ def run(args):
             solution = refine_dense(solution, walk.frames)
         glb = work/'room.glb'
         stats = build_scene(solution, walk.frames, glb, photo_detail=args.photo_detail)
-        checks = check_views(tracking, walk, glb)
+        if args.check_views:
+            from video_room.holdout import evaluate
+            baseline = None
+            if args.photo_detail:
+                baseline = work/'baseline.glb'
+                build_scene(solution, walk.frames, baseline)
+            checks = evaluate(tracking, walk, glb, baseline)
+        else:
+            checks = check_views(tracking, walk, glb)
         report = dict(schema='companion.video-room.report.v1', measured=False,
                       input=walk.stats, tracking=solution['metrics'], geometry=stats,
                       withheld=checks, warnings=[
@@ -72,9 +80,11 @@ def run(args):
             report['warnings'].append('Only the strongest continuous section is represented.')
         if not stats['components']:
             report['warnings'].append('No separable components had enough support. Surfaces only.')
-        if checks['registered'] < 2:
+        if checks.get('scored', checks['registered']) < 2:
             report['warnings'].append('Insufficient independent viewpoints to assess appearance.')
-        if checks['registered'] < checks['attempted']:
+        if args.check_views and checks['scored'] < checks['attempted']:
+            report['warnings'].append('Incomplete holdout. See withheld.failures before comparing scores.')
+        elif checks['registered'] < checks['attempted']:
             report['warnings'].append('Some held-out viewpoints could not be checked. Only registered views are scored.')
         if any(v['coverage'] < .5 or v['mean_rgb_error'] > 30 for v in checks['views']):
             report['warnings'].append('Gaps or appearance mismatches in held-out views. Inspect before editing.')
@@ -116,8 +126,11 @@ def main():
     parser.add_argument('--photo-detail', action='store_true',
                         help='Match camera exposure, blend visible detail and check gaps from both ends')
     parser.add_argument('--max-frames', type=int, default=32, help='Maximum training views (8–96)')
-    parser.add_argument('--best-segment', action='store_true',
-                        help='Use only the longest run of directly overlapping keyframes after a cut')
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--check-views', action='store_true',
+                           help='Withhold the final ten consecutive frames before training (18+ inputs)')
+    selection.add_argument('--best-segment', action='store_true',
+                           help='Use only the longest run of directly overlapping keyframes after a cut')
     parser.add_argument('--focal-px', type=float, help='Known focal length at the prepared image size, in pixels')
     args = parser.parse_args()
     if os.name == 'posix':
