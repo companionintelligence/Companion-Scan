@@ -98,7 +98,7 @@ def fit(binary, train, work, count):
     return model
 
 
-def angle_check(frames):
+def angle_check(frames, opening=None):
     """Count training frusta covering each direction in a 90 degree square.
 
     Only rotation matters for directions at infinity. This diagnoses limited
@@ -114,7 +114,8 @@ def angle_check(frames):
     rotations = matrices[:, :3, :3]
     check(np.allclose(rotations.transpose(0, 2, 1) @ rotations, np.eye(3), atol=1.e-5)
           and np.all(np.linalg.det(rotations) > 0), 'Invalid training rotations.')
-    world = np.stack((x, y, -np.ones_like(x)), axis=-1) @ rotations[len(frames)//2].T
+    index = len(frames)//2 if opening is None else opening
+    world = np.stack((x, y, -np.ones_like(x)), axis=-1) @ rotations[index].T
     support = np.zeros(x.shape, dtype=int)
     for frame, rotation in zip(frames, rotations, strict=True):
         lens = [frame[k] for k in ('w', 'h', 'fl_x', 'fl_y', 'cx', 'cy')]
@@ -135,14 +136,36 @@ def angle_check(frames):
                 thinBands=[name for name, band in bands.items() if band.mean() < .9])
 
 
+def opening_view(frames):
+    """Try a recorded central heading when a long side pass biases capture order."""
+    middle = len(frames)//2
+    current = angle_check(frames)
+    if not current['thinBands']:
+        return middle, current
+    # Find the real training camera whose forward direction best spans the
+    # extremes of the walk. The worst angle matters first, then typical overlap.
+    axes = np.asarray([frame['transform_matrix'] for frame in frames])[:, :3, 2]
+    similarity = axes @ axes.T
+    worst = similarity.min(axis=1)
+    median = np.median(similarity, axis=1)
+    index = max(range(len(frames)), key=lambda i: (worst[i], median[i], -abs(i-middle)))
+    if index != middle and worst[index] > 0:
+        alternative = angle_check(frames, index)
+        if (alternative['supported'] > current['supported'] and
+                len(alternative['thinBands']) < len(current['thinBands'])):
+            return index, alternative
+    return middle, current
+
+
 def camera(train, count):
     document = json.loads(worker.read(train/'transforms.json', worker.MB))
     frames = document['frames']
     check(8 <= count == len(frames) <= 96, 'Inconsistent training set.')
-    frame = frames[count//2]
+    index, angles = opening_view(frames)
+    frame = frames[index]
     initial = dict(transform=frame['transform_matrix'], height=frame['h'],
                    fovY=math.degrees(2*math.atan(frame['h']/(2*frame['fl_y']))))
-    return initial, angle_check(frames)
+    return initial, angles
 
 
 def build(source, folder, target, binary, limit):
@@ -233,8 +256,13 @@ def main():
     kind = parser.add_mutually_exclusive_group()
     kind.add_argument('--archive', action='store_true', help='An original Whole home ZIP or its extracted folder')
     kind.add_argument('--frames', action='store_true', help='A single continuous sequence of JPEG or PNG images')
-    parser.add_argument('--max-frames', type=int, default=64, help='Training image limit from 8 to 96')
+    parser.add_argument('--max-frames', type=int,
+                        help='8 to 96 training views (default 96 for photos, 64 for video)')
     args = parser.parse_args()
+    # Preserve extra side passes in phone walks. Leave the video sample
+    # cadence unchanged and split off the return images before selection.
+    if args.max_frames is None:
+        args.max_frames = 96 if args.archive or args.frames else 64
     if not 8 <= args.max_frames <= 96:
         parser.error('Use 8 to 96 training views.')
     if os.name == 'posix':
