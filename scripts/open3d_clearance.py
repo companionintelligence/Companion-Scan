@@ -511,11 +511,23 @@ def _inset_edges(groups, proposal, start, witnessed, support, observations, orig
         return proposal
     edge = np.stack((b[chosen], c[chosen]), axis=1)
     tip = a[chosen]
-    # This is a secondary correction on an intact face. Only inset
-    # one eighth and keep the opposite vertex, preserving the winding.
+    # Keep the opposite vertex and winding in every candidate.
     inset = edge + (tip[:, None] - edge) / 8
-    trial = np.stack((tip, inset[:, 0], inset[:, 1]), axis=1)
     ok = _rim_evidence((edge.mean(1) + inset.mean(1)) * .5, observations, minimum=.0005)
+    if len(observations) >= 3 and not ok.all():
+        # The midpoint can hit a different depth pixel at a subpixel
+        # boundary. Require both the centre of the wider strip and its
+        # new rim to be independently clear before trying it. Keep the
+        # short inset whenever available, never retry a vetoed cut.
+        candidates = np.flatnonzero(~ok)
+        deeper = edge[candidates] + (tip[candidates, None] - edge[candidates]) / 4
+        clear = _rim_evidence(inset[candidates].mean(1), observations, minimum=.0005)
+        if clear.any():
+            clear[clear] = _rim_evidence(deeper[clear].mean(1), observations,
+                                         minimum=.0005, directional=True)
+            inset[candidates[clear]] = deeper[clear]
+            ok[candidates[clear]] = True
+    trial = np.stack((tip, inset[:, 0], inset[:, 1]), axis=1)
     if not ok.any():
         return proposal
     ids = start + parent[chosen]
