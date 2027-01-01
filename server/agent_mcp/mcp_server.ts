@@ -25,6 +25,7 @@
 import { registerCompareVisits } from './compare_visits.ts'
 import { practiceForBrief } from './scene_practice.ts'
 import { sceneBrief, sceneBriefInput, sceneBriefOutput, tourForBrief } from './scene_brief.ts'
+import { registerFitTools } from './surface_fit.ts'
 import { registerSpatialTools } from './spatial_tools.ts'
 import { photoSummary, readiness, searchSightings, searchSightingsInput } from './sightings.ts'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -386,6 +387,10 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
       ],
     })
   })
+
+  if (!factsOnly && options.scoped && source.hasSpatialGrant && source.observationsCurrent) {
+    registerFitTools(server, source, { answer, refusal, resolvePlace, READ_ONLY })
+  }
 
   server.registerTool('scene_brief', {
     title: 'Gather scene evidence for a task',
