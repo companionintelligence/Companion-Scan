@@ -78,6 +78,7 @@ let data: Space[] = [],
 let saved: ReturnType<Scene['pose']> | undefined
 let shading: Shading = 'original'
 let depthEvidence = false
+let depthPhotos = true
 let returnLayer: Mode | undefined
 let motion: TimelineState = {}
 let fieldPosition: FieldPosition = {}
@@ -341,6 +342,7 @@ function openSpace(s: Space, m: Mode) {
     fieldPosition = {}
     shading = 'original'
     depthEvidence = false
+    depthPhotos = true
     returnLayer = undefined
     role = 'object'
     selected = undefined
@@ -544,7 +546,7 @@ function hasSamples() {
 const inspectingDepth = () => depthEvidence && hasSamples()
 function applySurfaceStyle() {
   const inspect = inspectingDepth()
-  scene?.shade(shading, inspect)
+  scene?.shade(shading, inspect, depthPhotos)
   scene?.showSamples(showSamples || inspect)
 }
 function viewControls() {
@@ -556,15 +558,19 @@ function viewControls() {
     if (mode === 'room' || mode === 'fusion') {
       const style = element('select')
       style.setAttribute('aria-label', 'Surface style')
+      const photos = mode === 'fusion' && !!s.bundle?.depthPhotos
+      if (photos) style.add(new Option('Photo detail', 'photos'))
       style.add(new Option('Original', 'original'))
       style.add(new Option('Clay', 'clay'))
       style.add(new Option('Wireframe', 'wire'))
       if (hasSamples()) style.add(new Option('Depth evidence', 'evidence'))
-      style.value = inspectingDepth() ? 'evidence' : shading
+      style.value = inspectingDepth() ? 'evidence' :
+        photos && depthPhotos && shading === 'original' ? 'photos' : shading
       style.onchange = () => {
         const previous = inspectingDepth()
         if (mode === 'fusion') depthEvidence = style.value === 'evidence'
-        if (style.value !== 'evidence') shading = style.value as Shading
+        if (photos && (style.value === 'photos' || style.value === 'original')) depthPhotos = style.value === 'photos'
+        if (style.value !== 'evidence') shading = style.value === 'photos' ? 'original' : style.value as Shading
         applySurfaceStyle()
         if (previous !== inspectingDepth()) {
           viewControls()
@@ -947,6 +953,9 @@ async function view(keepPose = false, planFallback = false) {
       hint.textContent =
         (mode === 'fusion'
           ? 'Surface estimated from overlapping depth samples. ' +
+            (b.depthPhotos
+              ? Math.round(100 * b.depthPhotos.fraction) + '% of Photo detail samples use two views. Other colours come from vertices. '
+              : '') +
             (hasSamples() ? 'Choose Depth evidence to compare points and surface. ' : '')
           : mode === 'points'
           ? b.pointCount.toLocaleString() +

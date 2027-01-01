@@ -57,7 +57,7 @@ def run(args):
             from video_room.dense import refine_dense
             solution = refine_dense(solution, walk.frames)
         glb = work/'room.glb'
-        stats = build_scene(solution, walk.frames, glb)
+        stats = build_scene(solution, walk.frames, glb, photo_detail=args.photo_detail)
         checks = check_views(tracking, walk, glb)
         report = dict(schema='companion.video-room.report.v1', measured=False,
                       input=walk.stats, tracking=solution['metrics'], geometry=stats,
@@ -65,6 +65,9 @@ def run(args):
                           'Partial appearance estimate in arbitrary units. Do not infer dimensions or what moved.',
                           'Movable components are geometric suggestions. They can split or merge objects.',
                           'The embedded texture may show private details of the original scene.'])
+        if args.photo_detail:
+            report['warnings'].append('Gap triangles are inferred from overlapping photos. See geometry.appearance. '
+                                      'Light and shadows are baked into the texture.')
         if walk.stats.get('omitted_at_cuts'):
             report['warnings'].append('Only the strongest continuous section is represented.')
         if not stats['components']:
@@ -110,6 +113,8 @@ def main():
     density.add_argument('--stereo', action='store_true', help='Also test stereo matches across three adjacent views')
     density.add_argument('--dense', action='store_true',
                          help='Include stereo, distributed patch tracks and multi-view gap checks')
+    parser.add_argument('--photo-detail', action='store_true',
+                        help='Match camera exposure, blend visible detail and check gaps from both ends')
     parser.add_argument('--max-frames', type=int, default=32, help='Maximum training views (8–96)')
     parser.add_argument('--best-segment', action='store_true',
                         help='Use only the longest run of directly overlapping keyframes after a cut')

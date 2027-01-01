@@ -190,7 +190,7 @@ test('reconstruction waits for the right job, opens its saved file and keeps it 
 
 // A small glTF with four layers. Synthetic positions deliberately change
 // frame and centre so the timeline tests do not need an installed tracker.
-function trackedRoom(status = 'completed', depthOnly = false) {
+function trackedRoom(status = 'completed', depthOnly = false, photos = false) {
   const end = 20 + cloud.readUInt32LE(12)
   const gltf = JSON.parse(cloud.subarray(20, end).toString())
   const anchor = {
@@ -225,6 +225,10 @@ function trackedRoom(status = 'completed', depthOnly = false) {
   )
   gltf.nodes.push({ mesh: 1 })
   gltf.scenes.push({ nodes: depthOnly ? [] : [1] }, { nodes: [2, 3] }, { nodes: [4], extras: { derived: 'open3d-tsdf-v1' } })
+  if (photos) {
+    gltf.nodes.push({ mesh: 1 })
+    gltf.scenes.push({ nodes: [5], extras: { derived: 'phone-projected-v1', paired: 73, texels: 100, views: 4 } })
+  }
   gltf.scene = depthOnly ? 0 : 1
   gltf.extras = {
     roomReconstruction: {
@@ -261,6 +265,21 @@ function trackedRoom(status = 'completed', depthOnly = false) {
   buffer.writeUInt32LE(padded.length, 12)
   return { ...file, buffer }
 }
+test('phone photo detail switches back to the original depth and evidence', async ({ page }) => {
+  await page.goto('/explore.html?local=1')
+  await page.locator('#file').setInputFiles(trackedRoom('completed', true, true))
+  await page.locator('#layers').getByText('Fused depth').click()
+  await expect(page.locator('#hint')).toContainText('73% of Photo detail')
+  const style = page.getByLabel('Surface style')
+  await expect(style).toHaveValue('photos')
+  await style.selectOption('original')
+  await style.selectOption('evidence')
+  await expect(page.locator('#depth-key')).toBeVisible()
+  await style.selectOption('photos')
+  await expect(page.locator('#depth-key')).toBeHidden()
+  await expect(style).toHaveValue('photos')
+})
+
 test('measured depth-only rooms open fused depth with the ceiling off and respect a manual change', async ({ page }) => {
   await page.goto('/explore.html?local=1')
   await page.locator('#file').setInputFiles(trackedRoom('completed', true))

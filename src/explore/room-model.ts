@@ -14,6 +14,7 @@ export interface RoomModel {
   hasField: boolean
   fieldDamaged: boolean
   texture?: number
+  depthPhotos?: { scene: number; fraction: number }
   estimated?: number
   missing?: number
   surfacePhotos?: Map<string, number>
@@ -183,6 +184,14 @@ export function inspectRoom(file: ArrayBuffer): RoomModel {
     if (points > result.pointCount) {
       result.scenes.points = i
       result.pointCount = points
+    }
+    if (triangles && i !== defaults && record(scene.extras) && scene.extras.derived === 'phone-projected-v1') {
+      const { paired, texels, views } = scene.extras
+      if (typeof paired === 'number' && Number.isSafeInteger(paired) && paired > 0 &&
+          typeof texels === 'number' && Number.isSafeInteger(texels) && texels >= paired && texels <= 3072 ** 2 &&
+          typeof views === 'number' && Number.isSafeInteger(views) && views >= 2 && views <= 24)
+        result.depthPhotos = { scene: i, fraction: paired / texels }
+      continue
     }
     if (triangles && i !== defaults && record(scene.extras) && scene.extras.derived === 'open3d-tsdf-v1') {
       result.scenes.fusion = i
