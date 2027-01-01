@@ -1,12 +1,14 @@
 # Companion Scan release guide
 
-## 0.2.9 build 43
+## 0.2.10 build 44
 
-**Candidate under test.** The build number identifies the phone and headset packages. The Editor uses 0.2.9. The [server health endpoint](../../tests/unit/server/health_version.test.ts) reports 0.2.9. Build the browser and tools from the same reviewed commit. Keep the last submission intact until its review outcome and the new candidate are checked separately.
+**Candidate under test.** The build number identifies the phone and headset packages. The Editor uses 0.2.10. The [server health endpoint](../../tests/unit/server/health_version.test.ts) reports 0.2.10. Build the browser and tools from the same reviewed commit. Keep the last submission intact until its review outcome and the new candidate are checked separately.
 
 [Store drafts](store-copy.md) · [Target capabilities](../targets/README.md) · [Hardware checklist](device-load.md) · [Location review](location-behavior.md) · [Diagnostics](optional-error-reports.md) · [Campaign](marketing.md)
 
-### What changes for someone scanning
+What's new in 0.2.10 is in [its notes](notes/0.2.10.md). The list below came with 0.2.9 and is still worth checking.
+
+### What changed for someone scanning in 0.2.9
 
 - **Choose an AI model.** Sign in to a server that offers a choice. Open Ask Companion in a live walk or an editable saved Place. Check that signing out in another tab clears the conversation. A shared edit link alone uses the server default. [Conversation checks](../../tests/mock-scene-companion.spec.ts) · [Immersive browser checks](../../tests/mock-webxr-conversation.spec.ts)
 - **Use the Quest wrist menu.** Switch hands, pin the menu, then release it. Select a model and check that a previous answer does not carry into the new conversation. [Panel checks](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt)
@@ -34,7 +36,7 @@ The full fixture run requires macOS with Xcode, Bash and jq for the Apple packag
 npm ci
 npm ci --prefix mobile --include=dev --ignore-scripts
 npm ci --prefix spec --include=dev --ignore-scripts
-node scripts/native/check-versions.mjs --tag v0.2.9
+node scripts/native/check-versions.mjs --tag v0.2.10
 node scripts/release/rehearse.mjs --check
 node scripts/release/store-copy.mjs --export ../scan-35-listing-drafts
 node scripts/release/rehearse.mjs --run ../scan-35-fixtures.json
@@ -61,9 +63,9 @@ Run the [full simulation](../SIMULATION.md), the [load sweep](device-load.md) an
 Check the plan and the notes, rehearse, then release:
 
 ```sh
-node scripts/release/release-plan.mjs --tag v0.2.9
-gh workflow run release.yml -R companionintelligence/Companion-Scan --ref main -f tag=v0.2.9
-gh workflow run release.yml -R companionintelligence/Companion-Scan --ref main -f tag=v0.2.9 -f dry_run=false
+node scripts/release/release-plan.mjs --tag v0.2.10
+gh workflow run release.yml -R companionintelligence/Companion-Scan --ref main -f tag=v0.2.10
+gh workflow run release.yml -R companionintelligence/Companion-Scan --ref main -f tag=v0.2.10 -f dry_run=false
 ```
 
 A dispatch without `-f dry_run=false` is a dry run, as in Companion Memory's release: every build and test runs. Nothing is signed, uploaded, tagged or published. A release takes the last line. `android` and `ios` take `auto` (the default), `always` or `skip`. With `auto` an app ships only when something it contains changed since its `android-v` or `ios-v` tag, which the run sets on the commit each upload was built from. `-f image=false` leaves the server image out.
@@ -75,7 +77,7 @@ The run makes the tag on the commit it builds, so the tag must not exist yet. Th
 The last job prints a table from [release-check.mjs](../../scripts/release/release-check.mjs) and the image reference for the CI-Marketplace pin PR. Run the check again whenever you like. The Play rows need a service-account key:
 
 ```sh
-PLAY_KEY_FILE=~/path/to/play-key.json node scripts/release/release-check.mjs --version 0.2.9
+PLAY_KEY_FILE=~/path/to/play-key.json node scripts/release/release-check.mjs --version 0.2.10
 ```
 
 Still by hand afterwards: the CI-Marketplace pin PR and its deploys, Google Play production, App Store review, the Meta Horizon Store upload and [the public site](../operations/DEPLOY.md#the-public-site-scancicomputer). The workflows in the table below still run on their own.
