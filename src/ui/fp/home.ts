@@ -637,7 +637,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     })]) : null,
   ])
   const waysPanel = h(doc, 'div', 'fp-ways-panel', { id: 'home-ways-panel', hidden: '' }, [waysHeading, waysOn, rebuildNote, waysOff, waysAlso])
-  const waysMore = h(doc, 'button', 'fp-ways-more', {
+  const waysMore = h(doc, 'button', 'fp-ways-more ci-icon-button', {
     type: 'button', id: 'home-ways-more', 'aria-label': HOME_COPY.moreWays, title: HOME_COPY.moreWays, 'aria-expanded': 'false', 'aria-controls': 'home-ways-panel',
   }, [iconEl(doc, 'chevron-down')])
   // Open, it is a layer: Back, Escape, a press outside it and a way chosen each close it.

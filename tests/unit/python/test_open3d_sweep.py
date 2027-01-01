@@ -30,6 +30,73 @@ class SweepTests(unittest.TestCase):
         self.assertFalse(np.ptp(cells[:, :, 2], axis=1).any())
         self.assertEqual(sweep.quad(z, xyz, np.zeros_like(z, bool)).shape, (0, 4, 3))
 
+    def test_sparse_quadtree_matches_full_window_extrema(self):
+        from scipy.ndimage import maximum_filter, minimum_filter
+        rng = np.random.default_rng(482)
+        for h, w, step in [(7, 5, 8), (35, 37, 16), (32, 64, 8)]:
+            z = rng.choice([0, .95, 1., 1.001], size=(h, w))
+            xyz = np.stack([*np.indices(z.shape), z], axis=-1)
+            mask = rng.random(z.shape) < .05
+            mask[-1, -1] = True
+            # Every emitted tile covers a relevant cell, and every tile
+            # that can be subdivided is checked at the next smaller scale.
+            active = maximum_filter(mask, 3)
+            expected = []
+            pending = np.ones(z.shape, bool)
+            size = step
+            while size:
+                y, x = np.mgrid[:h - 1:size, :w - 1:size]
+                origin = -((size + 1) // 2)
+                hi = maximum_filter(z, size + 1, origin=origin)
+                lo = minimum_filter(z, size + 1, origin=origin)
+                relevant = maximum_filter(active, size + 1, origin=origin)
+                valid = pending & relevant & (lo > .1) & (hi < 2.1) & (hi - lo < .018 + .013 * lo)
+                cells = valid[y, x] & (x + size < w) & (y + size < h)
+                for r, c in zip(y[cells], x[cells]):
+                    expected.append((r, c, size))
+                    pending[r:r + size, c:c + size] = False
+                size //= 2
+            tiles = sweep.quad(z, xyz, mask, maxstep=step)
+            self.assertCountEqual([(a[0], a[1], b[1] - a[1]) for a, b, *_ in tiles], expected)
+
+    def test_recheck_includes_other_pixels_on_a_deleted_face(self):
+        # The left ray rejects the first two faces in turn. The right
+        # ray agreed with the second face and was idle in the first
+        # round. It must reject the smaller occluder now exposed.
+        rays = np.tile(self.look, (2, 1))
+        rays[:, 3] = [-.01, .01]
+        rays[0, 6] = 2.
+        front = self.tile * .2 + [-.005, 0., -.3]
+        back = self.tile * .2 + [.015, 0., -1.3]
+        stack = np.vstack([front, self.tile, back])
+        result = sweep.clip_return_patches(stack, rays, self.measured, subdivide=False)
+        self.assertFalse(len(result))
+
+    def test_bounded_recast_keeps_every_intersecting_ray(self):
+        from tempfile import TemporaryDirectory
+        pose = np.eye(4)
+        pose[1:3, 1:3] = [[0, -1], [1, 0]]
+        pose[:3, 3] = [5.4, -.6, -12.5]
+        h, w = 31, 47
+        frame = w, h, 35, 35, 20.25, 12.5, pose
+        tile = self.tile * 4 @ pose[:3, :3].T + pose[:3, 3]
+        mesh = sweep.detail.scene(*sweep.fit(tile))
+        bounds = sweep.patch_bounds(tile)
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            np.full((h, w), 1600, dtype='<u2').tofile(root / '0.u16')
+            full, _ = next(sweep.rays(root, [frame]))
+            crop, _ = next(sweep.rays(root, [frame], bounds=bounds))
+            self.assertLess(len(crop), len(full))
+            def hits(rays):
+                return rays[np.isfinite(sweep.cast(mesh, rays)[0])]
+            self.assertGreater(len(hits(full)), 0)
+            np.testing.assert_array_equal(hits(full), hits(crop))
+            crossing = tile.copy()
+            crossing[0, 0, 1] = -.7
+            retried, _ = next(sweep.rays(root, [frame], bounds=sweep.patch_bounds(crossing)))
+            np.testing.assert_array_equal(full, retried)
+
     def test_half_pixel_ignores_a_distant_neighbour_and_borders(self):
         y, x = np.indices((5, 9))
         z = np.ones(x.shape)

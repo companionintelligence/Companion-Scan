@@ -1,0 +1,47 @@
+# Train and check a room from a phone walk
+
+Use a phone to record the room and a private computer with a supported GPU to train it. Open the result in [Room proposal](https://scan.ci.computer/room-proposal). The [input tests](../../scripts/video_room/test_splat_input.py), [training tests](../../scripts/video_room/test_train_splat.py), [image checks](../../scripts/video_room/test_splat_score.py) and [browser tests](../../tests/mock-trained-room.spec.ts) cover separate stages. The automated training tests simulate the process boundary. A hardware check is described below.
+
+## Capture one continuous room
+
+1. Choose **More ways to scan → Whole home** on the phone. Use one lens and steady lighting. Move sideways in a slow arc, keeping a fixed corner or cabinet seam visible. Pause if someone crosses the view. Avoid collecting the same view while turning in place.
+2. For a kitchen, walk along the counter in both directions. Overlap the views at the sink, stove and door frame. Include high and low angles and clear views of floor edges. Watch for dark or washed-out tiles in **Last photo**. Aim for 40–70 distinct photographs. Each part needs at least eight usable training views plus ten check views.
+3. Finish with **ten different views of those same surfaces**. Take a short return pass at a slightly different height. End before leaving the room. The last ten images in the sequence are reserved before the solver runs. A tracking break, new room or new export part starts another sequence.
+4. Choose **Export private room photos** on the map or in local history. Transfer the original ZIP privately to the training computer. The ZIP can contain personal photographs and poses in plaintext. Keep it outside synced folders and source repositories. See the [capture guide](whole-home-capture.md) for recovery and retention limits.
+
+## Train on the computer
+
+From the repository root, install the [room dependencies](video-room.md) in a private Python 3.12 environment. A standalone video also needs ffmpeg and ffprobe. Use the native executable from [Brush 0.3.0](https://github.com/ArthurBrussee/brush/releases/tag/v0.3.0). Set `BRUSH_BIN` to its trusted local path if it is not on PATH. Check that `"$BRUSH_BIN" --version` reports `brush-cli 0.3.0`.
+
+Run one of the following commands with an unused output directory. The ZIP command accepts the original export or its extracted directory. Do not repack a ZIP, concatenate visits or combine tracking epochs.
+
+```sh
+python -m scripts.video_room.train_splat "$HOME/walk.zip" "$HOME/room-review" --archive
+python -m scripts.video_room.train_splat "$HOME/photos" "$HOME/photo-review" --frames
+python -m scripts.video_room.train_splat "$HOME/room.mp4" "$HOME/video-review"
+```
+
+Ordered JPEGs and opaque PNGs are accepted in photo mode. Video checks use the last ten **decoded samples**. The default cap is 64 training views. Use `--max-frames` to set a limit from 8 to 96. The worker checks the phone export against its manifest and independently recovers camera positions from the images. It keeps local runs, rooms, tracking epochs and parts separate. A ZIP can produce multiple result folders. [Archive and interruption tests](../../scripts/video_room/test_train_splat.py)
+
+Brush receives a temporary dataset of corrected training images, camera transforms and a sparse seed. The worker supplies an opaque alpha channel for observed pixels and a 0.01 opacity matching weight. It requests 30,000 optimization steps, degree-three spherical harmonics and up to 300,000 Gaussians. It checks the view count, successful exit and final iteration export. Stopping the worker forcibly can leave private temporary files next to the output. Inspect them locally before cleanup. Use a new output path to rerun. [Worker](../../scripts/video_room/train_splat.py) and [dataset tests](../../scripts/video_room/test_splat_input.py)
+
+## Inspect the result
+
+Select **Open trained splats** in Room proposal. Choose **room.ply** and **quality.json** together from one result folder. The viewer checks that their bytes match and rejects inconsistent scores. A digest identifies a matching pair. It cannot prove who produced the report. Keep both files private. Room details may be visible in the model. [Viewer validation tests](../../tests/unit/node/trained_room.test.ts)
+
+Drag to orbit, pinch or scroll to zoom, and use Reset view to return to a training camera. Where immersive VR is supported, inspect the preview there. Scale is estimated. Keep the original GLB for measured editing and alignment. A good appearance score cannot establish real distances, unseen geometry, clearances, object movement or a physical anchor. [Browser checks](../../tests/mock-trained-room.spec.ts)
+
+| Exit | Meaning | Action |
+| --- | --- | --- |
+| 0 | Every completed segment passed its pilot checks | Inspect fine detail, straight edges and reflections yourself. |
+| 3 | At least one trained segment needs review | Inspect the weakest image region and try another pass. |
+| 1 | A job failed or its input was invalid | Check the archive, image overlap, free space and GPU. Earlier successful parts remain separate. |
+| 2 | Invalid arguments | Run with `--help`. |
+
+The [independent renderer](../../scripts/video_room/splat_score.py) reads the actual exported PLY. It compares raw RGB on black with the withheld photos at up to 512 pixels on the long edge. All ten views must register, be distinct and render within the resource limits. Each must reach at least 22 dB PSNR, 0.80 SSIM and 90% image coverage at accumulated opacity of 0.8 or greater. Mean absolute color error in every region of a 4 × 4 grid must stay within 25% of the channel range. Model geometry must pass a separate spread and seed comparison. Scores average only rendered checks. Missing observations still prevent a pass. [Analytic tests](../../scripts/video_room/test_splat_score.py)
+
+A registration failure calls for better overlap and a clearer side angle. A coverage warning means too many rays remain transparent. Revisit the marked region from nearby positions. Reduce reflections and motion blur for weak color scores. A rendering budget failure leaves quality unknown. Try a smaller, coherent area. These pilot criteria apply to sampled views. Reserve a fresh walk for evaluation after tuning anything on the first one.
+
+## Hardware check before relying on a result
+
+Use a new private folder. Run the ZIP command with the local GPU and confirm the final PLY and report reopen together. Check a mismatched report is refused. Compare a fixed cabinet corner to a withheld photo, including how it looks on a phone in both orientations, on desktop and in VR. Exit, reopen and verify that the model disappears when closed. Test a second capture with a different path. Do not use a passing score as evidence of native headset tracking or visual quality in a different room.

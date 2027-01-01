@@ -664,6 +664,7 @@ export default defineConfig({
         for (const [file, item] of Object.entries(bundle)) {
           if (item.type === 'chunk' && (item.name === 'main' || item.name === 'scanner' ||
               item.name === 'roomProposal' || item.name === 'roomCompare' ||
+              item.facadeModuleId?.endsWith('/src/viewer/proposal/trained-stage.ts') ||
               item.facadeModuleId?.endsWith('/src/main.ts'))) visit(file)
           if (item.type === 'asset' && file.endsWith('.css')) files.add(file)
         }

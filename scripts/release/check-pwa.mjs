@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { trainedFixture } from '../../tests/support/trained-room.ts'
 // The regular conversation fixtures intentionally block workers. Exercise a real worker here.
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
@@ -55,6 +56,13 @@ try {
     ])
     assert.equal(chooser.isMultiple(), multiple, route)
     await chooser.setFiles([])
+    if (route === '/room-proposal.html') {
+      // The separate renderer and its Spark dependency must be in the
+      // first-install cache, not just the HTML and file chooser.
+      await page.locator('#trained-files').setInputFiles(trainedFixture().pair())
+      await page.locator('#trained-reset:enabled').waitFor({ timeout: 45_000 })
+      await page.locator('#trained-close').click()
+    }
   }
   console.log(JSON.stringify({ title, offlineRoomPickers: 2, cachedEntries: paths.length, serverStopped: true, offlineReload: true }))
 } finally {

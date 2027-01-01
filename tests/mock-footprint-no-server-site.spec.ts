@@ -144,6 +144,34 @@ async function retryLocalWalk(page: Page, asked: string[]): Promise<void> {
   expect(asked.filter(path => path.startsWith('POST '))).toEqual([])
 }
 
+for (const [width, height] of [[320, 780], [390, 844], [1440, 960]] as const) {
+  test(`local first run at ${width}px offers practice without requesting the camera`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    const asked = await staticSite(page)
+    await page.addInitScript(() => {
+      navigator.mediaDevices.getUserMedia = async () => {
+        sessionStorage.setItem('camera-requested', 'yes')
+        throw new Error('Practice never needs a camera')
+      }
+    })
+    await page.goto('/?firstrun=1')
+    const room = page.locator('.fp-first-room')
+    const practice = room.getByRole('link', { name: 'Try a simulated room' })
+    await expect(practice).toBeInViewport({ ratio: 1 })
+    await expect(practice).toHaveAccessibleDescription('Practice without using your camera.')
+    await expect(room.getByRole('button', { name: 'Start scanning' })).toBeInViewport({ ratio: 1 })
+    await expect(room.locator('details button')).toBeHidden()
+    await room.getByText('Using a Scan server').press('Enter')
+    await expect(room.locator('details button')).toBeVisible()
+    expect(await room.locator('.fp-page-body').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+    await practice.click()
+    await expect(page.locator('html')).toHaveClass(/scan-simulation/)
+    await expect(page.locator('canvas').first()).toBeVisible()
+    expect(await page.evaluate(() => sessionStorage.getItem('camera-requested'))).toBeNull()
+    expect(asked.filter(path => path.startsWith('POST '))).toEqual([])
+  })
+}
+
 for (const status of [404, 405]) test.describe('a site without a server · ' + status, () => {
   test.setTimeout(120_000)
 
@@ -152,11 +180,11 @@ for (const status of [404, 405]) test.describe('a site without a server · ' + s
     await recordToasts(page)
     await page.goto('/?mock=xr8&firstrun=1')
     const room = page.locator('.fp-page.fp-first-room')
-    await expect(room.getByRole('status')).toHaveText('No server here', { timeout: 20_000 })
+    await expect(room.getByRole('status')).toHaveText('Local only · No server', { timeout: 20_000 })
     await expect(room).not.toContainText(/Connected|localhost|photos/i)
     await expect(room.locator('.fp-get p')).toHaveText(FIRST_ROOM_COPY.noServer.get)
-    await expect(room.locator('.fp-ask p')).toHaveText(FIRST_ROOM_COPY.noServer.body)
-    await expect(room.locator('.fp-ask').getByRole('button')).toHaveText(['How to set one up'])
+    await expect(room.locator('.fp-local-server p')).toHaveText(FIRST_ROOM_COPY.noServer.body)
+    await expect(room.locator('.fp-local-server button')).toHaveText(['How to set one up'])
     await expect(room.locator('.fp-starts').getByRole('button')).toHaveText(['Start scanning'])
     await shot(page, 'first-room')
 

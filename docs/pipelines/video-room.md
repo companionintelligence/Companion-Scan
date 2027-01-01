@@ -1,5 +1,7 @@
 # From one video to an editable room
 
+For a trained Gaussian model with independent image checks, follow [Train and check a room from a phone walk](trained-phone-room.md). The [training tests](../../scripts/video_room/test_train_splat.py) exercise its separate output and failure handling.
+
 Use a computer with Python 3.12, FFmpeg and ffprobe. Processing runs on the CPU. Work in a private local folder outside the checkout and any shared drive. Substitute your own paths and choose a new output directory for each run.
 
 ```sh

@@ -4,11 +4,11 @@ import numpy as np
 import open3d as o3d
 import open3d_detail as detail
 from open3d_return_edges import return_edges
-from scipy.ndimage import maximum_filter, minimum_filter
+from scipy.ndimage import maximum_filter
 from scipy.spatial import cKDTree
 
 
-def clip_return_patches(triangles, rays, observed, *, limit=65536, margin=0.055, subdivide=True):
+def clip_return_patches(triangles, rays, observed, *, limit=65536, margin=0.055, subdivide=True, probes=None):
     """Trim occluders from proposed triangles without changing existing geometry.
 
     rays is a packed array of input depth rays initially intersecting patches
@@ -19,32 +19,60 @@ def clip_return_patches(triangles, rays, observed, *, limit=65536, margin=0.055,
         return triangles[:0]
     if len(triangles) > limit:
         return triangles[:0]
+    # An optional expanded probe follows its source triangle through
+    # every deletion. It can veto a return but must never enter the mesh.
+    if probes is not None and (subdivide or probes.shape != triangles.shape):
+        raise ValueError("An edge probe requires one unsplit triangle per face")
     remaining = np.zeros(len(triangles), dtype=int)
     if subdivide:
         lengths = np.linalg.norm(triangles - np.roll(triangles, 1, axis=1), axis=2)
         distance = cKDTree(observed).query(triangles.mean(axis=1))[0]
         can_split = (lengths.max(axis=1) > 0.01) & (distance < 0.0025)
         remaining = np.where(can_split, 2, 0)
-    packed = o3d.core.Tensor(np.ascontiguousarray(rays[:, :6], dtype="f4"))
+    pending = None
     # Recast because removing a foreground triangle may expose a second
     # contradiction. Fail closed on deep or degenerate stacks.
     for _ in range(40):
         if not len(triangles):
             return triangles
-        mesh = detail.scene(triangles.reshape(-1, 3), np.arange(triangles.size // 3).reshape(-1, 3))
-        hits = mesh.cast_rays(packed, nthreads=1)
-        z = hits["t_hit"].numpy()
-        bad = (z < rays[:, 7]) & (np.abs(z - rays[:, 6]) > margin)
+        geometry = triangles if probes is None else probes
+        mesh = detail.scene(geometry.reshape(-1, 3), np.arange(geometry.size // 3).reshape(-1, 3))
+        if pending is None:
+            index = np.arange(len(triangles))
+            nearest = np.full(len(rays), -1, dtype=int)
+            active = rays
+        else:
+            active = rays[pending]
+        z, ids = cast(mesh, active[:, :6])
+        bad = (z < active[:, 7]) & (np.abs(z - active[:, 6]) > margin)
         if not bad.any():
             return triangles
-        remove = np.unique(hits["primitive_ids"].numpy()[bad])
+        remove = np.unique(ids[bad])
         keep = np.ones(len(triangles), bool)
         keep[remove] = False
         split = remove[remaining[remove] > 0][: (limit - keep.sum()) // 4]
         if not len(split):
+            # On deletion only rays that hit a deleted face can see a
+            # different nearest surface. Keep the last face for EVERY ray.
+            # A previously agreeing ray can wake up several rounds later.
+            hit = ids < len(index)
+            if pending is None:
+                nearest[hit] = index[ids[hit]]
+            else:
+                nearest[pending] = -1
+                nearest[pending[hit]] = index[ids[hit]]
+            dropped = np.zeros(index[-1] + 2, dtype=bool)
+            dropped[index[remove]] = True
+            pending = np.flatnonzero(dropped[nearest])
+            index = index[keep]
+            if probes is not None:
+                probes = probes[keep]
             triangles = triangles[keep]
             remaining = remaining[keep]
             continue
+        # Subdivision can move an edge across a neighbouring sightline
+        # due to float32 rounding. Recast the entire sample set.
+        pending = None
         corners = triangles[split]
         midpoints = (corners + np.roll(corners, -1, axis=1)) * 0.5
         outer = np.stack([corners, midpoints, np.roll(midpoints, 1, axis=1)], axis=2)
@@ -62,19 +90,28 @@ def quad(z, xyz, mask, maxstep=8, spread=1, border=0.018):
     y = y.ravel()
     if spread:
         mask = maximum_filter(mask, spread * 2 + 1)
+    # Evaluate only the requested windows. The old full-frame extrema
+    # filters had origin = -floor((step + 1) / 2), i.e. they looked
+    # forward from the sampled pixel with reflection at the far edges.
+    if not mask.any():
+        return np.empty((0, 4, 3))
+    pad = ((0, maxstep), (0, maxstep))
+    active = np.pad(mask, pad, mode='symmetric')
+    depth = np.pad(z, pad, mode='symmetric')
     result = []
     step = maxstep
     while step and len(x):
-
-        def lookup(fn, a, step=step, y=y, x=x):
-            return fn(a, step + 1, origin=-((step + 1) // 2))[y, x]
-
-        relevant = lookup(maximum_filter, mask)
-        lo = lookup(minimum_filter, z)
-        hi = lookup(maximum_filter, z)
+        size = (step + 1, step + 1)
+        windows = np.lib.stride_tricks.sliding_window_view
+        relevant = windows(active, size)[y, x].any(axis=(1, 2))
+        if not relevant.any():
+            break
+        x, y = x[relevant], y[relevant]
+        samples = windows(depth, size)[y, x]
+        lo = samples.min(axis=(1, 2))
+        hi = samples.max(axis=(1, 2))
         ok = (
-            relevant
-            & (lo > 0.10)
+            (lo > 0.10)
             & (hi < 2.1)
             & (hi - lo < (border + 0.013 * lo))
             & (x + step < w)
@@ -85,7 +122,7 @@ def quad(z, xyz, mask, maxstep=8, spread=1, border=0.018):
             result.append(raw)
         if step == 1:
             break
-        split = relevant & ~ok
+        split = ~ok
         step //= 2
         x = (x[split, None] + np.array([0, 1, 0, 1]) * step).ravel()
         y = (y[split, None] + np.array([0, 0, 1, 1]) * step).ravel()
@@ -126,13 +163,46 @@ def extend(v, f, q):
     return np.vstack((v, p)), np.vstack((f, t + len(v)))
 
 
-def rays(folder, frames, stride=1):
+def patch_bounds(faces):
+    """Eight corners enclosing the exact float32 vertices sent to Open3D."""
+    points = faces.reshape(-1, 3).astype("f4", copy=False)
+    corners = np.indices((2, 2, 2)).reshape(3, -1).T
+    return np.where(corners, points.max(0), points.min(0))
+
+
+def _windows(bounds, pose, fx, fy, cx, cy, w, h):
+    """Project a patch volume conservatively. A near-plane crossing or an
+    extreme lens falls back to the original full frame.
+    """
+    origin = pose[:3, 3].astype('f4')
+    local = (bounds - origin.astype(float)) @ np.linalg.inv(pose[:3, :3]).T
+    d = -local[:, 2]
+    if d.min() < .1 or max(fx, fy, w, h) > 4096:
+        return slice(0, h), slice(0, w)
+
+    def span(coord, limit):
+        # Pad by two pixels to include float32 direction rounding.
+        first = np.clip(int(np.floor(coord.min())) - 2, 0, limit)
+        last = np.clip(int(np.floor(coord.max())) + 3, 0, limit)
+        return slice(first, last)
+
+    return span(cy - fy * local[:, 1] / d, h), span(cx + fx * local[:, 0] / d, w)
+
+
+def rays(folder, frames, stride=1, *, bounds=None):
     for i, (w, h, fx, fy, cx, cy, m) in enumerate(frames):
         m = np.array(m)
         if m[1, 2] > -0.35:
             continue
         z = np.fromfile(folder / f"{i}.u16", "<u2").reshape(h, w)[::stride, ::stride] * 0.001
-        y, x = np.where((z > 0.10) & (z < 6.001))
+        if bounds is not None and stride == 1:
+            rows, cols = _windows(bounds, m, fx, fy, cx, cy, w, h)
+            crop = z[rows, cols]
+            y, x = np.where((crop > .10) & (crop < 6.001))
+            y += rows.start
+            x += cols.start
+        else:
+            y, x = np.where((z > 0.10) & (z < 6.001))
         if not len(y):
             continue
         depth = z[y, x]
@@ -140,11 +210,15 @@ def rays(folder, frames, stride=1):
             np.column_stack(((x * stride + 0.5 - cx) / fx, (cy - y * stride - 0.5) / fy, -np.ones(len(x))))
             @ m[:3, :3].T
         )
-        yield np.column_stack((np.broadcast_to(m[:3, 3], direction.shape), direction)).astype("f4"), depth
+        packed = np.empty((len(direction), 6), dtype="f4")
+        packed[:, :3] = m[:3, 3]
+        packed[:, 3:] = direction
+        yield packed, depth
 
 
 def cast(mesh, rays):
-    result = mesh.cast_rays(o3d.core.Tensor(np.ascontiguousarray(rays, dtype="f4")), nthreads=1)
+    packed = o3d.core.Tensor.from_numpy(np.ascontiguousarray(rays, dtype="f4"))
+    result = mesh.cast_rays(packed, nthreads=2)
     return result["t_hit"].numpy(), result["primitive_ids"].numpy()
 
 
@@ -188,10 +262,11 @@ def candidates(mesh, path, sweep, start):
 def affected_rays(mesh, proposed, groups):
     """Keep measured rays on which a proposed patch would be first in view."""
     patch = detail.scene(*fit(proposed))
+    bounds = patch_bounds(proposed)
     gathered = []
     size = 0
     for folder, frames in groups:
-        for r, z in rays(folder, frames):
+        for r, z in rays(folder, frames, bounds=bounds):
             hit, _ = cast(patch, r)
             ids = np.where(np.isfinite(hit))[0]
             if not len(ids):
