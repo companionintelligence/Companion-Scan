@@ -46,12 +46,19 @@ export class SessionHistory {
    * Given the page's back stack (src/ui/fp/back-stack.ts), the open drawer is a
    * layer on it, as a sheet is: Back closes the drawer before anything under it.
    */
+  private continueHome?: (sessionId: string, room: number) => void
+  private standaloneHome?: () => boolean
+
+  enableHomeResume(resume: (sessionId: string, room: number) => void, available: () => boolean): void {
+    if (this.readOnly) return
+    this.continueHome = resume
+    this.standaloneHome = available
+  }
+
   constructor(
     private readonly store: DetectionStore,
     private readonly onScanReset: (detectionCount: number) => void = () => {},
     private readonly stack: BackStack | null = null,
-    private readonly continueHome?: (sessionId: string, room: number) => void,
-    private readonly standaloneHome?: () => boolean,
   ) {
     this.drawer = document.getElementById('history-drawer')!
     this.trigger = document.getElementById('history-btn') as HTMLButtonElement | null

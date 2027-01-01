@@ -1717,7 +1717,10 @@ async function main() {
   const homeAccess = capturePlaceRequest()
   const standaloneHome = () => homeAccess() && (appHasNoServer() || staticScanSite()) && !readOnlyScanner &&
     !helperProjectId && !isGuestLink(document) && !captureSession().signed && !startPressed && !startSpent && !store.arRunId
-  const history: SessionHistory = new SessionHistory(store, resetScanner, backStack(), (id, next) => {
+  const history = new SessionHistory(store, resetScanner, backStack())
+  if (readOnlyScanner) history.setReadOnly()
+  history.mount()
+  if (!readOnlyScanner) history.enableHomeResume((id, next) => {
     if (!standaloneHome() || store.sessionId !== id || !store.localRoomPhotos(id).length) return
     history.close()
     checkpoints.reset()
@@ -1736,8 +1739,6 @@ async function main() {
     startBtn?.after(review)
     globalThis.addEventListener(PLACE_ACCESS_ENDED, () => review.remove())
   }
-  if (readOnlyScanner) history.setReadOnly()
-  history.mount()
   globalThis.addEventListener(PLACE_ACCESS_ENDED, () => {
     history.close()
     document.getElementById('history-body')?.replaceChildren()
