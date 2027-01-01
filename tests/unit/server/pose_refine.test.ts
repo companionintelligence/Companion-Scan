@@ -3,7 +3,7 @@
  * is known. pose_refine_toy.test.ts (opt-in) runs the same driver against the real binary on a rendered room, and
  * pose_refine_server.test.ts the job on the real server.
  */
-import { assert, assertEquals, assertFalse, assertStringIncludes } from './assert.ts'
+import { assert, assertEquals, assertFalse, assertRejects, assertStringIncludes } from './assert.ts'
 import { test } from 'node:test'
 import * as fs from 'node:fs/promises'
 import sharp from 'sharp'
@@ -25,6 +25,7 @@ import {
 import { makeTempDir, readBytes } from '../../../server/fs_util.ts'
 import { buildBrushDataset, openCvW2cToC2w, poseToMatrix, readKeyframes } from '../../../server/splat/splat_train_dataset.ts'
 import { applySim3 } from '../../../server/register/sim3_chain.ts'
+import { refinedPosesForTraining } from '../../../server/splat/auto_poses.ts'
 import { runSplatTrain } from '../../../server/splat/splat_train.ts'
 import { runSpirulaTrain } from '../../../server/splat/spirula_train.ts'
 import { dedupeKeyFor, jobNeedsScan, REQUEST_ONLY_JOB_TYPES } from '../../../server/world/job_request.ts'
@@ -302,6 +303,78 @@ test('a frame COLMAP triangulated nothing for is not an inlier, although it stil
     assertEquals([result.manifest.metrics?.offered, result.manifest.metrics?.observed, result.manifest.metrics?.inliers], [24, 18, 18])
     assertFalse(await exists(`${sessionDir}/${POSE_REFINE_POSES_FILE}`))
   })
+})
+
+test('frames COLMAP could not place count against the walk and not against the frames it did place', () => {
+  const recorded = new Map([...truthRing(40)].map(([file, p]) => [file, { centre: p.centre, rotation: p.rotation as number[][] }]))
+  // The first `blank` frames saw a bare wall; the last `moved` came out 40 cm away.
+  const evaluate = (blank: number, moved: number) => evaluateRefinement({
+    sessionId: SESSION,
+    recorded,
+    solved: new Map([...recorded].map(([file, p], i) => [file, {
+      centre: i >= 40 - moved ? [p.centre[0], p.centre[1] + 0.4, p.centre[2]] as V3 : p.centre,
+      rotation: p.rotation,
+      observations: i < blank ? 0 : 100,
+    }])),
+    pointCount: 500, meanReprojectionPx: 0.5,
+    lens: { policy: 'calibrated', startFocalPx: FOCAL, solvedFocalPx: FOCAL }, thresholds: poseRefineThresholds(),
+  })
+  const walls = evaluate(5, 2)
+  assert(walls.accepted, walls.accepted ? '' : walls.refusal.message)
+  assertEquals([walls.metrics.inliers, walls.metrics.observed, walls.metrics.offered], [33, 35, 40])
+  // 34 of 40 agree, more than above, but every frame was placed and six disagree.
+  assertFalse(evaluate(0, 6).accepted)
+  const lost = evaluate(9, 0)
+  assertEquals(lost.accepted ? '' : lost.refusal.reason, 'low-inlier-share')
+})
+
+test('a training corrects the positions first, once, and a refusal is not asked for again', async () => {
+  await withSession(async ({ sessionDir, run }) => {
+    let runs = 0
+    const good = async () => { runs++; return await run() }
+    const first = await refinedPosesForTraining(sessionDir, 'auto', true, { refine: good })
+    assert(first?.ok)
+    assert((await refinedPosesForTraining(sessionDir, 'auto', true, { refine: good }))?.ok)
+    assertEquals(runs, 1, 'an accepted refinement is used again')
+    assertEquals(await refinedPosesForTraining(sessionDir, false, true, { refine: good }), null)
+
+    const bad = async () => { runs++; return await run({ reprojectionPx: 50 }) }
+    await run({ reprojectionPx: 50 })
+    const refused = await refinedPosesForTraining(sessionDir, 'auto', true, { refine: bad })
+    assert(refused && !refused.ok)
+    assertStringIncludes(refused.reason, 'miss the pictures')
+    assertEquals(runs, 1, 'the same photos would be refused again')
+
+    // New photos are a new question.
+    await fs.appendFile(`${sessionDir}/keyframes.jsonl`, '\n')
+    assert((await refinedPosesForTraining(sessionDir, 'auto', true, { refine: good }))?.ok)
+    assertEquals(runs, 2)
+  })
+})
+
+test('a training goes on with the recorded positions when they cannot be corrected, and stops when its job does', async () => {
+  await withSession(async ({ sessionDir }) => {
+    let runs = 0
+    const missing = async () => { runs++; return await runPoseRefine({ sessionDir, colmapBin: '/nonexistent/colmap' }) }
+    assertEquals(await refinedPosesForTraining(sessionDir, 'auto', false, { refine: missing }), null, 'automatic solving is off')
+    assertEquals(runs, 0)
+    for (const expected of [1, 2]) {
+      const none = await refinedPosesForTraining(sessionDir, 'auto', true, { refine: missing })
+      assert(none && !none.ok && none.reason.length > 0)
+      assertEquals(runs, expected, 'COLMAP may be installed by the next training')
+    }
+    const stopped = new AbortController()
+    await assertRejects(() => refinedPosesForTraining(sessionDir, 'auto', true, {
+      refine: async () => stopped.abort(new Error('stopped')), signal: stopped.signal,
+    }), Error, 'stopped')
+    const broken = await refinedPosesForTraining(sessionDir, 'auto', true, { refine: async () => { throw new Error('disk full') } })
+    assert(broken && !broken.ok)
+    assertStringIncludes(broken.reason, 'disk full')
+  })
+  await withSession(async ({ sessionDir }) => {
+    const never = async () => { throw new Error('too few to correct') }
+    assertEquals(await refinedPosesForTraining(sessionDir, 'auto', true, { refine: never }), null)
+  }, {}, truthRing(5))
 })
 
 test('unknown point error cannot pass the quality gate or publish a refined pose', async () => {

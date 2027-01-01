@@ -8835,8 +8835,9 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
       // backend-agnostic.
       const trainOpts = {
         sessionDir: sessionPath,
-        // Opt-in, from the request: the poses a pose-refine job accepted instead of the recorded ones.
-        useRefinedPoses: payload?.['useRefinedPoses'] === true,
+        // The walk's positions corrected with COLMAP first, unless the request says (server/splat/auto_poses.ts): true for
+        // an earlier pose-refine job's and no new one, false for the recorded ones.
+        useRefinedPoses: typeof payload?.['useRefinedPoses'] === 'boolean' ? payload['useRefinedPoses'] : 'auto' as const,
         // Opt-in, from the request: hold every 8th frame out and score the splat on them. Brush and SplatKit
         // support this option (docs/pipelines/splat-train.md — Held-out scores).
         evalHoldout: payload?.['evalHoldout'] === true,
@@ -8872,7 +8873,9 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
           ? ''
           : refined.used
           ? ` Trained on refined poses for ${refined.frames} frame(s).`
-          : ` Refined poses were asked for and not used: ${refined.reason}.`) + holdoutNote(payload?.['evalHoldout'] === true, result.manifest)
+          : payload?.['useRefinedPoses'] === true
+          ? ` Refined poses were asked for and not used: ${refined.reason}.`
+          : ` Trained on the recorded poses: ${(refined.reason ?? 'they could not be refined').replace(/\.$/, '')}.`) + holdoutNote(payload?.['evalHoldout'] === true, result.manifest)
         currentJob.artifacts = jobArtifactsFor(currentJob, current)
         const plyName = `${base}.splat.ply`
         currentJob.artifacts ??= []

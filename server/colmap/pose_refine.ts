@@ -17,18 +17,20 @@
  *      tipped. A path too small to fix the size ({@link DEFAULT_MAX_SIZE_STD_ERROR}) refuses the run;
  *   4. the gate. A frame is an inlier when its solved camera lands within the inlier gate (`INLIER_GATE_M`, 0.15 m)
  *      of where it was recorded and has not turned past {@link DEFAULT_MAX_TURN_DEG}. The run is accepted only when
- *      enough of the offered frames are inliers ({@link DEFAULT_MIN_INLIER_SHARE}) and the final model explains the
+ *      enough of the frames COLMAP could place, and of all those offered, are inliers
+ *      ({@link DEFAULT_MIN_INLIER_SHARE}, {@link DEFAULT_MIN_OFFERED_SHARE}) and the final model explains the
  *      pictures ({@link DEFAULT_MAX_MEAN_REPROJECTION_PX}); otherwise nothing is written but the reason.
  *
  * ## What the gate cannot see
  *
  * It measures agreement with the recorded poses, not the truth. A solve that moves every camera a few centimetres the
- * wrong way is inside the gate. This is why the refined poses are used only when a person asks.
+ * wrong way is inside the gate. Trainings use the result without being asked all the same, because on a recorded walk it
+ * made the splat much better (docs/pipelines/pose-refine.md, "Measured on a recorded walk").
  *
  * ## What it never does
  *
  * It never writes `keyframes.jsonl`, `colmap.poses.json` or anything else a reconstruction reads by default. An accepted
- * run writes `pose-refine.poses.json` beside them, and only a trainer asked for it reads that
+ * run writes `pose-refine.poses.json` beside them, and only the splat trainers read that
  * ({@link loadRefinedPoses}). A refused solve invalidates the previous answer.
  * A cancelled or failed retry keeps the previous poses subject to the input fingerprint.
  *
@@ -123,15 +125,22 @@ export const POSE_REFINE_WORK_DIR = 'pose-refine-work'
 // ─── The gate ────────────────────────────────────────────────────────────────
 
 /**
- * Least share of the offered frames that must be inliers for the refinement to be accepted.
+ * Least share of the frames COLMAP could place that must be inliers for the refinement to be accepted.
  *
- * **Adopted, not measured on a recorded session (ADR 0005 rule 5).** A refinement is a tightening of the capture's own
+ * **Adopted (ADR 0005 rule 5).** A refinement is a tightening of the capture's own
  * path, so nearly every frame must come out near where it was; training on a mix of many refined and many unrefined
  * frames would join two paths. On the rendered room, a solve that came out worse than its input still left 81% of the
  * frames inside the gate, and the good ones 95 to 100%. **Revisit when** recorded phone and headset sessions give the
  * share of good runs.
  */
 export const DEFAULT_MIN_INLIER_SHARE = 0.9
+
+/**
+ * Least share of the frames OFFERED that must be inliers. A photo of a blank wall gives COLMAP nothing to place, which
+ * says nothing against the photos it did place, so those are not held to {@link DEFAULT_MIN_INLIER_SHARE}. A solve that
+ * lost more of the walk than this is still refused.
+ */
+export const DEFAULT_MIN_OFFERED_SHARE = 0.8
 
 /**
  * The most the mean reprojection error of the final model's points may be. A bundle adjustment can diverge and still
@@ -206,6 +215,7 @@ export function poseRefineThresholds(overrides: Partial<PoseRefineThresholds> = 
   return {
     inlierGateM: INLIER_GATE_M,
     minInlierShare: DEFAULT_MIN_INLIER_SHARE,
+    minOfferedShare: DEFAULT_MIN_OFFERED_SHARE,
     minFrames: DEFAULT_MIN_REFINE_FRAMES,
     minFrameObservations: DEFAULT_MIN_FRAME_OBSERVATIONS,
     minPoints3D: DEFAULT_MIN_POINTS_3D,
@@ -592,8 +602,9 @@ function fitSizeAndShift(rotation: number[][], source: readonly Vec3Tuple[], tar
 
 /**
  * The gate. Frames the solve did not place are left out of everything but the denominator; the rest are moved into the
- * capture's frame (turned by the orientations, sized and shifted by the centres `fitWithTrim` keeps) and counted. The
- * share is of the frames OFFERED, so a solve that placed a few frames well and lost the rest is refused.
+ * capture's frame (turned by the orientations, sized and shifted by the centres `fitWithTrim` keeps) and counted. Two
+ * shares must hold: of the frames COLMAP could place, how many agree with the recording, and of the frames OFFERED, how
+ * many are left, so a solve that placed a few frames well and lost the rest is refused.
  */
 export function evaluateRefinement(input: RefinementInput): RefinementEvaluation {
   const { recorded, solved, thresholds, lens } = input
@@ -709,11 +720,13 @@ export function evaluateRefinement(input: RefinementInput): RefinementEvaluation
   metrics.maxMove = moves.length > 0 ? Math.max(...moves) : null
   metrics.medianTurnDeg = median([...refined.values()].map((frame) => frame.turnDeg))
 
-  if (refined.size < thresholds.minFrames || metrics.inlierShare < thresholds.minInlierShare) {
+  if (refined.size < thresholds.minFrames || refined.size / observed.length < thresholds.minInlierShare ||
+    metrics.inlierShare < thresholds.minOfferedShare) {
     return refuse(
       'low-inlier-share',
-      `${refined.size} of ${offered} frames came out within ${thresholds.inlierGateM} m and ${thresholds.maxTurnDeg} degrees of ` +
-        `their recorded pose; ${Math.round(thresholds.minInlierShare * 100)}% and at least ${thresholds.minFrames} are needed.`,
+      `${refined.size} of the ${observed.length} frames COLMAP could place, out of ${offered}, came out within ${thresholds.inlierGateM} m and ${thresholds.maxTurnDeg} degrees of ` +
+        `their recorded pose; ${Math.round(thresholds.minInlierShare * 100)}% of those placed, ` +
+        `${Math.round(thresholds.minOfferedShare * 100)}% of all and at least ${thresholds.minFrames} are needed.`,
     )
   }
   return { accepted: true, refined, keptRaw, captureFromSolver, metrics }
@@ -801,6 +814,25 @@ export async function loadRefinedPoses(sessionDir: string): Promise<LoadedRefine
     } catch { /* no cloud: the trainer starts without a seed */ }
   }
   return { ok: true, set: { poses, camera: camera ?? null, seedCloudPath, seedSha256: artifact.pointCloudSha256 } }
+}
+
+/**
+ * Why the last refinement of these photos left nothing to use, or null when it did not run or was accepted.
+ * `settledOnly`: only a refusal, which the same photos would get again. A missing COLMAP or a failed run may be mended.
+ */
+export async function whyNotRefined(sessionDir: string, { settledOnly = false } = {}): Promise<string | null> {
+  try {
+    const manifest = JSON.parse(await fs.readFile(`${sessionDir}/${POSE_REFINE_MANIFEST_FILE}`, 'utf8')) as Partial<PoseRefineManifest>
+    if (manifest.decision === 'refused') {
+      // Asked again after the photos or what is accepted changed.
+      if (settledOnly && (manifest.inputFingerprint !== await poseRefineInputFingerprint(sessionDir) ||
+          JSON.stringify(manifest.thresholds) !== JSON.stringify(poseRefineThresholds()))) return null
+      return manifest.refusal?.message ?? 'the refinement was refused'
+    }
+    return settledOnly ? null : manifest.skippedReason ?? manifest.error ?? null
+  } catch {
+    return null
+  }
 }
 
 /** What a training manifest records of a request for refined poses. */

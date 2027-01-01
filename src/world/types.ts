@@ -42,13 +42,13 @@ export type WorldJobType =
   /**
    * Refine a session's recorded poses with COLMAP (triangulate from them, bundle adjust, fit back to the capture frame)
    * and write them beside the recorded ones, which are never changed. Accepted only past an inlier gate and share;
-   * `splat-train` uses them only when asked (`payload.useRefinedPoses`). CPU; skipped without COLMAP.
+   * `splat-train` uses them, and makes them first when there are none (`payload.useRefinedPoses: false` opts out). CPU; skipped without COLMAP.
    * See server/colmap/pose_refine.ts.
    */
   | 'pose-refine'
   /**
-   * Train a Gaussian splat for a scan's session. Opt-ins come from the request's payload: `useRefinedPoses` (the poses a
-   * `pose-refine` job accepted) and `evalHoldout` (hold every 8th frame out and score the splat on them, on
+   * Train a Gaussian splat for a scan's session. The request's payload may carry `useRefinedPoses` (false for the recorded
+   * poses, true for an earlier refinement only; absent, they are refined first) and `evalHoldout` (hold every 8th frame out and score the splat on them, on
    * Brush and SplatKit). See docs/pipelines/splat-train.md.
    */
   | 'splat-train'

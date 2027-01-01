@@ -3,8 +3,8 @@
 Tightens the camera poses a capture already has, with COLMAP on the CPU. It is for sessions streamed with poses
 (AR runtimes, headsets). A session with no poses is solved by [`colmap-poses`](colmap-poses.md) instead.
 
-It has been run on a rendered room only. **No recorded phone or headset session has been refined**, so every
-threshold below is adopted, not measured on a device, and nothing here says a splat trained on refined poses is better.
+It has been measured on a rendered room and on one recorded phone walk, where the splat came out much better (below).
+One walk does not set a threshold, so those below are still adopted. No headset session has been measured.
 
 ## What it does
 
@@ -28,7 +28,8 @@ Tests: `tests/unit/server/pose_refine.test.ts` (faked COLMAP, synthetic poses wi
 
 ## Running it
 
-Request-only. Nothing queues it on its own (`tests/unit/server/server_core_requests.test.ts`).
+`splat-train` runs it in-process before the first training of a session with recorded poses (Using the result, below).
+The job of its own is request-only: nothing queues it (`tests/unit/server/server_core_requests.test.ts`).
 
 ```bash
 curl -X POST localhost:8000/worlds/default/jobs \
@@ -36,7 +37,7 @@ curl -X POST localhost:8000/worlds/default/jobs \
   -d '{"type":"pose-refine","scanId":"<scan-id>"}'
 ```
 
-Then, to train on the result:
+A training uses the result without being asked. To use an accepted result and never make a new one:
 
 ```bash
 curl -X POST localhost:8000/worlds/default/jobs \
@@ -71,7 +72,8 @@ turned no more than 15 degrees from its recorded orientation. A run is accepted 
 | Solved focal length, when it started from a field of view | within 35% | `focal-implausible` |
 | The trimmed similarity fit, and a size above zero | succeeds | `fit-refused` |
 | Standard error of the fitted size (`fitUncertainty`) | at most 1% | `size-undetermined` |
-| Inliers, as a share of the frames **offered** | at least 90%, and 8 frames | `low-inlier-share` |
+| Inliers, as a share of the frames COLMAP could place | at least 90%, and 8 frames | `low-inlier-share` |
+| Inliers, as a share of the frames **offered** | at least 80% | `low-inlier-share` |
 
 A camera that stood and panned can have centres too close together, for their noise, to size the model; the run is
 then refused (`pose_refine.test.ts`, "standing and panning").
@@ -81,7 +83,7 @@ inlier (`pose_refine.test.ts`, "a frame COLMAP triangulated nothing for is not a
 
 **What the gate cannot see.** It measures agreement with the recorded poses, not the truth. A solve that moves every
 camera a few centimetres the wrong way passes it. On the rendered room this happened with an earlier solver setting
-(two-view tracks ignored), which is why refined poses are used only on request.
+(two-view tracks ignored).
 
 ## The lens
 
@@ -117,9 +119,10 @@ and treated as metres.
 
 ## Using the result
 
-Off by default. Only `splat-train` with `payload.useRefinedPoses: true` reads it (`pose_refine_server.test.ts`,
-on the Brush backend), and both backends take it (`pose_refine.test.ts`, "both trainers train on the recorded poses
-unless asked"). The trainer's manifest records `refinedPoses: { used, frames, reason? }`, and the job's result says so
+`splat-train` reads it, and makes it first when the session has none (`refinedPosesForTraining`,
+[`server/splat/auto_poses.ts`](../../server/splat/auto_poses.ts); `pose_refine_server.test.ts`, on the Brush backend).
+`payload.useRefinedPoses: false` or `SPLAT_TRAIN_AUTO_POSES=0` trains on the recorded poses. Brush and Spirula take it
+(`pose_refine.test.ts`, "both trainers train on the recorded poses unless asked"); SplatKit refines by itself. The trainer's manifest records `refinedPoses: { used, frames, reason? }`, and the job's result says so
 in words. If the keyframes changed since the solve, the result is not used and the training runs on the recorded poses
 (`pose_refine.test.ts`, "refined poses are not used once the keyframes have changed").
 
@@ -134,13 +137,45 @@ no blur and no rolling shutter; it says the plumbing is right, not what a real r
 went through a wrapper script that renamed two options for 4.x; on 2026-12-02 the stage ran Homebrew's 4.1.1 directly,
 passing the names that binary lists, and gave the same numbers (`COLMAP_E2E=1`, all three toy tests passed).
 
+## Measured on a recorded walk
+
+One phone walk through several rooms, 264 photos in one tracking run, no phone depth, COLMAP 3.13 on the CPU. The solve took 6 to 9
+minutes on four cores. Its answer differs from run to run: 225, 230 and 243 frames came out inside 0.15 m in three
+runs, the median move was 4 to 5 cm, and 14 or 15 frames could not be placed, mostly neighbours facing blank walls. With 90%
+asked of every frame offered, two of the three were below it; the share is now asked of the frames that were placed.
+
+Brush then trained on each version, at 1920 px, with the same 31 photos kept out of training and scored. To fit the
+graphics memory that was free, the splats were capped at 450,000, under half the default.
+
+| Positions | Seed cloud | Steps | PSNR | Detail kept |
+|---|---|---|---|---|
+| recorded | none | 15,000 | 13.2 dB | 19% |
+| refined | none | 15,000 | 12.6 dB | 17% |
+| recorded | from the refinement | 15,000 | 19.0 dB | 37% |
+| refined, the unplaced frames left out | from the refinement | 15,000 | 20.4 dB | 46% |
+| refined, the unplaced frames at their recorded pose | from the refinement | 15,000 | 20.3 dB | 44% |
+| refined, the unplaced frames left out | from the refinement | 30,000 | 20.3 dB | 48% |
+
+"Detail kept" is the mean image gradient of the render over that of the photo. What this says:
+
+- Most of the gain is the **seed cloud**, which a training on recorded poses without phone depth does not have. The
+  positions add 1.4 dB and about a quarter more detail on top, and nothing without the cloud.
+- Leaving out the frames that could not be placed, or trusting the six that moved more than 0.15 m, changed nothing
+  measurable. The gate and the mixing stay as they were.
+- Twice the steps did not raise the score, so the default stays at 15,000.
+
+Read it with care: it is one walk and one trainer, each version was trained once, and a held-out photo's refined
+pose was solved with that photo, so the refined rows are scored a little kindly. A capture with phone depth already has a
+seed ([splat-train.md](splat-train.md), Seeded init), and was not compared.
+
 ## Limitations
 
 - A very long session can need more pairs than the pair list allows (`MAX_PAIRS`, 20,000), and is then skipped.
-- The editor has no control for either job: both are queued through the API.
+- The editor has no control for the job itself; it is run by a training, or queued through the API.
+- It adds minutes of CPU before the first training of a walk.
 - The turn of the result is only as good as the recorded orientations on average. An error every frame shares (a
   camera mounted askew of the pose the runtime reports) is carried into the model; the position gate refuses it only
   when it moves cameras past 0.15 m.
 - The size is only as good as the recorded camera centres. Its standard error treats their noise as independent
   between frames, so a drifting runtime is under-counted.
-- No held-out render comparison exists, so whether a splat improves is not measured.
+- The comparison above is not a test: nothing in the suite trains a splat.
