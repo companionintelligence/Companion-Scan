@@ -133,20 +133,83 @@ class SupplementalReplayTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             summary(dict(floorFrames=2), 4, floor=True)
 
-    def write_sweep(self):
-        sweep = self.folder / 'sweep'
+    def write_sweep(self, *, parallax=False):
+        name = 'parallax' if parallax else 'sweep'
+        sweep = self.folder / name
         sweep.mkdir()
         rows = [json.loads(line) for line in (self.session/'keyframes.jsonl').read_bytes().splitlines()]
-        frames = [self.frames[0][:6] + [pose + [[0, 0, 0, 1]]] for pose in replay['sweep_poses'](rows)]
+        lens = [800, 600, 480, 480, 400, 300] if parallax else self.frames[0][:6]
+        poses = replay['sweep_poses'](rows, parallax=parallax)
+        frames = [lens + [pose + [[0, 0, 0, 1]]] for pose in poses]
         data = json.dumps(frames).encode()
         (sweep / 'frames.json').write_bytes(data)
-        meta = dict(self.meta, kind='simulator-sweep-depth-v1', framesSha256=digest(data), captures=[])
+        meta = dict(self.meta, kind=f'simulator-{name}-depth-v1', framesSha256=digest(data), captures=[])
+        depth = b'\x20\x03' * (lens[0] * lens[1])
+        (sweep / '0.u16').write_bytes(depth)
+        sha = digest(depth)
         for i in range(18):
             file = f'{i}.u16'
-            os.link(self.folder / '0.u16', sweep / file)
-            meta['captures'].append({'sourceIndex': i, 'file': file, 'depthSha256': self.meta['captures'][0]['depthSha256']})
+            if i:
+                os.link(sweep / '0.u16', sweep / file)
+            meta['captures'].append({'sourceIndex': i, 'file': file, 'depthSha256': sha})
         (sweep / 'provenance.json').write_text(json.dumps(meta))
         return sweep, meta
+
+    def test_parallax_has_distinct_poses_calibration_and_acceptance(self):
+        folder, meta = self.write_sweep(parallax=True)
+        files = supplemental_files(folder, self.session, parallax=True)
+        self.assertEqual(len(files), 19)
+        self.assertEqual(len(files['0.u16']), 2 * 800 * 600)
+        self.assertEqual(summary({'sweepFrames': 18}, 18, parallax=True)['accepted'], 0)
+        self.assertEqual(summary({'parallaxFrames': 18}, 18, parallax=True)['accepted'], 18)
+        for offered, accepted in [(18, 12), (12, 12), (0, 18)]:
+            with self.assertRaises(ValueError):
+                summary({'parallaxFrames': accepted}, offered, parallax=True)
+        for wrong in ({'sweep': True}, {'floor': True, 'parallax': True}, {'sweep': True, 'parallax': True}):
+            with self.assertRaises(ValueError):
+                supplemental_files(folder, self.session, **wrong)
+        for change in ({'anchor': 47}, {'sourceMeshSha256': digest(b'other')}, {'unit': 'metre'},
+                       {'captures': meta['captures'][::-1]}, {'captures': meta['captures'][:-2]}):
+            (folder / 'provenance.json').write_text(json.dumps({**meta, **change}))
+            with self.assertRaises(ValueError):
+                supplemental_files(folder, self.session, parallax=True)
+        for variant in ('resolution', 'focal length', 'principal point', 'sector', 'translation'):
+            frames = json.loads(files['frames.json'])
+            if variant == 'resolution':
+                frames[0][:6] = self.frames[0][:6]
+            elif variant == 'focal length':
+                frames[0][2] = 350
+            elif variant == 'principal point':
+                frames[0][4] += .5
+            elif variant == 'sector':
+                frames[0] = frames[1]
+            else:
+                frames[0][-1][1][3] += .001
+            data = json.dumps(frames).encode()
+            (folder / 'frames.json').write_bytes(data)
+            (folder / 'provenance.json').write_text(json.dumps(dict(meta, framesSha256=digest(data))))
+            with self.subTest(variant=variant), self.assertRaisesRegex(ValueError, 'camera'):
+                supplemental_files(folder, self.session, parallax=True)
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX simulator launcher')
+    def test_parallax_rejects_symlinks_and_short_rasters_even_with_matching_hashes(self):
+        folder, meta = self.write_sweep(parallax=True)
+        alias = self.root / 'alias'
+        alias.symlink_to(folder, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, 'directory'):
+            supplemental_files(alias, self.session, parallax=True)
+        path = folder / '0.u16'
+        path.unlink()
+        path.symlink_to(folder / '1.u16')
+        with self.assertRaisesRegex(ValueError, 'file'):
+            supplemental_files(folder, self.session, parallax=True)
+        path.unlink()
+        short = (self.folder / '0.u16').read_bytes()
+        path.write_bytes(short)
+        meta['captures'][0]['depthSha256'] = digest(short)
+        (folder / 'provenance.json').write_text(json.dumps(meta))
+        with self.assertRaisesRegex(ValueError, 'depth'):
+            supplemental_files(folder, self.session, parallax=True)
 
     def test_sweep_requires_all_sectors_in_their_planned_poses_and_same_source(self):
         sweep, meta = self.write_sweep()
@@ -195,9 +258,13 @@ class SupplementalReplayTests(unittest.TestCase):
         worker.write_text('import json, sys\nprint(json.dumps([sys.executable, *sys.argv]))\n')
         sweep, _ = self.write_sweep()
         sweep_files = supplemental_files(sweep, self.session, sweep=True)
-        wrapper = replay_python(python, self.out, files, floor_files, sweep_files=sweep_files)
+        parallax, _ = self.write_sweep(parallax=True)
+        parallax_files = supplemental_files(parallax, self.session, parallax=True)
+        wrapper = replay_python(python, self.out, files, floor_files, sweep_files=sweep_files,
+                                parallax_files=parallax_files)
         with patch.dict(replay_python.__wrapped__.__globals__, ROOT=self.root), wrapper as launcher:
             (self.folder / '0.u16').write_bytes(b'changed since validation')
+            (parallax / '0.u16').write_bytes(b'changed since validation')
             run = subprocess.run([str(launcher), str(worker), 'fuse'], cwd=cwd, capture_output=True,
                                  text=True, timeout=30)
             self.assertEqual(run.returncode, 0, run.stderr)
@@ -207,6 +274,7 @@ class SupplementalReplayTests(unittest.TestCase):
             self.assertEqual((staged / '0.u16').read_bytes(), files['0.u16'])
             self.assertEqual({p.name: p.read_bytes() for p in (cwd / 'floor').iterdir()}, floor_files)
             self.assertEqual({p.name: p.read_bytes() for p in (cwd / 'sweep').iterdir()}, sweep_files)
+            self.assertEqual({p.name: p.read_bytes() for p in (cwd / 'parallax').iterdir()}, parallax_files)
         self.assertFalse(launcher.exists())
         (self.folder / '0.u16').write_bytes(files['0.u16'])
         link = self.folder / '1.u16'

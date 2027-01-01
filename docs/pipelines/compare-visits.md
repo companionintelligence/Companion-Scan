@@ -39,3 +39,5 @@ node scripts/room-editor.mjs --compare "$HOME/Compare.html" \
 ```
 
 Open the HTML directly in a WebGL browser. Keep it private. The file contains the room geometry and textures. It does not require a server and has no immersive mode. Use the [single room editor](../product/ROOM_PROPOSALS.md) for edits and export a copy. The [offline test](../../tests/mock-room-compare.spec.ts) checks refusal to replace a file, report filtering and startup without a network connection.
+
+See [Room appearance](room-appearance.md) for the optional surface splat preview.

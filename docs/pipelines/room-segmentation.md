@@ -2,6 +2,21 @@
 
 Use the [video room pipeline](video-room.md) to install the Python dependencies and build a `room.glb` from a folder of sequential frames. Keep the original frames in their original order. Work in a private folder outside the repository.
 
+## Suggest furniture automatically
+
+Run this optional command from the repository root on **one visit at a time**. Choose a new output folder.
+
+```sh
+python scripts/segment-room.py /path/room.glb /path/new-suggestions \
+  --frames /path/frames --auto
+```
+
+Keep the resulting `room.glb` and `segments.json` together and private. Inspect each group from several angles. A chair label could describe just a patch of its back, and similar labels in two visits do not establish that an item moved. Automatic groups stay locked, including any remaining geometry from the same source parts. To correct a group or propose a portable item as movable, draw outlines below and run `--seeds` on the **original** GLB.
+
+The [automatic segmentation tests](../../scripts/video_room/test_auto_segment.py) exercise the pinned [NanoDet model](../../meta/app/src/main/assets/NANODET-LICENSE.txt) offline and use procedural scenes to check the grouping rules. The tool samples up to 16 frames, registers each camera against the model, and uses GrabCut to refine local detections for chairs, sofas, tables, bowls, microwaves, ovens, sinks and refrigerators. It compares visible pixels to the model texture and matches instances through shared triangles. Each accepted triangle needs agreement from two viewing angles and no conflicting vote. It adds no unseen surfaces or metric dimensions.
+
+Check `reviewRequired`, `diagnostics.registeredViews`, `detectedBoxes` and `labeledTriangles`. A box count includes repeated sightings. If too few cameras register, try sharper frames with more overlap. If detections lack agreement, move sideways while keeping the object in view, or outline it yourself. There is no output folder when no group qualifies.
+
 ## Draw the visible surfaces
 
 1. Open [room-masks.html](../../scripts/room-masks.html) directly from disk in a recent browser with Web Crypto. The file picker is disabled on hosted copies.

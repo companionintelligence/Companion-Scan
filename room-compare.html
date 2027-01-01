@@ -19,7 +19,7 @@
     <h1>Two visits, one viewpoint</h1>
     <p>Select both original room GLBs and their <b>alignment.json</b> together. Include matching <b>segments.json</b> files to highlight furniture.</p>
     <input type="file" id="files" hidden multiple />
-    <button class="primary" id="open">Choose local files</button>
+    <button class="primary" id="open" disabled>Choose local files</button>
     <p id="error" role="alert"></p>
     <p class="small">An accepted alignment from Scan is required. Files stay in this window. No changes are sent to your account.</p>
   </section>
@@ -48,6 +48,13 @@
       <div><button id="pin">Place in AR</button><button id="forget" hidden>Forget pin</button></div>
       <p id="pin-info" role="status"></p>
     </div>
+    <label for="appearance">Room appearance</label>
+    <select id="appearance">
+      <option value="mesh">Original texture</option>
+      <option value="hybrid">Hybrid · mesh + splats</option>
+      <option value="light">Hybrid · studio light</option>
+    </select>
+    <small id="detail-count"></small>
     <p class="hint">Drag to orbit. Slide the divider to compare the same angle. Gaps show missing observations.</p>
     <label for="furniture">Highlight furniture</label>
     <select id="furniture"></select>

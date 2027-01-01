@@ -869,6 +869,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
                 "height": size.height,
                 "sourceWidth": sourceWidth,
                 "sourceHeight": sourceHeight,
+                "quarterTurns": turn.quarterTurns,
                 "transform": self.matrixArray(self.displayOrientedTransform(of: frame.camera)),
                 "projection": self.matrixArray(self.projection(for: frame.camera)),
                 "intrinsics": ["fx": lens.fx, "fy": lens.fy, "cx": lens.cx, "cy": lens.cy],
@@ -877,10 +878,19 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             // Snapshot the values we need here. Never retain an ARFrame on a worker. Sorting
             // feature depths and rotating the depth map can take longer than the next display tick.
             let motion = self.motionSample(of: frame)
-            let depth = wantDepth ? frame.sceneDepth?.depthMap : nil
+            // Only take a depth image when the session and this capture both
+            // requested it. The point layer has its own independent choice.
+            let sceneDepth = wantDepth && self.depthRequested ? frame.sceneDepth : nil
+            let depth = sceneDepth?.depthMap
+            let confidence = sceneDepth?.confidenceMap
+            let depthTimestamp = frame.timestamp
+            let sensor = frame.camera.imageResolution
             self.encodeQueue.async {
                 let blur = motion.flatMap { self.motionBlurPixels(of: $0, focalPx: lens.fx) }
-                let depthPayload = depth.flatMap { self.displayDepth(from: $0, turn: turn) }
+                let depthPayload = depth.flatMap {
+                    self.displayDepth(from: $0, confidence: confidence, turn: turn,
+                                      timestamp: depthTimestamp, sensor: sensor)
+                }
                 let jpeg = self.displayJPEG(from: image, turn: turn, width: size.width, height: size.height, quality: quality)?
                     .base64EncodedString()
                 DispatchQueue.main.async {
@@ -1735,14 +1745,40 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     }
 
     /// The depth map in metres, turned like the JPEG, as Float32 little-endian, row-major.
-    private func displayDepth(from buffer: CVPixelBuffer, turn: ScanFrameTurn) -> [String: Any]? {
+    private func displayDepth(from buffer: CVPixelBuffer, confidence: CVPixelBuffer?, turn: ScanFrameTurn,
+                              timestamp: TimeInterval, sensor: CGSize) -> [String: Any]? {
         guard CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_DepthFloat32 else { return nil }
         let width = CVPixelBufferGetWidth(buffer)
         let height = CVPixelBufferGetHeight(buffer)
-        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return nil }
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
         let stride = CVPixelBufferGetBytesPerRow(buffer)
+        guard stride >= width * MemoryLayout<Float32>.size else { return nil }
+        var match: [String: Any] = [
+            "timestamp": timestamp, "quarterTurns": turn.quarterTurns, "fullFrame": true,
+            "sensorWidth": Int(sensor.width), "sensorHeight": Int(sensor.height),
+        ]
+        if let confidence {
+            guard CVPixelBufferGetPixelFormatType(confidence) == kCVPixelFormatType_OneComponent8,
+                  CVPixelBufferGetWidth(confidence) == width, CVPixelBufferGetHeight(confidence) == height,
+                  CVPixelBufferGetBytesPerRow(confidence) >= width,
+                  CVPixelBufferLockBaseAddress(confidence, .readOnly) == kCVReturnSuccess else { return nil }
+            defer { CVPixelBufferUnlockBaseAddress(confidence, .readOnly) }
+            guard let pixels = CVPixelBufferGetBaseAddress(confidence) else { return nil }
+            let rowBytes = CVPixelBufferGetBytesPerRow(confidence)
+            var levels = Data(count: width * height)
+            levels.withUnsafeMutableBytes { raw in
+                let destination = raw.bindMemory(to: UInt8.self)
+                for row in 0..<height {
+                    let source = (pixels + row * rowBytes).assumingMemoryBound(to: UInt8.self)
+                    for column in 0..<width {
+                        destination[turn.index(ofColumn: column, row: row, width: width, height: height)] = source[column]
+                    }
+                }
+            }
+            match["confidenceBase64"] = levels.base64EncodedString()
+        }
         var out = Data(count: width * height * MemoryLayout<Float32>.size)
         out.withUnsafeMutableBytes { raw in
             let destination = raw.bindMemory(to: Float32.self)
@@ -1757,6 +1793,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             "width": turn.swapsSides ? height : width,
             "height": turn.swapsSides ? width : height,
             "metersBase64": out.base64EncodedString(),
+            "alignment": match,
         ]
     }
 
@@ -1989,6 +2026,15 @@ enum ScanFrameTurn: CaseIterable {
 
     struct Lens: Equatable {
         var fx, fy, cx, cy: Double
+    }
+
+    var quarterTurns: Int {
+        switch self {
+        case .none: return 0
+        case .clockwise: return 1
+        case .half: return 2
+        case .counterclockwise: return 3
+        }
     }
 
     var swapsSides: Bool { self == .clockwise || self == .counterclockwise }

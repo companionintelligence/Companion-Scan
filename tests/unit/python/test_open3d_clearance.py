@@ -1,0 +1,117 @@
+"""Regression tests for free-space clipping at depth discontinuities."""
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
+try:
+    import open3d_clearance as clearance
+    import open3d_completion as completion
+    import open3d_occlusion as occlusion
+    import open3d_parallax as parallax
+except ModuleNotFoundError as exc:
+    if exc.name not in {'scipy', 'open3d'}:
+        raise
+    clearance = None
+
+
+@unittest.skipIf(clearance is None, 'Run with scripts/requirements-open3d.txt')
+class ClearanceTests(unittest.TestCase):
+    def setUp(self):
+        self.pose = np.eye(4)
+        self.pose[1:3, 1:3] = [[0, -1], [1, 0]]
+        self.face = np.array([[-.2, 1., -.2], [.2, 1., -.2], [0., 1., .2]], dtype='f4')
+        self.index = np.array([[0, 1, 2]], dtype='u4')
+
+    def view(self, depth, x=0):
+        pose = self.pose.copy()
+        pose[0, 3] = x
+        return np.array([[depth]]), pose, 100, 100, .5, .5
+
+    def test_distance_uses_metric_offset_and_ignores_absent_evidence(self):
+        points = np.array([[0., 1., 0.], [0., -1., 0.], [.2, 1., 0.]])
+        free, near = clearance.distances(points, [self.view(1., .003), self.view(2., .0005)])
+        np.testing.assert_allclose(free, [.0005, np.inf, np.inf])
+        np.testing.assert_allclose(near, [.003, np.inf, np.inf])
+        a, b = clearance.distances(points, [self.view(0.), self.view(1.02)])
+        self.assertTrue(np.isinf(a).all() and np.isinf(b).all())
+
+    def required(self, observed, background, *, pending=None):
+        with TemporaryDirectory() as tmp:
+            np.array([observed], dtype='<u2').tofile(Path(tmp) / '0.u16')
+            frames = [(1, 1, 100, 100, .5, .5, self.pose)]
+            if pending is None:
+                pending = self.face[None]
+            return clearance.required_by_capture(
+                [(Path(tmp), frames)], background, self.index, pending[:0], pending
+            ).tolist()
+
+    def test_restore_when_removal_would_lose_or_worsen_a_measured_hit(self):
+        self.assertEqual(self.required(1000, self.face * 1.12), [True])
+        self.assertEqual(self.required(1000, self.face * 1.06), [True])
+        self.assertEqual(self.required(1090, self.face * 1.21), [True])
+        self.assertEqual(self.required(1300, self.face + [1., 0., 0.]), [True])
+        self.assertEqual(self.required(1300, self.face * 1.3), [False])
+        self.assertEqual(self.required(1000, self.face * .5), [False])
+        self.assertEqual(self.required(0, self.face * 1.5), [False])
+
+    def test_two_disputed_facets_do_not_protect_each_other(self):
+        pending = np.stack([self.face, self.face * 1.01])
+        self.assertEqual(self.required(1000, self.face * 1.30, pending=pending), [True, False])
+
+    def test_no_cut_on_bad_span_or_repeated_observation(self):
+        surface = self.face, self.index
+        repeated = [self.view(2.)] * 4
+        for start, end, limit in [(0, 1, 2), (0, 1, 1), (-1, 1, 2), (0, 2, 2)]:
+            self.assertIs(clearance.trim([], surface, start, end, limit, None, repeated), surface)
+
+    def test_rejected_trim_retries_filled_then_preserves_prior_mesh(self):
+        proposal = self.face, self.index
+        fitted = self.face * 1.2, self.index
+        filled = self.face * 1.1, self.index
+        trimmed = self.face * 1.15, self.index
+        for decisions, expected in [([False], None), ([True, False, False], fitted),
+                                    ([True, False, True], filled), ([True, True], trimmed)]:
+            with patch.object(parallax, 'refine', return_value=(fitted, 1, [])), \
+                    patch.object(occlusion, 'refine', return_value=filled), \
+                    patch.object(clearance, 'trim', return_value=trimmed), \
+                    patch.object(completion, 'valid_gain', side_effect=decisions) as check:
+                actual = completion.refine_return([(None, [])], proposal, proposal, 500, None)
+                self.assertIs(actual, expected)
+                self.assertTrue(all(item.kwargs['preserve_samples'] for item in check.call_args_list))
+
+    def test_restore_whole_parent_when_one_new_midpoint_lacks_support(self):
+        # Two independently contradicted faces. The first has one unsupported
+        # child. Preserve it intact and still allow the second supported edit.
+        faces = np.vstack([self.index, self.index + 3, self.index + 6, self.index + 9])
+        points = np.vstack([self.face * d for d in (.5, 1., 1.1, 1.2)]).astype('f4')
+        source = points, faces
+        views = [self.view(1.5), self.view(1.5, .01)]
+
+        def disputed(pts, _):
+            return np.zeros(len(pts)), np.full(len(pts), 2)
+
+        def evidence(pts, _):
+            free = np.ones(len(pts))
+            free[[0, 16]] = 0.
+            return free, np.full(len(pts), .003)
+
+        def supported(parts, *_):
+            result = np.ones(len(parts), bool)
+            result[0] = False
+            return result
+
+        with patch.object(parallax, '_votes', side_effect=disputed), \
+                patch.object(clearance, 'distances', side_effect=evidence), \
+                patch.object(parallax, 'protected_edges', return_value=np.zeros(2, bool)), \
+                patch.object(clearance, 'required_by_capture', side_effect=lambda *a: np.zeros(len(a[-1]), bool)), \
+                patch.object(parallax, 'supported_faces', side_effect=supported):
+            v, f = clearance.trim([], source, 1, 3, 100, None, views)
+            self.assertEqual(len(f), 18)
+            np.testing.assert_array_equal(f[:3], faces[[0, 1, 3]])
+            np.testing.assert_array_equal(v[f[3:]], parallax._quarter(parallax._quarter(points[faces[2:3]]))[1:])
+            self.assertIs(clearance.trim([], source, 1, 3, 10, None, views), source)

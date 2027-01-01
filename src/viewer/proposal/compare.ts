@@ -1,3 +1,4 @@
+import type { Appearance } from './surface-splats.ts'
 import { createPin, forgetPin, pinScope, savedPin, type PinScope } from './compare-pin.ts'
 import { WALK_ACCOUNT_BOUNDARY_KEY } from '../../shared/storage-keys.ts'
 import { registerPWA } from '../../pwa.ts'
@@ -9,6 +10,8 @@ const el = (id: string) => document.getElementById(id)!
 const files = el('files') as HTMLInputElement
 const area = el('area') as HTMLSelectElement
 const furniture = el('furniture') as HTMLSelectElement
+const appearance = el('appearance') as HTMLSelectElement
+appearance.onchange = () => view?.style(appearance.value as Appearance)
 const divider = el('divider') as HTMLInputElement
 let view: Awaited<ReturnType<typeof compareStage>> | undefined
 let pairs: Pair[] = []
@@ -125,6 +128,8 @@ function clear() {
   area.replaceChildren()
   furniture.replaceChildren()
   files.value = ''
+  appearance.value = 'mesh'
+  el('detail-count').textContent = ''
   el('review').hidden = el('clear').hidden = el('vr').hidden = true
   el('start').hidden = false
   el('details').textContent =
@@ -262,6 +267,7 @@ if (!standalone) {
     if (view) valid(generation)
   })
   el('open').onclick = () => files.click()
+  el('open').removeAttribute('disabled')
   files.onchange = () => {
     if (files.files?.length) void open([...files.files])
   }

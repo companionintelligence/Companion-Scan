@@ -397,8 +397,12 @@ unseen camera paths before generalizing the measured improvements.
 The [depth plan tests](../../tests/unit/server/open3d_depth_plan.test.ts)
 cover which views qualify. When a walk has more depth frames than the
 48 base views, the worker can also check up to 12 steep upward views,
-four downward views and a further 18 steep upward views from the same
-tracking run. The sweep uses only frames left over after the first selection. Each group needs at least
+four downward views, a further 18 steep upward views and up to 18
+oblique upward views from the same tracking run. Each pass uses separate
+frames left out of the base walk. For known raster sizes the planner
+spaces fewer frames along the arc when needed to fit the 4 million
+pixel sweep limit and 21 million upward pixel limit. The base and
+initial overhead views keep priority. Each group needs at least
 two eligible frames. A [bad optional calibration](../../tests/unit/python/test_open3d_geometry.py)
 leaves the primary reconstruction available. A 48-frame capture alone
 does not get additional measurements in production.
@@ -429,6 +433,19 @@ More geometry can still put the wrong surface first from another angle.
 Compare the exact sets of newly inaccurate, corrected and missing pixels
 alongside the totals. Report changes for each camera.
 
+The [oblique pass](../../scripts/open3d_parallax.py) uses a shallower
+view of an edge after the steep sweep succeeds. The camera’s upward
+component must exceed 0.70 and be at most 0.85. It checks projected
+depth in overlapping images before filling a gap. Positions in the
+same centimetre cell count once. Each previously covered sample in
+the worker’s strided validation set must remain covered. It can trim small
+parts of a provisional sweep triangle when a measured ray passes
+through it and other geometry covers the same area. It preserves the
+pre-sweep surface. Uncoloured additions require a nearby measurement
+from one of the return passes. The [parallax tests](../../tests/unit/python/test_open3d_parallax.py)
+cover occlusion, missing depth, calibration, range support and budget
+fallback. A sampled coverage check cannot guarantee every unseen angle.
+
 In the simulator, keep the original room meshes in `ROOMS`, the 48-frame
 fixture sets in `RGBD` and the registration clouds in `CLOUDS`. Set
 `SCAN_TSDF_PYTHON` to the Open3D interpreter. Choose new output paths for
@@ -443,6 +460,7 @@ node tests/support/supplemental-overhead.mjs "$ROOMS" "$RGBD" returns
 python3 tests/support/replay-fused-depth.py "$RGBD" guide-run --supplemental returns
 node tests/support/supplemental-floor.mjs "$ROOMS" "$RGBD" returns guide-run
 node tests/support/supplemental-sweep.mjs "$ROOMS" "$RGBD" returns
+node tests/support/supplemental-sweep.mjs "$ROOMS" "$RGBD" returns --parallax
 python3 tests/support/replay-fused-depth.py "$RGBD" with-returns --supplemental returns
 "$SCAN_TSDF_PYTHON" tests/support/score-fused-depth.py with-returns "$CLOUDS" score.json "$RGBD" --also-second --supplemental returns
 ```
@@ -450,15 +468,31 @@ python3 tests/support/replay-fused-depth.py "$RGBD" with-returns --supplemental 
 The [simulated sweep](../../tests/support/supplemental-sweep.mjs) adds 18
 depth-only exposures for a clipped ceiling. It selects poses from the
 first camera ring before rendering. To measure the effect of extra views,
-also run the replay after the floor step and before generating the sweep.
+run the replay after the floor step, again after the steep sweep and
+once more after the optional `--parallax` pass. That last pass collects
+18 extra 800 × 600 axial depth frames, looking up at 55°. It costs
+16.5 MiB of raw sensor data per qualifying scene. The [replay tests](../../tests/unit/python/test_replay_fused_depth.py)
+check the calibration and rederive poses from the first walk. A replay
+stages these separately from the 48 base frames. It exercises the worker
+without simulating production frame selection from a longer walk.
 
 For a fair comparison, separately run the same solver without
 `--supplemental` and report the number of extra exposures. The
 [replay checks](../../tests/unit/python/test_replay_fused_depth.py)
 bind the optional frames and guide to the first pass. Review
-`fusedDepth.followupFrames`, `fusedDepth.floorFrames` and
-`fusedDepth.sweepFrames` for accepted
+`fusedDepth.followupFrames`, `fusedDepth.floorFrames`,
+`fusedDepth.sweepFrames` and `fusedDepth.parallaxFrames` for accepted
 exposures. `fusedDepth.uncolored` counts neutral gray vertices that lack
 a nearby RGB sample. The [scorer](../../tests/unit/python/test_score_fused_depth.py)
 checks these against registered return depth at the same 5.5 cm support
 limit. Never include held-out or second-pass frames in the inputs.
+
+## Check photo detail on a phone depth mesh
+
+For a test server already running the depth worker, set `SCAN_TSDF_PHOTOS=1` and restart. Choose **Build room** on a metric phone walk with registered depth and approved camera photos. In **Explore → Fused depth → Surface style**, compare **Photo detail** with **Original**. Turn off **Show samples** to inspect the texture alone. Use **Depth evidence** for the original surface and samples. See the [Explore tests](../../tests/mock-explore-room-model.spec.ts).
+
+The [phone atlas tests](../../tests/unit/server/room_photo_atlas.test.ts) cover changed calibration, masked samples, depth edges, exposure, stationary cameras and the optional Open3D build. The [atlas worker](../../scripts/lib/room-photo-atlas.mjs) tries up to 24 registered views. Two camera positions separated by at least 3 cm must agree on the same side of the surface. It rejects a sample when any of four nearby depth readings differs from the projected surface by more than 5.5 cm. These filters do not establish physical accuracy. Colour comes from the original vertices when photo support is missing. The percentage in Explore describes texture samples rather than floor area.
+
+This pass preserves the original depth scene and adds a separately textured copy of its triangles. The lighting is baked in. A missing or oversized texture leaves the original depth layer available within the existing file budget. Keep the GLB private because photographs may reveal identifiable details. Unset the switch and restart to disable the pass for future builds.
+
+To exercise the optional build test with Open3D installed, run `SCAN_TSDF_PYTHON="$WORK/o3d/bin/python" node tests/unit/server/room_photo_atlas.test.ts`.

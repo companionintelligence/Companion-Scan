@@ -2101,6 +2101,8 @@ export interface ThingObservation {
 export interface WorldProject {
   /** Private namespace. Two Scan servers may both call their first Place world-default. */
   visitSource?: string
+  /** Private approvals only. All evidence and account ownership must be rechecked on read. */
+  homeLinks?: { scope:string; approval:string; earlierScan:string; laterScan:string; revision:string }[]
   /** Private per-visit content digests and source revisions for reviewed transfers. */
   visitVersions?: Record<string, { hash: string; revision: number }>
   /** Server-private publication receipt. Never grant access from this field. */

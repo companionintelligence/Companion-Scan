@@ -23,7 +23,7 @@ function validatedDepthRows(records: KeyframeRecord[]) {
   return rows
 }
 
-function uniform(rows: KeyframeRecord[], limit: 48 | 12 | 4 | 18) {
+function uniform(rows: KeyframeRecord[], limit: number) {
   if (rows.length <= limit) return rows
   return Array.from({ length: limit }, (_, i) => rows[Math.round(i * (rows.length - 1) / (limit - 1))])
 }
@@ -43,31 +43,67 @@ function elevation(row: KeyframeRecord) {
   return -poseToMatrix(pose)[1][2]
 }
 
+/** Match the worker's pixel budgets using the depth grid. The colour lens
+ * may be much larger. Legacy sensor records omit the PNG dimensions, so
+ * leave those decisions to loadDepthFrame and the worker's raster checks. */
+function depthPixels(rows: KeyframeRecord[]): number | undefined {
+  let pixels = 0
+  for (const row of rows) {
+    const { width, height } = depthRecordOf(row)!
+    if (typeof width !== 'number' || typeof height !== 'number'
+      || !Number.isSafeInteger(width) || !Number.isSafeInteger(height)
+      || width <= 0 || height <= 0 || width * height > 1_048_576) return undefined
+    pixels += width * height
+  }
+  return pixels
+}
+
+function budgetedReturn(rows: KeyframeRecord[], budget: number | undefined) {
+  // Re-sample the whole arc at each count. With mixed sensors each spacing
+  // selects different rasters, so the total need not decrease monotonically.
+  for (let count = Math.min(18, rows.length); count >= 2; count--) {
+    const selected = uniform(rows, count)
+    const pixels = depthPixels(selected)
+    if (budget === undefined || pixels === undefined || pixels <= budget) return selected
+  }
+  return []
+}
+
 /** Keep the original TSDF walk intact. Recover steep views skipped anywhere in it. */
-export function depthPlan(records: KeyframeRecord[]): { rows: KeyframeRecord[], followup: KeyframeRecord[], floor: KeyframeRecord[], sweep: KeyframeRecord[] } {
+export function depthPlan(records: KeyframeRecord[]): { rows: KeyframeRecord[], followup: KeyframeRecord[], floor: KeyframeRecord[], sweep: KeyframeRecord[], parallax: KeyframeRecord[] } {
   const candidates = validatedDepthRows(records)
   const rows = uniform(candidates, 48)
-  if (rows.length === candidates.length) return { rows, followup: [], floor: [], sweep: [] }
+  if (rows.length === candidates.length) return { rows, followup: [], floor: [], sweep: [], parallax: [] }
   // Even a color-only row can indicate a tracking reset between depth frames.
   const epoch = recordEpoch(rows[0])
   const run = rows[0].arRunId
   if (records.length !== candidates.length && records.some(row => recordEpoch(row) !== epoch || row.arRunId !== run)) {
-    return { rows, followup: [], floor: [], sweep: [] }
+    return { rows, followup: [], floor: [], sweep: [], parallax: [] }
   }
   const selected = new Set(rows)
-  const up: KeyframeRecord[] = [], down: KeyframeRecord[] = []
+  const up: KeyframeRecord[] = [], down: KeyframeRecord[] = [], oblique: KeyframeRecord[] = []
   for (const row of candidates) {
     if (selected.has(row)) continue
     const y = elevation(row)
     if (y > .85) up.push(row)
+    else if (y > .70) oblique.push(row)
     if (y < -.70) down.push(row)
   }
   // The return sweep uses only additional, independently captured views.
   // Never replace a base view or reuse a member of the initial ceiling pass.
   const followup = uniform(up, 12)
   const used = new Set(followup)
-  const sweep = uniform(up.filter(row => !used.has(row)), 18)
-  return { rows, followup, floor: uniform(down, 4), sweep }
+  // open3d_sweep counts only upward rays in the existing groups. Never
+  // shorten an accepted walk or overhead pass to fit an optional return.
+  const prior = depthPixels([...rows.filter(row => elevation(row) >= .35), ...followup])
+  const sweep = prior !== undefined && prior > 8_000_000 ? []
+    : budgetedReturn(up.filter(row => !used.has(row)), 4_000_000)
+  // A shallower line of sight can reveal the far side of a depth break.
+  // Stay disjoint from the original and both steep groups.
+  const steep = depthPixels(sweep)
+  const remaining = prior !== undefined && steep !== undefined ? 21_000_000 - prior - steep : undefined
+  const parallax = sweep.length >= 2 ? budgetedReturn(oblique, remaining) : []
+  return { rows, followup, floor: uniform(down, 4), sweep, parallax }
 }
 
 async function writeFrames(dir: string, session: string, rows: KeyframeRecord[], signal?: AbortSignal) {
@@ -107,11 +143,11 @@ export function surfaceColors(source: Float32Array, ids: Uint32Array, uncolored?
 
 /** Only the validated raster and normalized calibration leave the parent. */
 export async function fuseSurface(python: string, session: string, records: KeyframeRecord[], cloud: FusedCloud, workspace: string, signal?: AbortSignal) {
-  const { rows, followup, floor, sweep } = depthPlan(records)
+  const { rows, followup, floor, sweep, parallax } = depthPlan(records)
   if (!rows.length || cloud.truncated || !cloud.positions.length) return
   return withGeometry(python, 'fuse', signal, async dir => {
     await writeFrames(dir, session, rows, signal)
-    for (const [name, selected] of [['followup', followup], ['floor', floor], ['sweep', sweep]] as const) {
+    for (const [name, selected] of [['followup', followup], ['floor', floor], ['sweep', sweep], ['parallax', parallax]] as const) {
       if (selected.length < 2) continue
       const extra = join(dir, name)
       await mkdir(extra)
@@ -133,7 +169,7 @@ export async function fuseSurface(python: string, session: string, records: Keyf
     }
     const metadata = join(dir, 'fusion.json')
     if ((await stat(metadata)).size > 256) throw Error('Invalid geometry metadata size')
-    const { voxelM, truncationM, followupFrames, floorFrames, sweepFrames, uncolored }: Record<string, unknown> = JSON.parse(await readFile(metadata, 'utf8'))
+    const { voxelM, truncationM, followupFrames, floorFrames, sweepFrames, parallaxFrames, uncolored }: Record<string, unknown> = JSON.parse(await readFile(metadata, 'utf8'))
     if ((voxelM !== .032 && voxelM !== .04) || truncationM !== .14) throw Error('Invalid geometry resolution')
     if (followupFrames !== undefined && (typeof followupFrames !== 'number' || !Number.isInteger(followupFrames)
       || followupFrames < 2 || followupFrames > 12)) throw Error('Invalid follow-up count')
@@ -141,6 +177,8 @@ export async function fuseSurface(python: string, session: string, records: Keyf
       || floorFrames < 2 || floorFrames > 4)) throw Error('Invalid floor frame count')
     if (sweepFrames !== undefined && (!followupFrames || typeof sweepFrames !== 'number'
       || !Number.isInteger(sweepFrames) || sweepFrames < 2 || sweepFrames > 18)) throw Error('Invalid sweep count')
+    if (parallaxFrames !== undefined && (!sweepFrames || typeof parallaxFrames !== 'number'
+      || !Number.isInteger(parallaxFrames) || parallaxFrames < 2 || parallaxFrames > 18)) throw Error('Invalid parallax count')
     const positions = new Float32Array(await bytes('vertices.f32', 750000 * 12))
     const ids = new Uint32Array(await bytes('colors.u32', 750000 * 4))
     const faces = new Uint32Array(await bytes('faces.u32', 500000 * 12))
@@ -150,6 +188,7 @@ export async function fuseSurface(python: string, session: string, records: Keyf
     const colors = surfaceColors(cloud.colors, ids, uncolored)
     return { positions, colors, faces, frames: rows.length, ...(followupFrames ? { followupFrames } : {}),
       ...(floorFrames ? { floorFrames } : {}), ...(sweepFrames ? { sweepFrames } : {}),
+      ...(parallaxFrames ? { parallaxFrames } : {}),
       ...(floorFrames || sweepFrames ? { uncolored } : {}), voxelM, truncationM }
   }, workspace)
 }

@@ -156,6 +156,7 @@ export class Scene {
   private wallCuts: NonNullable<ReturnType<typeof roomCutaway>>[] = []
   private roof?: T.Plane
   private samples?: T.Group
+  private photoSurface?: T.Group
   private pickAt = new T.Vector2()
   private floor = 0
   private view: T.Object3D | null = null
@@ -278,6 +279,11 @@ export class Scene {
       for (const a of this.space.anchors) model.add(wire(a, false))
     }
     this.view = model
+    if (style === 'fusion' && this.space.bundle?.depthPhotos) {
+      this.photoSurface = gltf.scenes[this.space.bundle.depthPhotos.scene]
+      this.photoSurface.visible = false
+      this.room.add(this.photoSurface)
+    }
     model.traverse((o) => {
       if (roomFile) {
         if ((o instanceof T.Mesh && style === 'points') || (o instanceof T.Points && style !== 'points'))
@@ -322,7 +328,12 @@ export class Scene {
     this.samples.visible = visible
     this.draw()
   }
-  shade(style: Shading, evidence = false) {
+  shade(style: Shading, evidence = false, photos = false) {
+    if (this.photoSurface && this.view) {
+      // Always use the original indexed surface to inspect geometry.
+      this.photoSurface.visible = photos && !evidence && style === 'original'
+      this.view.visible = !this.photoSurface.visible
+    }
     this.sun.visible = evidence || style === 'clay'
     this.samples?.traverse((points) => {
       if (!(points instanceof T.Points)) return

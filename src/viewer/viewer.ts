@@ -194,6 +194,7 @@ import {
   QUALITY_TIERS,
   QUALITY_TIER_LABELS,
   qualityBlurb,
+  photoAdvice,
   splatState,
   type QualityTier,
   type SplatState,
@@ -338,7 +339,7 @@ import { LINEAR_SPLAT_NOTE, khrSplatSourcePlugin, splatsFromGltf } from './khr-s
 import { RefusedHere, gltfSplatBudgetProblem, readBodyWithin, scanLayerOf, splatBytesProblem } from './scan-layers.ts'
 import { createScanLayersPanel } from './scan-layers-panel.ts'
 import { isGlbSource, keptSplatUrl, placeSplatLayers, placeSplatPatch, placeSplatTargetId, splatAddressSource, splatLabelOf, takeOutOfPlaceQuestion, type PlaceSplatLayer } from './place-splat-layers.ts'
-import { detectSplatDeviceClass } from './splat-budget.ts'
+import { RoomDecodeQueue, SPLAT_BUDGETS, detectSplatDeviceClass, roomEvictions, type SplatArtifactSize } from './splat-budget.ts'
 import { mountSceneAuthoring } from './scene-authoring.ts'
 
 // Place composition remains opt-in while its building/floor/room editing flow
@@ -1085,6 +1086,7 @@ const scanLayers = createScanLayersPanel({
 })
 
 // Trained-splat sidecars attached per scan (splat-train job output).
+const roomDecodes = new RoomDecodeQueue()
 const scanSplatLayers = new Map<string, ScanSplatLayer>()
 // A job can replace the data while another request for the same scan is still in flight.
 const splatRevisions = new Map<string, number>()
@@ -1722,6 +1724,7 @@ function markHintSeen(key: string): void {
 
 function startRenderLoop(): void {
   // The person's own hand on the view ends a turn that was under way.
+  controls.addEventListener('end', () => { void refreshRoomDetail() })
   controls.addEventListener('start', () => {
     glide.stop()
     framed = null
@@ -4769,7 +4772,7 @@ async function refreshQualityPanel(scanId: string): Promise<void> {
   // A later selection may have superseded this async read.
   if (selectedScanId !== scanId) return
 
-  const { tier, nextStep } = computeQualityTier({ reconstructedOk, splatOk: splat === 'ok', splatPoor: splat === 'poor' })
+  const { tier, nextStep } = computeQualityTier({ reconstructedOk, splatOk: splat === 'ok', splatPoor: splat === 'poor', photoState: splat })
   renderQualityStepper(tier)
 
   const blurb = document.getElementById('quality-blurb')
@@ -5356,6 +5359,60 @@ function noteSplatRefusal(scanId: string, refused: boolean): void {
   if (selectedScanId === scanId) void refreshQualityPanel(scanId)
 }
 
+// Detail follows the selection first, then rooms in front of the lens near the orbit target.
+// Projecting the origin is a scheduling heuristic, not evidence that a doorway is passable.
+function roomPriority(): string[] {
+  const visible = shownScans().map(({ scanId }) => {
+    const root = loadedScans.get(scanId)?.root
+    if (!root || !camera || !controls) return { scanId, distance: Infinity }
+    const point = root.getWorldPosition(new THREE.Vector3())
+    const ndc = point.clone().project(camera)
+    const near = [ndc.x, ndc.y, ndc.z].every(value => Math.abs(value) <= 1)
+    return { scanId, distance: point.distanceTo(controls.target) + (near ? 0 : 10000) }
+  })
+  const ids = visible.sort((a, b) => a.distance - b.distance).map(item => item.scanId)
+  return selectedScanId ? [selectedScanId, ...ids.filter(id => id !== selectedScanId)] : ids
+}
+
+function admitRoom(id: string, size: SplatArtifactSize): boolean {
+  const device = renderer?.xr?.isPresenting ? 'phone' : detectSplatDeviceClass()
+  const resident = new Map<string, SplatArtifactSize>()
+  for (const [key, layer] of scanSplatLayers) if (layer.loaded) {
+    resident.set(key, layer.cost ?? { bytes: null, splats: null, bytesEstimated: false })
+  }
+  const victims = roomEvictions(roomPriority(), resident, id, size, SPLAT_BUDGETS[device])
+  if (!victims) return false
+  for (const key of victims) {
+    const old = scanSplatLayers.get(key)!
+    if (old === splatReadyLayer) splatReadyLayer = null
+    disposeScanSplatLayer(old)
+    scanSplatLayers.delete(key)
+  }
+  if (victims.length) applyLayerVisibility()
+  return true
+}
+
+let streamPass = 0
+async function refreshRoomDetail(): Promise<void> {
+  const gen = worldGen
+  const pass = ++streamPass
+  if (lookAsked !== 'photoReal' || !world) return
+  const visible = new Map(shownScans().map(scan => [scan.scanId, scan]))
+  for (const id of roomPriority().slice(0, 3)) {
+    const scan = visible.get(id)
+    if (!scan || scanSplatLayers.has(id) || refusedSplatScans.has(id) ||
+        madeAt('photoReal', world.jobs ?? [], id) === null) continue
+    try {
+      const layer = await loadTrainedSplat(scan)
+      if (gen !== worldGen || pass !== streamPass || lookAsked !== 'photoReal') return
+      if (layer && layer === scanSplatLayers.get(id)) standSplat(scan, layer)
+    } catch {
+      // Optional detail leaves the editable base intact. A direct selection shows load errors.
+      return
+    }
+  }
+}
+
 /** The scan's trained splat, read once. Null when there is none; one refused as too big is told and not kept. */
 async function loadTrainedSplat(scan: ScanManifest): Promise<ScanSplatLayer | null> {
   const here = scanSplatLayers.get(scan.scanId)
@@ -5365,19 +5422,27 @@ async function loadTrainedSplat(scan: ScanManifest): Promise<ScanSplatLayer | nu
   // `no-cache`: the server lets a browser keep a splat manifest for five minutes (`private, max-age=300`), so a plain
   // fetch right after a job ends can answer with the manifest of the run before it. A train that failed at once, inside
   // five minutes of the last read, left "Trained splat ready" on screen.
-  const layer = await fetchScanSplatLayer(scan, (url) => fetchScanFile(url, { cache: 'no-cache' }), scanFileUrl, { place: splatPlace() })
-  const first = scanSplatLayers.get(scan.scanId)
-  // Another place was opened, or the same splat was asked for twice: free this one rather than leave it on the GPU.
-  if (gen !== worldGen || first || revision !== splatRevisions.get(scan.scanId)) {
-    if (layer) disposeScanSplatLayer(layer)
-    return first ?? null
+  let unlock: (() => void) | undefined
+  const admit = async (size: SplatArtifactSize): Promise<boolean> => {
+    unlock ??= await roomDecodes.acquire()
+    return gen === worldGen && revision === splatRevisions.get(scan.scanId) &&
+      !scanSplatLayers.has(scan.scanId) && admitRoom(scan.scanId, size)
   }
-  noteSplatRefusal(scan.scanId, layer !== null && isSplatRefused(layer))
-  // A refused splat is not kept: there is no mesh and the next time it is asked for splat-finish or a retrain may have
-  // written one that fits.
-  if (layer && !isSplatRefused(layer)) scanSplatLayers.set(scan.scanId, layer)
-  if (layer?.loaded) layer.loaded.mesh.visible = trainedSplatShown(scan.scanId)
-  return layer
+  try {
+    const layer = await fetchScanSplatLayer(scan, (url) => fetchScanFile(url, { cache: 'no-cache' }), scanFileUrl, { place: splatPlace(), admit })
+    const first = scanSplatLayers.get(scan.scanId)
+    // Another place was opened, or the same splat was asked for twice: free this one rather than leave it on the GPU.
+    if (gen !== worldGen || first || revision !== splatRevisions.get(scan.scanId)) {
+      if (layer) disposeScanSplatLayer(layer)
+      return first ?? null
+    }
+    noteSplatRefusal(scan.scanId, layer !== null && isSplatRefused(layer))
+    // A refused splat is not kept: there is no mesh and the next time it is asked for splat-finish or a retrain may have
+    // written one that fits.
+    if (layer && !isSplatRefused(layer)) scanSplatLayers.set(scan.scanId, layer)
+    if (layer?.loaded) layer.loaded.mesh.visible = trainedSplatShown(scan.scanId)
+    return layer
+  } finally { unlock?.() }
 }
 
 /**
@@ -5511,7 +5576,7 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
       : layer.alignment
         ? 'Not measured against the real room yet, so it may appear much larger or smaller than life size.'
         : ''
-    const poorLine = splatState(m) === 'poor' ? m.remediation ?? 'Do not rely on what it shows.' : ''
+    const poorLine = splatState(m) === 'poor' ? m.remediation ?? 'Do not rely on what it shows.' : photoAdvice(splatState(m))
     stats.textContent = [poorLine, trainedLine, finishLine, alignLine].filter(Boolean).join(' ')
     drawPhotoCheck(stats, formatPhotoCheck(m))
     // Only an unmeasured splat needs the note; a measured one says its scale inside the panel as before.

@@ -103,7 +103,7 @@ test('the panel reads the splat manifests past the browser cache, so a run that 
   // Seen in a browser: a train that failed at once, inside five minutes of the page's own read, left the panel unchanged.
   assert.match(
     fnBody('loadTrainedSplat'),
-    /fetchScanSplatLayer\(\s*scan,\s*\(url\) => fetchScanFile\(url, \{ cache: 'no-cache' \}\),\s*scanFileUrl,\s*\{ place: splatPlace\(\) \},?\s*\)/,
+    /fetchScanSplatLayer\(\s*scan,\s*\(url\) => fetchScanFile\(url, \{ cache: 'no-cache' \}\),\s*scanFileUrl,\s*\{ place: splatPlace\(\), admit \},?\s*\)/,
   )
   assert.match(
     fnBody('refreshSplatDetectPanel'),

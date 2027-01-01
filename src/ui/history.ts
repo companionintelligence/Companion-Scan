@@ -8,6 +8,7 @@
  */
 import type { DetectionStore, StoredDetection } from '../scene/store'
 import type { BackStack, LayerHandle } from './fp/back-stack.ts'
+import { photoDownload } from './fp/photo-checkpoint.ts'
 import { icon, iconLabel } from './icons'
 import { PREVIOUS_RUN_LABEL } from './previous-run'
 import { categoryColor } from './category-color.ts'
@@ -288,7 +289,10 @@ export class SessionHistory {
       void this._populateDetections(s.sessionId, detList)
     }
 
-    wrap.append(header, detList)
+    const photos = !this.readOnly && photoDownload(document, this.store, s.sessionId)
+    wrap.append(header)
+    if (photos) wrap.append(photos)
+    wrap.append(detList)
     return wrap
   }
 

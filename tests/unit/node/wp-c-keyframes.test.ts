@@ -722,6 +722,8 @@ test('photo guidance receives the acknowledged image pose and its original lens,
   p.getPose = () => live
   const s = streamerFor(p)
   const accepted: Pose[] = []
+  const acceptedImages: Blob[] = []
+  s.onAcceptedImage = (_,jpeg) => { acceptedImages.push(jpeg) }
   const requests: Array<number | undefined> = []
   s.onAcceptedView = view => { accepted.push(view.pose); requests.push(view.requested) }
   t.after(() => { releaseHeldUploads(); return s.stop() })
@@ -737,6 +739,7 @@ test('photo guidance receives the acknowledged image pose and its original lens,
   await tick(s)
   assert.equal(heldUploads.length, 1)
   assert.equal(accepted.length, 0)
+  assert.equal(acceptedImages.length, 0)
   const intrinsics = uploadedMeta[0]!.intrinsics as { fovYDeg: number, aspect: number }
   assert.equal(s.requestsStarted, 1)
   assert.ok(!('requested' in uploadedMeta[0]!))
@@ -745,6 +748,8 @@ test('photo guidance receives the acknowledged image pose and its original lens,
   releaseHeldUploads()
   await settle()
   assert.deepEqual(accepted, [uploadedMeta[0]!.pose])
+  assert.equal(acceptedImages.length, 1)
+  assert.equal(await acceptedImages[0].text(), 'jpeg')
   assert.deepEqual(requests, [1])
   assert.equal(accepted[0]!.position.x, 0)
   assert.equal(accepted[0]!.rotation.x, 0)
