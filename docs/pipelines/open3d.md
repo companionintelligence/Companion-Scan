@@ -505,7 +505,11 @@ exercise the two distance thresholds, missing depths and camera order.
 Validation batches the bounded set of rays for a camera group and splits
 the results back into individual masks. Large point sets can triangulate
 independent slabs concurrently within the ray thread limit. Results are
-combined in their original order. See the [mask tests](../../tests/unit/python/test_open3d_detail.py)
+combined in their original order. Large nearest-colour queries share that
+thread limit. The worker sorts each triangle’s three vertex indices into
+one 63-bit key for duplicate checks and preserves the first occurrence’s
+winding. It falls back to a row comparison outside that index range.
+See the [mask tests](../../tests/unit/python/test_open3d_detail.py)
 and the [camera coverage tests](../../tests/unit/python/test_open3d_completion.py).
 
 The [edge pass](../../scripts/open3d_clearance.py) checks the opposite

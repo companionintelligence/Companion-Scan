@@ -366,3 +366,15 @@ class OcclusionTests(unittest.TestCase):
         centres = np.array([[0., 1.08, 0.]])
         for y, expected in ((0., False), (.58, True)):
             self.assertEqual(occlusion._sightlines(mesh, centres, [[0., y, 0.]])[0], expected)
+
+    def test_facet_keys_keep_first_winding_and_handle_index_limits(self):
+        rng = np.random.default_rng(478)
+        for upper in (750000, 1 << 21, 1 << 22):
+            rows = rng.integers(0, upper, (1024, 3))
+            rows[0] = [0, upper - 1, 1]
+            rows[1] = [0, 1, 1]
+            faces = np.vstack((rows, rows[::-1, ::-1], rows[:, [1, 2, 0]]))
+            expected = np.unique(np.sort(faces, axis=1), axis=0, return_index=True)[1]
+            for dtype in ('u4', 'i8'):
+                np.testing.assert_array_equal(occlusion._first_facets(faces.astype(dtype)), expected)
+        self.assertEqual(len(occlusion._first_facets(np.empty((0, 3), int))), 0)

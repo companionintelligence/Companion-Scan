@@ -211,7 +211,7 @@ def add_followup(folder, frames, support, base, followup, fixed, accepted, excha
     if fit is None:
         return fixed
     points, triangles = fit
-    distance, ids = support.query(points)
+    distance, ids = detail.nearest_support(support, points)
     if distance.max() > .055:
         return fixed
     for root, views in ((folder, frames), (path, followup)):
@@ -273,7 +273,7 @@ def complete_detail(folder, frames, support, v, faces, colors, base_count, max_f
         if fit is None:
             continue
         points, triangles = fit
-        distance, ids = support.query(points)
+        distance, ids = detail.nearest_support(support, points)
         if distance.max() > .055 or not valid_gain(folder, frames, source, faces, points, triangles):
             continue
         fixed = points, triangles, ids
@@ -312,7 +312,7 @@ def complete_detail(folder, frames, support, v, faces, colors, base_count, max_f
                         points, triangles = updated
                         if metadata is not None:
                             metadata.update(parallaxFrames=len(parallax))
-                distance, ids = support.query(points)
+                distance, ids = detail.nearest_support(support, points)
                 missing = distance > .055
                 ids[missing] = support.n
                 if metadata is not None:
@@ -341,7 +341,7 @@ def add_floor(folder, frames, support, base, floor, target, fixed, metadata, ove
     # A second budget exchange may have touched the earlier overhead surface.
     if overhead and not valid_gain(folder / 'followup', overhead, source, faces, p, t, allow_equal=True):
         return fixed
-    distance, ids = support.query(p)
+    distance, ids = detail.nearest_support(support, p)
     # All added vertices were checked against registered depth in the new
     # views. Do not borrow a distant colour for a depth-only observation.
     missing = distance > .055

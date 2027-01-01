@@ -108,6 +108,17 @@ def _samples(mesh, layer, prefix, observations, *, gaps=None, residuals=None):
     return (np.vstack(points), np.concatenate(seeds), np.vstack(eyes)), adjacent
 
 
+def _first_facets(faces):
+    """First row for each unordered triangle, in lexicographic vertex order."""
+    # All worker meshes are capped at 750k vertices. Pack three 21-bit
+    # indices as a single sortable key, preserving exact winding choices.
+    ids = np.sort(faces, axis=1)
+    if ids.size and (ids.max() >= 1 << 21 or ids.min() < 0):
+        return np.unique(ids, axis=0, return_index=True)[1]
+    a, b, c = ids.astype(np.uint64, copy=False).T
+    return np.unique((a << 42) | (b << 21) | c, return_index=True)[1]
+
+
 def _connect(points, seeds, eyes):
     """Triangulate thin overlapping slabs from three directions, keeping local facets only."""
     # Offset the second 20 mm grid so a slab boundary cannot divide all
@@ -152,7 +163,7 @@ def _connect(points, seeds, eyes):
     if not batches:
         return None
     faces = np.vstack(batches)
-    _, first = np.unique(np.sort(faces, axis=1), axis=0, return_index=True)
+    first = _first_facets(faces)
     faces = faces[first]
     # Orient each retained triangle toward an eye that saw the discrepancy.
     q = points[faces]
@@ -188,7 +199,7 @@ def _novel(triangles, original):
         shared = np.isin(original[:, 0, 0].astype('f4'), triangles[:, :, 0].astype('f4'))
         original = original[shared]
     _, faces = sweep.fit(np.concatenate((original, triangles)))
-    _, first = np.unique(np.sort(faces, axis=1), axis=0, return_index=True)
+    first = _first_facets(faces)
     return triangles[first[first >= len(original)] - len(original)]
 
 
