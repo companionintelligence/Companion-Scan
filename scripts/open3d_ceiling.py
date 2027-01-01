@@ -1,5 +1,8 @@
 """Short, measured seams between independent upward views of a clipped surface."""
 
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+
 import numpy as np
 import open3d as o3d
 from scipy.spatial import Delaunay, QhullError
@@ -47,28 +50,54 @@ def candidates(points):
     keys = np.unique(cells, axis=0)
     if len(keys) > 512:
         return np.empty((0, 3), int)
-    pieces = []
-    retained = 0
-    for key in keys:
+    x, y, z = points.astype(float, copy=False).T
+
+    def triangulate(key):
         centre = (key + .5) * tile
-        idx = np.flatnonzero(np.all(np.abs(points - centre) < tile / 2 + .06, axis=1))
+        width = tile / 2 + .06
+        idx = np.flatnonzero((np.abs(x - centre[0]) < width)
+                             & (np.abs(y - centre[1]) < width)
+                             & (np.abs(z - centre[2]) < width))
         if not 4 <= len(idx) <= 2048:
-            continue
+            return None
         try:
             tetra = Delaunay(points[idx]).simplices
         except QhullError:
-            continue
+            return None
         if len(tetra) > 24576:
-            continue
+            return None
         faces = idx[tetra[:, [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]]].reshape(-1, 3)]
-        owned = np.all(np.floor(points[faces].mean(axis=1) / tile) == key, axis=1)
-        retained += int(owned.sum())
-        if retained > 327680:
-            return np.empty((0, 3), int)
-        pieces.append(np.sort(faces[owned], axis=1))
+        # Sum each axis in corner order without materializing all 9 coordinates per face.
+        a, b, c = faces.T
+        owned = np.ones(len(faces), bool)
+        for axis, value in zip(points.T, key):
+            owned &= np.floor((axis[a] + axis[b] + axis[c]) / 3 / tile) == value
+        return np.sort(faces[owned], axis=1)
+
+    # Independent tiles, in the original order. Bound outstanding work
+    # even when an early tile would exhaust the pre-deduplication cap.
+    pieces = []
+    retained = 0
+    workers = detail.RAY_THREADS if len(points) >= 8192 else 1
+    batch = 2 * workers
+    with (ThreadPoolExecutor(max_workers=workers) if workers > 1 else nullcontext()) as pool:
+        process = pool.map if pool else map
+        for start in range(0, len(keys), batch):
+            for faces in process(triangulate, keys[start:start + batch]):
+                if faces is None:
+                    continue
+                retained += len(faces)
+                if retained > 327680:
+                    return np.empty((0, 3), int)
+                pieces.append(faces)
     if not pieces:
         return np.empty((0, 3), int)
-    return np.unique(np.vstack(pieces), axis=0)
+    # Row-major keys preserve the lexicographic order of the sorted triples.
+    if len(points) ** 3 > np.iinfo(np.intp).max:
+        return np.unique(np.vstack(pieces), axis=0)
+    shape = (len(points),) * 3
+    packed = np.ravel_multi_index(np.vstack(pieces).T, shape)
+    return np.column_stack(np.unravel_index(np.unique(packed), shape))
 
 
 def clear_sightlines(folder, frames, centres):
