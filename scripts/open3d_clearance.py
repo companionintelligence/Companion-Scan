@@ -85,7 +85,17 @@ def _validation_mesh(v, f, retained):
     return np.vstack((v, corners)), np.vstack((f, ids))
 
 
-def required_by_capture(groups, v, f, retained, pending, *, cut_checks=None):
+def _probe_batches(eyes, points):
+    """Bound temporary storage while checking every position along the walk."""
+    for i in range(0, len(eyes), 8):
+        origin = eyes[i:i + 8, None, None, :]
+        rays = np.empty((len(origin), *points.shape[:2], 6), 'f4')
+        rays[..., :3] = origin
+        np.subtract(points, origin, out=rays[..., 3:])
+        yield rays
+
+
+def required_by_capture(groups, v, f, retained, pending, *, cut_checks=None, cross_checks=None):
     """Restore the front layer if the next hit would be missing or less accurate.
 
     Test against the joint cut. A pair of disputed facets must never serve
@@ -101,13 +111,21 @@ def required_by_capture(groups, v, f, retained, pending, *, cut_checks=None):
         # In addition to the seven parent probes, require a positive
         # hit inside each actual cut from every tested position.
         interior, eyes = cut_checks
-        for i in range(0, len(eyes), 8):
-            origin = eyes[i:i + 8, None, None, :]
-            rays = np.empty((len(origin), *interior.shape[:2], 6), 'f4')
-            rays[..., :3] = origin
-            np.subtract(interior, origin, out=rays[..., 3:])
+        for rays in _probe_batches(eyes, interior):
             depth, _ = sweep.cast(proposed, rays)
             restore |= ~((depth > 0) & np.isfinite(depth)).all(axis=(0, 2))
+        if cross_checks is not None:
+            # Wider, variable cuts need lateral probes as well. An
+            # any-hit query with a positive near limit is enough here.
+            from open3d_detail import RAY_THREADS
+            import open3d as o3d
+
+            indexes, points = cross_checks
+            if len(points):
+                for rays in _probe_batches(eyes, points):
+                    hit = proposed.test_occlusions(o3d.core.Tensor.from_numpy(rays),
+                                                   tnear=1e-8, nthreads=RAY_THREADS).numpy()
+                    restore[indexes] |= ~hit.all(axis=(0, 2))
     for path, frames in groups:
         for rays, z in sweep.rays(path, frames, bounds=bounds, all_views=cut_checks is not None):
             hit, ids = sweep.cast(removed, rays)
@@ -252,20 +270,25 @@ def transfer_edges(base, extended, repaired, max_faces):
             np.vstack((f, tail - len(base[0]) + len(v))))
 
 
-def _corner_splits(triangles, cut):
-    """Clip 25% along the two crossing edges, keeping winding and the main surface."""
+def _cut_line(triangles, cut, widths):
+    """Clip a fraction along the two crossing edges, keeping winding and the main surface."""
     # Rotate the lone corner to A. If A is kept, the result is one
     # triangle. If it is cut away, the remaining quadrilateral needs two.
     single = cut.sum(1) == 2
     first = np.argmax(cut ^ single[:, None], axis=1)
     idx = np.arange(len(first))
     a, b, c = (triangles[idx, (first + j) % 3] for j in range(3))
-    fraction = np.where(single, .75, .25)[:, None]
+    fraction = np.where(single, 1 - widths, widths)[:, None]
     x = a + (b - a) * fraction
     y = a + (c - a) * fraction
+    return single, a, b, c, x, y
+
+
+def _corner_splits(triangles, cut, widths=.25):
+    single, a, b, c, x, y = _cut_line(triangles, cut, widths)
     main = np.where(single[:, None, None], np.stack((a, x, y), 1), np.stack((x, b, c), 1))
     parts = np.stack((main, np.stack((x, c, y), 1)), 1).astype('f4')
-    use = np.column_stack((np.ones(len(first), bool), ~single))
+    use = np.column_stack((np.ones(len(cut), bool), ~single))
     return parts, use
 
 
@@ -296,6 +319,44 @@ def _backed_corners(v, stable, triangles, origins):
     return ~veto
 
 
+def _section(faces, mask):
+    """Return the two ends of the median from the cut side to the kept side."""
+    front = (faces * mask[..., None]).sum(1) / mask.sum(1)[:, None]
+    back = (faces * ~mask[..., None]).sum(1) / (~mask).sum(1)[:, None]
+    return front, back - front
+
+
+def _adaptive_tips(triangles, clearance, observations):
+    """Bound median displacement by two thirds of the sampled clearance.
+
+    This is a centreline estimate. In a thin triangle, lateral displacement
+    may be larger. Verify both flanks and the actual depth image separately.
+    """
+    mask = np.isfinite(clearance) & (clearance >= .001)
+    ids = np.flatnonzero(mask.any(1) & ~mask.all(1))
+    if not 0 < len(ids) <= 8192:
+        return ids[:0], mask, np.empty(0)
+    selected = mask[ids]
+    front, delta = _section(triangles[ids], selected)
+    radius = np.where(selected, clearance[ids], np.inf).min(1)
+    length = np.linalg.norm(delta, axis=1)
+    widths = np.minimum(1 / 3, radius / np.maximum(length, 1e-7) * (2 / 3))
+    # Require a second free-space measurement inside the proposed
+    # strip, with at least a millimetre to the nearest depth sample.
+    free, measured = distances(front + (widths[:, None] * (1 / 3)) * delta, observations)
+    ok = (length > 1e-7) & np.isfinite(measured) & (measured > .001) & (measured > 1.25 * free)
+    return ids[ok], mask, widths[ok]
+
+
+def _lateral_probes(faces, mask, widths):
+    """Probe both flanks and the middle of each adaptive cut."""
+    edge, a, b, c, x, y = _cut_line(faces, mask, widths)
+    left = np.where(edge[:, None], b, a)
+    right = np.where(edge[:, None], c, a)
+    return np.stack([((1 - k) * left + k * right) * (1 - t) + ((1 - k) * x + k * y) * t
+                     for k in (.2, .5, .8) for t in (.2, .6, .9)], axis=1)
+
+
 def trim_corners(groups, proposal, start, witnessed, max_faces, support, observations):
     """Check protruding corners on sweep parents whose centres were retained."""
     v, f = proposal
@@ -317,30 +378,48 @@ def trim_corners(groups, proposal, start, witnessed, max_faces, support, observa
     disputed[witnessed] = measured > 1.25 * free
     keep = np.ones(len(f), bool)
     keep[start:end] = ~disputed.any(1)
+    clearance = np.zeros(witnessed.shape, dtype=float)
+    clearance[witnessed] = measured
+    clearance[~disputed] = 0
     corners = disputed.copy()
     corners[witnessed] &= np.isfinite(measured) & (measured > .00175)
     ids = np.flatnonzero(corners.any(1) & ~corners.all(1))
-    if not 0 < len(ids) <= 8192:
+    if len(ids) > 8192:
         return proposal
     # Recheck the interior of the region to remove, 60% of the way
     # towards the cut line. Leave any unsupported silhouette intact.
-    mask = corners[ids]
-    parents = triangles[ids]
-    ridge = (parents * mask[:, :, None]).sum(1) / mask.sum(1)[:, None]
-    base = (parents * ~mask[:, :, None]).sum(1) / (~mask).sum(1)[:, None]
-    # Probe the inner band at multiple offsets. A ray nearer the cut
-    # line can lose its backstop even when the first one is covered.
-    inside = np.stack([ridge + (base - ridge) * t for t in (.15, .18, .225)], axis=1)
-    free, measured = distances(inside[:, 0], observations)
-    clear = np.isfinite(measured) & (measured > .001) & (measured > free * 1.25)
-    ids, inside = ids[clear], inside[clear]
-    if not 0 < len(ids) <= 4096:
+    if len(ids):
+        ridge, delta = _section(triangles[ids], corners[ids])
+        free, measured = distances(ridge + delta * .15, observations)
+        clear = np.isfinite(measured) & (measured > .001) & (measured > free * 1.25)
+        ids = ids[clear]
+    if len(ids) > 4096:
         return proposal
+    # A tip can have local support even if the fixed quarter cut
+    # failed its clearance test. Keep both sets disjoint and validate their union once.
+    clearance[ids] = 0
+    extra, tips, adaptive = _adaptive_tips(triangles, clearance, observations)
+    if len(ids) + len(extra) > 4096:
+        extra, adaptive = extra[:0], adaptive[:0]
+    if not len(ids) and not len(extra):
+        return proposal
+    variable = np.r_[np.zeros(len(ids), bool), np.ones(len(extra), bool)]
+    widths = np.r_[np.full(len(ids), .25), adaptive]
+    ids = np.r_[ids, extra]
+    corners[extra] = tips[extra]
     backed = _backed_corners(v, f[keep], triangles[ids], origins)
-    ids, inside = ids[backed], inside[backed]
+    ids, widths, variable = ids[backed], widths[backed], variable[backed]
+    # At most one net new face and five unique vertices per cut. Never
+    # spend the reserved budget for the existing fixed-width corrections.
+    if variable.any() and (len(f) + (corners[ids].sum(1) == 1).sum() > max_faces
+                           or len(v) + 5 * len(ids) > 750000):
+        ids, widths = ids[~variable], widths[~variable]
+        variable = np.zeros(len(ids), bool)
     if not len(ids):
         return proposal
-    pieces, use = _corner_splits(triangles[ids], corners[ids])
+    ridge, delta = _section(triangles[ids], corners[ids])
+    inside = np.stack([ridge + delta * (widths[:, None] * t) for t in (.60, .72, .90)], axis=1)
+    pieces, use = _corner_splits(triangles[ids], corners[ids], widths)
     if len(f) - len(ids) + use.sum() > max_faces:
         return proposal
     supported = np.ones_like(use)
@@ -350,8 +429,11 @@ def trim_corners(groups, proposal, start, witnessed, max_faces, support, observa
         return proposal
     keep[:] = True
     keep[start + ids[ok]] = False
+    check = ok & variable
+    lateral = _lateral_probes(triangles[ids[check]], corners[ids[check]], widths[check])
     restore = required_by_capture(groups, v, f[keep], pieces[use & ok[:, None]], triangles[ids[ok]],
-                                  cut_checks=(inside[ok], _interior_views(origins)))
+                                  cut_checks=(inside[ok], _interior_views(origins)),
+                                  cross_checks=(variable[ok], lateral))
     keep[start + ids[ok]] = restore
     ok[ok] = ~restore
     if not ok.any():
