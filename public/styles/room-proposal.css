@@ -165,3 +165,16 @@ label[for="appearance"] { display: block; margin: 14px 0 6px; font-size: 14px; }
 #appearance { display: block; width: 100%; min-height: 44px; max-width: 100%; }
 #detail-count { display: block; margin-top: 5px; font-size: 12px; color: #aececa; }
 #detail-count:empty { display: none; }
+
+#reference { display: block; border-bottom: 1px solid var(--edge); padding-bottom: 8px; margin-bottom: 12px; }
+#reference legend { margin: 0; }
+#ref-help { margin: 6px 0; }
+#length { width: 55%; min-width: 0; font-size: 16px; color: inherit; background: #061c25; border: 1px solid var(--edge); border-radius: 11px; padding: 0 10px; }
+#stage:has(#aim:not([hidden])) { overflow: clip; }
+#aim { position: absolute; pointer-events: none; transform: translate(-50%, -50%); font: bold 25px/1 system-ui; color: white; text-shadow: 0 0 3px #000; }
+#ref-note { color: var(--mint); }
+#reference:has(#ref-start[hidden]) > .buttons { display: none; }
+@media (max-width: 750px) {
+  #movement:has(output[data-estimate]) { grid-template-columns: 124px minmax(0, 1fr); }
+  #movement output[data-estimate] { margin-left: 6px; overflow-wrap: anywhere; text-align: right; }
+}

@@ -3,6 +3,7 @@ import { registerPWA } from '../../pwa.ts'
 import { isCapacitorShell } from '../../shared/api-base.ts'
 import { saveFile } from '../../shared/save-file.ts'
 import { MAX_ROOM_BYTES, readProposal, type Offset, type Proposal } from './model.ts'
+import { referenceScale, offsetText } from './reference.ts'
 import { makeStage } from './stage.ts'
 
 // Cache only the public app shell. This standalone viewer must never resume Scan uploads.
@@ -39,6 +40,7 @@ interface Review {
   offsets: Offset[]
   selected: number
   exported: string
+  reference?: { scale: number, metres: number }
 }
 let review: Review | undefined
 let pending: AbortController | undefined
@@ -53,7 +55,11 @@ function refresh() {
   const delta = offsets[selected]
   axes.forEach((axis, i) => {
     axis.value = String(delta[i])
-    el('d' + axis.id).textContent = String(Number(delta[i].toPrecision(4)))
+    const output = el('d' + axis.id)
+    const text = offsetText(delta[i], review?.reference?.scale)
+    output.textContent = text
+    output.toggleAttribute('data-estimate', Boolean(review?.reference))
+    axis.setAttribute('aria-valuetext', review?.reference ? 'Estimated ' + text : text + ' model units')
   })
   button('reset').disabled = !moved(delta)
   button('reset-all').disabled = !offsets.some(moved)
@@ -95,15 +101,99 @@ vr.onclick = async () => {
   } catch {
     message('VR could not start. The room is still available here.')
   } finally {
-    vr.disabled = false
+    vr.disabled = Boolean(draft)
   }
 }
+
+// A draft only changes the displayed units after Apply. Keep offsets and the
+// GLB in model coordinates, including while replacing an existing estimate.
+const lengthInput = el<HTMLInputElement>('length')
+const ref = el<HTMLFieldSetElement>('reference')
+const note = el('ref-note')
+let draft: Offset[] | undefined
+function drafting() {
+  if (!review || !draft) return
+  const { stage } = review
+  const points = draft
+  stage.reference(points, p => {
+    if (pending || draft !== points || points.length === 2) return
+    if (!p) {
+      note.textContent = 'Choose a visible surface that has not moved.'
+      return
+    }
+    if (draft.length && !referenceScale([draft[0], p], 1, stage.span)) {
+      note.textContent = 'Choose a second point farther away.'
+      return
+    }
+    draft.push(p)
+    drafting()
+    if (draft.length === 2) lengthInput.focus()
+  })
+  if (points.length < 2) lengthInput.value = ''
+  button('ref-undo').disabled = !points.length
+  lengthInput.disabled = points.length !== 2
+  button('ref-apply').disabled = points.length !== 2
+  note.textContent = ['Choose the first point.', 'Choose the second point.', 'Enter the distance between the two marks.'][points.length]
+}
+function referenceUI() {
+  if (!review) return
+  const editing = Boolean(draft)
+  const current = review.reference
+  ref.hidden = review.selected === -1
+  button('ref-start').hidden = editing
+  button('ref-start').textContent = current ? 'Set again' : 'Set length'
+  button('ref-clear').hidden = editing || !current
+  el('ref-edit').hidden = !editing
+  el<HTMLFieldSetElement>('movement').disabled = editing || Boolean(pending)
+  vr.disabled = editing
+  el('offset-units').textContent = current ? 'Estimated offsets in metres' : 'Offsets in model units'
+  lengthInput.value = ''
+  if (editing) drafting()
+  else {
+    review.stage.reference([])
+    note.textContent = current ? current.metres + ' m reference · Estimates only. Exports keep model units.' : ''
+    refresh()
+  }
+}
+button('ref-start').onclick = () => { draft = []; referenceUI() }
+button('ref-undo').onclick = () => {
+  draft?.pop()
+  drafting()
+  el('canvas').querySelector('canvas')?.focus({ preventScroll: true })
+}
+function finishReference() {
+  draft = undefined
+  referenceUI()
+  button('ref-start').focus()
+}
+button('ref-cancel').onclick = finishReference
+button('ref-clear').onclick = () => {
+  if (review) review.reference = undefined
+  finishReference()
+}
+button('ref-apply').onclick = () => {
+  if (!review || !draft || !lengthInput.reportValidity()) return
+  const metres = lengthInput.valueAsNumber
+  const scale = referenceScale(draft, metres, review.stage.span)
+  if (scale === undefined) return
+  review.reference = { scale, metres }
+  finishReference()
+}
+lengthInput.onkeydown = event => {
+  if (event.key !== 'Enter') return
+  event.preventDefault()
+  button('ref-apply').click()
+}
+window.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && draft && !discard.open && !pending) finishReference()
+})
 
 function busy(job?: AbortController) {
   pending = job
   save.disabled = Boolean(job)
   if (!standalone) another.disabled = button('open').disabled = Boolean(job)
-  el<HTMLFieldSetElement>('movement').disabled = Boolean(job)
+  ref.disabled = Boolean(job)
+  el<HTMLFieldSetElement>('movement').disabled = Boolean(job || draft)
 }
 
 async function openRoom(input: File) {
@@ -157,7 +247,8 @@ async function openRoom(input: File) {
     appearance.value = 'mesh'
     el('detail-count').textContent = ''
     stage.attach()
-    refresh()
+    draft = undefined
+    referenceUI()
     message('')
     el('workspace').focus({ preventScroll: true })
     vr.hidden = true
@@ -278,6 +369,9 @@ window.addEventListener('pagehide', () => {
   busy()
   review?.stage.dispose()
   review = undefined
+  draft = undefined
+  lengthInput.value = ''
+  note.textContent = ''
   file.value = ''
   piece.replaceChildren()
   el('workspace').hidden = another.hidden = save.hidden = true
