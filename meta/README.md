@@ -70,6 +70,13 @@ Once signed in, use **Settings → AI model → Choose** or **Ask → AI model**
 5. **Cancel** stops waiting. A request already sent may have reached the server. Leave **Ask** with **Back** to clear the conversation. Use **Scene → Ask** for local questions about a selected tag. [Wrist controls and voice tests](app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt)
 6. After **Stop & save**, wait for confirmation and open **Ask** again. **Inventory** and **Summary** draft questions about the last saved walk. **Clear chat** clears your questions and answers. Live guidance requires a new walk. The headset keeps the counts at Stop in memory for the same signed-in walk, consent and tracking origin. Guest walks, recovered uploads and incomplete saves are excluded. [Saved walk checks](app/src/test/java/com/companionintelligence/scan/quest/upload/SavedAskTest.kt)
 
+To check a second camera angle, select a box or mapped surface in **Scene**, open **Ask**,
+choose **Rescan** and tap **Ask locally**. **Wrist guide** clears chat and keeps the pin on the
+main panel. Follow the cue if the area is clear. After a side photo is saved, the normal sweep
+prompts return. **Ask → Check view → Ask locally** checks the original target. **Stop guide**
+clears the pin and leaves the scan running. A calibrated side photo confirms framing only.
+The native Quest client does not measure depth from that photo.
+
 **Send** shares your question, up to two completed question and answer pairs, and a summary of the current view or last saved walk with your signed-in Scan server for processing with Companion Hub. The app clears recent chat when you leave Ask, the account or walk changes, or the tracking origin resets. Check your draft for private information before sending it.
 
 The summary includes category and uncertainty counts, tracking status and a photo count. Plane counts require a reviewed room and tracking at the time of the observation. The app adds no photos, raw audio, coordinates, object IDs or custom tag names to the summary. The regular scan upload is separate. The local guide works without an assistant connection. [Request and history tests](app/src/test/java/com/companionintelligence/scan/quest/upload/LiveCompanionTest.kt)
