@@ -361,6 +361,51 @@ class ClearanceTests(unittest.TestCase):
             eligible, _ = clearance._extensions(faces, mask, widths, [large] * 4)
         self.assertFalse(eligible.any())
 
+    def test_rim_needs_distinct_views_finite_support_and_direction(self):
+        points = np.zeros((6, 3))
+        # Unseen, too close, ambiguous, on the occupied side, verified.
+        evidence = (np.array([0., 0., .0009, 0., .0002]),
+                    np.array([np.inf, .0005, .0011, .001, .001]))
+        with patch.object(parallax, '_votes', return_value=(None, np.array([2, 3, 3, 3, 3, 3]))), \
+                patch.object(clearance, 'distances', return_value=evidence) as distances, \
+                patch.object(clearance, 'outside_edge', return_value=np.array([False, True])) as side:
+            valid = clearance._rim_evidence(points, [], minimum=.0005, directional=True)
+        self.assertEqual(valid.tolist(), [False] * 5 + [True])
+        self.assertEqual(len(distances.call_args.args[0]), 5)
+        self.assertEqual(len(side.call_args.args[0]), 2)
+
+    def test_fine_tips_preserve_existing_cuts_and_bound_new_displacement(self):
+        faces = np.repeat(self.face[None], 5, axis=0)
+        faces[2] *= .001
+        faces[4] = 0
+        gaps = np.array([[.001, 0., 0.], [0., .0006, 0.], [.0006, .0006, 0.],
+                         [np.inf, .0004, 0.], [.0005, 0., 0.]])
+        previous = np.array([0]), gaps >= .001, np.array([.18])
+        with patch.object(clearance, '_rim_evidence', return_value=np.ones(3, bool)) as verify:
+            ids, mask, widths = clearance._fine_tips(faces, gaps, [], previous)
+        self.assertEqual(ids.tolist(), [0, 1, 2])
+        self.assertTrue(verify.call_args.kwargs['directional'])
+        self.assertFalse(previous[1][1].any())
+        self.assertEqual(mask[2].tolist(), [True, True, False])
+        self.assertEqual(widths[0], .18)
+        self.assertEqual(widths[2], .25)
+        _, delta = clearance._section(faces[ids], mask[ids])
+        self.assertAlmostEqual(np.linalg.norm(delta[1]) * widths[1], .0006)
+
+    def test_short_retry_cannot_unlock_a_larger_cut_in_the_same_pass(self):
+        faces = np.repeat(self.face[None], 4, axis=0)
+        mask = np.array([[True, False, False]] * 4)
+        widths = np.full(4, .25)
+        initial = np.array([False, False, True, True]), np.full(4, .5)
+        with patch.object(clearance, '_extensions', return_value=initial), \
+                patch.object(clearance, '_rim_evidence',
+                             side_effect=[np.array([True, False]), np.array([False, True])]) as check:
+            ok, amount = clearance._refine_widths(faces, mask, widths, [None] * 4)
+        self.assertEqual(ok.tolist(), [True, False, True, True])
+        np.testing.assert_allclose(amount[ok], [.375, .5, 2 / 3])
+        self.assertEqual([len(c.args[0]) for c in check.call_args_list], [2, 2])
+        self.assertTrue(check.call_args.kwargs['directional'])
+
     def test_joint_extension_retains_each_original_split_on_veto(self):
         faces = np.repeat(self.face[None], 5, axis=0)
         faces[:, :, 0] += np.arange(5)[:, None]
@@ -437,3 +482,48 @@ class ClearanceTests(unittest.TestCase):
             checks = np.array([[[0., 0., -1.]]]), np.zeros((1, 3))
             self.assertFalse(clearance.required_by_capture(*args)[0])
             self.assertTrue(clearance.required_by_capture(*args, cut_checks=checks)[0])
+
+    def test_rim_inset_only_changes_confirmed_edge_and_keeps_winding(self):
+        # Two candidate edges on the first face. The second has more
+        # support. A neighbouring parent is vetoed by a measured ray.
+        source = np.vstack([self.face * d for d in (3, 1, 2, 4)])
+        indices = np.arange(len(source), dtype='u4').reshape(-1, 3)
+        origins = np.zeros((4, 3))
+        mask = np.array([[True, False, False], [True, False, False]])
+        evidence = [
+            np.array([True, True, True, False]),
+            np.array([1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0], dtype=bool),
+            np.array([True, True]),
+        ]
+
+        def check(groups, v, f, trial, parents, *, cut_checks):
+            np.testing.assert_array_equal(f, indices[[0, 3]])
+            np.testing.assert_array_equal(parents, source[indices[1:3]])
+            probes, views = cut_checks
+            self.assertEqual(probes.shape, (2, 20, 3))
+            self.assertEqual(len(views), 9)
+            return np.array([False, True])
+
+        with patch.object(clearance, '_rim_evidence', side_effect=evidence), \
+                patch.object(clearance, '_backed_corners', return_value=np.ones(2, bool)), \
+                patch.object(parallax, 'supported_faces', return_value=np.ones(2, bool)), \
+                patch.object(clearance, 'required_by_capture', side_effect=check):
+            v, f = clearance._inset_edges([(None, [])], (source, indices), 1, mask, None, [], origins)
+        np.testing.assert_array_equal(f[[0, 2, 3]], indices[[0, 2, 3]])
+        np.testing.assert_array_equal(v[:len(source)], source)
+        a, b, c = self.face
+        np.testing.assert_allclose(v[f[1]], [c, a + (c - a) / 8, b + (c - b) / 8])
+
+    def test_rim_inset_needs_footage_and_clearance_across_the_strip(self):
+        surface = (self.face, self.index)
+        mask = np.array([[True, False, False]])
+        origins = np.zeros((4, 3))
+        self.assertIs(clearance._inset_edges([], surface, 0, mask, None, [], origins), surface)
+        mid = np.array([True, False])
+        for evidence in ([np.zeros(2, bool)], [mid, np.array([True, False, False, False])],
+                         [mid, np.ones(4, bool), np.zeros(1, bool)]):
+            with patch.object(clearance, '_rim_evidence', side_effect=evidence), \
+                    patch.object(clearance, '_backed_corners') as backed:
+                result = clearance._inset_edges([(None, [])], surface, 0, mask, None, [], origins)
+                self.assertIs(result, surface)
+                backed.assert_not_called()
