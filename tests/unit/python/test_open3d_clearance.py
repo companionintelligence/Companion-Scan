@@ -130,3 +130,27 @@ class ClearanceTests(unittest.TestCase):
             np.testing.assert_array_equal(f[:3], faces[[0, 1, 3]])
             np.testing.assert_array_equal(v[f[3:]], parallax._quarter(parallax._quarter(points[faces[2:3]]))[1:])
             self.assertIs(clearance.trim([], source, 1, 3, 10, None, views), source)
+
+    def test_clearance_band_needs_a_finite_surface_and_a_backstop(self):
+        # A passing line inside the inner 40% may clear a disputed cell
+        # only when the rest of the mesh can cover it. Equality stays.
+        points = np.vstack([self.face, self.face * 1.1]).astype('f4')
+        source = points, np.vstack([self.index, self.index + 3])
+
+        def evidence(pts, _):
+            free = np.full(len(pts), .004)
+            free[:4] = [.0039, .004, .0039, .0001]
+            measured = np.full(len(pts), .010)
+            measured[3] = np.inf
+            return free, measured
+
+        with patch.object(parallax, '_votes', side_effect=lambda p, _: (None, np.full(len(p), 2))), \
+                patch.object(clearance, 'distances', side_effect=evidence), \
+                patch.object(clearance, 'outside_edge', side_effect=lambda p, _: np.zeros(len(p), bool)), \
+                patch.object(parallax, 'protected_edges', return_value=(np.arange(16) == 2)), \
+                patch.object(clearance, 'required_by_capture', side_effect=lambda *a: np.zeros(len(a[-1]), bool)), \
+                patch.object(parallax, 'supported_faces', side_effect=lambda p, *_: np.ones(len(p), bool)):
+            v, f = clearance.trim([], source, 1, 2, 100, None, [self.view(1.5)])
+            self.assertEqual(len(f), 16)
+            expected = parallax._quarter(parallax._quarter(points[source[1][1:]]))[1:]
+            np.testing.assert_array_equal(v[f[1:]], expected)

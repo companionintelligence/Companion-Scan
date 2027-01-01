@@ -476,9 +476,23 @@ face centre. Edges must be shorter than 10 mm. The worker spends only
 the remaining face budget, then checks the new faces and their expanded
 margins against the captured rays.
 
+After a foreground or edge repair passes validation, the worker casts
+the original unresolved pixels again. Only a measured surface more than
+55 mm in front of a finite hit can seed this pass. It reconstructs a
+one-pixel neighbourhood, rejects edges of 12 mm or longer and requires
+four independent camera positions to support each face centre. Three
+or fewer positions may disagree. Existing faces are excluded regardless
+of winding. Camera vetoes remove individual faces. Insufficient support or a failed [per-camera
+coverage check](../../tests/unit/python/test_open3d_completion.py) keeps
+the last verified surface. An overflow discards the residual pass rather
+than selecting the first cameras in the walk.
+
 The [edge pass](../../scripts/open3d_clearance.py) checks the opposite
 case. If two camera positions see through a provisional sweep face, the
-worker tests smaller pieces against nearby measurements. It keeps the
+worker tests smaller pieces against nearby measurements. A free ray
+closer to a piece’s centre than 40% of the nearest surface distance can
+propose a cut. More distant rays need directional evidence that the
+piece lies outside the edge. Both cases require a verified backdrop. It keeps the
 original triangle when a new corner lacks support. It also checks the
 surface behind a proposed cut and restores pieces that protect measured
 depth. The [edge tests](../../tests/unit/python/test_open3d_clearance.py)

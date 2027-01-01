@@ -8,7 +8,13 @@ import open3d_detail as detail
 import open3d_sweep as sweep
 
 
-def _samples(mesh, layer, prefix, observations, *, gaps=None):
+def _project(pose, lens, y, x):
+    fx, fy, cx, cy = lens
+    camera = np.column_stack(((x + .5 - cx) / fx, (cy - y - .5) / fy, -np.ones(len(x))))
+    return camera @ pose[:3, :3].T
+
+
+def _samples(mesh, layer, prefix, observations, *, gaps=None, residuals=None):
     """One pixel of context around observed foreground residuals, with no extrapolation."""
     nearby = cKDTree(layer.mean(axis=1))
     # Any seed within 18 cm of a layer centroid must be in this expanded
@@ -19,13 +25,12 @@ def _samples(mesh, layer, prefix, observations, *, gaps=None):
     # view. Keep such samples separately, so they cannot seed the first
     # fit, crowd out its samples or change its triangulation.
     adjacent = []
-    count = side_count = gap_count = 0
+    count = side_count = gap_count = residual_count = 0
     points, seeds, eyes = [], [], []
-    for depth, pose, fx, fy, cx, cy in observations:
+    for frame, (depth, pose, fx, fy, cx, cy) in enumerate(observations):
         y, x = np.nonzero((depth > .1) & (depth < 3.8))
         origin = pose[:3, 3]
-        pixels = np.column_stack(((x + .5 - cx) / fx, (cy - y - .5) / fy, -np.ones(len(x))))
-        direction = pixels @ pose[:3, :3].T
+        direction = _project(pose, (fx, fy, cx, cy), y, x)
         xyz = origin + direction * depth[y, x, None]
         valid = xyz[:, 1] > origin[1] + .1
         for axis in range(3):
@@ -40,6 +45,15 @@ def _samples(mesh, layer, prefix, observations, *, gaps=None):
         # A valid measured point can land just beyond the mesh silhouette.
         # Store it separately. It must never seed or displace a primary fit.
         indices = np.flatnonzero(valid)
+        # Preserve pixel indices only. Once the original fits are complete,
+        # a sparse recast separates resolved rays from residual foreground.
+        if residuals is not None and residual_count <= 65536:
+            ids_near = indices[closer]
+            residual_count += len(ids_near)
+            if residual_count > 65536:
+                residuals.clear()
+            elif len(ids_near):
+                residuals.append((frame, y[ids_near], x[ids_near]))
         if gaps is not None and gap_count <= 65536:
             missing = indices[np.isposinf(hit)]
             if len(missing):
@@ -74,6 +88,10 @@ def _samples(mesh, layer, prefix, observations, *, gaps=None):
         size = int(near.sum())
         count += size
         if count > 65536:
+            # The camera walk was truncated. Do not revisit a biased
+            # prefix if trimming independently produces a valid mesh.
+            if residuals is not None:
+                residuals.clear()
             return None
         points.append(xyz[near])
         seeds.append(mask[y[near], x[near]])
@@ -140,6 +158,12 @@ def _continuation(samples, adjacent, original):
 def _novel(triangles, original):
     # A sample can also be part of a first-pass pixel's neighbourhood.
     # De-duplicate by vertex identity, independent of winding.
+    if len(original) >= 32768:
+        # A duplicate has to share the first corner's X coordinate, even
+        # after cyclic permutations. Compare at the precision used by fit.
+        # This cheap necessary condition only narrows the exact check below.
+        shared = np.isin(original[:, 0, 0].astype('f4'), triangles[:, :, 0].astype('f4'))
+        original = original[shared]
     _, faces = sweep.fit(np.concatenate((original, triangles)))
     _, first = np.unique(np.sort(faces, axis=1), axis=0, return_index=True)
     return triangles[first[first >= len(original)] - len(original)]
@@ -228,7 +252,7 @@ def _clip_supported(mesh, patches, groups, support, observed, *, extension):
     return sweep.clip_return_patches(patches, checks, observed, subdivide=False)
 
 
-def refine(groups, proposal, prefix, max_faces, support, observations, *, pending=None):
+def refine(groups, proposal, prefix, max_faces, support, observations, *, pending=None, residuals=None):
     """Append supported facets, falling back one layer at a time."""
     v, f = proposal
     budget = min(65536, max_faces - len(f))
@@ -237,7 +261,7 @@ def refine(groups, proposal, prefix, max_faces, support, observations, *, pendin
         return proposal
     mesh = detail.scene(v, f)
     gaps = [] if pending is not None else None
-    gathered = _samples(mesh, v[f[prefix:]], prefix, observations, gaps=gaps)
+    gathered = _samples(mesh, v[f[prefix:]], prefix, observations, gaps=gaps, residuals=residuals)
     if gathered is None:
         return proposal
     samples, adjacent = gathered
@@ -279,3 +303,79 @@ def seal_gaps(groups, result, max_faces, support, observations, pending):
         return result
     sealed = sweep.extend(*result, fill)
     return sealed if len(sealed[0]) <= 750000 else result
+
+
+def _revisit_samples(mesh, observations, residuals, nearby):
+    """Recast only unresolved camera pixels and collect one pixel of context."""
+    count = 0
+    batches = []
+    offsets = np.indices((3, 3)).reshape(2, 9) - 1
+    for frame, y, x in residuals:
+        depth, pose, *lens = observations[frame]
+        origin = pose[:3, 3]
+        direction = _project(pose, lens, y, x)
+        hit, _ = sweep.cast(mesh, np.column_stack((np.broadcast_to(origin, direction.shape), direction)))
+        use = np.isfinite(hit) & (hit - depth[y, x] > .055)
+        if not use.any():
+            continue
+        y, x = y[use], x[use]
+        # Clip the neighbourhood to the image, keeping row-major order.
+        h, w = depth.shape
+        yy = np.clip(y[:, None] + offsets[0], 0, h - 1)
+        xx = np.clip(x[:, None] + offsets[1], 0, w - 1)
+        pixels = np.unique(yy * w + xx)
+        rows, cols = np.divmod(pixels, w)
+        z = depth[rows, cols]
+        valid = (z > .1) & (z < 3.8)
+        positions = origin + _project(pose, lens, rows[valid], cols[valid]) * z[valid, None]
+        seeds = np.isin(pixels[valid], y * w + x)
+        count += len(positions)
+        if count > 131072:
+            return None
+        batches.append((positions, seeds, np.broadcast_to(origin, positions.shape)))
+    if not batches:
+        return None
+    xyz = np.vstack([row[0] for row in batches])
+    seeds = np.concatenate([row[1] for row in batches])
+    eyes = np.vstack([row[2] for row in batches])
+    seeds[seeds] = np.isfinite(nearby.query(xyz[seeds], distance_upper_bound=.10)[0])
+    if not seeds.any():
+        return None
+    close = np.isfinite(cKDTree(xyz[seeds]).query(xyz, distance_upper_bound=.015)[0])
+    if close.sum() > 98304:
+        return None
+    return xyz[close], seeds[close], eyes[close]
+
+
+def revisit(groups, result, prefix, max_faces, support, observations, residuals):
+    """Reconcile remaining measured foreground with the final accepted surface."""
+    from open3d_parallax import _votes
+
+    v, f = result
+    budget = min(max_faces - len(f), 24576)
+    if not residuals or budget <= 0 or not 0 <= prefix < len(f) or len(f) - prefix > 250000:
+        return result
+    mesh = detail.scene(v, f)
+    layer = v[f[prefix:]]
+    samples = _revisit_samples(mesh, observations, residuals, cKDTree(layer.mean(1)))
+    if samples is None:
+        return result
+    faces = _connect(*samples)
+    if faces is None or len(faces) > 98304:
+        return result
+    span = np.linalg.norm(faces - np.roll(faces, 1, axis=1), axis=2).max(1)
+    faces = faces[span < .012]
+    if not len(faces):
+        return result
+    agree, through = _votes(faces.mean(1), observations)
+    faces = faces[(agree >= 4) & (through <= 3)]
+    if not len(faces):
+        return result
+    faces = _novel(faces, layer)
+    if not 0 < len(faces) <= budget:
+        return result
+    faces = _clip_supported(mesh, faces, groups, support, samples[0], extension=True)
+    if faces is None or not len(faces):
+        return result
+    updated = sweep.extend(v, f, faces)
+    return updated if len(updated[0]) <= 750000 else result
