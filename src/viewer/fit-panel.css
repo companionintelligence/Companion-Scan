@@ -42,3 +42,4 @@
 .page-viewer #surface-fit .fit-design input::file-selector-button { height: 44px; padding-inline: 12px; }
 .page-viewer #surface-fit .fit-guide .ci-input { min-height: 44px; min-width: 0; width: 100%; }
 .page-viewer #surface-fit .fit-guide + .fit-guide { border-top: 0; padding-top: 0; }
+.page-viewer #surface-fit .fit-guide .ed-say:empty { display: none; }

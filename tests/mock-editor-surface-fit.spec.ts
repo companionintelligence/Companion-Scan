@@ -5,11 +5,11 @@ import { Document, NodeIO, Primitive } from '@gltf-transform/core'
 import { join } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { homePlace, homeWorld, openSampleHome, sampleHome } from './support/sample-home'
-import { openScanPanel, openRightPanel } from './support/editor-page'
+import { askPage, openAsk, openScanPanel, openRightPanel } from './support/editor-page'
 
 test.use({ serviceWorkers: 'block', viewport: { width: 1440, height: 960 }, reducedMotion: 'reduce' })
 
-async function room(planes = true): Promise<Buffer> {
+async function room(planes = true, ceiling = false): Promise<Buffer> {
   const doc = new Document()
   const buffer = doc.createBuffer()
   const scene = doc.createScene()
@@ -23,6 +23,7 @@ async function room(planes = true): Promise<Buffer> {
   plane('floor', [-2,0,-1.5, -2,0,1.5, 2,0,1.5, 2,0,-1.5])
   plane('wall', [-2,0,-1.5, 2,0,-1.5, 2,2.4,-1.5, -2,2.4,-1.5])
   plane('wall', [-2,0,-1.5, -2,2.4,-1.5, -2,2.4,1.5, -2,0,1.5])
+  if (ceiling) plane('ceiling', [-2,2.4,-1.5, -2,2.4,1.5, 2,2.4,1.5, 2,2.4,-1.5])
   const dots: number[] = []
   for (let x = -100; x <= 100; x += 2) {
     for (let z = -75; z <= 75; z += 2) dots.push(x / 50, 0, z / 50)
@@ -36,11 +37,11 @@ async function room(planes = true): Promise<Buffer> {
   return Buffer.from(await new NodeIO().writeBinary(doc))
 }
 
-async function inspect(page: Page, scaleKind = 'metric', planes = true) {
+async function inspect(page: Page, scaleKind = 'metric', planes = true, ceiling = false) {
   const scans = homeWorld().scans as Record<string, unknown>[]
   for (const scan of scans) scan.scaleKind = scaleKind
   const { writes } = await sampleHome(page, { world: { scans } })
-  const body = await room(planes)
+  const body = await room(planes, ceiling)
   await page.route('**/scans/s-kitchen.glb', route => route.fulfill({ contentType: 'model/gltf-binary', body }))
   await openSampleHome(page)
   await openScanPanel(page, { room: 'Kitchen' })
@@ -115,6 +116,8 @@ if (directory) for (const name of rooms) test('recorded simulator ' + name + ' c
   await expect(page.locator('#room-plates button')).toHaveCount(1)
   await openScanPanel(page, { room: title })
   const panel = page.locator('#surface-fit')
+  const warning = page.locator('#strip-live button')
+  if (await warning.isVisible()) await warning.click()
   await page.screenshot({ path: test.info().outputPath(name + '-before.png') })
   await panel.locator(':scope > summary').click()
   await expect(panel).toContainText('Registered depth')
@@ -127,6 +130,21 @@ if (directory) for (const name of rooms) test('recorded simulator ' + name + ' c
   await page.screenshot({ path: test.info().outputPath(name + '-gaps.png') })
   await panel.getByRole('button', { name: 'Show target' }).click()
   await page.screenshot({ path: test.info().outputPath(name + '-target.png') })
+  await panel.getByRole('button', {name:'Whole scan'}).click()
+  await panel.getByRole('button', {name:'Create room draft'}).click()
+  await expect(panel).toContainText('Adjust connected room')
+  await panel.getByLabel('Offset in millimetres').fill('50')
+  await panel.getByRole('button', {name:'Preview', exact:true}).click()
+  await expect(panel).toContainText('wall 1 +50 mm')
+  await expect(panel).toContainText('supported design area')
+  await panel.locator('.fit-results').scrollIntoViewIfNeeded()
+  if (await warning.isVisible()) await warning.click()
+  await page.screenshot({ path: test.info().outputPath(name + '-joined.png') })
+  const download = page.waitForEvent('download')
+  await panel.getByRole('button', {name:'Save OBJ'}).click()
+  const obj = await download
+  expect(obj.suggestedFilename()).toBe('draft-scan.obj')
+  await obj.saveAs(test.info().outputPath(name + '-joined.obj'))
   expect(writes).toEqual([])
 })
 
@@ -227,4 +245,95 @@ test('metric observations without room planes can still check and remove a local
   await expect(panel).toContainText('No room planes')
   await expect(panel.locator('.fit-row')).toHaveCount(0)
   expect(writes).toHaveLength(0)
+})
+
+test('Ask previews a connected draft locally with separate proposal, review, verification and reset', async ({ page }) => {
+  const { panel, writes } = await inspect(page, 'metric', true, true)
+  await expect(panel).toContainText('Create room draft')
+  let calls = 0
+  await page.route('**/worlds/*/ask', route => {
+    calls++
+    return route.fulfill({ json: {answer:'Unexpected Hub request'} })
+  })
+  const chat = askPage(page)
+  const ask = async (question:string) => {
+    if (!await chat.isVisible()) await openAsk(page)
+    const prompt = chat.getByRole('textbox', {name:'Question'})
+    await prompt.fill(question)
+    await prompt.press('Enter')
+  }
+  await ask('Create a room draft')
+  await chat.getByRole('button', {name:'Review room draft'}).click()
+  await expect(panel).toContainText('Adjust connected room')
+  const offset = panel.getByLabel('Offset in millimetres')
+  await ask('Move wall 1 out by 5 cm')
+  const proposal = chat.getByRole('button', {name:'Review offset'})
+  await expect(proposal).toBeVisible()
+  await expect(offset).toHaveValue('0')
+  await page.screenshot({path:test.info().outputPath('proposal.png')})
+  await proposal.click()
+  await expect(offset).toHaveValue('50')
+  await expect(panel).not.toContainText('supported design area')
+  await expect(panel.getByRole('button', {name:'Save OBJ'})).toBeDisabled()
+  await panel.getByRole('button', {name:'Preview', exact:true}).click()
+  await expect(panel).toContainText('wall 1 +50 mm')
+  await expect(panel).toContainText('supported design area')
+  await ask('Verify my draft')
+  await expect(chat).toContainText('I compared the preview')
+  await expect(chat).toContainText('supported design area')
+  await page.screenshot({path:test.info().outputPath('verification.png')})
+  const download = page.waitForEvent('download')
+  await panel.getByRole('button', {name:'Save OBJ'}).click()
+  const file = await download
+  expect(file.suggestedFilename()).toBe('draft-scan.obj')
+  const text = await readFile(await file.path(), 'utf8')
+  expect(text.match(/^v /gm)).toHaveLength(8)
+  expect(text.match(/^f /gm)).toHaveLength(12)
+  expect(text).toContain('-1.55')
+  await ask('Reset draft')
+  await chat.getByRole('button', {name:'Reset draft'}).click()
+  await expect(offset).toHaveValue('0')
+  await expect(panel).toContainText('Original')
+  await expect(panel).not.toContainText('supported design area')
+  await ask('Move the ceiling down by 10 cm')
+  const newest = chat.getByRole('button', {name:'Review offset'}).last()
+  await expect(chat).toContainText('100 mm inward')
+  await offset.fill('25')
+  await newest.click()
+  await expect(offset).toHaveValue('25')
+  await expect(panel.getByLabel('Design group')).toHaveValue('1')
+  expect(calls).toBe(0)
+  expect(writes).toEqual([])
+})
+
+test('connected export respects the current Place frame for a CADground handoff', async ({page}) => {
+  const world = homeWorld()
+  const scans = world.scans as Record<string, unknown>[]
+  const frame = { method:'two-point-ground', frameId:'home-ref', separationM:1 }
+  for (const scan of scans) Object.assign(scan, {
+    scaleKind:'metric', calibrationMethod:frame.method, calibrationFrameId:frame.frameId,
+    calibrationCheckedBy:'constellation', calibrationFitPointsUsed:3, calibrationFitRmsM:.01, placementSource:'place-frame',
+  })
+  const { writes } = await sampleHome(page, {world:{scans}})
+  const place = {...homePlace(), spatialFrame:frame}
+  await page.route('**/projects', route => route.fulfill({json:[place]}))
+  await page.route('**/projects/home', route => route.fulfill({json:place}))
+  const body = await room(true,true)
+  await page.route('**/scans/s-kitchen.glb', route => route.fulfill({contentType:'model/gltf-binary', body}))
+  await openSampleHome(page)
+  await openScanPanel(page, {room:'Kitchen'})
+  const panel = page.locator('#surface-fit')
+  await panel.locator(':scope > summary').click()
+  await panel.getByRole('button', {name:'Create room draft'}).click()
+  await expect(panel).toContainText('Place coordinates')
+  const save = page.waitForEvent('download')
+  await panel.getByRole('button', {name:'Save OBJ'}).click()
+  const obj = await save
+  expect(obj.suggestedFilename()).toBe('draft-place.obj')
+  const text = await readFile(await obj.path(), 'utf8')
+  const x = text.split('\n').filter(line => line.startsWith('v ')).map(line => Number(line.split(' ')[1]))
+  expect(x).toHaveLength(8)
+  expect(Math.min(...x)).toBeCloseTo(2.2, 5)
+  expect(Math.max(...x)).toBeCloseTo(6.2, 5)
+  expect(writes).toEqual([])
 })

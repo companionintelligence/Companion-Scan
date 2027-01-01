@@ -20,6 +20,16 @@ The [input checks](../../tests/unit/node/fit_source.test.ts) require metric scal
 
 The [reader checks](../../tests/unit/node/surface_fit.test.ts) cover a 2 MiB limit, up to 4,096 triangles and geometry-only import. [Draft tests](../../tests/unit/node/fit_design_offset.test.ts) cover the single-group offset and export. The [browser replay](../../tests/mock-editor-surface-fit.spec.ts) checks that comparison stays local and the exported draft contains numeric geometry.
 
+## Make a connected room draft
+
+With one metric scan selected, open **Surface check**. When the walk includes one level floor with a simple closed perimeter and one level ceiling, choose **Create room draft** or ask Companion “Create a room draft” and choose **Review room draft**. The editor derives upright walls from the perimeter and fills openings. This is a design assumption. It cannot confirm wall thickness, openings, hidden structure or real clearances.
+
+1. Select a wall, floor or ceiling, or ask “Move wall 1 out by 5 cm” or “Move the ceiling down by 10 mm”. **Review offset** fills the form. Read the signed distance and choose **Preview** to change the local draft. Positive means outward. Changing groups resets the previous preview.
+2. Ask “Verify my draft” or “Did that help?” to compare recorded points and sampled design area at the **same** tolerance. A worse fit can be intentional for a proposed design. Check **Show only issues** to inspect where the two disagree.
+3. Choose **Reset** or ask “Reset draft” and confirm. Choose **Save OBJ** to download the current draft. Use the frame shown beside the controls. A saved, eligible alignment enables Place coordinates for CADground. Otherwise, use the scan frame only. **Use room planes** discards the draft. Closing the check or changing walks also discards it.
+
+These are [local commands](../../tests/unit/node/design_command.test.ts). A [browser replay](../../tests/mock-editor-surface-fit.spec.ts) checks that they make no Ask request, cannot apply an old proposal after a manual change and leave the saved scan untouched. Ordinary questions still use the configured assistant. [Joint tests](../../tests/unit/node/room_draft.test.ts) check seams on oblique and concave rooms and refuse crossing walls. Imported OBJ groups stay independent even if the file was once a connected draft.
+
 ## Guide a fresh view
 
 In a metric web camera or WebXR walk with registered depth, start the guide. The [patch tests](../../tests/unit/node/rescan_patches.test.ts) cover a coherent near-frontal discrepancy across nine cells, pending uploads and out-of-order acknowledgements. Follow the reticle to the same patch from a different angle when there is room to move. A fresh, focused 5 × 5 depth window must agree with the plane within 30 mm to verify that discrepancy. The [camera and XR replay](../../tests/mock-rescan-patches.spec.ts) keeps the issue open for a repeated angle or a second inconsistent observation. A saved editor target is historical. Start a new live check after relocalizing.
@@ -35,7 +45,11 @@ do
   node tests/support/simulator-fit-glb.mjs "$ROOMS" "$RGBD" "$FUSED" "$SCAN_FIT_ROOMS_DIR" "$room" || exit 1
 done
 node tests/support/simulator-fit-mcp.mjs "$SCAN_FIT_ROOMS_DIR"
-node_modules/.bin/playwright test --project=chromium-mock tests/mock-editor-surface-fit.spec.ts
+UI_OUTPUT="$(mktemp -d)"
+node_modules/.bin/playwright test --project=chromium-mock tests/mock-editor-surface-fit.spec.ts --output "$UI_OUTPUT"
+node tests/support/room-draft-replay.mjs "$SCAN_FIT_ROOMS_DIR"
+# Optional, using a trusted local build of CADground 0.5.0
+node tests/support/room-draft-replay.mjs "$SCAN_FIT_ROOMS_DIR" "$CADGROUND_PACKAGE" "$UI_OUTPUT"
 node_modules/.bin/playwright test --project=chromium-mock --project=webkit-rescan tests/mock-rescan-patches.spec.ts
 ```
 

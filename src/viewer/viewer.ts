@@ -1230,6 +1230,7 @@ async function ensureSplat4DLayer(scanId: string, scan: ScanManifest) {
 const scanDetectLayers = new Map<string, ScanDetectLayer>()
 let scanDetectVisible = false
 const fitPanel = mountFitPanel(document.querySelector<HTMLDetailsElement>('#surface-fit')!, {
+  reveal: () => panels.setRight(true),
   placeMatrix: () => {
     const scan = world?.scans.find(s => s.scanId === selectedScanId)
     const loaded = scan && loadedScans.get(scan.scanId)
@@ -14542,7 +14543,7 @@ if (solvedSplatId) {
       // The app's own words for somebody in danger, and for whether this is a person, come before any model's.
       const plain = urgentReply(question)?.response ?? honestReply(question)
       if (plain) return { answer: plain, local: true, source: 'On this device' }
-      const command = edits.command(question)
+      const command = fitPanel.command(question) ?? edits.command(question)
       if (command) return command
       const reply = await askScene({ ...scene, token: accessToken }, question, history, signal, undefined,
         scene.allowModels ? modelId : undefined).catch((error: unknown) => {
@@ -14572,6 +14573,8 @@ if (solvedSplatId) {
       return true
     },
     onAction: id => {
+      if (id.startsWith('draft:') && (!target() || busy() || !fitPanel.act(id)))
+        say({ kind:'info', message:'This draft request has expired. Check the selected scan and ask again.' })
       if (id.startsWith('editor:')) edits.act(id)
       if (id === 'plan') setPlan(true)
       if (id === 'things' || id === 'photos') switchSidebarTab(id)
