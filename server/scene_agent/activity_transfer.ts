@@ -6,11 +6,13 @@ import type { PlaceArea, WorldProject } from '../../src/world/types.ts'
 import { oneLine } from '../agent_mcp/answer_contract.ts'
 import { comparable } from '../agent_mcp/nearby_memory.ts'
 import type { ScanInput } from '../agent_mcp/place_facts.ts'
+import type { Observed, Recorded } from '../../src/viewer/twin/types.ts'
 import { savedSightings } from './saved_sightings.ts'
 
 const scanId = z.string().min(1).max(256)
 export const activityRequest = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('list'), scanId }),
+  z.strictObject({ action: z.literal('twin'), scanId }),
   z.strictObject({
     action: z.literal('confirm'), scanId, reference: z.string().regex(/^[0-9a-f]{32}$/),
     includePosition: z.boolean(), confirmed: z.literal(true),
@@ -49,6 +51,33 @@ export function activitySelection(world: WorldProject, subject: string, input: S
   })
   if (!choices.length || choices.length > 200) return null
   if (query.action === 'list') return { ...about, choices: choices.map(({ row: _, ...item }) => item) }
+  if (query.action === 'twin') {
+    // Keep prototypes out of the visit/revision ledger. Never choose between competing sightings.
+    const pick = (pattern: RegExp) => {
+      const matches = choices.filter(c => pattern.test(c.label))
+      if (matches.length !== 1) return
+      const { row, canLocate, reference } = matches[0]!
+      const point = row.point
+      if (!canLocate || !point || point.accuracyM == null || point.accuracyM > 10 ||
+          point.xyz.length !== 3 || point.xyz.some(n => Math.abs(n) > 1000)) return
+      const item: Recorded = {
+        objectId: id('twin-object-v1', world.worldId, subject, row.objectId),
+        positionM: [point.xyz[0]!, point.xyz[1]!, point.xyz[2]!], accuracyM: point.accuracyM,
+      }
+      return { item, reference }
+    }
+    const table = pick(/^(dining )?table$/i)
+    const chair = pick(/^chair$/i)
+    const book = pick(/^(library )?book$/i)
+    if (!book || !chair || !table || about.roomName.length > 120 ||
+        /[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(about.roomName)) return null
+    const twinSource: Observed = {
+      sourceId: id('twin-source-v1', world.worldId, subject, scan.scanId, scan.calibrationFrameId, book, chair, table),
+      roomName: about.roomName, observedAt: about.observedAt, simulated,
+      objects: { book: book.item, chair: chair.item, table: table.item },
+    }
+    return { twinSource }
+  }
   const choice = choices.find(item => item.reference === query.reference)
   if (!choice || (query.includePosition && !choice.canLocate)) return null
   const { observation, point } = choice.row

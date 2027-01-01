@@ -7,6 +7,7 @@ import { h, iconEl } from '../ui/fp/dom.ts'
 import { readWhoAmI } from '../ui/account-chip.ts'
 import { compareRefused } from './visit-access.ts'
 import { rememberSighting } from './activity-transfer.ts'
+import { privateTwin } from './twin/panel.ts'
 import { transferControl } from './visit-transfer.ts'
 import { homeHistoryControls } from './home-history.ts'
 import { visitExport } from './visit-export.ts'
@@ -102,6 +103,7 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
   ])
   panel.prepend(fold)
   const refreshActivity = rememberSighting(panel, host.scene, host.highlight)
+  const refreshTwin = privateTwin(panel, host.scene)
   let key: string | undefined
   let visits: Visit[] = []
   let dates: Visit[] = []
@@ -197,6 +199,7 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
         return true
       })
     refreshActivity(visits.map(option))
+    refreshTwin(visits.map(option))
     later.replaceChildren(...visits.filter(b => previous(b).length > 0).map(option))
     earlier.replaceChildren()
     chooseEarlier()

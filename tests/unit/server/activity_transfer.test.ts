@@ -38,9 +38,27 @@ test('single sighting binds the recording account, version, position consent and
   const choices = response.json<{choices: {label:string; reference:string; canLocate:boolean}[]}>().choices
   const book = choices.find(c => c.label.toLowerCase() === 'book')!
   assert.ok(book?.canLocate, response.text)
+  const preview = { ...list, action: 'twin' }
+  const before = await readFile(file, 'utf8')
+  const twin = await server.post(route, preview, auth)
+  assert.equal(twin.status, 200, twin.text)
+  assert.doesNotMatch(twin.text, /private|secret|walk-|\.jpg|@|glb|frame-1|"lat"|1800000000|proposed|inferred|project-place/i)
+  assert.equal(twin.headers.get('cache-control'), 'private, no-store')
+  const { twinSource } = JSON.parse(twin.text)
+  assert.match(twinSource.sourceId, /^[a-f0-9]{32}$/)
+  assert.equal(twinSource.simulated, true)
+  assert.deepEqual(twinSource.objects.book.positionM, [3,0.45,0])
+  assert.deepEqual(twinSource.objects.table.positionM, [2,0.45,2])
+  assert.equal(twinSource.objects.chair.accuracyM, 0.06)
+  assert.equal((await server.post(route, preview, auth)).text, twin.text)
+  assert.equal(await readFile(file, 'utf8'), before)
+  assert.equal((await server.post(route, {...preview, positionM:[3,2,1]}, auth)).status, 400)
+  assert.equal((await server.post(route + '?token=other', preview, auth)).status, 400)
   const choice = { ...list, action: 'confirm', confirmed: true, reference: book.reference, includePosition: false }
   for (const bearer of [await companionSession(other), tokens.owner, tokens.editor]) {
-    if (bearer) assert.ok([401,403,409].includes((await server.post(route, choice, {bearer})).status))
+    for (const request of [choice, preview]) {
+      if (bearer) assert.ok([401,403,409].includes((await server.post(route, request, {bearer})).status))
+    }
   }
   assert.equal((await server.post(route + '?token=owner', choice, auth)).status, 400)
   for (const extra of [{confirmed:false}, {earth:true}, {label:'x'}, {photos:true}, {simulated:false}]) {
@@ -77,6 +95,13 @@ test('single sighting binds the recording account, version, position consent and
   for (const patch of [{owner:null}, {capturedAt:undefined}, {simulated:false}, {detections:[]}]) {
     await writeFile(source, JSON.stringify({ ...record, ...patch }))
     assert.equal((await server.post(route, choice, auth)).status, 409)
+    const retry = await server.post(route, preview, auth)
+    if ('simulated' in patch) {
+      assert.equal(retry.status, 200)
+      const current = JSON.parse(retry.text).twinSource
+      assert.equal(current.simulated, false)
+      assert.notEqual(current.sourceId, twinSource.sourceId)
+    } else assert.equal(retry.status, 409)
   }
 })
 
@@ -89,6 +114,7 @@ test('unknown origin stays unknown and unverified placements cannot accompany on
   const result = activitySelection(world, 'self', input, [area], list)
   assert.ok(result && 'choices' in result)
   assert.equal(result.simulated, null)
+  assert.equal(activitySelection(world, 'self', input, [area], {...list, action:'twin'}), null)
   const confirm = {action:'confirm' as const, confirmed:true as const, scanId:list.scanId, includePosition:true,
     reference:result.choices[0]!.reference}
   assert.equal(activitySelection(world, 'self', input, [area], confirm), null)
