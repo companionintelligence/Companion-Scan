@@ -352,6 +352,43 @@ def _adaptive_tips(triangles, clearance, observations):
     return ids[ok], mask, widths[ok]
 
 
+def _rim_evidence(points, observations, *, minimum=.001, directional=False):
+    """Require independent through views and a closer passing ray than surface."""
+    _, through = parallax._votes(points, observations)
+    valid = through >= 3
+    if valid.any():
+        free, surface = distances(points[valid], observations)
+        valid[valid] = np.isfinite(surface) & (surface > minimum) & (surface > 1.25 * free)
+    if directional and valid.any():
+        valid[valid] = outside_edge(points[valid], observations)
+    return valid
+
+
+def _fine_tips(triangles, clearance, observations, previous):
+    """Fit small silhouettes only where a ray separates the edge from its support."""
+    ids, mask, widths = previous
+    selected = np.isfinite(clearance) & (clearance >= .0005)
+    selected[ids] = False
+    pending = np.flatnonzero(selected.any(1) & ~selected.all(1))
+    if not 0 < len(pending) <= 8192:
+        return previous
+    cut = selected[pending]
+    front, delta = _section(triangles[pending], cut)
+    length = np.linalg.norm(delta, axis=1)
+    radius = np.where(cut, clearance[pending], np.inf).min(1)
+    # Limit each median to one local sample radius and a quarter of
+    # the parent. The two flanks still go through the full capture veto.
+    amount = np.minimum(.25, radius / np.maximum(length, 1e-7))
+    probe = front + delta * (amount[:, None] / 3)
+    ok = (length > 1e-7) & _rim_evidence(probe, observations, minimum=.0005, directional=True)
+    additions = pending[ok]
+    if not len(additions):
+        return previous
+    combined = mask.copy()
+    combined[additions] = cut[ok]
+    return np.r_[ids, additions], combined, np.r_[widths, amount[ok]]
+
+
 def _lateral_probes(faces, mask, widths):
     """Probe both flanks and the middle of each adaptive cut."""
     edge, a, b, c, x, y = _cut_line(faces, mask, widths)
@@ -375,13 +412,36 @@ def _extensions(faces, mask, widths, observations):
     return valid, widened
 
 
+def _refine_widths(faces, mask, widths, observations):
+    """Choose one bounded proposal per fully backed cut before the joint veto."""
+    valid, proposed = _extensions(faces, mask, widths, observations)
+    if len(observations) < 3:
+        return valid, proposed
+    front, delta = _section(faces, mask)
+    # If doubling fails, try a shorter step with its own midpoint
+    # evidence. Only the originally confirmed cuts can move farther.
+    for candidates, limit, factor, fraction, directional in (
+        (~valid, .5, 1.5, .5, False),
+        (valid.copy(), 2 / 3, 3., 2 / 3, True),
+    ):
+        ids = np.flatnonzero(candidates)
+        if not len(ids):
+            continue
+        amount = np.minimum(limit, widths[ids] * factor)
+        probe = front[ids] + delta[ids] * (amount[:, None] * fraction)
+        ok = _rim_evidence(probe, observations, directional=directional)
+        proposed[ids[ok]] = amount[ok]
+        valid[ids[ok]] = True
+    return valid, proposed
+
+
 def _extend_backed(groups, v, stable, pieces, use, faces, mask, widths, complete,
                    support, observations, origins):
     """Try wider cuts together, keeping the previous split on every veto."""
     candidates = np.flatnonzero(complete)
     if not len(candidates):
         return
-    eligible, proposed = _extensions(faces[candidates], mask[candidates], widths[candidates], observations)
+    eligible, proposed = _refine_widths(faces[candidates], mask[candidates], widths[candidates], observations)
     ids = candidates[eligible]
     if not len(ids):
         return
@@ -458,6 +518,14 @@ def trim_corners(groups, proposal, start, witnessed, max_faces, support, observa
     # failed its clearance test. Keep both sets disjoint and validate their union once.
     clearance[ids] = 0
     extra, tips, adaptive = _adaptive_tips(triangles, clearance, observations)
+    # A fine correction must never displace an accepted coarser
+    # proposal merely by consuming its face or vertex allowance.
+    if len(ids) + len(extra) < 4096:
+        fine, refined, amounts = _fine_tips(triangles, clearance, observations, (extra, tips, adaptive))
+        count = len(ids) + len(fine)
+        singles = (corners[ids].sum(1) == 1).sum() + (refined[fine].sum(1) == 1).sum()
+        if count <= 4096 and len(f) + singles <= max_faces and len(v) + 5 * count <= 750000:
+            extra, tips, adaptive = fine, refined, amounts
     if len(ids) + len(extra) > 4096:
         extra, adaptive = extra[:0], adaptive[:0]
     if not len(ids) and not len(extra):

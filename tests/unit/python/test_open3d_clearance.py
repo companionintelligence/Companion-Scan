@@ -361,6 +361,51 @@ class ClearanceTests(unittest.TestCase):
             eligible, _ = clearance._extensions(faces, mask, widths, [large] * 4)
         self.assertFalse(eligible.any())
 
+    def test_rim_needs_distinct_views_finite_support_and_direction(self):
+        points = np.zeros((6, 3))
+        # Unseen, too close, ambiguous, on the occupied side, verified.
+        evidence = (np.array([0., 0., .0009, 0., .0002]),
+                    np.array([np.inf, .0005, .0011, .001, .001]))
+        with patch.object(parallax, '_votes', return_value=(None, np.array([2, 3, 3, 3, 3, 3]))), \
+                patch.object(clearance, 'distances', return_value=evidence) as distances, \
+                patch.object(clearance, 'outside_edge', return_value=np.array([False, True])) as side:
+            valid = clearance._rim_evidence(points, [], minimum=.0005, directional=True)
+        self.assertEqual(valid.tolist(), [False] * 5 + [True])
+        self.assertEqual(len(distances.call_args.args[0]), 5)
+        self.assertEqual(len(side.call_args.args[0]), 2)
+
+    def test_fine_tips_preserve_existing_cuts_and_bound_new_displacement(self):
+        faces = np.repeat(self.face[None], 5, axis=0)
+        faces[2] *= .001
+        faces[4] = 0
+        gaps = np.array([[.001, 0., 0.], [0., .0006, 0.], [.0006, .0006, 0.],
+                         [np.inf, .0004, 0.], [.0005, 0., 0.]])
+        previous = np.array([0]), gaps >= .001, np.array([.18])
+        with patch.object(clearance, '_rim_evidence', return_value=np.ones(3, bool)) as verify:
+            ids, mask, widths = clearance._fine_tips(faces, gaps, [], previous)
+        self.assertEqual(ids.tolist(), [0, 1, 2])
+        self.assertTrue(verify.call_args.kwargs['directional'])
+        self.assertFalse(previous[1][1].any())
+        self.assertEqual(mask[2].tolist(), [True, True, False])
+        self.assertEqual(widths[0], .18)
+        self.assertEqual(widths[2], .25)
+        _, delta = clearance._section(faces[ids], mask[ids])
+        self.assertAlmostEqual(np.linalg.norm(delta[1]) * widths[1], .0006)
+
+    def test_short_retry_cannot_unlock_a_larger_cut_in_the_same_pass(self):
+        faces = np.repeat(self.face[None], 4, axis=0)
+        mask = np.array([[True, False, False]] * 4)
+        widths = np.full(4, .25)
+        initial = np.array([False, False, True, True]), np.full(4, .5)
+        with patch.object(clearance, '_extensions', return_value=initial), \
+                patch.object(clearance, '_rim_evidence',
+                             side_effect=[np.array([True, False]), np.array([False, True])]) as check:
+            ok, amount = clearance._refine_widths(faces, mask, widths, [None] * 4)
+        self.assertEqual(ok.tolist(), [True, False, True, True])
+        np.testing.assert_allclose(amount[ok], [.375, .5, 2 / 3])
+        self.assertEqual([len(c.args[0]) for c in check.call_args_list], [2, 2])
+        self.assertTrue(check.call_args.kwargs['directional'])
+
     def test_joint_extension_retains_each_original_split_on_veto(self):
         faces = np.repeat(self.face[None], 5, axis=0)
         faces[:, :, 0] += np.arange(5)[:, None]
