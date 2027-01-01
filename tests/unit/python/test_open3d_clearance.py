@@ -319,12 +319,91 @@ class ClearanceTests(unittest.TestCase):
             # fixed-width correction takes precedence over the new one.
             evidence = [(np.zeros(2), np.array(measured))] + [(np.zeros(1), np.full(1, .002))] * 2
             with patch.object(clearance, 'distances', side_effect=evidence), \
-                    patch.object(clearance, '_backed_corners', side_effect=lambda v, f, t, o: np.ones(len(t), bool)), \
+                    patch.object(clearance, '_backed_corners', side_effect=lambda v, f, t, o, **kw: np.ones(len(t), bool)), \
                     patch.object(parallax, 'supported_faces', return_value=np.full(2, True)), \
                     patch.object(clearance, 'required_by_capture', return_value=np.array([False])):
                 v, f = clearance.trim_corners([], mesh, 0, witnessed, 4, None, rows)
             self.assertEqual(len(f), 4)
             np.testing.assert_array_equal(f[:2], mesh[1][expected:])
+
+    def test_complete_backdrop_excludes_partial_miss(self):
+        origins = np.column_stack((np.linspace(-.01, .01, 20), np.zeros((20, 2))))
+        # A single partially exposed parent may take the ordinary
+        # trim, but is never eligible to move a second time.
+        complete = np.zeros(2, bool)
+        def partial(mesh, points, reverse, path, *, veto_by_face, max_partial):
+            self.assertEqual(max_partial, 2)
+            veto_by_face[:] = False
+            missed = np.zeros(len(points), bool)
+            missed[reverse.reshape(2, 7)[1, 3]] = True
+            return missed
+        with patch.object(parallax, '_backdrop_misses', side_effect=partial):
+            ok = clearance._backed_corners(self.face * 4, self.index,
+                                          np.stack((self.face, self.face + [.1, 0, 0])),
+                                          origins, complete=complete)
+        self.assertEqual(ok.tolist(), [True, True])
+        self.assertEqual(complete.tolist(), [True, False])
+
+    def test_extension_needs_three_distinct_cameras_and_metric_clearance(self):
+        faces = np.repeat(self.face[None], 5, axis=0)
+        mask = np.array([[True, False, False]] * 5)
+        widths = np.array([.2, .3, .1, .1, .1])
+        free = np.array([.0002, .0002, .0002, .0002, .001])
+        measured = np.array([.002, .002, np.inf, .0009, .0012])
+        with patch.object(clearance, 'distances', return_value=(free, measured)), \
+                patch.object(parallax, '_votes', return_value=(None, np.full(5, 3))):
+            eligible, new = clearance._extensions(faces, mask, widths, [])
+        self.assertEqual(eligible.tolist(), [True, True, False, False, False])
+        np.testing.assert_allclose(new, [.4, .5, .2, .2, .2])
+        # Repeated frames at one position are a single through vote.
+        large = (np.full((100, 100), 2.), self.pose, 100, 100, 50, 50)
+        with patch.object(clearance, 'distances', return_value=(free, measured)):
+            eligible, _ = clearance._extensions(faces, mask, widths, [large] * 4)
+        self.assertFalse(eligible.any())
+
+    def test_joint_extension_retains_each_original_split_on_veto(self):
+        faces = np.repeat(self.face[None], 5, axis=0)
+        faces[:, :, 0] += np.arange(5)[:, None]
+        mask = np.array([[True, False, False], [True, True, False],
+                         [False, True, False], [False, False, True], [True, False, True]])
+        widths = np.full(5, .25)
+        pieces, use = clearance._corner_splits(faces, mask, widths)
+        previous = pieces.copy()
+        complete = np.array([True, True, False, True, True])
+        origins = np.zeros((4, 3))
+        def check(groups, v, f, trial, parents, *, cut_checks, cross_checks):
+            probes, eyes = cut_checks
+            np.testing.assert_array_equal(parents, faces[[0, 1, 4]])
+            self.assertEqual(len(trial), use.sum())
+            self.assertEqual(len(eyes), 9)
+            self.assertEqual(probes.shape[1], 3)
+            indexes, lateral = cross_checks
+            self.assertTrue(indexes.all())
+            self.assertEqual(lateral.shape, (3, 38, 3))
+            return np.array([False, True, False])
+        with patch.object(clearance, '_extensions', return_value=(np.ones(4, bool), np.full(4, .5))), \
+                patch.object(parallax, 'supported_faces',
+                             return_value=np.array([True, True, True, False, True, True])), \
+                patch.object(clearance, 'required_by_capture', side_effect=check):
+            clearance._extend_backed([], self.face, self.index, pieces, use, faces, mask,
+                                     widths, complete, None, [], origins)
+        expected, _ = clearance._corner_splits(faces, mask, np.where([1, 0, 0, 0, 1], .5, .25))
+        np.testing.assert_array_equal(pieces, expected)
+        np.testing.assert_array_equal(pieces[1:4], previous[1:4])
+
+    def test_extension_work_limit_keeps_accepted_cuts(self):
+        faces = np.repeat(self.face[None], 512, axis=0)
+        mask = np.array([[True, False, False]] * len(faces))
+        widths = np.full(len(faces), .25)
+        pieces, use = clearance._corner_splits(faces, mask, widths)
+        old = pieces.copy()
+        complete = np.ones(len(faces), bool)
+        with patch.object(clearance, '_extensions', return_value=(complete, widths * 2)), \
+                patch.object(parallax, 'supported_faces') as checked:
+            clearance._extend_backed([], self.face, self.index, pieces, use, faces, mask,
+                                     widths, complete, None, [], np.zeros((96, 3)))
+        checked.assert_not_called()
+        np.testing.assert_array_equal(pieces, old)
 
     def test_corner_recheck_uses_refined_surface_as_fallback(self):
         refined, split = (self.face, self.index), (self.face * 2, self.index)

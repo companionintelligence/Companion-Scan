@@ -297,7 +297,7 @@ def _interior_views(origins):
     return np.vstack((origins, .5 * (origins + center), center))
 
 
-def _backed_corners(v, stable, triangles, origins):
+def _backed_corners(v, stable, triangles, origins, *, complete=None):
     """Veto exposed edges from the measured walk and its interior."""
     from open3d_detail import scene, RAY_THREADS
     import open3d as o3d
@@ -315,7 +315,11 @@ def _backed_corners(v, stable, triangles, origins):
     unique, reverse = np.unique(probes.reshape(-1, 3), axis=0, return_inverse=True)
     # A whole missing facet vetoes the cut from any direction. Allow at
     # most two partial misses here. Check the cut itself separately.
-    parallax._backdrop_misses(mesh, unique, reverse, path, veto_by_face=veto, max_partial=2)
+    missed = parallax._backdrop_misses(mesh, unique, reverse, path, veto_by_face=veto, max_partial=2)
+    if complete is not None:
+        # Even one partial miss bars further movement. A vetoed parent
+        # may have left the active set early, so never count it as clear.
+        complete[:] = ~veto & ~missed[reverse.reshape(-1, 7)].any(1)
     return ~veto
 
 
@@ -355,6 +359,61 @@ def _lateral_probes(faces, mask, widths):
     right = np.where(edge[:, None], c, a)
     return np.stack([((1 - k) * left + k * right) * (1 - t) + ((1 - k) * x + k * y) * t
                      for k in (.2, .5, .8) for t in (.2, .6, .9)], axis=1)
+
+
+def _extensions(faces, mask, widths, observations):
+    """Move at most one more cut width, never beyond the midpoint."""
+    widened = np.minimum(2 * widths, .5)
+    front, delta = _section(faces, mask)
+    probes = front + delta * (.5 * widened[:, None])
+    free, measured = distances(probes, observations)
+    _, through = parallax._votes(probes, observations)
+    # The original tip and its interior already passed. Require fresh
+    # spatial evidence at the midpoint of the proposed wider strip.
+    valid = ((through >= 3) & np.isfinite(measured) & (measured >= .001)
+             & (measured > 1.25 * free) & (widened > widths))
+    return valid, widened
+
+
+def _extend_backed(groups, v, stable, pieces, use, faces, mask, widths, complete,
+                   support, observations, origins):
+    """Try wider cuts together, keeping the previous split on every veto."""
+    candidates = np.flatnonzero(complete)
+    if not len(candidates):
+        return
+    eligible, proposed = _extensions(faces[candidates], mask[candidates], widths[candidates], observations)
+    ids = candidates[eligible]
+    if not len(ids):
+        return
+    eyes = _interior_views(origins)
+    # Bound the additional work independently of the main trimming pass.
+    if len(ids) * len(eyes) * 41 > 2_000_000:
+        return
+    enlarged = proposed[eligible]
+    replacement, active = _corner_splits(faces[ids], mask[ids], enlarged)
+    valid = np.ones_like(active)
+    valid[active] = parallax.supported_faces(replacement[active], support, groups[:2])
+    ok = valid.all(1)
+    if not ok.any():
+        return
+    ids = ids[ok]
+    enlarged = enlarged[ok]
+    trial = pieces.copy()
+    trial[ids] = replacement[ok]
+    # Sample the whole strip, including the flanks of the original
+    # cut. Probing only the new boundary can miss an opening in between.
+    front, delta = _section(faces[ids], mask[ids])
+    steps = np.linspace(.05, 1., 20)
+    probes = front[:, None] + delta[:, None] * (enlarged[:, None, None] * steps[None, :, None])
+    checks = np.concatenate((probes,
+                             _lateral_probes(faces[ids], mask[ids], widths[ids]),
+                             _lateral_probes(faces[ids], mask[ids], enlarged)), axis=1)
+    # Keep all three original median tests, even when the new spacing
+    # no longer lands on them. The 38 extra probes only need a positive hit.
+    prior = np.stack([front + delta * (widths[ids, None] * t) for t in (.60, .72, .90)], axis=1)
+    veto = required_by_capture(groups, v, stable, trial[use], faces[ids], cut_checks=(prior, eyes),
+                               cross_checks=(np.ones(len(ids), bool), checks))
+    pieces[ids[~veto]] = trial[ids[~veto]]
 
 
 def trim_corners(groups, proposal, start, witnessed, max_faces, support, observations):
@@ -407,12 +466,15 @@ def trim_corners(groups, proposal, start, witnessed, max_faces, support, observa
     widths = np.r_[np.full(len(ids), .25), adaptive]
     ids = np.r_[ids, extra]
     corners[extra] = tips[extra]
-    backed = _backed_corners(v, f[keep], triangles[ids], origins)
+    complete = np.zeros(len(ids), bool)
+    backed = _backed_corners(v, f[keep], triangles[ids], origins, complete=complete)
+    complete = complete[backed]
     ids, widths, variable = ids[backed], widths[backed], variable[backed]
     # At most one net new face and five unique vertices per cut. Never
     # spend the reserved budget for the existing fixed-width corrections.
     if variable.any() and (len(f) + (corners[ids].sum(1) == 1).sum() > max_faces
                            or len(v) + 5 * len(ids) > 750000):
+        complete = complete[~variable]
         ids, widths = ids[~variable], widths[~variable]
         variable = np.zeros(len(ids), bool)
     if not len(ids):
@@ -438,5 +500,8 @@ def trim_corners(groups, proposal, start, witnessed, max_faces, support, observa
     ok[ok] = ~restore
     if not ok.any():
         return proposal
-    result = sweep.extend(v, f[keep], pieces[use & ok[:, None]])
+    pieces, use = pieces[ok], use[ok]
+    _extend_backed(groups, v, f[keep], pieces, use, triangles[ids[ok]], corners[ids[ok]],
+                   widths[ok], complete[ok], support, observations, origins)
+    result = sweep.extend(v, f[keep], pieces[use])
     return result if len(result[0]) <= 750000 else proposal
