@@ -22,3 +22,15 @@ To build a model, follow the [video room setup](video-room.md) and give `--frame
 ## Device check
 
 Repeat a kitchen-to-hall walk with the network off. Review the last photo under side lighting, move laterally and check the doorway. Repeat with a blocked doorway, tracking interrupted, and a phone with no measured planes. Reopen the scan, verify each retained file opens, and compare the two room folders against the camera order. Confirm the share sheet can be cancelled. Keep the photos and measurements private.
+
+## Continue a private walk
+
+On the same device and browser, reload Scan and choose **Review saved rooms**. If needed, tap **Load to continue**, then **Continue in room …**. History shows each camera run and tracking epoch separately, with the doorway sketch from the last retained tracked photo in that epoch when available. Take a photo after checking each connection. The next number follows the highest retained whole-home photo checkpoint.
+
+The [restart test](../../tests/mock-room-checkpoint.spec.ts) checks that the previous photos and poses survive byte for byte and that the next room exports in its own walk folder. A fresh camera origin is unaligned. The [history tests](../../tests/unit/node/home_history.test.ts) keep these tracks separate even when their epoch numbers match. There is no automatic upload or cross-run alignment. Clearing local storage removes the history.
+
+## What stays private
+
+Scan encrypts new standalone **Whole home** photos, camera poses and checkpoint details together in the browser database. Each row keeps its session, run and capture identifiers visible. The [storage tests](../../tests/unit/node/home_vault.test.ts) check that the browser can reopen the photo with the same nonextractable key, that moving it between records fails, and that signing in hides local checkpoints. If the browser cannot store the key, keep Scan open and export the retained photos before closing the tab.
+
+This protection applies to the local photo records. Older photos, ordinary scans, separate session summaries and downloaded ZIPs may remain unencrypted. The browser stores the key with the encrypted record. A person using your unlocked browser profile or code running on the same site can still access the photos. Use a separate browser profile on a shared device.
