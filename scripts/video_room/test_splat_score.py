@@ -179,3 +179,31 @@ class SplatScoreTest(unittest.TestCase):
         contrast = scoring.score(self.path, views)
         self.assertGreater(contrast['ssim'], .8)
         self.assertIn('ssim', contrast['reasons'])
+
+
+class LimitedRenderTest(unittest.TestCase):
+    def test_tilted_ellipses_keep_the_same_pixels_depth_order_and_alpha(self):
+        with TemporaryDirectory() as tmp:
+            points = [gaussian(p=(x, y, z), colour=col, scale=(.91, .015, .04),
+                               quat=(math.cos(r), 0, 0, math.sin(r)), opacity=.78)
+                      for x, y, z, col, r in [
+                          (-.01, .033, 2, (1, 0, 0), .39),
+                          (.015, -.03, 2.1, (0, 1, 0), -.35),
+                          (-1.25, -.65, 1.7, (0, 0, 1), .42),
+                          (1.12, .37, 1.9, (0, .4, 1), .47),
+                      ]]
+            model = write(Path(tmp)/'shapes.ply', *points)
+            reference = draw(model)
+            *_, areas, _ = scoring._project(model, **camera(), width=64, height=64)
+            self.assertGreater(areas.sum(), 4500)
+            with patch.object(scoring, 'MAX_WORK', 4500), patch.object(scoring, 'BATCH', 83):
+                actual = draw(model)
+            np.testing.assert_array_equal(actual[0], reference[0])
+            np.testing.assert_allclose(actual[1], reference[1], atol=1.e-10)
+
+    def test_true_overflow_and_excessive_scanline_counts_still_stop(self):
+        with TemporaryDirectory() as tmp:
+            model = write(Path(tmp)/'full.ply', gaussian(scale=(10., 10., 10.)))
+            for limit in [50, 3500]:
+                with patch.object(scoring, 'MAX_WORK', limit), self.assertRaises(ValueError):
+                    draw(model)
