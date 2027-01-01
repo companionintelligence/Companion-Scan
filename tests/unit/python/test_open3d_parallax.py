@@ -194,3 +194,40 @@ class ParallaxTests(unittest.TestCase):
             return (2, 1, 1) if which == 0 else (2, 2, 0)
         with patch.object(completion.detail, 'first_hits', side_effect=hits):
             self.assertFalse(completion.valid_gain(None, [0], 0, None, 1, None, preserve_samples=True))
+
+    def test_large_backdrop_matches_first_hits_even_at_the_camera(self):
+        from unittest.mock import patch
+
+        # A finite backdrop with probes both inside and outside its edges.
+        grid = np.linspace(-.45, .45, 21)
+        centres = np.array([[x, y, 0.] for x in grid for y in grid])
+        cells = self.tile[:, [0, 1, 2]] + centres[:, None]
+        v = self.tile[0] * [100, 100, 2]
+        f = np.array([[0, 1, 2], [1, 3, 2]])
+        actual = parallax.detail.scene(v, f)
+        methods = []
+
+        class Trace:
+            def compute_distance(self, rays, nthreads):
+                return actual.compute_distance(rays, nthreads=nthreads)
+
+            def cast_rays(self, rays, nthreads):
+                methods.append('first')
+                return actual.cast_rays(rays, nthreads=nthreads)
+
+            def test_occlusions(self, rays, nthreads):
+                methods.append('any')
+                mask = actual.test_occlusions(rays, nthreads=nthreads)
+                first = actual.cast_rays(rays, nthreads=nthreads)['t_hit'].numpy()
+                np.testing.assert_array_equal(mask.numpy(), np.isfinite(first) & (first > 0))
+                return mask
+
+        with patch.object(parallax.detail, 'scene', return_value=Trace()):
+            cameras = np.array([[-.05, 0., 0.], [.05, 0., 0.]])
+            keep = parallax.protected_edges(v, f, cells, cells[:0], cameras)
+            self.assertTrue(keep.any() and not keep.all())
+            self.assertEqual(methods, ['any'] * 3)
+            methods.clear()
+            cameras[0, 2] = -2.
+            parallax.protected_edges(v, f, cells, cells[:0], cameras)
+            self.assertEqual(methods[0], 'first')

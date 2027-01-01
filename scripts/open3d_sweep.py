@@ -184,33 +184,49 @@ def patch_bounds(faces):
     Split by centroid, but bound the full triangles in each partition.
     """
     xyz = np.asarray(faces, dtype='f4')
-    parts = [np.arange(len(xyz))]
+    parts = np.arange(len(xyz))[None, :]
     if len(xyz) >= 128:
         centres = xyz.mean(1)
-        for _ in range(5):
-            children = []
-            for ids in parts:
-                points = centres[ids]
-                axis = np.ptp(points, axis=0).argmax()
-                split = len(ids) // 2
-                order = ids[np.argpartition(points[:, axis], split)]
-                children.extend((order[:split], order[split:]))
-            parts = children
+        # Partition all boxes in each level together. For odd counts
+        # repeat one triangle in its own box so no vertex is dropped.
+        while len(parts) < 32 or (parts.shape[1] > 48 and len(parts) < 1024):
+            points = centres[parts]
+            axis = np.ptp(points, axis=1).argmax(1)
+            along = points[np.arange(len(parts)), :, axis]
+            size = (parts.shape[1] + 1) // 2
+            order = np.argpartition(along, size, axis=1)
+            parts = np.take_along_axis(parts, order, axis=1)
+            if parts.shape[1] % 2:
+                parts = np.hstack((parts, parts[:, -1:]))
+            parts = parts.reshape(-1, size)
     corners = np.indices((2, 2, 2)).reshape(3, -1).T
-    boxes = []
-    for ids in parts:
-        points = xyz[ids].reshape(-1, 3)
-        boxes.append(np.where(corners, points.max(0), points.min(0)))
-    return np.array(boxes)
+    points = xyz[parts].reshape(len(parts), -1, 3)
+    return np.where(corners, points.max(1)[:, None], points.min(1)[:, None])
 
 
 def _windows(bounds, pose, fx, fy, cx, cy, w, h):
-    """Project all boxes. A near-plane crossing or extreme lens keeps every pixel."""
+    """Project boxes, keeping a full image for any ambiguous near-plane crossing."""
     origin = pose[:3, 3].astype('f4')
     local = (bounds - origin.astype(float)) @ np.linalg.inv(pose[:3, :3]).T
     d = -local[:, :, 2]
-    if d.min() < .1 or max(fx, fy, w, h) > 4096:
+    if max(fx, fy, w, h) > 4096:
         return None
+    near = d.min(1) < .1
+    if near.any():
+        # Clip only if every corner is outside the same side of the
+        # padded view. These linear inequalities also hold behind the
+        # eye, where dividing by axial depth would reverse their sign.
+        z = d[near]
+        x = fx * local[near, :, 0]
+        y = -fy * local[near, :, 1]
+        outside = ((z.max(1) < -.01)
+                   | ((x + (cx + 2) * z).max(1) < -1)
+                   | ((x + (cx - w - 2) * z).min(1) > 1)
+                   | ((y + (cy + 2) * z).max(1) < -1)
+                   | ((y + (cy - h - 2) * z).min(1) > 1))
+        if not outside.all():
+            return None
+        local, d = local[~near], d[~near]
 
     def span(coord, limit):
         # Pad by two pixels to include float32 direction rounding.
@@ -222,7 +238,8 @@ def _windows(bounds, pose, fx, fy, cx, cy, w, h):
     left, right = span(cx + fx * local[:, :, 0] / d, w)
     # Union before sampling to avoid duplicate rays, preserving raster order.
     mask = np.zeros((h, w), bool)
-    for y0, y1, x0, x1 in zip(top, bottom, left, right):
+    used = (top < bottom) & (left < right)
+    for y0, y1, x0, x1 in zip(top[used], bottom[used], left[used], right[used]):
         mask[y0:y1, x0:x1] = True
     return mask
 
@@ -317,8 +334,20 @@ def affected_rays(mesh, proposed, groups):
     return np.vstack(gathered) if gathered else None
 
 
+def _shared_probes(points):
+    """Evaluate each repeated 3-D probe once without quantizing coordinates."""
+    if len(points) < 1024:
+        return points, slice(None)
+    # Use entire rows as binary keys so even signed zero is preserved. Do
+    # not use fit(): subpixel probes can be double precision.
+    keys = np.ascontiguousarray(points).view(np.dtype((np.void, points.itemsize * 3))).ravel()
+    _, first, inverse = np.unique(keys, return_index=True, return_inverse=True)
+    return points[first], inverse.reshape(-1)
+
+
 def _measurement_clearance(points, roots):
     """Subpixel separation from contradictory free space, plus local witness count."""
+    points, inverse = _shared_probes(points)
     clearance = np.full(len(points), np.inf)
     witnesses = np.zeros(len(points), int)
     for folder, frames in roots:
@@ -331,16 +360,25 @@ def _measurement_clearance(points, roots):
             inside = (depth > 0.1) & (u >= 0) & (v >= 0) & (u < w - 1) & (v < h - 1)
             if not inside.any():
                 continue
-            measured = np.fromfile(folder / f"{i}.u16", dtype="<u2").reshape(h, w) * 0.001
-            x, y = u[inside, None], v[inside, None]
-            col = x.astype(int) + [0, 1, 0, 1]
-            row = y.astype(int) + [0, 0, 1, 1]
-            delta = measured[row, col] - depth[inside, None]
-            distance = np.maximum(abs(x - col), abs(y - row))
-            nearest = np.where(delta > 0.055, distance, np.inf).min(axis=1)
-            clearance[inside] = np.minimum(clearance[inside], nearest)
-            witnesses[inside] += (np.abs(delta) < 0.015).all(axis=1)
-    return clearance, witnesses
+            measured = np.fromfile(folder / f"{i}.u16", dtype="<u2").reshape(h * w)
+            # The four samples around each centre share the same integer
+            # pixel address. Gather directly, avoiding N-by-4 coordinate
+            # arrays and processing only depths used by this projection.
+            ids = np.flatnonzero(inside)
+            x, y = u[ids], v[ids]
+            col, row = x.astype(int), y.astype(int)
+            index = row * w + col
+            z = depth[ids]
+            nearest = clearance[ids]
+            agree = np.ones(len(ids), bool)
+            for offset, dx, dy in ((0, 0, 0), (1, 1, 0), (w, 0, 1), (w + 1, 1, 1)):
+                delta = measured[index + offset] * .001 - z
+                agree &= np.abs(delta) < .015
+                distance = np.maximum(np.abs(x - (col + dx)), np.abs(y - (row + dy)))
+                nearest = np.minimum(nearest, np.where(delta > .055, distance, np.inf))
+            clearance[ids] = nearest
+            witnesses[ids] += agree
+    return clearance[inverse], witnesses[inverse]
 
 
 def supported_return_patches(patches, roots, conflicts):

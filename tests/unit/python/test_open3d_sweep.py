@@ -187,3 +187,67 @@ class SweepTests(unittest.TestCase):
             triangles[0, 0, 1] = -.1
             retry = next(sweep.rays(path, [frame], bounds=sweep.patch_bounds(triangles)))
             np.testing.assert_array_equal(full[0], retry[0])
+
+    def test_shared_subpixel_probes_keep_exact_coordinates_and_votes(self):
+        from tempfile import TemporaryDirectory
+
+        rng = np.random.default_rng(2249)
+        h, w = 19, 24
+        frame = (w, h, 25., 25., 11.5, 9.5, np.eye(4))
+        # Include repeated corners, points straddling a pixel boundary
+        # inside one float32 ULP, exact borders, invalid and rear points.
+        points = rng.uniform([-.55, -.35, -1.1], [.55, .35, -.8], size=(480, 3))
+        points[:6] = [[.04 - 1e-11, 0., -1.], [.04 + 1e-11, 0., -1.],
+                       [-.44, 0., -1.], [.48, 0., -1.], [0., 0., .3], [0., -0., -1.]]
+        shared = points[rng.permutation(np.tile(np.arange(len(points)), 5))]
+        unique, order = sweep._shared_probes(shared)
+        self.assertEqual(len(unique), len(points))
+        self.assertEqual(unique[order].tobytes(), shared.tobytes())
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            for i in range(3):
+                rng.integers(900, 1100, size=(h, w), dtype='<u2').tofile(path / f'{i}.u16')
+            groups = [(path, [frame] * 3)]
+            actual = sweep._measurement_clearance(shared, groups)
+            # Compare with the original four-corner separation formula.
+            u = 11 + 25 * shared[:, 0] / np.maximum(.1, -shared[:, 2])
+            v = 9 - 25 * shared[:, 1] / np.maximum(.1, -shared[:, 2])
+            valid = (shared[:, 2] < -.1) & (u >= 0) & (u < w - 1) & (v >= 0) & (v < h - 1)
+            x, y = u[valid, None], v[valid, None]
+            col = x.astype(int) + [0, 1, 0, 1]
+            row = y.astype(int) + [0, 0, 1, 1]
+            distance = np.maximum(abs(x - col), abs(y - row))
+            expected = np.full(len(shared), np.inf)
+            votes = np.zeros(len(shared), int)
+            for i in range(3):
+                image = np.fromfile(path / f'{i}.u16', '<u2').reshape(h, w)
+                delta = image[row, col] * .001 + shared[valid, 2, None]
+                expected[valid] = np.minimum(expected[valid], np.where(delta > .055, distance, np.inf).min(1))
+                votes[valid] += (np.abs(delta) < .015).all(1)
+            np.testing.assert_allclose(actual[0], expected, atol=1e-13)
+            np.testing.assert_array_equal(actual[1], votes)
+
+    def test_near_offscreen_boxes_do_not_disable_visible_patch_culling(self):
+        # These boxes straddle the eye plane but are all outside one
+        # padded frustum side. Keep a separate patch in the centre.
+        tiles = np.broadcast_to(self.tile, (5, 3, 3)).copy()
+        tiles[1:, :, 2] = [-.04, .12, -.08]
+        tiles[1:, :, :2] += np.array([[1, 0], [-1, 0], [0, 1], [0, -1]])[:, None]
+        boxes = np.concatenate([sweep.patch_bounds(t[None]) for t in tiles])
+        args = (np.eye(4), 100, 100, 49, 49, 100, 100)
+        expected = sweep._windows(boxes[:1], *args)
+        self.assertTrue(expected.any() and not expected.all())
+        np.testing.assert_array_equal(sweep._windows(boxes, *args), expected)
+        self.assertFalse(sweep._windows(boxes[1:], *args).any())
+        tiles[0, 0, 2] = .01
+        self.assertIsNone(sweep._windows(sweep.patch_bounds(tiles[:1]), *args))
+
+    def test_large_odd_patch_partitions_include_every_triangle(self):
+        rng = np.random.default_rng(701)
+        triangles = rng.normal(size=(3999, 3, 3)).astype('f4') * .003
+        triangles += rng.normal(size=(len(triangles), 1, 3))
+        boxes = sweep.patch_bounds(triangles)
+        self.assertGreater(len(boxes), 32)
+        low, high = boxes.min(1), boxes.max(1)
+        inside = ((triangles.min(1)[:, None] >= low) & (triangles.max(1)[:, None] <= high))
+        self.assertTrue(inside.all(2).any(1).all())

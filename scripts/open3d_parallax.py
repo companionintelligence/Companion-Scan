@@ -203,7 +203,16 @@ def protected_edges(v, f, disputed, fixed, origins):
     # ray per identical probe, then propagate each miss to all its facets.
     unique, reverse = np.unique(probes.reshape(-1, 3), axis=0, return_inverse=True)
     protected = np.zeros(len(unique), bool)
-    for origin in np.vstack((origins, origins.mean(0))):
+    path = np.vstack((origins, origins.mean(0)))
+    # A backstop needs any positive hit, not its depth or triangle id.
+    # A camera on a triangle can have a zero-distance first hit, which
+    # must still veto the cut. Retain the original query near the mesh
+    # and for small batches where the distance check would dominate.
+    clear = np.zeros(len(path), bool)
+    if len(unique) >= 1024:
+        distance = mesh.compute_distance(o3d.core.Tensor(path.astype('f4')), nthreads=2).numpy()
+        clear = np.isfinite(distance) & (distance > .001)
+    for origin, any_hit in zip(path, clear):
         active = np.flatnonzero(~protected)
         if not len(active):
             return keep
@@ -211,8 +220,12 @@ def protected_edges(v, f, disputed, fixed, origins):
         rays = np.empty((len(points), 6), dtype="f4")
         rays[:, :3] = origin
         rays[:, 3:] = points - origin
-        hit = mesh.cast_rays(o3d.core.Tensor.from_numpy(rays), nthreads=2)["t_hit"].numpy()
-        backed = np.isfinite(hit) & (hit > 0)
+        packed = o3d.core.Tensor.from_numpy(rays)
+        if any_hit:
+            backed = mesh.test_occlusions(packed, nthreads=2).numpy()
+        else:
+            hit = mesh.cast_rays(packed, nthreads=2)["t_hit"].numpy()
+            backed = np.isfinite(hit) & (hit > 0)
         protected[active] |= ~backed
     protected = protected[reverse].reshape(-1, 7).any(axis=1)
     if protected.any():
