@@ -90,6 +90,7 @@ export interface CameraHud {
   say(text: string, kind?: ToastKind): void
   /** Opens the map sheet (A10b) over the running camera. */
   openMap(): void
+  roomActions?: () => HTMLElement | undefined
   /** The Photos paused pill along the top, while Pause photos is on. */
   setPhotosPaused(paused: boolean): void
   /** Add a thing's mode with the plate's line (the instruction, or the miss), or null to leave it. */
@@ -420,9 +421,10 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
       drawMapSheet(performance.now())
     })
     const legend = fpFootprintLegend(doc)
+    const roomActions = hud.roomActions?.()
     mapSheet = openSheet(doc, {
       title: CAMERA_COPY.mapTitle,
-      body: [mapSignal, mapView.el, legend],
+      body: [mapSignal, ...(roomActions ? [roomActions] : []), mapView.el, legend],
       className: 'fp-cam-map',
       onClose: () => {
         resize?.disconnect()
@@ -437,7 +439,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
   }
   panel.addEventListener('click', openMap)
 
-  return {
+  const hud: CameraHud = {
     element,
     panel,
     show() {
@@ -526,6 +528,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
       if (lastState) setCoach(lastState)
     },
   }
+  return hud
 }
 
 /** The map sheet's last line, for tests: Up is the way you faced when you started. */

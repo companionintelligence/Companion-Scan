@@ -175,7 +175,16 @@ export type CaptureStatus = 'pending' | 'inferred' | 'failed'
  * detections, it just cannot be re-inferred or re-examined. `frameDropped` says
  * which of the two happened, so a missing frame always explains itself.
  */
+export interface RoomCheckpoint {
+  room: number
+  epoch: number
+  scaleMode?: import('../world/scale-mode.ts').ScaleMode
+  lens?: CaptureResult['photoLens']
+}
+
 export interface CaptureRecord {
+  /** Only on tracked room photos from a standalone walk. Stored with the original JPEG. */
+  checkpoint?: RoomCheckpoint
   captureId: string
   sessionId: string
   /** Matches WorldDetection.captureIndex — the existing capture<->detection link */
@@ -1247,6 +1256,19 @@ export class DetectionStore {
     return this._captures
   }
 
+  /** Access for deliberate local exports only, including after a restart. */
+  async standaloneRoom(sessionId: string): Promise<boolean> {
+    if (!this.db || !this.localRoomPhotos(sessionId).length) return false
+    const rows = await getAllSessions(this.db)
+    return rows.some(r => r.sessionId === sessionId && r.destination === undefined && this.readable(r)) &&
+      this.localRoomPhotos(sessionId).length > 0
+  }
+
+  localRoomPhotos(sessionId: string) {
+    if (!this.writable || !this.historyAccess?.local() || this.isErased(sessionId) || isServerSessionId(sessionId)) return []
+    return [...this._captures.values()].filter(r => r.sessionId === sessionId && r.checkpoint && r.blob && r.arRunId)
+  }
+
   /** Look one capture up by id */
   getCapture(captureId: string): CaptureRecord | undefined {
     return this._captures.get(captureId)
@@ -1327,6 +1349,7 @@ export class DetectionStore {
    * would overwrite belongs to another session (see persistCapture).
    */
   async putCapture(input: {
+    checkpoint?: RoomCheckpoint
     captureIndex: number
     timestamp: number
     pose: CaptureResult['pose']
@@ -1343,6 +1366,7 @@ export class DetectionStore {
     if (!this.writable) return false
     const record: CaptureRecord = {
       captureId: this.captureIdFor(input.captureIndex),
+      ...(input.checkpoint && this.owner === undefined ? { checkpoint:input.checkpoint } : {}),
       sessionId: this.ensureLiveSession(),
       captureIndex: input.captureIndex,
       timestamp: input.timestamp,
