@@ -1,4 +1,5 @@
 import { PLACE_ACCESS_ENDED } from '../shared/place-access.ts'
+import { briefKind } from '../shared/scene-tasks.ts'
 import { sceneModel } from './scene-model.ts'
 import { lucideIcon, type LucideName } from '../ui/icons.ts'
 import { failureText } from '../ui/fp/failure-text.ts'
@@ -220,9 +221,35 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     previous = undefined
     log.querySelector('.sc-compare')?.remove()
   }
+  // Never carry a reply, a camera action or a follow-up about one instance
+  // over to another of the same kind. Keep unsent text for review.
+  let boundSelection: string | undefined
+  function syncSelection() {
+    if (!focus) return
+    const selected = focus.snapshot().focus
+    const next = selected && selected.token + '/' + selected.ordinal
+    if (next === boundSelection) return
+    boundSelection = next
+    const waiting = !!active
+    cancel(!!panel.hidden)
+    forgetComparison()
+    reader.stop()
+    shown?.stop()
+    xr?.retireAnswer()
+    history.length = 0
+    log.replaceChildren()
+    status.textContent = waiting ? 'Selection changed. Review your question before sending.' : ''
+    update()
+  }
+  function trackingLost() {
+    focus?.trackingLost()
+    forgetComparison()
+    if (boundSelection) syncSelection()
+  }
   const lifetime = new AbortController()
   const xr = immersiveHost && focus && walkLabels && surface === 'scanner' ? connectConversation(immersiveHost, {
     focus, reader, models, labels: walkLabels, clear: reset, onGap: forgetComparison, guiding,
+    selectionChanged: syncSelection, showSelected: () => onAction?.('show-selected'),
     guide: () => onAction?.('guide'),
     available() {
       if (!panel.hidden || lifetime.signal.aborted || document.hidden) return false
@@ -237,13 +264,39 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   const hold = document.createElement('button')
   hold.type = 'button'
   hold.hidden = true
-  if (focus && surface === 'scanner') scroller.prepend(hold)
+  const targetBar = document.createElement('div')
+  targetBar.className = 'sc-selected'
+  const pick = document.createElement('button')
+  const selectedLabel = document.createElement('strong')
+  const unpick = control('Clear selection', 'x')
+  pick.type = 'button'
+  targetBar.append(pick, selectedLabel, unpick)
+  if (focus && surface === 'scanner') scroller.prepend(targetBar, hold)
+  unpick.onclick = () => {
+    if (!focus || !key || scope()?.key !== key || active || listening) return
+    focus.select()
+    syncSelection()
+  }
   function showHold() {
-    if (!focus || panel.hidden || !key || active || listening) { hold.hidden = true; return }
-    const { selectedKey, heldKey, spatial } = focus.snapshot()
+    if (!focus || panel.hidden || !key || active || listening) { targetBar.hidden = hold.hidden = true; return }
+    const { selectedKey, heldKey, spatial, focus: selected, centered } = focus.snapshot()
+    const name = centered && briefKind(centered.name)
+    targetBar.hidden = !selected && (!name || name === 'object')
+    unpick.hidden = selectedLabel.hidden = !selected
+    pick.hidden = !!selected
+    const caption = selected ? 'Selected · ' + selected.kind + ' tag ' + selected.ordinal : name ? 'Select centered ' + name : ''
+    const labelNode = selected ? selectedLabel : pick
+    if (labelNode.textContent !== caption) labelNode.textContent = caption
+    pick.onclick = () => {
+      if (!key || key !== scope()?.key || active || listening || panel.hidden) return
+      if (centered && focus.selectCentered(centered)) syncSelection()
+      else status.textContent = 'The view changed. Point at a single tag and try again.'
+      showHold()
+    }
     hold.hidden = !selectedKey && !heldKey
     if (hold.hidden) return
-    const label = heldKey ? 'Release ' + spatial.held : 'Mark ' + spatial.selected + ' as held'
+    const label = heldKey ? 'Release ' + spatial.held : 'Mark ' + spatial.selected +
+      (selected ? ' tag ' + selected.ordinal : '') + ' as held'
     if (hold.textContent !== label) hold.textContent = label
     hold.onclick = () => {
       if (!key || key !== scope()?.key || active || listening || panel.hidden) return
@@ -459,6 +512,8 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     models.reset()
     checking?.abort()
     xr?.reset()
+    focus?.trackingLost()
+    boundSelection = undefined
     hidePicker()
     forgetComparison()
     cancelDictation()
@@ -495,6 +550,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
         status.textContent = 'Tracking changed. Review your question before sending.'
       }
     }
+    if (key) syncSelection()
     const label = current?.label ?? (surface === 'editor' ? 'No Place selected' : 'No active walk')
     if (title.textContent !== label) title.textContent = label
     // Some headset browsers keep the flat window visible during immersion.
@@ -638,7 +694,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
         if (!log.contains(button) || !key || active) return
         useTool(action.id)
       }
-      if (surface === 'scanner' && action.id.startsWith('find:')) {
+      if (surface === 'scanner' && (action.id.startsWith('find:') || action.id === 'show-selected')) {
         button.className = 'sc-highlight'
         answer.before(button)
       } else entry.append(button)
@@ -686,8 +742,15 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   async function submitQuestion(question: string, immersive = false): Promise<string | undefined> {
     checking?.abort()
     const previousScope = key
+    const previousSelection = boundSelection
     refresh()
     if (!key || key !== previousScope || !question || active || listening || document.hidden || (!immersive && panel.hidden)) return
+    if (previousSelection !== boundSelection) {
+      const message = 'Selection changed. Review your question before sending.'
+      if (immersive) xr?.error(message)
+      else status.textContent = message
+      return
+    }
     reader.stop()
     const request = new AbortController()
     active = request
@@ -728,6 +791,8 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
       forgetComparison()
       const started = continuity
       const target = walkTarget?.()
+      if (target && boundSelection && !target.focus)
+        throw new SceneRequestError('Tracking changed. Select the tag again.')
       const difference = target && localWalkChange(question, prior?.summary, target)
       const reply: SceneReply = difference ? {
         answer: difference.answer, local: true, source: 'Current walk · On this device',
@@ -843,6 +908,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
         const current = scope()
         if (current?.key !== key || current?.limitedMs !== limitedMs || (current && current.label !== title.textContent)) refresh()
         tags?.refresh()
+        syncSelection()
         updateGuideControl()
         showHold()
       }, 750)
@@ -904,7 +970,17 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     if (document.hidden) { checking?.abort(); xr?.close(); forgetComparison(); cancel(); cancelDictation(); reader.stop(); shown?.stop() }
   }, { signal: lifetime.signal })
   return {
-    open, close, reset, refresh, hideFigure, focus: focusPanel, trackingLost: forgetComparison,
+    open, close, reset, refresh, hideFigure, focus: focusPanel, trackingLost,
+    openTag(id: string) {
+      refresh()
+      if (!key || !focus || lifetime.signal.aborted || document.hidden) return false
+      focus.select(id)
+      if (!focus.snapshot().focus) return false
+      open()
+      scroller.scrollTop = 0
+      return true
+    },
+    checkSelection() { if (boundSelection) syncSelection() },
     destroy() {
       hideFigure()
       window.clearInterval(watch)

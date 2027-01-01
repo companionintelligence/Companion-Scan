@@ -31,6 +31,7 @@ export function mountRescanGuide(
   card.hidden = true
   hud.append(card)
   let guide: RescanGuide | undefined
+  let selection: (() => { key: string; identity?: string } | undefined) | undefined
   let matches: string[] = []
   let next = false
   let skip = false
@@ -46,6 +47,7 @@ export function mountRescanGuide(
     mark?.()
     targets.delete(card)
     guide = undefined
+    selection = undefined
     next = false
     skip = false
     card.hidden = true
@@ -53,6 +55,12 @@ export function mountRescanGuide(
   }
   function update(sample = guide && read()) {
     if (!guide) return
+    if (selection && sample) {
+      const target = selection()
+      const tag = target && sample.tags.find(t => t.key === target.key && t.identity === target.identity)
+      if (!sample.tracking || !tag || tag.unplaced) return close()
+      sample = { ...sample, tags: [tag] }
+    }
     const view = sample && guide.update(sample)
     if (view) {
       show(view)
@@ -91,9 +99,10 @@ export function mountRescanGuide(
     if (step.hidden !== hideStep) step.hidden = hideStep
     if (card.hidden) card.hidden = false
   }
-  function start(kind?: string) {
+  function start(kind?: string, selected?: typeof selection) {
     const sample = read()
     if (!sample) return close()
+    selection = selected
     guide = new RescanGuide(sample.scope, kind, sample.walkKey)
     update(sample)
   }
@@ -153,6 +162,7 @@ export function mountRescanGuide(
     return prepareRescan(intent, pointing, read, () => guide, nextGuide => {
       if (!nextGuide) return close()
       clearPress()
+      selection = undefined
       guide = nextGuide
       update()
     })

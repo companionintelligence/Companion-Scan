@@ -9,6 +9,7 @@ import type { SceneReply, SceneTurn } from './scene-companion.ts'
 import { sightingCards } from './scene-evidence.ts'
 import { readWhoAmI } from '../ui/account-chip.ts'
 import type { RescanIntent, RescanResponse } from '../capture/rescan-conversation.ts'
+import type { WalkSelection } from '../ar/walk-focus.ts'
 
 type Planes = { floors: number; walls: number; ceilings: number }
 const bounded = (n: number) => Number.isFinite(n) ? Math.min(100_000, Math.max(0, Math.trunc(n))) : 0
@@ -79,6 +80,7 @@ export type WalkTarget = {
   capture?: CaptureDiagnostic
   /** Fresh at the time of the question. Held is a user declaration, never a guess. */
   spatial?: { lookingAt?: string; selected?: string; held?: string }
+  focus?: WalkSelection
   walkLabels?: () => string[]
   unplaced?: number
   beforeSave?: () => { verdict: string; pathOnly: boolean; preview: boolean; webMapPoints?: number; cameraTimedOut?: boolean; pending: number; resets: number }
@@ -109,6 +111,21 @@ function focusAtSend({ live, spatial }: WalkTarget) {
   }
   return result
 }
+
+/** Only this projection can leave the device. Never quietly turn a question
+ * about one selected tag into a question about an entire category. */
+function selectedAtSend(target: WalkTarget): WalkSelection | undefined {
+  if (!target.focus) return
+  const { kind, token, ordinal } = target.focus
+  const count = target.live.observations.find(row => row.kind === kind)?.count ?? 0
+  if (!kind || target.capture?.state === 'changed' || kind !== focusAtSend(target).selected ||
+      typeof token !== 'string' || !/^[a-f0-9]{16,64}$/.test(token) ||
+      !Number.isSafeInteger(ordinal) || ordinal < 1 || ordinal > count)
+    throw new SceneRequestError('That tag is no longer available to Ask. Select it again or clear the selection.')
+  return { kind, token, ordinal }
+}
+
+const NO_FOCUS_SUPPORT = 'This server could not confirm the selected tag. Clear the selection to ask about the whole walk.'
 
 /** A confident name can still have no measured location. Count each sighting
  * once in the review queue. The extra placement detail stays local to Ask. */
@@ -160,6 +177,9 @@ function walkCommand(target: WalkTarget, question: string): SceneReply | null {
   const request = squeezeText(question).toLowerCase().replace(/^(?:(?:please|(?:can|could|would) you)[,.:]?\s+)+/, '')
   const command = removeRequestEnding(request)
   const result = { local: true, source: 'On this device' }
+  const selection = selectedAtSend(target)
+  if (selection && /^(?:show(?: me)?|find|highlight|locate) (?:it|this one|that one|the selected tag)$/.test(command))
+    return { ...result, answer: 'Showing the selected ' + selection.kind + ' tag ' + selection.ordinal + '.', cameraAction: 'show-selected' }
   // Interpret follow-ups on the device, even when the Hub is offline. Never put
   // private tag names, the pointed patch or a command callback in chat history.
   if (target.rescan) {
@@ -205,7 +225,7 @@ function walkCommand(target: WalkTarget, question: string): SceneReply | null {
       if (/^(?:what i(?:’m|'m| am) (?:looking|pointing) at|the one in (?:the )?cent(?:er|re))$/.test(what))
         return local({ action: 'pin', point: 'center' })
       if (what === 'it') return local({ action: 'retry' })
-      if (/^(?:this|that)(?: one| tag| object)?$/.test(what)) return local({ action: 'pin', point: 'either' })
+      if (/^(?:this|that)(?: one| tag| object)?$/.test(what)) return local({ action: 'pin', point: selection ? 'selection' : 'either' })
       const noun = what.replace(/^(?:this|that|the|my|a) /, '')
       const names = new Map((walkLabels?.() ?? []).map(label => [squeezeText(label).toLowerCase(), label]))
       const kind = names.get(what) ?? names.get(noun) ?? lookupKind(requestedKind(noun) ?? noun, name => names.get(name))
@@ -231,10 +251,12 @@ function walkCommand(target: WalkTarget, question: string): SceneReply | null {
     const evidence = live.observations.find(row => row.kind === kind)!
     const subject = field === 'held' ? 'You marked this as held' : field === 'selected' ? 'Selected tag' : 'Tag near the center of your view'
     const label = walkLabels?.().find(name => name.toLowerCase() === kind)
-    return { ...result, answer: subject + ' · ' + kind + '.' +
+    const exact = selection && field === 'selected'
+    return { ...result, answer: subject + ' · ' + kind + (exact ? ' ' + selection.ordinal : '') + '.' +
       (evidence.uncertain ? ' Check the label before relying on it.' : ''),
       evidence: [evidence.count + (evidence.count === 1 ? ' sighting' : ' sightings') + ' · ' + evidence.uncertain + ' uncertain'],
-      actions: label ? [{ id: 'find:' + kind, label: 'Find ' + kind }] : [{ id: 'things', label: actions.things }] }
+      actions: exact ? [{ id: 'show-selected', label: 'Show selected tag' }]
+        : label ? [{ id: 'find:' + kind, label: 'Find ' + kind }] : [{ id: 'things', label: actions.things }] }
   }
   if (target.beforeSave && /^(?:(?:am i ready to|can i|should i) (?:finish|save)(?: (?:this|the) scan| now)?|check before saving)$/.test(command)) {
     const check = target.beforeSave()
@@ -298,6 +320,8 @@ function walkCommand(target: WalkTarget, question: string): SceneReply | null {
   if (!kind && /^(?:show me |where )/.test(command)) return null
   if (!kind || kind === 'object') return { ...result, answer: 'I couldn’t match that name. Choose Find a tag to see the names in this walk.',
     actions: [{ id: 'things', label: actions.things }, { id: 'guide', label: actions.guide }] }
+  if (selection && briefKind(kind) === selection.kind && !full.startsWith('all '))
+    return { ...result, answer: 'Showing the selected ' + selection.kind + ' tag ' + selection.ordinal + '.', cameraAction: 'show-selected' }
   return { ...result, answer: 'Look for the highlighted tags in the camera. Use List to review the matches.', cameraAction: 'find:' + kind,
     actions: [{ id: 'find:' + kind, label: 'Find ' + kind }, { id: 'things', label: actions.things }] }
 }
@@ -332,9 +356,12 @@ async function requestAnswer(target: Target, question: string, history: readonly
   const live = 'live' in target
   const path = live ? '/capture/ask' : '/worlds/' + encodeURIComponent(target.slug) + '/ask'
   const focus = live ? focusAtSend(target) : {}
+  const selected = live ? selectedAtSend(target) : undefined
   const compare = live && target.live.tracking && previousLive && wantsPreviousLive(question)
     && history.at(-2)?.role === 'user' && history.at(-1)?.role === 'assistant'
-  const data = live ? { live: { ...target.live, ...(Object.keys(focus).length ? { spatial: focus } : {}) } } : !target.scanIds ? {}
+  const data = live ? { live: { ...observationSummary(target.live), tracking: target.live.tracking,
+    photos: target.live.photos, planes: target.live.planes,
+    ...(Object.keys(focus).length ? { spatial: focus } : {}), ...(selected ? { focus: selected } : {}) } } : !target.scanIds ? {}
     : target.scanIds.length === 1 ? { scanId: target.scanIds[0] } : { scanIds: target.scanIds }
   const capture = live && target.capture ? captureAtSend(target.capture) : undefined
   const send = (fields: object) => fetch(apiUrl(path), {
@@ -345,8 +372,9 @@ async function requestAnswer(target: Target, question: string, history: readonly
   })
   let response = await send(capture && data.live ? { live: { ...data.live, capture } } : data)
   // Older Scan servers reject additive fields before starting a turn.
-  if (capture && response.status === 400 && (await response.clone().json().catch(() => null))?.code === 'invalid') {
+  if ((capture || selected) && response.status === 400 && (await response.clone().json().catch(() => null))?.code === 'invalid') {
     signal.throwIfAborted()
+    if (selected) throw new SceneRequestError(NO_FOCUS_SUPPORT)
     response = await send(data)
   }
   if (!response.ok) {
@@ -373,6 +401,8 @@ async function requestAnswer(target: Target, question: string, history: readonly
     throw new Failure(messages[response.status] ?? 'Companion couldn’t read the scene. Refresh and try again.')
   }
   const result = await response.json()
+  if (selected && (selected.token !== result?.focus?.token || selected.kind !== result?.focus?.kind ||
+      selected.ordinal !== result?.focus?.ordinal)) throw new SceneRequestError(NO_FOCUS_SUPPORT)
   if (typeof result?.answer !== 'string' || !result.answer.trim()) throw new Error('No answer')
   const ids = new Set<string>(Array.isArray(result.actions) ? result.actions.map((a: unknown) =>
     typeof a === 'object' && a && 'id' in a && typeof a.id === 'string' ? a.id : '') : [])
@@ -383,8 +413,9 @@ async function requestAnswer(target: Target, question: string, history: readonly
     const kind = id.slice(5)
     if (kind === 'object' || briefKind(kind) !== kind) continue
     if (live && !target.live.observations.some(row => row.kind === kind)) continue
-    buttons.unshift({ id, label: 'Find ' + kind + (live ? '' : ' in Place') })
+    if (kind !== selected?.kind) buttons.unshift({ id, label: 'Find ' + kind + (live ? '' : ' in Place') })
   }
+  if (selected) buttons.unshift({ id: 'show-selected', label: 'Show ' + selected.kind + ' tag ' + selected.ordinal })
   // A model may offer actions. Only a direct user request may take over the live camera.
   const guideRequested = live && question.trim() === GUIDE_QUESTION
   const citations = live ? [] : sightingCards(result.citations)

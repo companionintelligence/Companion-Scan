@@ -186,6 +186,17 @@ button.scene-companion-trigger {
   border-bottom: 1px solid var(--scan-sheet-edge);
 }
 .scene-companion .sc-walk-tools button[hidden] + button { grid-column: 1 / -1; }
+.scene-companion .sc-selected {
+  display: flex;
+  align-items: center;
+  background: var(--card);
+  border: 1px solid var(--scan-control-line);
+  border-radius: 12px;
+  margin-bottom: 6px;
+}
+.scene-companion .sc-selected button:first-child { flex: 1; overflow-wrap: anywhere; }
+.scene-companion .sc-selected strong { flex: 1; color: var(--primary); padding: 6px 12px; overflow-wrap: anywhere; }
+.scene-companion .sc-selected strong + button { border-left: 1px solid var(--scan-sheet-edge); }
 .scene-companion p.sc-preview {
   margin: 0 0 12px;
   color: var(--foreground);

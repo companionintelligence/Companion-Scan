@@ -45,6 +45,7 @@ import { mountSceneCompanion } from './agents/scene-companion.ts'
 import { walkReview, type CaptureDiagnostic } from './agents/scene-client.ts'
 import { connectWalkTags, readWalkTags, walkTag, type WalkTag } from './ar/walk-tags.ts'
 import { walkFocus } from './ar/walk-focus.ts'
+import { briefKind } from './shared/scene-tasks.ts'
 import { finishMarkReady, placeSync } from './ui/place-sync.ts'
 import { reviewPhoneSync, stillReviewed, SyncReviewChanged, type ReviewedSync } from './ar/floor-mark.ts'
 import { mountPhoneSync } from './ui/phone-sync.ts'
@@ -4200,6 +4201,8 @@ async function main() {
     const at = provider.getPose().position
     const metres = Math.hypot(det.worldPos.x - at.x, det.worldPos.y - at.y, det.worldPos.z - at.z)
     const rescan = rescanAction(), label = det.label
+    const companion = walkCompanion, epoch = scanFrameEpochs.currentEpoch, run = store.arRunId
+    const identity = det.detectionId
     openThingCard(document, {
       label: det.label,
       confidence: det.confidence,
@@ -4208,6 +4211,12 @@ async function main() {
       distance: detectionDistanceText(det, metres) || null,
     }, {
       rescan: rescan ? () => rescan(key, label) : undefined,
+      ask: companion && !lost && briefKind(label) !== 'object' ? () => {
+        const next = walkDetections().get(key)
+        if (companion !== walkCompanion || epoch !== scanFrameEpochs.currentEpoch || run !== store.arRunId ||
+            !next || next.label !== label || next.detectionId !== identity || !companion.openTag(key))
+          walkToast('The view changed. Select the tag again.', 'scan-line')
+      } : undefined,
       rename: () => { void renameThing(key) },
       confirm: () => confirmThing(key),
       remove: () => removeThing(key),
@@ -4746,13 +4755,21 @@ async function main() {
         }
         const pointing = tracking ? focus.snapshot() : undefined
         const guide = rescanGuide
-        return { ...review, capture, walkLabels, beforeSave, spatial: pointing?.spatial ?? {}, guiding: guide?.guiding(),
+        return { ...review, capture, walkLabels, beforeSave, spatial: pointing?.spatial ?? {}, focus: pointing?.focus, guiding: guide?.guiding(),
           rescan: guide ? intent => guide.talk(intent, pointing ?? {}) : undefined }
       },
       onAction: id => {
         if (id === 'things') walkActions.things()
         if (id === 'more') walkActions.more()
         if (id === 'guide') rescanGuide?.start()
+        if (id === 'show-selected') {
+          const target = focus.snapshot().focus
+          if (!target) return
+          rescanGuide?.start(target.kind, () => {
+            const next = focus.snapshot()
+            return next.focus?.token === target.token ? next.picked : undefined
+          })
+        }
         if (id.startsWith('find:')) rescanGuide?.start(id.slice(5))
       },
     })
@@ -4814,6 +4831,7 @@ async function main() {
     // Nothing is recorded while the choice about the scan's frame is open (src/ar/reanchor-flow.ts).
     const held = reanchor.recordingHeld || endingScan
     if (!trackingUsable || held || !provider.isTracking()) walkCompanion?.trackingLost()
+    else walkCompanion?.checkSelection()
     const inserted = trackingUsable && !held ? pointCloud.add(frame.points, frame.epoch) : []
     // Separate from the live sharing stream. Drain during pauses as well, so
     // points from the wrong tracking epoch cannot resurface on resume.
