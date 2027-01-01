@@ -174,6 +174,9 @@ export class RescanGuide {
     const since = sample.requested
     if (!patch || since === undefined || !Number.isSafeInteger(since) || since < patch.since ||
         !sample.patches || sample.patches.check(patch).changed) return
+    // Keep the original viewpoint for a discrepancy. Retrying must still
+    // require parallax relative to the observation that triggered the review.
+    if (patch.fitReview) return RescanGuide.pin(sample, { ...patch, since, need: 'angle' })
     // Require new evidence from this exposure window. Drop any old parallax
     // partner while retaining the exact world point and depth focus key.
     return RescanGuide.pin(sample, { ...patch, since, need: 'frame', aimed: true, origin: undefined })
