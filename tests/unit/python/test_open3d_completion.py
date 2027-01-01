@@ -71,6 +71,32 @@ class CompletionTests(unittest.TestCase):
                 self.assertEqual(seen, [(0, 'a'), (1, 'a'), (0, 'b'), (1, 'b'),
                                         (2, 'a'), (2, 'b'), (3, 'a'), (3, 'b')] * run)
 
+    def test_gap_cannot_displace_a_verified_edge_even_at_equal_coverage(self):
+        groups = [('a', [0]), ('b', [0])]
+        proposal, surface, filled, trimmed, sealed = [(self.points + i, self.faces) for i in range(5)]
+
+        def collect(*args, pending):
+            pending.append('measurements')
+            return filled
+
+        def score(folder, frames, points, faces, *, coverage, masks, mesh):
+            stage = int(points[0, 0])
+            coverage.append(5)
+            changed = stage == 4 and folder == 'b' and loses_pixel
+            masks.append(np.array([not changed, changed, True, True, True, True]))
+            return (5, stage, 0)
+
+        with patch('open3d_parallax.refine', return_value=(surface, 1, [])), \
+             patch('open3d_occlusion.refine', side_effect=collect), \
+             patch('open3d_clearance.trim', return_value=trimmed), \
+             patch('open3d_occlusion.seal_gaps', return_value=sealed) as seal, \
+             patch.object(completion.detail, 'first_hits', side_effect=score):
+            for loses_pixel in (True, False):
+                result = completion.refine_return(groups, proposal, proposal, 50, self.support)
+                self.assertIs(result, trimmed if loses_pixel else sealed)
+                self.assertIs(seal.call_args.args[1], trimmed)
+                self.assertEqual(seal.call_args.args[-1], 'measurements')
+
     def test_axes_follow_nearest_valid_measurements_only(self):
         frame = 5, 5, 100, 200, 2.5, 2.5, np.eye(4)
         x = y = np.array([2])
