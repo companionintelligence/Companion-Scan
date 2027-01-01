@@ -8,9 +8,9 @@ import cv2
 import numpy as np
 
 if __package__:
-    from .solve import _flow_neighbor, _project, _triangulate, solve_frames
+    from .solve import _evidence, _flow_neighbor, _nonplanar, _project, _triangulate, solve_frames
 else:
-    from solve import _flow_neighbor, _project, _triangulate, solve_frames
+    from solve import _evidence, _flow_neighbor, _nonplanar, _project, _triangulate, solve_frames
 
 
 def _sequence(folder, mode, count=8):
@@ -94,6 +94,57 @@ class SolveTest(unittest.TestCase):
         for mode in ('rotate', 'flat', 'cut'):
             with self.subTest(mode=mode), self.assertRaises(ValueError):
                 solve_frames(_sequence(self.root, mode), self.work, focal_px=250)
+
+    def test_lens_fit_cannot_manufacture_parallax_on_a_static_panorama(self):
+        # A pinhole camera pans about a fixed center. With free intrinsics a
+        # different, curved lens and a fictitious arc of camera centers can
+        # explain those pixels to a fraction of a pixel on a unit sphere.
+        yaw, pitch = np.deg2rad(np.mgrid[-50:51:5, -28:29:5].reshape(2, -1))
+        points = np.column_stack((np.sin(yaw)*np.cos(pitch), np.sin(pitch),
+                                  np.cos(yaw)*np.cos(pitch)))
+        pinhole = np.array([[480., 0, 479.5], [0, 480., 359.5], [0, 0, 1.]])
+        fitted = pinhole.copy()
+        fitted[0, 0] = fitted[1, 1] = 480*1.296
+        views, curved = [], []
+        distortion = np.array([.19, 0, 0, 0, 0])
+        for angle in np.deg2rad(np.arange(-24, 25, 8)):
+            r = cv2.Rodrigues(np.array([0., angle, 0.]))[0]
+            observed = _project(points, dict(R=r, t=np.zeros(3), K=pinhole, dist=np.zeros(5)))[0]
+            visible = (observed >= 0).all(1) & (observed < [959, 719]).all(1)
+            view = dict(width=960, height=720, K=fitted, dist=distortion,
+                        R=r, t=np.array([0., 0., .296]), ids=np.flatnonzero(visible), uv=observed[visible])
+            projected = _project(points[visible], view)[0]
+            self.assertLess(np.linalg.norm(projected-view['uv'], axis=1).max(), 2.8)
+            views.append(view)
+
+            # Conversely, a genuinely curved lens breaks the homography in
+            # the original pixels. Its corrected tracks still show a pure pan.
+            lens = dict(width=960, height=720, R=r, K=pinhole, dist=distortion, t=np.zeros(3))
+            observed = _project(points, lens)[0]
+            visible = (observed >= 0).all(1) & (observed < [959, 719]).all(1)
+            curved.append(dict(**lens, ids=np.flatnonzero(visible), uv=observed[visible]))
+        with self.assertRaisesRegex(ValueError, 'depth variation'):
+            _evidence(points, views)
+        with self.assertRaisesRegex(ValueError, 'depth variation'):
+            _evidence(points, curved)
+
+    def test_degenerate_homography_cannot_vote_for_depth(self):
+        xy = np.column_stack((np.arange(40.), np.zeros(40)))
+        self.assertFalse(_nonplanar(xy, xy))
+
+    def test_translated_distorted_views_still_supply_depth(self):
+        rng = np.random.default_rng(871)
+        points = rng.uniform([-1.1, -.75, 2.], [1.1, .75, 5.3], size=(300, 3))
+        lens = np.array([[480., 0, 479.5], [0, 480., 359.5], [0, 0, 1.]])
+        for k in (-.16, .19):
+            with self.subTest(k=k):
+                views = []
+                for x in np.linspace(-.4, .4, 8):
+                    view = dict(width=960, height=720, K=lens, dist=np.array([k, 0, 0, 0, 0]),
+                                R=np.eye(3), t=np.array([x, 0., 0.]), ids=np.arange(len(points)))
+                    view['uv'] = _project(points, view)[0]
+                    views.append(view)
+                self.assertGreaterEqual(_evidence(points, views)['nonplanar_views'], 2)
 
     def test_repeated_frame_malformed_inputs_and_sparse_evidence(self):
         frames = _sequence(self.root, 'walk')

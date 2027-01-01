@@ -178,6 +178,13 @@ def _sparse(model, count):
     return xyz, np.asarray(colors, dtype=np.uint8)[valid], cameras, metrics
 
 
+def _nonplanar(a, b):
+    """Require positive support outside a valid planar fit."""
+    matrix, fit = cv2.findHomography(a, b, cv2.RANSAC, 3.)
+    return (matrix is not None and np.isfinite(matrix).all() and fit is not None
+            and fit.mean() < .82 and (fit == 0).sum() >= 14)
+
+
 def _evidence(points, cameras):
     """Reject cuts, stationary sweeps and weak geometry before adding flow tracks."""
     coverage, shared, errors = [], [], []
@@ -194,17 +201,19 @@ def _evidence(points, cameras):
             ids, a, b = np.intersect1d(cam['ids'], other['ids'], return_indices=True)
             if j == i+1:
                 shared.append(len(ids))
-            if len(ids) < 30 or i in nonplanar:
+            if len(ids) < 30:
                 continue
-            # Undistort before judging the homography. Lens curvature alone
-            # must not turn a rotating panorama into apparent depth.
-            pair = []
-            for view, xy in [(cam, uv[a]), (other, other['uv'][b])]:
-                pair.append(cv2.undistortPoints(xy, view['K'], view['dist'],
-                                                P=view['K']).reshape(-1, 2))
-            _, fit = cv2.findHomography(pair[0], pair[1], cv2.RANSAC, 3.)
-            if fit is not None and fit.mean() < .82 and (fit == 0).sum() >= 14:
+            # Test the same tracks twice. Fitting the wrong lens can bend
+            # a pure pan into apparent depth. Real lens distortion can also
+            # bend it in the original pixels, so neither test alone suffices.
+            left, right = uv[a], other['uv'][b]
+            if not _nonplanar(left, right):
+                continue
+            pair = [cv2.undistortPoints(xy, view['K'], view['dist'], P=view['K']).reshape(-1, 2)
+                    for view, xy in ((cam, left), (other, right))]
+            if _nonplanar(*pair):
                 nonplanar.add(i)
+                break
     _require(min(coverage) >= .035 and np.median(coverage) >= .14,
              'Camera tracking covers too little of the frame')
     _require(min(shared) >= 16, 'Insufficient overlap between adjacent views. Remove cuts')
