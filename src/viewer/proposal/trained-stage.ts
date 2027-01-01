@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { SplatFileType, SplatMesh, SparkRenderer } from '@sparkjsdev/spark'
-import type { TrainedRoom } from './trained-report.ts'
+import { previewFov, type TrainedRoom } from './trained-report.ts'
 
 /** A private, camera-relative 3DGS preview. No placement or metric scale is inferred. */
 export async function trainedStage(
@@ -147,6 +147,7 @@ export async function trainedStage(
       gl.setPixelRatio(Math.min(window.devicePixelRatio, 1.5, Math.sqrt(2_000_000 / (w * h))))
       gl.setSize(w, h, false)
       camera.aspect = w / h
+      camera.fov = previewFov(room.camera, camera.aspect)
       camera.updateProjectionMatrix()
       filter(canvas.height, camera.projectionMatrix.elements[5])
       draw()

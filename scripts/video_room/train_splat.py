@@ -164,6 +164,7 @@ def camera(train, count):
     index, angles = opening_view(frames)
     frame = frames[index]
     initial = dict(transform=frame['transform_matrix'], height=frame['h'],
+                   fovX=math.degrees(2*math.atan(frame['w']/(2*frame['fl_x']))),
                    fovY=math.degrees(2*math.atan(frame['h']/(2*frame['fl_y']))))
     return initial, angles
 

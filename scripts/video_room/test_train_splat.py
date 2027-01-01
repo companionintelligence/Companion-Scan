@@ -148,7 +148,7 @@ class TrainingTest(unittest.TestCase):
         train = scratch/'train'
         train.mkdir()
         frames = [dict(transform_matrix=[[1, 0, 0, i], [0, 1, 0, 1], [0, 0, 1, 0], [0, 0, 0, 1]],
-                       w=320, h=240, fl_x=160, fl_y=120, cx=160, cy=120) for i in range(18)]
+                       w=320, h=240, fl_x=120, fl_y=120, cx=160, cy=120) for i in range(18)]
         (train/'transforms.json').write_text(json.dumps(dict(frames=frames)))
         return train, [None]*10, dict(trainingFrames=18, registeredChecks=0,
                                      failures=[dict(sample=i+1, reason='pose') for i in range(10)])
@@ -191,6 +191,7 @@ class TrainingTest(unittest.TestCase):
         self.assertEqual(report['iterations'], 30000)
         self.assertFalse(report['measured'])
         self.assertAlmostEqual(report['camera']['fovY'], 90)
+        self.assertAlmostEqual(report['camera']['fovX'], 106.26020470831196)
         self.assertEqual(report['camera']['height'], 240)
         self.assertEqual(report['camera']['transform'][0][3], 9)
         self.assertEqual(report['wideView']['supported'], 96*96)
