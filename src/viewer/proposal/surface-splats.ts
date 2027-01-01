@@ -33,51 +33,70 @@ export function splatLimits(narrow: boolean, immersive: boolean) {
 }
 
 const vertexShader = `
-attribute vec3 cornerA, cornerB, cornerC;
 attribute vec2 texA, texB, texC;
-varying vec2 disk, photo;
+varying vec2 a, b, c;
 varying vec3 weights;
 varying float light;
 void main(){
-  disk = position.xy;
-  weights = vec3(1.+2.*disk.x,1.-disk.x+1.7320508*disk.y,1.-disk.x-1.7320508*disk.y)/3.;
-  vec3 bounded = max(weights,vec3(0.));
-  bounded /= dot(bounded,vec3(1.));
-  photo = texA*bounded.x + texB*bounded.y + texC*bounded.z;
-  vec3 pos = cornerA*weights.x + cornerB*weights.y + cornerC*weights.z;
-  vec3 normal = normalize(normalMatrix * cross(cornerB-cornerA,cornerC-cornerA));
-  light = abs(dot(normal,normalize(vec3(-0.4,0.75,0.52))));
-  gl_Position = projectionMatrix*modelViewMatrix*vec4(pos,1.);
+  // Non-indexed triangles are drawn in one call, with no per-face instances.
+  int corner = gl_VertexID % 3;
+  weights = vec3(-0.075);
+  if (corner == 0) weights.x = 1.15;
+  else if (corner == 1) weights.y = 1.15;
+  else weights.z = 1.15;
+  a = texA; b = texB; c = texC;
+  vec3 n = normalize(normalMatrix * normal);
+  vec3 lamp = normalize(mat3(viewMatrix) * vec3(-0.4,0.75,0.52));
+  light = abs(dot(n, lamp));
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
 }`
 
 const fragmentShader = `
 uniform sampler2D atlas;
 uniform float relight;
 uniform vec3 tint;
-varying vec2 disk, photo;
+varying vec2 a, b, c;
 varying vec3 weights;
 varying float light;
 void main(){
-  float d = dot(disk,disk);
+  float d = 1.5 * dot(weights,weights) - 0.5;
   float margin = min(weights.x, min(weights.y, weights.z));
+  vec3 t = max(weights,vec3(0.));
+  t /= dot(t,vec3(1.));
+  vec2 photo = a*t.x + b*t.y + c*t.z;
+  vec3 col = texture2D(atlas,photo).rgb * tint;
   if(d>1. || margin < -0.075) discard;
   float alpha = exp(-1.65*d) * smoothstep(-0.075, 0., margin);
-  vec3 col = texture2D(atlas,photo).rgb * tint;
   gl_FragColor = vec4(col * mix(1.,0.57+0.9*light,relight),alpha);
   #include <colorspace_fragment>
 }`
 
-function geometry(batch: ReturnType<typeof sampleFaces>) {
-  const g = new T.InstancedBufferGeometry()
-  g.setIndex([0, 1, 2, 0, 2, 3])
-  g.setAttribute('position', new T.Float32BufferAttribute([-1,-1,0, 1,-1,0, 1,1,0, -1,1,0], 3))
-  const points = new T.InstancedInterleavedBuffer(batch.xyz, 9, 1)
-  const coords = new T.InstancedInterleavedBuffer(batch.uv, 6, 1)
+/** Clip the Gaussian to a triangle with a small feather. The three original
+ * corners map to the unit ellipse. Their UVs stay distinct, even at atlas
+ * seams. One contiguous draw per batch also works on software WebGL. */
+export function surfaceGeometry(batch: ReturnType<typeof sampleFaces>) {
+  const g = new T.BufferGeometry()
+  const positions = new Float32Array(batch.size * 9)
+  const texels = new Float32Array(batch.size * 18)
+  for (let i = 0; i < batch.size; i++) {
+    const p = i * 9
+    for (let axis = 0; axis < 3; axis++) {
+      const x = p + axis
+      const offset = .075 * (batch.xyz[x] + batch.xyz[x+3] + batch.xyz[x+6])
+      for (let k = x; k <= x+6; k += 3) positions[k] = 1.225 * batch.xyz[k] - offset
+    }
+    for (let j = 0; j < 6; j++) {
+      const k = i * 18 + j
+      texels[k] = texels[k+6] = texels[k+12] = batch.uv[i * 6 + j]
+    }
+  }
+  g.setAttribute('position', new T.BufferAttribute(positions, 3))
+  g.computeVertexNormals()
+  const coords = new T.InterleavedBuffer(texels, 6)
   for (const [i, suffix] of ['A','B','C'].entries()) {
-    g.setAttribute('corner'+suffix, new T.InterleavedBufferAttribute(points, 3, 3*i))
     g.setAttribute('tex'+suffix, new T.InterleavedBufferAttribute(coords, 2, 2*i))
   }
-  g.instanceCount = batch.size
+  g.computeBoundingSphere()
   return g
 }
 
@@ -93,9 +112,12 @@ export function surfaceStream(sources: SurfaceSource[], draw: () => void, status
   let immersive = false
   let closed = false
   let scheduled = 0
-  const tiles: T.Mesh<T.InstancedBufferGeometry,T.ShaderMaterial>[] = []
+  let settle = 0
+  const tiles: T.Mesh<T.BufferGeometry,T.ShaderMaterial>[] = []
   const materials = new Set<T.ShaderMaterial>()
   function clear() {
+    clearTimeout(settle)
+    settle = 0
     cancelAnimationFrame(scheduled)
     for (const tile of tiles) { tile.removeFromParent(); tile.geometry.dispose() }
     for (const m of materials) m.dispose()
@@ -136,18 +158,18 @@ export function surfaceStream(sources: SurfaceSource[], draw: () => void, status
         })
         m.forceSinglePass = true
         materials.add(m)
-        const tile = new T.Mesh(geometry(batch), m)
+        const tile = new T.Mesh(surfaceGeometry(batch), m)
         mesh.geometry.computeBoundingBox()
         tile.geometry.boundingBox = mesh.geometry.boundingBox!.clone()
-        tile.frustumCulled = false
         tile.onBeforeRender = () => { m.uniforms.tint.value = mesh.material.color }
         tile.raycast = () => {}
+        tile.visible = !settle
         mesh.add(tile)
         tiles.push(tile)
         count += batch.size
       }
       status(count)
-      draw()
+      if (!settle) draw()
       if (queue.length) scheduled = requestAnimationFrame(advance)
     }
     scheduled = requestAnimationFrame(advance)
@@ -160,6 +182,19 @@ export function surfaceStream(sources: SurfaceSource[], draw: () => void, status
       immersive = xr
       start()
       draw()
+    },
+    // Moving the divider, furniture or camera can outrun a software GPU.
+    // Keep transforms and buffers, then restore the detail without rebuilding.
+    interact() {
+      if (closed || immersive || appearance === 'mesh') return
+      if (!settle) for (const tile of tiles) tile.visible = false
+      clearTimeout(settle)
+      settle = window.setTimeout(() => {
+        settle = 0
+        if (closed) return
+        for (const tile of tiles) tile.visible = true
+        draw()
+      }, 160)
     },
     dispose() { closed = true; clear() },
   }
