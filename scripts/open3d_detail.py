@@ -1,9 +1,16 @@
 """Bounded first-pass corrections for registered depth. No reference scene or scoring view."""
 
+import os
+
 import numpy as np
 import open3d as o3d
 from scipy.ndimage import maximum_filter, minimum_filter
 from scipy.spatial import cKDTree
+
+
+# The server chooses a per-worker cap. Standalone scripts keep their
+# previous two-thread default and never forward arbitrary numeric input.
+RAY_THREADS = {'1': 1, '4': 4}.get(os.environ.get('SCAN_OPEN3D_RAY_THREADS'), 2)
 
 
 # Bound near-field detail recovery to the tested range.
@@ -53,7 +60,7 @@ def first_hits(folder, frames, points, faces, *, visible=None, coverage=None, ma
         mesh = scene(points, faces)
     hits = close = wrong = 0
     for rays, z in measured_rays(folder, frames):
-        cast = mesh.cast_rays(rays, nthreads=2)
+        cast = mesh.cast_rays(rays, nthreads=RAY_THREADS)
         t = cast["t_hit"].numpy()
         measured = np.isfinite(t)
         if masks is not None:

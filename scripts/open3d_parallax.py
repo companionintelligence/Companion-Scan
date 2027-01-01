@@ -222,9 +222,9 @@ def protected_edges(v, f, disputed, fixed, origins):
         rays[:, 3:] = points - origin
         packed = o3d.core.Tensor.from_numpy(rays)
         if any_hit:
-            backed = mesh.test_occlusions(packed, nthreads=2).numpy()
+            backed = mesh.test_occlusions(packed, nthreads=detail.RAY_THREADS).numpy()
         else:
-            hit = mesh.cast_rays(packed, nthreads=2)["t_hit"].numpy()
+            hit = mesh.cast_rays(packed, nthreads=detail.RAY_THREADS)["t_hit"].numpy()
             backed = np.isfinite(hit) & (hit > 0)
         protected[active] |= ~backed
     protected = protected[reverse].reshape(-1, 7).any(axis=1)

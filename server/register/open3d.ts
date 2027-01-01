@@ -1,12 +1,20 @@
 /** Optional CPU worker. No capture paths, images or user-provided command arguments. */
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { availableParallelism, tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readSurfaceFit, type SurfaceFit } from '../../src/world/register-proposal.ts'
 import { REPO_WORKER } from '../subprocess.ts'
 import { runWithDeadline } from '../run_with_deadline.ts'
 import { transformPositions } from './scan_match.ts'
+
+// Keep at least half the reported capacity free on large hosts. The
+// operator can further limit ray queries when several workers share a host.
+export function rayThreadLimit(task: 'align' | 'fuse', capacity: number, limit?: string): string {
+  if (capacity <= 1 || limit === '1') return '1'
+  if (task === 'fuse' && capacity >= 8 && (limit === undefined || limit === '4')) return '4'
+  return '2'
+}
 
 export async function withGeometry<T>(python: string, task: 'align' | 'fuse', signal: AbortSignal | undefined,
   prepare: (dir: string) => Promise<void>, read: (dir: string) => Promise<T>, workspace = tmpdir()): Promise<T | undefined> {
@@ -20,6 +28,7 @@ export async function withGeometry<T>(python: string, task: 'align' | 'fuse', si
       env: {
         PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH,
         HOME: dir, TMPDIR: dir, USERPROFILE: dir, TEMP: dir, TMP: dir,
+        SCAN_OPEN3D_RAY_THREADS: rayThreadLimit(task, availableParallelism(), process.env.SCAN_OPEN3D_RAY_THREADS),
         OMP_NUM_THREADS: '2', OPENBLAS_NUM_THREADS: '1', PYTHONNOUSERSITE: '1',
       },
     }, task === 'align' ? 45000 : 90000, undefined, signal)
