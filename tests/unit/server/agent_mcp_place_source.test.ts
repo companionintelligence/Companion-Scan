@@ -360,14 +360,17 @@ test('a model is read from the optimized copy when the scan has one, and never f
     const [model] = await source(['home']).scanModels((await source(['home']).places())[0]!)
     return [model!.bytes, (await model!.read()).byteLength]
   }
+  const other = path.join(scansDir, 'other-place.opt.glb')
+  await fs.writeFile(other, Buffer.alloc(201))
   await fs.writeFile(optimized, Buffer.alloc(100))
   try {
-    for (const [filename, bytes] of [['scan-home.opt.glb', 100], ['../scan-home.opt.glb', 4096], ['gone.glb', 4096]] as const) {
+    for (const [filename, bytes] of [['scan-home.opt.glb', 100], ['../scan-home.opt.glb', 4096], ['gone.glb', 4096], ['other-place.opt.glb', 4096]] as const) {
       await fs.writeFile(manifest, JSON.stringify({ artifacts: { optimized: { filename } } }))
       assertEquals(await read(), [bytes, bytes], filename)
     }
   } finally {
     await fs.rm(manifest, { force: true })
+    await fs.rm(other, { force: true })
     await fs.rm(optimized, { force: true })
   }
 })
