@@ -22,6 +22,8 @@ import { buildForcedRuntime, chooseNativeRuntime, pageForcedRuntime, settleNativ
 import { FallbackARProvider } from './ar/fallback-provider'
 import { createWebXRProvider, WebXRProvider, isImmersiveARSupported } from './ar/webxr'
 import { pressedByXrPanel } from './ar/xr-session-panel'
+import { gpuButton } from './ui/gpu-room.ts'
+import './ui/gpu-room.css'
 import { RoomPhotoViews, type AcceptedView } from './capture/room-photo-views'
 import { RoomCheckpoints } from './capture/room-checkpoint.ts'
 import { createHomeStitch, homeStitchSketch } from './capture/home-stitch.ts'
@@ -4597,7 +4599,11 @@ async function main() {
       key.hidden = !lastDetail
       box.append(detailsInMap.panel, key)
       const download = photoDownload(document, store, store.sessionId)
-      if (download) box.append(download)
+      if (download) {
+        box.append(download)
+        const train = gpuButton(document, { store, id: store.sessionId })
+        if (train) box.append(train)
+      }
       return box
     }
   }

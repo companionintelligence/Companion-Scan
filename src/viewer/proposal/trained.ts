@@ -1,11 +1,12 @@
 import { WALK_ACCOUNT_BOUNDARY_KEY } from '../../shared/storage-keys.ts'
-import { readTrainedRoom, type TrainedRoom } from './trained-report.ts'
+import { angleAdvice, readTrainedRoom, type TrainedRoom } from './trained-report.ts'
 
 const el = (id: string) => document.getElementById('trained-' + id)!
 const button = (id: string) => el(id) as HTMLButtonElement
 type Stage = Awaited<ReturnType<typeof import('./trained-stage.ts').trainedStage>>
 
-function describe({ quality: q, iterations, trainingFrames }: TrainedRoom) {
+function describe(room: TrainedRoom) {
+  const { quality: q, iterations, trainingFrames } = room
   const result = el('result')
   result.classList.toggle('caution', !q.passed)
   result.textContent = q.passed ? 'Report passed the image checks' : 'Needs another pass'
@@ -27,6 +28,7 @@ function describe({ quality: q, iterations, trainingFrames }: TrainedRoom) {
     : difficult
       ? 'Keep a cabinet edge in view as you move sideways. Repeat the return pass from a second height.'
       : 'Try another angle with steady light. Keep the same lens and move slowly across the weakest area.'
+  if (room.wideView) line(angleAdvice(room))
   const w = q.worst
   el('region').textContent = w
     ? 'Largest patch error in the scored images was ' + w.patchErrorPct.toFixed(1) +

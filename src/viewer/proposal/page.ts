@@ -1,3 +1,5 @@
+import { gpuButton } from '../../ui/gpu-room.ts'
+import '../../ui/gpu-room.css'
 import { installTrainedReview } from './trained.ts'
 import type { Appearance } from './surface-splats.ts'
 import { registerPWA } from '../../pwa.ts'
@@ -325,6 +327,8 @@ if (standalone) {
   })
 } else {
   installTrainedReview()
+  const gpu = gpuButton(document)
+  if (gpu) button('trained-open').after(gpu)
   const source = el<HTMLSelectElement>('source')
   const command = el('command')
   const finish = el<HTMLSelectElement>('finish')

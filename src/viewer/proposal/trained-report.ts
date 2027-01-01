@@ -15,6 +15,7 @@ export interface ImageScore {
 }
 export interface TrainedRoom {
   bytes: ArrayBuffer
+  wideView?: { supported: number, samples: number, thinBands: string[] }
   camera: { transform: number[][], fovY: number, height?: number }
   iterations: number
   trainingFrames: number
@@ -130,7 +131,14 @@ export async function readTrainedRoom(files: File[]): Promise<TrainedRoom> {
     report.trainer === 'brush-cli 0.3.0' && report.split === 'tail-10' && report.measured === false &&
     count(report.trainingFrames, 8, 1e6) && count(report.iterations, 1, 1e7) &&
     typeof report.sha256 === 'string' && /^[a-f0-9]{64}$/.test(report.sha256))
-  const { camera, quality, trainingFrames, iterations } = report
+  const { camera, quality, trainingFrames, iterations, wideView } = report
+  if (wideView !== undefined) {
+    requireReport(wideView?.fieldDegrees === 90 && wideView.minimumPhotos === 2 &&
+      wideView.samples === 9216 && count(wideView.supported, 0, wideView.samples) &&
+      Array.isArray(wideView.thinBands) && wideView.thinBands.length <= 4 &&
+      new Set(wideView.thinBands).size === wideView.thinBands.length &&
+      wideView.thinBands.every((v: unknown) => typeof v === 'string' && ['top', 'bottom', 'left', 'right'].includes(v)))
+  }
   checkCamera(camera)
   checkQuality(quality)
   if (quality.passed) requireReport(iterations === 30_000 && quality.degree === 3)
@@ -138,5 +146,13 @@ export async function readTrainedRoom(files: File[]): Promise<TrainedRoom> {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
   requireReport(Array.from(digest, n => n.toString(16).padStart(2, '0')).join('') === report.sha256)
   checkPly(bytes, quality)
-  return { camera, quality, trainingFrames, iterations, bytes }
+  return { camera, quality, trainingFrames, iterations, bytes, wideView }
+}
+
+export function angleAdvice({ wideView: w }: TrainedRoom) {
+  if (!w) return 'Check the edges in VR. This report has no wide view estimate.'
+  const extent = (w.supported * 100 / w.samples).toFixed(1) + '% of 90° view directions in two photos. '
+  return extent + (w.thinBands.length
+    ? 'VR may show streaks. Overlap another pass toward the ' + w.thinBands.join(', ') + '.'
+    : 'Check edges in VR. Camera angles alone cannot confirm visible detail.')
 }
