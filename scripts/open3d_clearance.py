@@ -28,6 +28,50 @@ def distances(points, observations):
     return free, surface
 
 
+def outside_edge(points, observations):
+    """Check whether a free ray separates the probe from its local surface.
+
+    A nearby free ray on the *other* side of the probe is not evidence
+    against it. Estimate the occupied side from measured endpoints in a
+    2 mm Gaussian neighbourhood. Compare the actual 3D closest approach
+    of each passing ray, including rays at oblique incidence.
+    """
+    nearest = np.full(len(points), np.inf)
+    occupied = np.zeros_like(points, dtype=float)
+    passing = []
+    for z, mat, fx, fy, cx, cy in observations:
+        delta = points - mat[:3, 3]
+        local = delta @ mat[:3, :3]
+        d = -local[:, 2]
+        x = cx + fx * local[:, 0] / np.maximum(d, .1)
+        y = cy - fy * local[:, 1] / np.maximum(d, .1)
+        ids = np.flatnonzero((d > .1) & (x >= 0) & (x < z.shape[1]) & (y >= 0) & (y < z.shape[0]))
+        if not len(ids):
+            continue
+        u, v = x[ids].astype(int), y[ids].astype(int)
+        ray = np.column_stack(((u + .5 - cx) / fx, (cy - v - .5) / fy, -np.ones(len(u)))) @ mat[:3, :3].T
+        depth = z[v, u]
+        same = (depth > .1) & (np.abs(depth - d[ids]) < .010)
+        i = ids[same]
+        offset = ray[same] * depth[same, None] - delta[i]
+        r2 = np.sum(offset * offset, axis=1)
+        nearest[i] = np.minimum(nearest[i], np.sqrt(r2))
+        occupied[i] += offset * np.exp(-.5 * r2 / .002**2)[:, None]
+        clear = depth - d[ids] > .055
+        j = ids[clear]
+        r = ray[clear]
+        t = np.sum(r * delta[j], axis=1) / np.sum(r * r, axis=1)
+        passing.append((j, t[:, None] * r - delta[j]))
+
+    direction = occupied / np.maximum(np.linalg.norm(occupied, axis=1, keepdims=True), 1e-9)
+    outside = np.zeros(len(points), bool)
+    for i, offset in passing:
+        separation = np.linalg.norm(offset, axis=1)
+        between = np.sum(offset * direction[i], axis=1) > .30 * separation
+        outside[i] |= between & (separation < nearest[i])
+    return outside
+
+
 def required_by_capture(groups, v, f, retained, pending):
     """Restore the front layer if the next hit would be missing or less accurate.
 
@@ -39,8 +83,9 @@ def required_by_capture(groups, v, f, retained, pending):
     proposed = scene(*sweep.extend(v, f, retained))
     removed = scene(pending.reshape(-1, 3), np.arange(pending.size // 3).reshape(-1, 3))
     restore = np.zeros(len(pending), bool)
+    bounds = sweep.patch_bounds(pending)
     for path, frames in groups:
-        for rays, z in sweep.rays(path, frames):
+        for rays, z in sweep.rays(path, frames, bounds=bounds):
             hit, ids = sweep.cast(removed, rays)
             i = np.flatnonzero(np.isfinite(hit))
             if not len(i):
@@ -91,6 +136,12 @@ def trim(groups, proposal, start, end, max_faces, support, observations):
     # require the passing sightline to be three times closer to the centre.
     cut[candidates] = np.isfinite(measured) & (measured > 3 * free)
     cut[disputed] &= ~backstop
+    # Only consider marginal cells already protected by independent
+    # witnesses and a solid backdrop. Never enlarge the disputed band.
+    marginal = np.flatnonzero(disputed)
+    marginal = marginal[~backstop & ~cut[marginal]]
+    if len(marginal):
+        cut[marginal] = outside_edge(centres[marginal], observations)
     if not cut.any():
         return proposal
     cut[cut] = ~required_by_capture(groups, v, stable, cells[~cut], cells[cut])

@@ -8,7 +8,7 @@ from scipy.ndimage import maximum_filter
 from scipy.spatial import cKDTree
 
 
-def clip_return_patches(triangles, rays, observed, *, limit=65536, margin=0.055, subdivide=True):
+def clip_return_patches(triangles, rays, observed, *, limit=65536, margin=0.055, subdivide=True, probes=None):
     """Trim occluders from proposed triangles without changing existing geometry.
 
     rays is a packed array of input depth rays initially intersecting patches
@@ -19,6 +19,10 @@ def clip_return_patches(triangles, rays, observed, *, limit=65536, margin=0.055,
         return triangles[:0]
     if len(triangles) > limit:
         return triangles[:0]
+    # An optional expanded probe follows its source triangle through
+    # every deletion. It can veto a return but must never enter the mesh.
+    if probes is not None and (subdivide or probes.shape != triangles.shape):
+        raise ValueError("An edge probe requires one unsplit triangle per face")
     remaining = np.zeros(len(triangles), dtype=int)
     if subdivide:
         lengths = np.linalg.norm(triangles - np.roll(triangles, 1, axis=1), axis=2)
@@ -31,7 +35,8 @@ def clip_return_patches(triangles, rays, observed, *, limit=65536, margin=0.055,
     for _ in range(40):
         if not len(triangles):
             return triangles
-        mesh = detail.scene(triangles.reshape(-1, 3), np.arange(triangles.size // 3).reshape(-1, 3))
+        geometry = triangles if probes is None else probes
+        mesh = detail.scene(geometry.reshape(-1, 3), np.arange(geometry.size // 3).reshape(-1, 3))
         if pending is None:
             index = np.arange(len(triangles))
             nearest = np.full(len(rays), -1, dtype=int)
@@ -60,6 +65,8 @@ def clip_return_patches(triangles, rays, observed, *, limit=65536, margin=0.055,
             dropped[index[remove]] = True
             pending = np.flatnonzero(dropped[nearest])
             index = index[keep]
+            if probes is not None:
+                probes = probes[keep]
             triangles = triangles[keep]
             remaining = remaining[keep]
             continue

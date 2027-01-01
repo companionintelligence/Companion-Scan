@@ -63,6 +63,21 @@ class ClearanceTests(unittest.TestCase):
         pending = np.stack([self.face, self.face * 1.01])
         self.assertEqual(self.required(1000, self.face * 1.30, pending=pending), [True, False])
 
+    def test_only_free_ray_between_probe_and_surface_disputes_edge(self):
+        point = np.array([[0., 0., -1.]])
+        def camera(x, z):
+            pose = np.eye(4)
+            pose[0, 3] = x
+            return np.array([[z]]), pose, 200., 200., .5, .5
+
+        seen = camera(.001, 1.)
+        through = camera(.0005, 1.3)
+        for views, expected in [([seen, through], True), ([through], False),
+                                ([seen, camera(-.0005, 1.3)], False),
+                                ([seen, camera(.0015, 1.3)], False),
+                                ([seen, camera(.0005, 0.)], False)]:
+            self.assertEqual(clearance.outside_edge(point, views).tolist(), [expected])
+
     def test_no_cut_on_bad_span_or_repeated_observation(self):
         surface = self.face, self.index
         repeated = [self.view(2.)] * 4
