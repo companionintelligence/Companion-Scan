@@ -177,6 +177,9 @@ function walkCommand(target: WalkTarget, question: string): SceneReply | null {
   const request = squeezeText(question).toLowerCase().replace(/^(?:(?:please|(?:can|could|would) you)[,.:]?\s+)+/, '')
   const command = removeRequestEnding(request)
   const result = { local: true, source: 'On this device' }
+  // Always permit closing the guide, even if tracking or the tag changed.
+  if (target.rescan && /^(?:stop guiding(?: me)?|(?:stop|dismiss|cancel|close) (?:the )?(?:guide|rescan))$/.test(command))
+    return { ...result, ...target.rescan({ action: 'stop' }) }
   const selection = selectedAtSend(target)
   if (selection && /^(?:show(?: me)?|find|highlight|locate|where is|where[’']s) (?:it|(?:this|that|(?:the )?selected) (?:one|tag|object))$/.test(command))
     return { ...result, answer: 'Showing the selected ' + selection.kind + ' tag ' + selection.ordinal + '.', cameraAction: 'show-selected' }
@@ -201,8 +204,6 @@ function walkCommand(target: WalkTarget, question: string): SceneReply | null {
     if (!quantity && /^(?:can|will|would|does) .+ fit (?:in|through|past|into)\b/.test(command)) {
       return { ...result, answer: 'I can’t confirm a fit. Measure the widest part in the intended orientation and the narrowest clear opening. A width comparison alone can’t verify the path.' }
     }
-    if (/^(?:stop guiding(?: me)?|(?:stop|dismiss|cancel|close) (?:the )?(?:guide|rescan))$/.test(command))
-      return local({ action: 'stop' })
     // "It" belongs to the guide across turns, even when a different tag
     // moves into the centre. Only an explicit new selection can replace it.
     if (/^(?:re[- ]?scan (?:it|the same (?:spot|one|tag|object))(?: again)?|try the same (?:spot|one) again|retry (?:the )?rescan)$/.test(command) ||

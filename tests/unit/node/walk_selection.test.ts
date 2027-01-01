@@ -82,7 +82,7 @@ test('the selected camera wins over a centered twin unless explicitly asking for
   const network = t.mock.method(globalThis, 'fetch', async () => assert.fail('Unexpected request'))
   const walk = walkFocus(() => 'walk', () => [camera, other], () => view)
   walk.select(other.key)
-  const point = walk.snapshot()
+  let point = walk.snapshot()
   assert.equal(point.centeredKey, camera.key)
   assert.equal(point.selectedKey, other.key)
   const tags = [camera, other].map(({ key, identity }) => ({ key, identity, kind: 'camera', observedIndex: 3, unsure: false, manual: false }))
@@ -103,6 +103,15 @@ test('the selected camera wins over a centered twin unless explicitly asking for
     assert.match((await ask(question)).answer, /waiting for a new sighting/i, question)
   tags[1]!.observedIndex = ++sample.captureIndex
   assert.match((await ask('Did you get it?')).answer, /tag is confirmed/i)
+  walk.select(camera.key)
+  point = walk.snapshot()
+  for (const question of ['Did you get it?', 'Is the camera confirmed?', 'Rescan it']) {
+    const response = await ask(question)
+    assert.match(response.answer, /different tag is pinned/i, question)
+    assert.equal(response.applyGuide, undefined)
+  }
+  walk.select(other.key)
+  point = walk.snapshot()
   for (const question of ['Find it', 'Find this camera', 'Show me the selected camera', 'Where is this one?'])
     assert.equal((await ask(question)).cameraAction, 'show-selected', question)
   assert.equal((await ask('Find all cameras')).cameraAction, 'find:camera')
@@ -116,6 +125,12 @@ test('the selected camera wins over a centered twin unless explicitly asking for
   tags[1]!.identity = 'replacement'
   assert.match((await ask('Rescan this one')).answer, /select it again/i)
   assert.deepEqual(pinned(), [camera.key])
+  const stop = await askScene({
+    ...target, live: { ...live, observations: [] },
+    rescan: intent => prepareRescan(intent, point, () => sample, () => guide, next => { guide = next }),
+  }, 'Stop guiding', [], new AbortController().signal)
+  assert.ok(stop.applyGuide?.())
+  assert.equal(pinned(), undefined)
   assert.equal(network.mock.callCount(), 0)
 })
 

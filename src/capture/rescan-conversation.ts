@@ -78,6 +78,10 @@ export function prepareRescan(intent: RescanIntent, pointing: Pointing, read: ()
   if (intent.action !== 'pin') {
     const view = active?.update(sample)
     if (!active || !view) return { answer: noGuide }
+    // “It” still means the pin when aim drifts. After an explicit switch,
+    // don't read out or retry even a confirmed result for the old instance.
+    if (pointing.picked && view.target?.mode === 'check' && !view.target.keys.includes(pointing.picked.key))
+      return { answer: 'A different tag is pinned. Say “Rescan this one” to check your selection, or clear the selection to keep checking the pinned tag.' }
     if ((intent.action === 'skip' || intent.action === 'status') && intent.name && intent.name !== active.subject()) {
       return { answer: 'That isn’t the current target. Point at it and ask me to rescan it first.' }
     }

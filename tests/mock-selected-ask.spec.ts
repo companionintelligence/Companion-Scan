@@ -45,6 +45,39 @@ test('@rescan-replay a tap on the second of two matching objects binds Ask and i
   await expect(ring).toHaveCount(0)
 })
 
+test('@rescan-replay seeing a second camera again cannot confirm the selected camera', async ({ page }) => {
+  await startArScan(page)
+  const put = (first: number, second: number) => page.evaluate(({ first, second }) => {
+    type Hooks = { placeThings(rows: object[]): Promise<boolean> }
+    return (window as unknown as { __playwright_hooks: Hooks }).__playwright_hooks.placeThings([
+      { label: 'camera', x: 0, y: 1.3, z: -8, captureIndex: first },
+      { label: 'camera', x: .85, y: 1.3, z: -8, captureIndex: second },
+    ])
+  }, { first, second })
+  await put(1, 1)
+  await openMovingTag(page, 'camera:1', 'camera')
+  await page.locator('dialog.fp-thing-card[open]').getByRole('button', { name: 'Ask about this' }).tap()
+  const chat = page.getByRole('dialog', { name: 'Ask Companion' })
+  const guide = page.getByRole('region', { name: 'Companion guide' })
+  const ask = async (question: string) => {
+    await chat.getByRole('textbox', { name: 'Question' }).fill(question)
+    await chat.getByRole('button', { name: 'Send question' }).tap()
+  }
+  await ask('Rescan this camera')
+  await expect(guide).toContainText('Waiting for a new sighting')
+  const ring = page.locator('.fp-ar.is-companion-match')
+  await expect(ring).toHaveAttribute('data-key', 'camera:1')
+  await put(2, 1)
+  await page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' }).tap()
+  await ask('Did you get this one?')
+  await expect(chat.locator('.sc-log')).toContainText('Waiting for a new sighting')
+  await put(2, 3)
+  await expect(guide).toContainText('Tag confirmed')
+  await ask('Did you get it?')
+  await expect(chat.locator('.sc-log')).toContainText('dimensions are still unverified')
+  await page.screenshot({ path: test.info().outputPath('ask-confirmed.png') })
+})
+
 test('@rescan-replay a late answer cannot target a different camera reusing the same bucket', async ({ page }) => {
   await page.routeWebSocket('**/*', () => {})
   await page.route('**/selection-fixture', route => route.fulfill({
