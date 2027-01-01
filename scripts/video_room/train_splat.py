@@ -1,0 +1,207 @@
+"""Train and check a private room with Brush 0.3.0 on this machine."""
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import zipfile
+
+import cv2
+import numpy as np
+
+from . import worker
+from .splat_input import prepare_splat, read_seed
+from .splat_score import score
+
+
+STEPS = 30_000
+MAX_SPLATS = 300_000
+DEGREE = 3
+VERSION = 'brush-cli 0.3.0'
+ENTRY = re.compile(r'walk-[1-9][0-9]{0,15}/room-[1-9][0-9]{0,15}-epoch-[0-9]{1,16}/'
+                   r'(?:poses\.json|part-[1-9][0-9]*/frame-[0-9]{6,16}\.jpg)')
+ERRORS = (*worker.ERRORS, RuntimeError, cv2.error, np.linalg.LinAlgError, ArithmeticError,
+          zipfile.BadZipFile, subprocess.SubprocessError)
+
+
+def check(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def unpack(source, scratch):
+    """Only accept the stored files produced by Scan. Never extract supplied paths blindly."""
+    if source.is_dir():
+        return source
+    check(source.is_file() and source.stat().st_size <= 72*worker.MB, 'Use one Scan phone ZIP at a time.')
+    result = scratch/'walk'
+    result.mkdir(mode=0o700)
+    remaining = 68*worker.MB
+    with zipfile.ZipFile(source) as archive:
+        check(0 < len(archive.filelist) <= 11024, 'Unexpected archive size.')
+        for item in archive.infolist():
+            name = item.orig_filename
+            check(len(name) < 150 and ENTRY.fullmatch(name) and name == item.filename and
+                  stat.S_IFMT(item.external_attr >> 16) in (0, stat.S_IFREG) and
+                  item.compress_type == zipfile.ZIP_STORED and not item.flag_bits & 1 and
+                  0 < item.file_size == item.compress_size <= min(32*worker.MB, remaining),
+                  'Use the original Scan ZIP without repacking it.')
+            remaining -= item.file_size
+            path = result/name
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            worker.write(path, archive.read(item))
+    return result
+
+
+def brush_binary():
+    """Select a locally installed executable. No shell, installer or remote trainer."""
+    selected = os.environ.get('BRUSH_BIN')
+    path = shutil.which(selected) if selected else shutil.which('brush_app') or shutil.which('brush-cli')
+    check(path, 'Set BRUSH_BIN to your local Brush 0.3.0 executable.')
+    path = Path(path).resolve()
+    check(path.suffix.lower() not in ('.cmd', '.bat'), 'Choose the native Brush executable.')
+    version = subprocess.run([str(path), '--version'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, check=True, timeout=20)
+    check(version.stdout.strip() == VERSION.encode(), 'Use Brush 0.3.0 for this pipeline.')
+    return str(path)
+
+
+def fit(binary, train, work, count):
+    """A fresh output directory prevents a trainer failure from reusing a previous model."""
+    exports = work/'export'
+    exports.mkdir(mode=0o700)
+    command = [binary, str(train), '--total-steps', str(STEPS), '--max-splats', str(MAX_SPLATS),
+               '--sh-degree', str(DEGREE), '--seed', '42', '--match-alpha-weight', '0.01',
+               '--export-every', str(STEPS),
+               '--export-path', str(exports), '--export-name', 'room_{iter}.ply']
+    # Keep the trainer's paths and progress output out of the public report.
+    with (work/'brush.log').open('xb+') as log:
+        subprocess.run(command, cwd=work, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                       env={**os.environ, 'RUST_LOG': 'brush_cli=info'}, timeout=4*3600, check=True)
+        log.seek(0)
+        output = log.read(2*worker.MB+1)
+    loads = re.findall(rb'Loaded dataset with (\d+) training, (\d+) eval views', output)
+    check(len(output) <= 2*worker.MB and loads and
+          all(int(a) <= count and int(b) == 0 for a, b in loads) and int(loads[-1][0]) == count and
+          output.count(b'Done training!') == 1, 'Brush did not confirm the expected training set.')
+    name = f'room_{STEPS}.ply'
+    check(worker.children(exports, 1) == {name}, 'Missing final Brush checkpoint.')
+    model = exports/name
+    check(worker.direct(model) and model.is_file() and 0 < model.stat().st_size <= 128*worker.MB,
+          'Invalid or oversized Brush export.')
+    return model
+
+
+def camera(train, count):
+    document = json.loads(worker.read(train/'transforms.json', worker.MB))
+    frames = document['frames']
+    check(8 <= count == len(frames) <= 96, 'Inconsistent training set.')
+    frame = frames[count//2]
+    return dict(transform=frame['transform_matrix'], height=frame['h'],
+                fovY=math.degrees(2*math.atan(frame['h']/(2*frame['fl_y']))))
+
+
+def build(source, folder, target, binary, limit):
+    """Expose the paired model and report together only after an independent render."""
+    with TemporaryDirectory(prefix='.scan-train-', dir=target.parent) as tmp:
+        work = Path(tmp)
+        print('Solving cameras with ten views set aside…', flush=True)
+        train, views, metrics = prepare_splat(source, folder, work, count=limit)
+        count = metrics['trainingFrames']
+        initial = camera(train, count)
+        seed = read_seed(train)
+        check(len(views) == 10 and len(seed) <= MAX_SPLATS, 'Invalid split or seed.')
+        print(f'Training {STEPS} steps on {count} cameras. {metrics["registeredChecks"]}/10 checks placed.',
+              flush=True)
+        model = fit(binary, train, work, count)
+        print('Rendering the saved model at the withheld cameras…', flush=True)
+        result = score(model, views, seed=seed)
+        check(result['degree'] == DEGREE and result['count'] <= MAX_SPLATS and
+              result['attempted'] == 10 and result['registered'] == metrics['registeredChecks'],
+              'The model or its checks were inconsistent.')
+        report = dict(schema='companion.trained-room.v1', bytes=model.stat().st_size,
+                      sha256=worker.digest(worker.read(model, 128*worker.MB)), trainingFrames=count,
+                      iterations=STEPS, camera=initial, quality=result, trainer=VERSION,
+                      split='tail-10', measured=False, missingViews=metrics['failures'])
+        output = work/'result'
+        output.mkdir(mode=0o700)
+        model.rename(output/'room.ply')
+        worker.write(output/'quality.json', worker.encode(report))
+        check(not target.exists() and worker.direct(target), 'Choose a new output folder.')
+        output.rename(target)
+    if result['passed']:
+        print('Passed the ten-view appearance checks. Physical scale is unknown.')
+        return 0
+    print('Review only. Checks needing attention:', ', '.join(result['reasons']))
+    if result['worst']:
+        w = result['worst']
+        print(f'Check {w["sample"]}, row {w["row"]+1}, column {w["col"]+1} in a 4 by 4 grid.')
+    print('Make another slow side pass with overlapping views and steady light.')
+    return 3
+
+
+def run(args):
+    source, target = worker.root(args.source), worker.root(args.output)
+    check(target.parent.is_dir() and not target.exists() and source != target and
+          source not in target.parents and target not in source.parents, 'Choose a new, separate output folder.')
+    valid = (source.is_dir() or source.is_file()) if args.archive else (
+        source.is_dir() if args.frames else source.is_file())
+    check(valid,
+          'Select a local clip, a folder with --frames or a Scan export with --archive.')
+    binary = brush_binary()
+    if not args.archive:
+        return build(source, args.frames, target, binary, args.max_frames)
+    with TemporaryDirectory(prefix='.scan-archive-', dir=target.parent) as tmp:
+        stage = Path(tmp)
+        jobs, _ = worker.inventory(unpack(source, stage), stage)
+        target.mkdir(mode=0o700)
+        status = 0
+        for index, job in enumerate(jobs, 1):
+            print(f'{index}/{len(jobs)} {job}', flush=True)
+            try:
+                code = build(stage/job, True, target/job, binary, args.max_frames)
+            except ERRORS as exc:
+                failure(exc)
+                code = 1
+            if status != 1:
+                status = code or status
+    return status
+
+
+def failure(exc):
+    if isinstance(exc, subprocess.SubprocessError):
+        print('Brush failed or timed out. Check the local GPU and Brush version.', file=sys.stderr)
+    elif type(exc) is ValueError and len(str(exc)) < 200 and not any(c in str(exc) for c in '/\\\n'):
+        print(str(exc), file=sys.stderr)
+    else:
+        print('Check the input, local solver and available space. No new model was accepted.', file=sys.stderr)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('source', type=Path, help='One phone video, ordered photos or Scan export')
+    parser.add_argument('output', type=Path, help='New private folder outside the input')
+    kind = parser.add_mutually_exclusive_group()
+    kind.add_argument('--archive', action='store_true', help='An original Whole home ZIP or its extracted folder')
+    kind.add_argument('--frames', action='store_true', help='A single continuous sequence of JPEG or PNG images')
+    parser.add_argument('--max-frames', type=int, default=64, help='Training image limit from 8 to 96')
+    args = parser.parse_args()
+    if not 8 <= args.max_frames <= 96:
+        parser.error('Use 8 to 96 training views.')
+    if os.name == 'posix':
+        os.umask(0o077)
+    try:
+        return run(args)
+    except ERRORS as exc:
+        failure(exc)
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
