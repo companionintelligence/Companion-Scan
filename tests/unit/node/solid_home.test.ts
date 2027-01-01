@@ -205,7 +205,7 @@ test('a floor measured up to its walls is no guess', () => {
   assert.equal(parts(built(room({ floors: [[at(0, 0), at(5, 0), at(5, 4), at(0, 4)]] })), 'floor')[0]!.guess, undefined)
 })
 
-test('a walk over two floors gives the home of the bigger one', () => {
+test('a walk over two floors gives the home of the one with the most floor', () => {
   const level = (kind: 'ceiling' | 'floor', y: number, w: number, d: number) => ({ kind, outline: [[0, 0], [w, 0], [w, d], [0, d]].map(([x, z]) => ({ x: x!, y, z: z! })) })
   const upright = (kind: 'wall' | 'door', x1: number, z1: number, x2: number, z2: number, top: number) => ({ kind, outline: [{ x: x1, y: 0, z: z1 }, { x: x2, y: 0, z: z2 }, { x: x2, y: top, z: z2 }, { x: x1, y: top, z: z1 }] })
   for (const other of [2.8, -2.8]) {
@@ -215,6 +215,27 @@ test('a walk over two floors gives the home of the bigger one', () => {
     }, null), [{ key: 's', label: 'sofa', at: { x: 2.5, y: 0.4, z: 2 } }])!
     assert.deepEqual([home.floorY, home.height, parts(home, 'door').length, parts(home, 'thing').length], [0, 2.5, 1, 1], `${other}`)
   }
+})
+
+test('on two floors neither a floor in many pieces nor the plan file\'s one ceiling gives the wrong storey', () => {
+  const level = (kind: 'ceiling' | 'floor', y: number, x: number, z: number, w: number, d: number) => ({ kind, outline: [[x, z], [x + w, z], [x + w, z + d], [x, z + d]].map(([px, pz]) => ({ x: px!, y, z: pz! })) })
+  const box = (y: number, w: number, d: number) => [[0, 0, w, 0], [w, 0, w, d], [w, d, 0, d], [0, d, 0, 0]].map(([x1, z1, x2, z2]) =>
+    ({ kind: 'wall' as const, outline: [{ x: x1!, y, z: z1! }, { x: x2!, y, z: z2! }, { x: x2!, y: y + 2.5, z: z2! }, { x: x1!, y: y + 2.5, z: z1! }] }))
+  const file = (ceilingY: number | null) => (ceilingY === null ? null : { tool: null, frame: 'scan', units: 'm', floorY: 1.4, ceilingY, walls: [], rooms: [], openings: [] })
+  for (const [bigger, smaller] of [[0, 2.8], [2.8, 0]] as const) {
+    // The bigger storey's floor is three pieces, each smaller than the other storey's one.
+    const planes = [0, 2, 4].map((x) => level('floor', bigger, x, 0, 2, 4)).concat([level('floor', smaller, 0, 0, 3, 3), level('ceiling', bigger + 2.5, 0, 0, 6, 4), level('ceiling', smaller + 2.5, 0, 0, 3, 3)])
+    for (const ceiling of [null, 2.5, 3.9, 5.3]) {
+      const home = solidHome(homeInput({ planes: [...planes, ...box(bigger, 6, 4), ...box(smaller, 3, 3)], estimatedFloor: null, floorY: 1.4 }, file(ceiling) as Parameters<typeof homeInput>[1]))!
+      assert.ok(home, `${bigger} ${ceiling}`)
+      assert.deepEqual([Math.round(home.floorY * 100) / 100, Math.round(home.height * 100), parts(home, 'wall').length], [bigger, 250, 4], `${bigger} ${ceiling}`)
+    }
+  }
+})
+
+test('a guessed thing in a sharp corner is drawn', () => {
+  const sharp = room({ walls: [wall(0, 0, 5, 0), wall(5, 0, 5, 4), wall(5, 4, 1.5, 4), wall(1.5, 4, 0, 0)], floors: [[at(0, 0), at(5, 0), at(5, 4), at(1.5, 4)]] })
+  for (const [label, x, z] of [['chair', 0.35, 0.25], ['table', 0.9, 0.35], ['armchair', 0.6, 0.4], ['plant', 0.3, 0.2]] as const) assert.equal(parts(built(sharp, [thing(label, x, z)]), 'thing').length, 1, label)
 })
 
 test('a wall found in pieces is one wall where an opening is over the join or past its end', () => {

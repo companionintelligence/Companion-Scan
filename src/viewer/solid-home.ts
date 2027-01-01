@@ -105,20 +105,24 @@ export function homeInput(data: ScanMapData, file: PlanFileData | null): HomeInp
     const loop = outline.map(planPointOf)
     return { loop, y: outline.reduce((sum, p) => sum + p.y, 0) / outline.length, area: areaOf(loop.map(({ u, v }) => [u, v] as const)) }
   })
-  // A walk up the stairs finds the floor of two storeys. The home is of the one with the biggest floor: `data.floorY` is
-  // the height between the two.
+  // A walk up the stairs finds the floor of two storeys. The home is of the one with the most floor, in however many
+  // pieces: `data.floorY` is the height between the two.
   const tracked = flat('floor')
-  const main = tracked.reduce<typeof tracked[number] | null>((most, one) => (most && most.area >= one.area ? most : one), null)
-  const storey = tracked.filter(({ y }) => Math.abs(y - main!.y) <= SAME_FLOOR_M)
+  const areaIn = (planes: typeof tracked): number => planes.reduce((sum, { area }) => sum + area, 0)
+  const storey = tracked.map(({ y }) => tracked.filter((one) => Math.abs(one.y - y) <= SAME_FLOOR_M)).reduce<typeof tracked>((most, one) => (areaIn(one) > areaIn(most) ? one : most), [])
   const floors = storey.map(({ loop }) => loop)
   const floorY = storey.length > 0 ? storey.reduce((sum, { y }) => sum + y, 0) / storey.length : data.floorY ?? usable?.floorY ?? null
+  // A file has one ceiling for the whole scan, which over two storeys is the other one's or the height between them.
+  const own = ceilingOf(flat('ceiling'), floorY)
+  const given = usable?.ceilingY ?? null
+  const ceilingY = storey.length === tracked.length ? given ?? own : own ?? (given !== null && floorY !== null && given - floorY >= LEAST_CEILING_M ? given : null)
   return {
     walls: walls.length > 0 || !usable ? walls : usable.walls.map(([a, b], i) => ({ a, b, heights: usable.wallHeights?.[i] ?? null })),
     // The file says which doorway has no door in it. The planes don't.
     openings: usable?.openings.length ? usable.openings : openings,
     floors: floors.length > 0 || !usable ? floors : usable.rooms,
     floorY,
-    ceilingY: usable?.ceilingY ?? ceilingOf(flat('ceiling'), floorY),
+    ceilingY,
   }
 }
 
@@ -563,20 +567,24 @@ function atWall(stood: Stood, near: Nearest, walls: readonly PlanWall[]): Stood 
   }
 }
 
+/** In a sharp corner each wall pushes a thing some of the way back into the other, less each time. */
+const SETTLES = 12
+const TOUCHES_M = 0.005
+
 /** Where it was seen, out of every wall on the side it was seen on. Turned a quarter when it only fits so, and null when it fits neither way. */
 function inTheOpen(stood: Stood, walls: readonly PlanWall[]): Stood | null {
   for (const turn of [0, Math.PI / 2]) {
     const [rx, rz] = reach({ size: stood.size, turn })
     let { x, z } = stood
     // Out of one wall can be into the next, so they are gone over again until it is in none.
-    for (let pass = 0; pass < 4; pass++) {
+    for (let pass = 0; pass < SETTLES; pass++) {
       let moved = false
       for (const wall of walls) {
         const by = nearestWall(stood.x, stood.z, [wall])
         if (!by) continue
         const off = ((z - by.z) * by.ux - (x - by.x) * by.uz) * by.side
         const inside = WALL_M / 2 + Math.abs(by.uz) * rx + Math.abs(by.ux) * rz - off
-        if (inside <= 1e-6) continue
+        if (inside <= TOUCHES_M) continue
         x -= by.uz * by.side * inside
         z += by.ux * by.side * inside
         moved = true
