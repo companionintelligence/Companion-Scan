@@ -14,6 +14,7 @@
  * fetching and DOM; keeping the mapping here makes it unit-testable and keeps
  * the internal engine names (LingBot-Map, Brush) out of the headline.
  */
+import type { SplatTrainManifest } from '../world/manifests.ts'
 import type { WorldJobType } from '../world/types'
 
 export type QualityTier = 'preview' | 'reconstructed' | 'photoreal'
@@ -32,7 +33,7 @@ export const QUALITY_TIER_LABELS: Record<QualityTier, string> = {
 export const QUALITY_TIER_BLURBS: Record<QualityTier, string> = {
   preview: 'Point cloud / mesh only.',
   reconstructed: 'Dense point cloud reconstructed from keyframes.',
-  photoreal: 'Trained Gaussian splat — photoreal detail.',
+  photoreal: 'Trained splat passed geometry and held-out photo checks.',
 }
 
 /**
@@ -44,14 +45,39 @@ export function qualityBlurb(tier: QualityTier, splatNotShown: boolean): string 
   return QUALITY_TIER_BLURBS[tier]
 }
 
-/** 'poor' is a splat whose run finished and whose quality check failed: it is there to look at, and is not Photoreal. */
-export type SplatState = 'ok' | 'poor' | 'none'
+export type SplatState = 'ok' | 'poor' | 'unchecked' | 'soft' | 'none'
 
-/** What a splat-train manifest says, by the rule the capture review reads it with (src/shared/capture-review.ts). */
+/** A completed training job can be viewed without having passed independent image checks.
+ * Pilot limits apply to raw scores only. This does not check physical scale or change. */
 export function splatState(manifest: unknown): SplatState {
-  const read = manifest as { status?: unknown; quality?: { degenerate?: unknown; status?: unknown } } | null | undefined
-  if (read?.status !== 'ok') return 'none'
-  return read.quality?.degenerate === true || read.quality?.status === 'needs-rescan' ? 'poor' : 'ok'
+  const m = manifest as (Partial<SplatTrainManifest> & { quality?: { degenerate?: unknown, status?: unknown } }) | null
+  if (m?.status !== 'ok') return 'none'
+  if (m.quality?.degenerate === true || m.quality?.status === 'needs-rescan') return 'poor'
+  const h = m.holdout
+  if (m.quality?.status !== 'ready' || m.quality.degenerate !== false || !h || m.holdoutError !== undefined ||
+      h.colourCorrected !== false || (h.computedBy !== 'trainer' && h.computedBy !== 'server')) return 'unchecked'
+  const { heldOutFrames: held, trainingFrames: training, every, psnr, ssim, detail, heldOutFiles: files } = h
+  const total = held + training
+  if (![held, training, every, total].every(Number.isSafeInteger) || held < 10 || training < 2 || every !== 8 ||
+      held !== Math.ceil(total / every) ||
+      (m.frameCount !== undefined && (!Number.isSafeInteger(m.frameCount) || total > m.frameCount)) ||
+      (files !== undefined && (!Array.isArray(files) || files.length !== held ||
+        files.some(name => typeof name !== 'string' || !name.trim()) || new Set(files.map(name => name.trim())).size !== held)) ||
+      (h.missing !== undefined && (!Array.isArray(h.missing) || h.missing.some(name => name !== 'lpips'))) ||
+      psnr === null || !Number.isFinite(psnr) || psnr < 0 ||
+      ssim === null || !Number.isFinite(ssim) || Math.abs(ssim) > 1) return 'unchecked'
+  if (detail !== undefined && (!detail || !Number.isSafeInteger(detail.frameIndex) ||
+      detail.frameIndex < 0 || detail.frameIndex >= total || detail.frameIndex % every !== 0 ||
+      ![detail.col, detail.row].every(i => Number.isInteger(i) && i >= 0 && i < 4) ||
+      ![detail.meanErrorPct, detail.patchErrorPct].every(n => Number.isFinite(n) && n >= 0 && n <= 100) ||
+      detail.meanErrorPct > detail.patchErrorPct)) return 'unchecked'
+  return psnr < 22 || ssim < 0.8 || (detail && detail.patchErrorPct > 25) ? 'soft' : 'ok'
+}
+
+export function photoAdvice(state: SplatState): string | null {
+  if (state === 'unchecked') return 'Trained, unverified. Enable photo checks and reserve at least 10 views outside training.'
+  if (state === 'soft') return 'Photo detail needs another pass. Check the weakest view in Splat tools and capture a clearer side angle.'
+  return null
 }
 
 export interface QualityArtifacts {
@@ -61,6 +87,7 @@ export interface QualityArtifacts {
   splatOk: boolean
   /** A splat was trained and failed its quality check. */
   splatPoor?: boolean
+  photoState?: SplatState
 }
 
 export interface QualityTierState {
@@ -78,11 +105,11 @@ export function computeQualityTier(artifacts: QualityArtifacts): QualityTierStat
   if (artifacts.splatOk) {
     return { tier: 'photoreal', nextStep: null }
   }
-  const poor = artifacts.splatPoor ? 'The trained splat failed its quality check. See Splat tools.' : null
+  const poor = artifacts.splatPoor ? 'The trained splat failed its quality check. See Splat tools.' : photoAdvice(artifacts.photoState ?? 'none')
   if (artifacts.reconstructedOk) {
     return {
       tier: 'reconstructed',
-      nextStep: poor ?? 'Train a splat to reach Photoreal.',
+      nextStep: poor ?? 'Train with photo checks to reach Photoreal.',
     }
   }
   return {

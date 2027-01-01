@@ -4,7 +4,7 @@ import { readArtifact, type ArtifactRead } from './artifact-read.ts'
 import { readFloorPlanManifest, floorPlanJsonUrl } from './floor-plan-layer.ts'
 import { inspectRoom, inspectionCsv, type Inspection } from './room-inspection.ts'
 import { readReconstructionQuality, reconstructionVerdictFor } from './reconstruction-quality.ts'
-import { splatState } from './quality-tier.ts'
+import { photoAdvice, splatState } from './quality-tier.ts'
 import { splatManifestUrl, splatFinishManifestUrl } from './splat-layer.ts'
 
 type Options = {
@@ -241,7 +241,7 @@ export function showScanResults(opts: Options): () => void {
           'strong',
           state === 'poor'
             ? 'Needs a rescan'
-            : state === 'ok'
+            : state !== 'none'
               ? typeof n === 'number' && n > 0
                 ? n.toLocaleString() + ' Gaussians'
                 : 'Trained'
@@ -250,6 +250,8 @@ export function showScanResults(opts: Options): () => void {
                 : 'Training result unavailable',
         ),
       )
+      const advice = photoAdvice(state)
+      if (advice) pipeline.append(element('p', advice))
       if (finish.state === 'found' && finish.value?.status === 'ok' && state === 'ok')
         pipeline.append(element('p', 'Finishing job completed.'))
       const stages = caps?.state === 'found' ? caps.value?.pipelines : null

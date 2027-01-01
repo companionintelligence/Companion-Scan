@@ -132,11 +132,17 @@ test.describe('map-quality headline', () => {
     await pipelineScreenshot(page, 'splat-train', 'editor-quality-preview.png')
   })
 
-  test('the splat-fixture scan reads Photoreal', async ({ page }) => {
+  test('a trained fixture with ten passing held-out views reads Photoreal', async ({ page }) => {
     test.skip(!fixtureReady, 'fixture missing — run: npm run test:splat:make-fixture, or run this through scripts/test-box.mjs')
     test.skip(!API_URL, 'API_URL required to route fixture artifacts')
     page.on('pageerror', (err) => console.error('[page]', err))
     await routeArtifacts(page)
+    await page.route('**/scans/*splat-fixture.splat-train.manifest.json*', async route => {
+      const url = new URL(route.request().url())
+      const scan = await (await fetch(API_URL + url.pathname)).json() as Record<string, unknown>
+      await route.fulfill({ json: { ...scan, frameCount: 80, quality: { status: 'ready', degenerate: false },
+        holdout: { heldOutFrames: 10, trainingFrames: 70, every: 8, computedBy: 'server', psnr: 25, ssim: 0.9, colourCorrected: false } } })
+    })
     await page.goto('/viewer.html?world=default')
 
     await openEditorTab(page, 'scans')
