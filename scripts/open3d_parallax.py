@@ -8,15 +8,25 @@ import open3d_detail as detail
 from scipy.spatial import cKDTree
 
 
-def independent_tiles(tiles, origin, earlier):
-    """Avoid meshing an already observed layer from every camera."""
-    if not len(tiles) or not len(earlier):
+def _tile_scene(faces):
+    return detail.scene(faces.reshape(-1, 3), np.arange(faces.size // 3).reshape(-1, 3))
+
+
+def independent_tiles(tiles, origin, earlier, *, prefix=None):
+    """Keep tiles with at least one probe clear of both earlier layers."""
+    if not len(tiles) or (not len(earlier) and prefix is None):
         return tiles
     probes = np.concatenate((tiles, tiles.mean(1, keepdims=True)), axis=1).reshape(-1, 3)
     rays = np.column_stack((np.broadcast_to(origin, probes.shape), probes - origin))
-    mesh = detail.scene(earlier.reshape(-1, 3), np.arange(earlier.size // 3).reshape(-1, 3))
-    hits = mesh.cast_rays(o3d.core.Tensor(rays.astype('f4')), nthreads=1)['t_hit'].numpy()
-    return tiles[(hits.reshape(-1, 5) > 1.01).any(1)]
+    packed = o3d.core.Tensor.from_numpy(rays.astype('f4'))
+
+    def clear(mesh):
+        return mesh.cast_rays(packed, nthreads=1)['t_hit'].numpy() > 1.01
+
+    visible = clear(prefix) if prefix is not None else True
+    if len(earlier):
+        visible = visible & clear(_tile_scene(earlier))
+    return tiles[visible.reshape(-1, 5).any(1)]
 
 
 def _votes(centres, observations):
@@ -134,6 +144,8 @@ def depth_tiles(observations, mesh, prefix, pieces, budget):
     conflict = np.zeros(len(pieces), bool)
     through_rays = []
     ray_count = 0
+    cached = None
+    prefix_size = 0
     previous_lens = None
     for z, mat, fx, fy, cx, cy in observations:
         h, w = z.shape
@@ -183,7 +195,15 @@ def depth_tiles(observations, mesh, prefix, pieces, budget):
         local = front > 1.01
         local[local] = _near_layer(tree, centres[local])
         candidates = _accepted(tiles[local], origin, front[local], observations)
-        additions = independent_tiles(candidates, origin, extra)
+        # extra is append-only. Keep a single tree over its immutable
+        # prefix and rebuild only the tail until it reaches 8192 faces.
+        # All five probes must check both layers at the original cutoff.
+        if not len(candidates):
+            continue
+        if len(extra) - prefix_size >= 8192:
+            cached = _tile_scene(extra)
+            prefix_size = len(extra)
+        additions = independent_tiles(candidates, origin, extra[prefix_size:], prefix=cached)
         if not len(additions):
             continue
         new = sweep.triangles(additions)
