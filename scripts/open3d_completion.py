@@ -137,7 +137,7 @@ def _valid_groups(groups, before, after, *, preserve_samples=False, saved_before
 def refine_return(groups, original, proposal, max_faces, support):
     """Accept only a validated parallax mesh, then try to repair its silhouettes."""
     from open3d_parallax import refine
-    from open3d_occlusion import refine as foreground
+    from open3d_occlusion import refine as foreground, seal_gaps
     from open3d_clearance import trim
 
     fitted = refine(groups, original, proposal, max_faces, support)
@@ -152,18 +152,25 @@ def refine_return(groups, original, proposal, max_faces, support):
     if not _valid_groups(groups, proposal, surface, preserve_samples=True, save_after=measured):
         return None
 
-    def improved(candidate):
-        return _valid_groups(groups, surface, candidate, preserve_samples=True, saved_before=measured)
-
-    # The original surface stays a prefix. Corrections may only re-cut
-    # provisional sweep faces. All oblique and foreground faces are retained.
+    # Only provisional sweep faces may be cut. Preserve the accepted
+    # foreground and trim as a separate fallback before filling gaps.
     start = len(original[1])
-    filled = foreground(groups, surface, start, max_faces, support, observations)
+    pending = []
+    filled = foreground(groups, surface, start, max_faces, support, observations, pending=pending)
     trimmed = trim(groups, filled, start, end, max_faces, support, observations)
-    if trimmed is not filled and improved(trimmed):
-        return trimmed
-    if filled is not surface and improved(filled):
-        return filled
+    for previous, candidate in ((filled, trimmed), (surface, filled)):
+        if candidate is previous:
+            continue
+        accepted = [] if pending else None
+        if not _valid_groups(groups, surface, candidate, preserve_samples=True,
+                             saved_before=measured, save_after=accepted):
+            continue
+        if pending:
+            sealed = seal_gaps(groups, candidate, max_faces, support, observations, pending[0])
+            if sealed is not candidate and _valid_groups(groups, candidate, sealed, preserve_samples=True,
+                                                        saved_before=accepted):
+                return sealed
+        return candidate
     return surface
 
 

@@ -8,7 +8,7 @@ import open3d_detail as detail
 import open3d_sweep as sweep
 
 
-def _samples(mesh, layer, prefix, observations):
+def _samples(mesh, layer, prefix, observations, *, gaps=None):
     """One pixel of context around observed foreground residuals, with no extrapolation."""
     nearby = cKDTree(layer.mean(axis=1))
     # Any seed within 18 cm of a layer centroid must be in this expanded
@@ -19,7 +19,7 @@ def _samples(mesh, layer, prefix, observations):
     # view. Keep such samples separately, so they cannot seed the first
     # fit, crowd out its samples or change its triangulation.
     adjacent = []
-    count = side_count = 0
+    count = side_count = gap_count = 0
     points, seeds, eyes = [], [], []
     for depth, pose, fx, fy, cx, cy in observations:
         y, x = np.nonzero((depth > .1) & (depth < 3.8))
@@ -37,10 +37,23 @@ def _samples(mesh, layer, prefix, observations):
         hit, ids = sweep.cast(mesh, rays)
         closer = np.isfinite(hit) & (hit - depth[y[valid], x[valid]] > .055)
         behind = (ids >= prefix) & closer
+        # A valid measured point can land just beyond the mesh silhouette.
+        # Store it separately. It must never seed or displace a primary fit.
+        indices = np.flatnonzero(valid)
+        if gaps is not None and gap_count <= 65536:
+            missing = indices[np.isposinf(hit)]
+            if len(missing):
+                d = nearby.query(xyz[missing], distance_upper_bound=.007)[0]
+                missing = missing[np.isfinite(d)]
+                gap_count += len(missing)
+                if gap_count > 65536:
+                    gaps.clear()
+                elif len(missing):
+                    gaps.append((xyz[missing], np.broadcast_to(origin, (len(missing), 3))))
         # Only actual returns close to this layer (one maximum triangle
         # span) can continue an edge. An empty pixel is never a seed.
         if side_count <= 32768:
-            side = np.flatnonzero(valid)[(ids < prefix) & closer]
+            side = indices[(ids < prefix) & closer]
             if len(side):
                 distance = nearby.query(xyz[side], distance_upper_bound=.014)[0]
                 side = side[np.isfinite(distance)]
@@ -49,7 +62,7 @@ def _samples(mesh, layer, prefix, observations):
                     adjacent.clear()
                 elif len(side):
                     adjacent.append((xyz[side], np.broadcast_to(origin, (len(side), 3))))
-        selected = np.flatnonzero(valid)[behind]
+        selected = indices[behind]
         if not len(selected):
             continue
         selected = selected[np.isfinite(nearby.query(xyz[selected], distance_upper_bound=.18)[0])]
@@ -121,6 +134,10 @@ def _continuation(samples, adjacent, original):
     triangles = _connect(np.vstack((extra, points)), seed, np.vstack((origins, eyes)))
     if triangles is None or len(triangles) > 65536:
         return None
+    return _novel(triangles, original)
+
+
+def _novel(triangles, original):
     # A sample can also be part of a first-pass pixel's neighbourhood.
     # De-duplicate by vertex identity, independent of winding.
     _, faces = sweep.fit(np.concatenate((original, triangles)))
@@ -128,9 +145,54 @@ def _continuation(samples, adjacent, original):
     return triangles[first[first >= len(original)] - len(original)]
 
 
+def _gap_patches(samples, adjacent, gaps, original, observations, budget):
+    """Join measured silhouette gaps only within an established foreground edge."""
+    from open3d_parallax import _votes
+
+    if budget <= 0 or not gaps or not adjacent:
+        return None
+    points, seed, eyes = samples
+    side, origins = map(np.vstack, zip(*adjacent))
+    new, views = map(np.vstack, zip(*gaps))
+    # Require proximity to a true foreground residual, not just a context
+    # pixel. Reject isolated returns and repeated views from one position.
+    focus = cKDTree(np.vstack((points[seed], side)))
+    nearby = np.isfinite(focus.query(new, distance_upper_bound=.007)[0])
+    new, views = new[nearby], views[nearby]
+    if not len(new):
+        return None
+    votes, through = _votes(new, observations)
+    accepted = (votes >= 4) & (through <= 3)
+    new, views = new[accepted], views[accepted]
+    if not 0 < len(new) <= 16384:
+        return None
+    context = np.vstack((points, side))
+    close = np.isfinite(cKDTree(new).query(context, distance_upper_bound=.012)[0])
+    if len(new) + close.sum() > 65536:
+        return None
+    vertices = np.vstack((new, context[close]))
+    cameras = np.vstack((views, np.vstack((eyes, origins))[close]))
+    faces = _connect(vertices, np.arange(len(vertices)) < len(new), cameras)
+    if faces is None or len(faces) > 65536:
+        return None
+    span = np.linalg.norm(faces - np.roll(faces, 1, axis=1), axis=2).max(1)
+    faces = faces[span < .010]
+    if not len(faces):
+        return None
+    faces = _novel(faces, original)
+    votes, through = _votes(faces.mean(1), observations)
+    faces = faces[(votes >= 6) & (through <= 3)]
+    # Spend only the unused face budget. Rank before ray validation so
+    # dropping an occluder cannot later expose an unchecked triangle.
+    if len(faces) > budget:
+        normal = np.cross(faces[:, 1] - faces[:, 0], faces[:, 2] - faces[:, 0])
+        faces = faces[np.argsort(-np.linalg.norm(normal, axis=1), kind='stable')[:budget]]
+    return faces
+
+
 def _verified(mesh, patches, groups, observations, support, observed, *, extension=False):
     """Check anchors and calibrated lines of sight for both foreground fits."""
-    from open3d_parallax import _votes, supported_tiles
+    from open3d_parallax import _votes
 
     if patches is None or not 0 < len(patches) <= 65536:
         return None
@@ -139,6 +201,13 @@ def _verified(mesh, patches, groups, observations, support, observed, *, extensi
     patches = patches[(votes >= quorum) & (through < votes) & (through <= 6)]
     if not len(patches):
         return None
+    return _clip_supported(mesh, patches, groups, support, observed, extension=extension)
+
+
+def _clip_supported(mesh, patches, groups, support, observed, *, extension):
+    """Enforce registered support and camera vetoes after the view vote."""
+    from open3d_parallax import supported_tiles
+
     patches = supported_tiles(patches, support, groups[:2])
     if not len(patches):
         return None
@@ -159,7 +228,7 @@ def _verified(mesh, patches, groups, observations, support, observed, *, extensi
     return sweep.clip_return_patches(patches, checks, observed, subdivide=False)
 
 
-def refine(groups, proposal, prefix, max_faces, support, observations):
+def refine(groups, proposal, prefix, max_faces, support, observations, *, pending=None):
     """Append supported facets, falling back one layer at a time."""
     v, f = proposal
     budget = min(65536, max_faces - len(f))
@@ -167,7 +236,8 @@ def refine(groups, proposal, prefix, max_faces, support, observations):
             or not groups or not observations or sum(obs[0].size for obs in observations) > 21000000):
         return proposal
     mesh = detail.scene(v, f)
-    gathered = _samples(mesh, v[f[prefix:]], prefix, observations)
+    gaps = [] if pending is not None else None
+    gathered = _samples(mesh, v[f[prefix:]], prefix, observations, gaps=gaps)
     if gathered is None:
         return proposal
     samples, adjacent = gathered
@@ -188,4 +258,24 @@ def refine(groups, proposal, prefix, max_faces, support, observations):
     if extra is None or not 0 < len(extra) <= remaining:
         return initial
     result = sweep.extend(*initial, extra)
-    return result if len(result[0]) <= 750000 else initial
+    if len(result[0]) > 750000:
+        return initial
+    # Gap evidence must not change the backdrop for trimming, nor take
+    # budget from a previously accepted foreground or edge correction.
+    if gaps and remaining > len(extra):
+        pending.append((samples, adjacent, gaps, np.vstack((patches, extra)), remaining - len(extra)))
+    return result
+
+
+def seal_gaps(groups, result, max_faces, support, observations, pending):
+    """Spend only spare capacity, validating against the actual accepted surface."""
+    samples, adjacent, gaps, original, remaining = pending
+    budget = min(remaining, max_faces - len(result[1]))
+    fill = _gap_patches(samples, adjacent, gaps, original, observations, budget)
+    if fill is None or not len(fill):
+        return result
+    fill = _clip_supported(detail.scene(*result), fill, groups, support, samples[0], extension=True)
+    if fill is None or not 0 < len(fill) <= budget:
+        return result
+    sealed = sweep.extend(*result, fill)
+    return sealed if len(sealed[0]) <= 750000 else result

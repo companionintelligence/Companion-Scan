@@ -466,6 +466,16 @@ rays that graze the edge. It exports only measured faces at their original
 size. A blocked probe can reveal another blocker behind it, so both
 the probe and actual face checks repeat after deletions.
 
+A valid depth measurement can also land just outside the visible mesh.
+The [gap tests](../../tests/unit/python/test_open3d_occlusion.py) cover
+this case. A missing mesh hit cannot start a surface. Once both foreground
+fits succeed, the worker can extend them with measurements within 7 mm
+of both the layer and a foreground discrepancy. Four distinct camera
+positions must support a new sample and six must support each proposed
+face centre. Edges must be shorter than 10 mm. The worker spends only
+the remaining face budget, then checks the new faces and their expanded
+margins against the captured rays.
+
 The [edge pass](../../scripts/open3d_clearance.py) checks the opposite
 case. If two camera positions see through a provisional sweep face, the
 worker tests smaller pieces against nearby measurements. It keeps the

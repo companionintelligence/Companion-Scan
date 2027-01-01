@@ -150,3 +150,49 @@ class OcclusionTests(unittest.TestCase):
         q = occlusion._connect(points, np.ones(len(points), bool), np.zeros_like(points))
         self.assertEqual(len(q), 4)
         self.assertTrue((np.ptp(q[:, :, 1], axis=1) == 0).all())
+
+    def test_measured_gaps_require_distinct_views_and_nearby_edges(self):
+        points = np.array([[0., 1., 0.], [.005, 1., 0.], [0., 1., .005]])
+        samples = points[:2], np.ones(2, bool), points[:2] * 0
+        adjacent = [(points[2:], points[2:] * 0)]
+        corner = np.array([[.005, 1., .005]])
+        views = []
+        for x in np.arange(6) * .02 - .05:
+            pose = self.pose.copy()
+            pose[0, 3] = x
+            views.append((np.ones((48, 48)), pose, 200, 200, 24, 24))
+
+        def fill(observations, p=corner, limit=5, prior=points[None]):
+            return occlusion._gap_patches(samples, adjacent, [(p, p * 0)], prior, observations, limit)
+
+        result = fill(views)
+        self.assertGreater(len(result), 0)
+        self.assertTrue(np.any(np.all(result == corner.astype('f4'), axis=2), axis=1).all())
+        self.assertEqual(len(fill(views, limit=1)), 1)
+        self.assertEqual(len(fill(views, prior=result[:, ::-1])), 0)
+        self.assertIsNone(fill(views, limit=0))
+        self.assertIsNone(fill(views, p=corner + [.02, 0., 0.]))
+        self.assertIsNone(fill(views[:1] * 10))
+        self.assertFalse(len(fill(views[:5])))
+
+    def test_gap_without_an_occluded_measurement_cannot_seed_a_fit(self):
+        from unittest.mock import patch
+
+        missed = np.array([[[-.001, 1., 0.]] * 3])
+        gaps = []
+        depth = np.array([[1., 0., np.nan]])
+        view = depth, self.pose, 250, 250, .5, .5
+        with patch.object(occlusion.sweep, 'cast', return_value=(np.array([np.inf]), np.array([1]))):
+            self.assertIsNone(occlusion._samples(None, missed, 1, [view], gaps=gaps))
+        np.testing.assert_allclose(gaps[0][0], [[0., 1., 0.]])
+
+    def test_gap_rechecks_available_budget_after_trim(self):
+        from unittest.mock import patch
+
+        pending = (None, None, None, None, 32)
+        with patch.object(occlusion, '_gap_patches', return_value=None) as build:
+            for remaining in (0, 2, 100):
+                result = occlusion.seal_gaps([], self.original, len(self.f) + remaining,
+                                             self.support, [], pending)
+                self.assertIs(result, self.original)
+                self.assertEqual(build.call_args.args[-1], min(remaining, 32))
