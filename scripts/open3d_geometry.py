@@ -237,14 +237,19 @@ def integrate(folder, frames, support, voxel_m):
     if not 20 <= len(faces) <= MAX_FACES:
         raise SurfaceBudget("Supported surface outside face budget")
     used, inverse = np.unique(faces.ravel(), return_inverse=True)
-    from open3d_detail import recover_detail
+    from open3d_detail import CaptureViews, recover_detail
+    # Only the primary and repeated overhead walks retain evidence.
+    # Keep these local so a coarse retry, another room, or a different
+    # account can never reuse measurements from an earlier attempt.
+    frames = CaptureViews(folder, frames)
     points, triangles, colors = recover_detail(
         folder, frames, support, v[used], inverse.reshape(-1, 3), voxel_m, ids[used], MAX_FACES)
     from open3d_completion import complete_detail
     accepted, guide, metadata = [], {}, dict(voxelM=voxel_m, truncationM=TRUNC_M)
     points, triangles, colors = complete_detail(
         folder, frames, support, points, triangles, colors, len(faces), MAX_FACES,
-        followup=optional_depth(folder), accepted=accepted, floor=optional_depth(folder, floor=True),
+        followup=CaptureViews(folder/'followup', optional_depth(folder)), accepted=accepted,
+        floor=optional_depth(folder, floor=True),
         sweep=optional_depth(folder, sweep=True), parallax=optional_depth(folder, parallax=True),
         guide=guide, metadata=metadata)
     points.astype('<f4').tofile(folder/'vertices.f32')

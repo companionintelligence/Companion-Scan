@@ -633,6 +633,30 @@ class DenseDetailTests(unittest.TestCase):
             views[1].tofile(path / '0.u16')
             self.assertEqual(geometry.first_hits(path, frames[:2], v, f), (0, 0, 0))
 
+    def test_capture_views_reuse_inputs_only_for_the_same_walk_and_folder(self):
+        pose = np.eye(4)
+        pose[1:3, 1:3] = [[0., -1.], [1., 0.]]
+        frames = [(9, 9, 20., 20., 4.5, 4.5, pose)]
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            other = path / 'other'
+            other.mkdir()
+            np.full((9, 9), 1000, '<u2').tofile(path / '0.u16')
+            np.full((9, 9), 2000, '<u2').tofile(other / '0.u16')
+            views = geometry.CaptureViews(path, frames)
+            batch = geometry._measured_batch(path, views)
+            trees = geometry.edge_samples(path, views)
+            self.assertIs(batch, geometry._measured_batch(path, views))
+            self.assertIs(trees, geometry.edge_samples(path, views))
+            np.testing.assert_array_equal(batch[1][0], 1.)
+            np.testing.assert_array_equal(trees[0].data[:, 1], 1.)
+            np.testing.assert_array_equal(geometry._measured_batch(other, views)[1][0], 2.)
+            np.testing.assert_array_equal(geometry.edge_samples(other, views)[0].data[:, 1], 2.)
+            np.zeros((9, 9), '<u2').tofile(path / '0.u16')
+            retry = geometry.CaptureViews(path, frames)
+            self.assertEqual(geometry._measured_batch(path, retry), (None, ()))
+            self.assertEqual(geometry.edge_samples(path, retry), {})
+
     def test_parallel_colour_lookup_preserves_nearest_indices_at_ties(self):
         from unittest.mock import patch
 

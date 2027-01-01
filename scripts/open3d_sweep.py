@@ -177,6 +177,25 @@ def extend(v, f, q):
     return np.vstack((v, p)), np.vstack((f, t + len(v)))
 
 
+def _local_bounds(xyz, centres):
+    """Keep separated edge repairs in distinct boxes, even at low density."""
+    # Only use the 6 cm cells to group triangles. Always enclose their
+    # original float32 vertices, even when corners extend outside a cell.
+    grid = np.floor((centres - centres.min(0)) / .06)
+    if not np.all((grid >= 0) & (grid < 2048)):
+        return None
+    x, y, z = grid.astype(np.int64).T
+    key = (x * 2048 + y) * 2048 + z
+    order = np.argsort(key, kind='stable')
+    starts = np.r_[0, np.flatnonzero(np.diff(key[order])) + 1]
+    if len(starts) > 1024:
+        return None
+    low = np.minimum.reduceat(xyz.min(1)[order], starts, axis=0)
+    high = np.maximum.reduceat(xyz.max(1)[order], starts, axis=0)
+    corners = np.indices((2, 2, 2)).reshape(3, -1).T
+    return np.where(corners, high[:, None], low[:, None])
+
+
 def patch_bounds(faces):
     """Enclose every float32 vertex, including corners of long triangles.
 
@@ -187,6 +206,10 @@ def patch_bounds(faces):
     parts = np.arange(len(xyz))[None, :]
     if len(xyz) >= 128:
         centres = xyz.mean(1)
+        if len(xyz) >= 2048:
+            boxes = _local_bounds(xyz, centres)
+            if boxes is not None:
+                return boxes
         # Partition all boxes in each level together. For odd counts
         # repeat one triangle in its own box so no vertex is dropped.
         while len(parts) < 32 or (parts.shape[1] > 48 and len(parts) < 1024):
