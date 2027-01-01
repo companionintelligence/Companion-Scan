@@ -25,6 +25,9 @@ test('a standalone local room opens, edits and exports offline without contactin
   expect(html).not.toContain(process.cwd())
   expect(html).not.toContain('/api/')
   expect(html).not.toContain('/sw.js')
+  expect(html).not.toContain('Private pairing code')
+  expect(html).not.toContain('Open from my GPU')
+  expect(html).not.toContain('/v1/room')
   expect(run().status).not.toBe(0)
   expect(readFileSync(output, 'utf8') === html).toBe(true)
 
