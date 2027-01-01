@@ -378,3 +378,28 @@ class OcclusionTests(unittest.TestCase):
             for dtype in ('u4', 'i8'):
                 np.testing.assert_array_equal(occlusion._first_facets(faces.astype(dtype)), expected)
         self.assertEqual(len(occlusion._first_facets(np.empty((0, 3), int))), 0)
+
+    def test_dense_and_sparse_frames_preserve_pixels_across_calibrations(self):
+        from unittest.mock import patch
+        depth = np.ones((5, 8))
+        depth[1, 2] = 0.
+        depth[2, 1] = 4.
+        sparse = np.zeros_like(depth)
+        sparse[2, 2:5] = 1.
+        layer = np.array([[[0., 1., 0.]] * 3])
+        obs = [(z, self.pose, fx, 250, 4., 2.5) for z, fx in
+               ((depth, 250), (sparse, 150), (depth, 250), (depth, 300))]
+        def project(_, rays):
+            return np.full(len(rays), 1.2), np.ones(len(rays), int)
+        residuals, expected = [], []
+        with patch.object(occlusion.sweep, 'cast', side_effect=project):
+            (points, seeds, _), _ = occlusion._samples(None, layer, 1, obs, residuals=residuals)
+        self.assertEqual(len(residuals), len(obs))
+        for i, (z, pose, *lens) in enumerate(obs):
+            y, x = np.nonzero(z == 1)
+            expected.append(occlusion._project(pose, lens, y, x))
+            self.assertEqual(i, residuals[i][0])
+            np.testing.assert_array_equal(y, residuals[i][1])
+            np.testing.assert_array_equal(x, residuals[i][2])
+        np.testing.assert_array_equal(points, np.vstack(expected))
+        self.assertTrue(seeds.all())
