@@ -145,7 +145,7 @@ runs, the median move was 4 to 5 cm, and 14 or 15 frames could not be placed, mo
 asked of every frame offered, two of the three were below it; the share is now asked of the frames that were placed.
 
 Brush then trained on each version, at 1920 px, with the same 31 photos kept out of training and scored. To fit the
-graphics memory that was free, the splats were capped at 450,000, under half the default.
+graphics memory that was free, these splats were capped at 450,000, under half the default.
 
 | Positions | Seed cloud | Steps | PSNR | Detail kept |
 |---|---|---|---|---|
@@ -162,7 +162,19 @@ graphics memory that was free, the splats were capped at 450,000, under half the
   positions add 1.4 dB and about a quarter more detail on top, and nothing without the cloud.
 - Leaving out the frames that could not be placed, or trusting the six that moved more than 0.15 m, changed nothing
   measurable. The gate and the mixing stay as they were.
-- Twice the steps did not raise the score, so the default stays at 15,000.
+- Twice the steps did not raise the score.
+
+The last setting of that table was then trained at full size, with the unplaced frames at their recorded pose:
+
+| Steps | Most splats | PSNR | Detail kept | Training time |
+|---|---|---|---|---|
+| 15,000 | 1,000,000 (the defaults) | 20.4 dB | 49% | 6 min |
+| 30,000 | 1,000,000 | 20.4 dB | 53% | 12 min |
+| 30,000 | 1,500,000 | 20.7 dB | 56% | 14 min |
+
+The longest and largest run kept more detail on all 31 photos, and its 0.3 dB is within two standard errors (0.19 each) of
+none. It costs 2.4 times the time and a file half as large again, so the defaults stay. `BRUSH_TRAIN_ITERS` and
+`BRUSH_MAX_SPLATS` raise them.
 
 Read it with care: it is one walk and one trainer, each version was trained once, and a held-out photo's refined
 pose was solved with that photo, so the refined rows are scored a little kindly. A capture with phone depth already has a
