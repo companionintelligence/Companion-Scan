@@ -122,9 +122,11 @@ export const FIRST_ROOM_COPY = {
   },
   /** On a site without a server, in place of the status, what you'll get, the photos question and the two Starts. */
   noServer: {
-    status: 'No server here',
-    get: 'A rough plan of the floor. The scan stays on this phone.',
-    body: 'Without a server, nothing gets named and nothing is built in 3D. If you have one, open Companion Scan from your Companion Hub instead.',
+    status: 'Local only · No server',
+    simulation: 'Practice without using your camera.',
+    server: 'Using a Scan server',
+    get: 'Make a rough floor plan. Your scan stays on this phone.',
+    body: 'For object names and 3D models, open Companion Scan from your Companion Hub.',
     start: 'Start scanning',
   },
   primer: 'Your phone asks to use the camera next.',
@@ -170,7 +172,7 @@ export interface FirstRoomView {
   /** The line that replaces the question once it has been answered yes. */
   given: string | null
   /** What replaces the question on a site without a server. */
-  noServer: { body: string, setUp: string } | null
+  noServer: { simulation: string, server: string, body: string, setUp: string } | null
   /** The Start buttons, the yes first. */
   starts: readonly string[]
   primer: string | null
@@ -193,7 +195,11 @@ export function firstRoomView(input: FirstRoomInput): FirstRoomView {
   if (input.noServer) {
     const words = FIRST_ROOM_COPY.noServer
     const get = input.headset ? 'Tracking may be available in preview only. Any saved scan stays on this headset.' : words.get
-    return { ...same, status: words.status, get, ask: null, given: null, noServer: { body: words.body, setUp: NO_SERVER_COPY.setUp }, starts: [words.start] }
+    return {
+      ...same, status: words.status, getHeading: input.headset ? 'What to expect' : 'Scan your own room', get,
+      ask: null, given: null, starts: [words.start],
+      noServer: { simulation: words.simulation, server: words.server, body: words.body, setUp: NO_SERVER_COPY.setUp },
+    }
   }
   return {
     ...same,
@@ -658,7 +664,14 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
     const tips = h(doc, 'ul', 'fp-tips', {}, view.tips.map((text, i) => h(doc, 'li', '', {}, [iconEl(doc, icons[i]!.icon), namingDevice(text)])))
     const getHeading = h(doc, 'h2', 'fp-t-heading', {}, [view.getHeading])
     const get = h(doc, 'section', 'fp-get', {}, [getHeading, h(doc, 'p', 'fp-t-body', {}, [namingDevice(view.get)])])
-    const parts: Array<Node | null> = [status, heading, tips, get]
+    const simulation = simulationLink(doc, 'first-room-simulation')
+    const parts: Array<Node | null> = [status, heading]
+    if (view.noServer) {
+      const noteId = uid('fp-practice')
+      simulation.classList.add('fp-btn', 'is-primary', 'is-block')
+      simulation.setAttribute('aria-describedby', noteId)
+      parts.push(h(doc, 'div', 'fp-practice', {}, [simulation, h(doc, 'p', 'fp-t-secondary', { id: noteId }, [view.noServer.simulation])]), get, tips)
+    } else parts.push(tips, get)
     // A saved server can now require sign-in. Don't wait on the network to show
     // the start choices, and never insert an old server's action after a change.
     const origin = apiBase()
@@ -677,14 +690,11 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
         h(doc, 'p', `fp-ask-server is-${builds}`, {}, [h(doc, 'span', 'fp-ask-dot', { 'aria-hidden': 'true' }), view.ask.server]),
         h(doc, 'p', 'fp-ask-where', {}, hostKeptWhole(doc, view.ask.where, view.ask.host)),
       ]))
-    } else if (view.noServer) {
-      const setUp = fpButton(doc, { label: view.noServer.setUp, kind: 'text', onClick: () => openServerSetUp(doc) })
-      setUp.classList.add('is-flush')
-      parts.push(h(doc, 'section', 'fp-ask', {}, [h(doc, 'p', '', {}, [view.noServer.body]), setUp]))
     } else if (view.given) {
       parts.push(h(doc, 'p', 'fp-t-secondary fp-ask-given', {}, [view.given]))
     }
-    const startButtons = view.starts.map((label) => fpButton(doc, { label, kind: 'secondary', block: true }))
+    // The two photo-consent choices on a connected server keep equal weight.
+    const startButtons = view.starts.map((label) => fpButton(doc, { label, kind: 'secondary', block: true, ...(view.noServer ? { icon: 'camera' } : {}) }))
     const starts = h(doc, 'div', 'fp-starts', askHeading ? { role: 'group' } : {}, startButtons)
     if (askHeading) {
       askHeading.id = uid('fp-ask')
@@ -694,7 +704,16 @@ export function openFirstRun(options: FirstRunOptions): FirstRun {
     if (view.primer) parts.push(fpPrimer(doc, { text: namingDevice(view.primer) }))
     const otherWays = fpButton(doc, { label: view.otherWays, kind: 'text' })
     otherWays.classList.add('is-flush')
-    parts.push(otherWays, simulationLink(doc, 'first-room-simulation'))
+    parts.push(otherWays)
+    if (view.noServer) {
+      const setUp = fpButton(doc, { label: view.noServer.setUp, kind: 'text', onClick: () => openServerSetUp(doc) })
+      setUp.classList.add('is-flush')
+      parts.push(h(doc, 'details', 'fp-local-server', {}, [
+        h(doc, 'summary', '', {}, [iconEl(doc, 'server', 16), view.noServer.server, iconEl(doc, 'chevron-right', 16)]),
+        h(doc, 'p', 'fp-t-secondary', {}, [view.noServer.body]),
+        setUp,
+      ]))
+    } else parts.push(simulation)
 
     let starting = false
     const start = (button: HTMLButtonElement, photos: boolean | null): void => {

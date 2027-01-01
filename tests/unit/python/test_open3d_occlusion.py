@@ -78,6 +78,72 @@ class OcclusionTests(unittest.TestCase):
             self.assertIsNone(occlusion._connect(samples, np.ones(len(samples), bool), np.zeros_like(samples)))
         self.assertIsNone(occlusion._connect(square, np.zeros(4, bool), np.zeros_like(square)))
 
+    def test_adjacent_returns_only_extend_existing_measurements(self):
+        # The original three corners lie on one side of a thin post. Only
+        # the fourth measured corner comes from the neighbouring view.
+        p = np.array([[0., 1., 0.], [.005, 1., 0.], [0., 1., .005]])
+        context = p, np.ones(3, bool), np.zeros_like(p)
+        old = p[None].astype('f4')
+        self.assertIsNone(occlusion._continuation(context, [], old))
+        far = np.array([[.05, 1., .05]])
+        self.assertIsNone(occlusion._continuation(context, [(far, far * 0)], old))
+        close = np.array([[.005, 1., .005]])
+        extra = occlusion._continuation(context, [(close, close * 0)], old)
+        self.assertGreater(len(extra), 0)
+        self.assertTrue(np.all(np.any(np.all(extra == close.astype('f4'), axis=2), axis=1)))
+        repeated = occlusion._continuation(context, [(close, close * 0)], extra[:, ::-1])
+        self.assertEqual(len(repeated), 0)
+
+    def test_bounds_cull_ray_queries_but_keep_pixel_neighbours(self):
+        from unittest.mock import patch
+        # The first pixel is 17.9 cm from a provisional centroid. Its
+        # neighbour lies outside the search radius but remains context.
+        layer = np.array([[[-.179, 1., 0.]] * 3])
+        observation = np.ones((1, 3)), self.pose, 100, 100, .5, .5
+        def cast(mesh, rays):
+            self.assertEqual(len(rays), 1)
+            return np.array([1.2]), np.array([1])
+        with patch.object(occlusion.sweep, 'cast', side_effect=cast):
+            samples, _ = occlusion._samples(None, layer, 1, [observation])
+        points, seeds, _ = samples
+        np.testing.assert_allclose(points[:, 0], [0., .01])
+        np.testing.assert_array_equal(seeds, [True, False])
+
+    def test_extension_requires_three_independent_views_and_a_clear_margin(self):
+        from unittest.mock import patch
+
+        views = []
+        for x in (-.02, 0., .02):
+            pose = self.pose.copy()
+            pose[0, 3] = x
+            views.append((np.ones((24, 24)), pose, 250, 250, 12, 12))
+        tri = np.array([[[-.005, 1., -.005], [.005, 1., -.005], [0., 1., .005]]], dtype='f4')
+        tree = cKDTree(tri[0])
+
+        def extension(observations, offset):
+            # Pass above the top vertex and keep the unexpanded footprint clear.
+            ray = np.array([[0, 0, 0, 0, 1, offset, 1.2, 1.3]])
+            with patch.object(occlusion.sweep, 'affected_rays', return_value=ray):
+                return occlusion._verified(None, tri, [], observations, tree, tri[0], extension=True)
+
+        self.assertIsNone(extension(views[:2] + views[:1], .007))
+        self.assertFalse(len(extension(views, .0052)))
+        np.testing.assert_array_equal(extension(views, .007), tri)
+
+    def test_reject_grazing_returns_hidden_behind_another_rejected_probe(self):
+        from unittest.mock import patch
+
+        near = np.array([[-.005, 1., -.003], [.005, 1., -.003], [0., 1., .006]], dtype='f4')
+        layers = np.stack((near, 1.09 * near))
+        tree = cKDTree(layers.reshape(-1, 3))
+        # The measured ray crosses only the safety margins of both layers.
+        ray = np.array([[0., 0., 0., 0., 1., -.00325, 2.5, 3.]])
+        votes = np.array([4, 4]), np.array([0, 0])
+        with patch('open3d_parallax._votes', return_value=votes), \
+                patch.object(occlusion.sweep, 'affected_rays', return_value=ray):
+            kept = occlusion._verified(None, layers, [], [], tree, near, extension=True)
+        self.assertFalse(len(kept))
+
     def test_depth_step_is_not_bridged(self):
         xz = np.array([[0., 0.], [.005, 0.], [0., .005], [.005, .005]])
         points = np.vstack([np.column_stack((xz[:, 0], np.full(4, y), xz[:, 1])) for y in [1., 1.12]])

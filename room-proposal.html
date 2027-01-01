@@ -30,6 +30,10 @@
         <h1>Review a room proposal</h1>
         <p>Open a <strong>room.glb</strong> generated from video or photos. Inspect the surfaces, move individual pieces and export a new design.</p>
         <button type="button" id="open" class="primary" disabled>Open room.glb</button>
+        <button type="button" id="trained-open" aria-describedby="trained-help" disabled>Open trained splats</button>
+        <input id="trained-files" type="file" multiple hidden />
+        <p id="trained-help" class="fine">Choose <strong>room.ply</strong> and <strong>quality.json</strong> together from the same training run. For a new model, choose Trained splats under Surface.</p>
+        <p id="trained-error" class="warning" role="alert"></p>
         <a href="/room-compare.html" referrerpolicy="no-referrer">Compare aligned visits</a>
         <p class="fine">The file stays on this device. Nothing is added to a Place, Memory or your account.</p>
       </section>
@@ -37,16 +41,39 @@
         <summary>Generate a room on your computer</summary>
         <p>From the Scan repository, choose one command and replace the example paths. Run it in your own terminal only if you want to process this footage. Copying the command here never runs it.</p>
         <label for="source">Input</label>
-        <select id="source" disabled><option value="video">Video file</option><option value="photos">Photo folder</option></select>
+        <select id="source" disabled><option value="video">Video file</option><option value="photos">Photo folder</option><option value="archive">Whole home export</option></select>
         <label for="finish">Surface</label>
-        <select id="finish" disabled><option value="fast">Quick reconstruction</option><option value="photo">Dense mesh with photo detail</option></select>
-        <p class="fine">Photo detail takes longer. Use sharp, overlapping views. Check the withheld images in review.json before relying on details. Scale still needs a reference.</p>
+        <select id="finish" disabled><option value="fast">Quick reconstruction</option><option value="photo">Dense mesh with photo detail</option><option value="trained">Trained splats · Brush</option></select>
+        <p class="fine" id="trained-tip" hidden>On your phone, scan in Whole home. Take at least 18 sharp, overlapping photos per room in one uninterrupted pass. Keep an edge in view as you move sideways. Finish each pass with ten distinct views of the same surfaces. Export private room photos from the map or history and keep the ZIP intact. Run this command on a computer with Brush and the Scan reconstruction dependencies.</p>
+        <p class="fine" id="mesh-tip">Photo detail takes longer. Use sharp, overlapping views. Check the withheld images in review.json before relying on details. Scale still needs a reference.</p>
         <code id="command">python3 scripts/video-room.py VIDEO OUTPUTDIR</code>
         <button type="button" id="copy" disabled>Copy command</button>
-        <p class="fine">Use a new output folder. If the reconstruction succeeds, open its room.glb above. Keep the output private. The model can contain recognizable images of the room.</p>
+        <p class="fine" id="trained-output" hidden>Use a new private folder. Each completed segment has its own pair of files. Choose both to see the model and check how it matched photos excluded from training. Training targets up to 300,000 splats. The viewer accepts up to 500,000 splats and 128 MiB per model.</p>
+        <p class="fine" id="mesh-output">Use a new output folder. If the reconstruction succeeds, open its room.glb above. Keep the output private. The model can contain recognizable images of the room.</p>
       </details>
     </main>
 
+    <main id="trained-review" tabindex="-1" hidden>
+      <section id="trained-stage" aria-label="Training camera view">
+        <div id="trained-canvas"></div>
+        <nav aria-label="Splat views">
+          <button type="button" id="trained-reset" disabled>Reset view</button>
+          <button type="button" id="trained-vr" hidden>View in VR</button>
+          <button type="button" id="trained-close">Close</button>
+        </nav>
+        <p id="trained-progress" role="status"></p>
+      </section>
+      <aside>
+        <h1>Trained room</h1>
+        <div id="trained-result" role="status"></div>
+        <div id="trained-stats"></div>
+        <p id="trained-advice"></p>
+        <p id="trained-region" class="fine"></p>
+        <p id="trained-run" class="fine"></p>
+        <p class="fine">Drag to orbit. Pinch or scroll to zoom. VR starts at the training camera. The preview has no measured scale or real-world anchor.</p>
+        <p class="fine">The file check matches the model to its report. Scores come from that file. They cannot establish provenance or accuracy elsewhere in the room.</p>
+      </aside>
+    </main>
     <main id="workspace" tabindex="-1" hidden>
       <section id="stage" aria-label="3D preview">
         <div id="canvas"></div>

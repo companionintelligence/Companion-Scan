@@ -458,6 +458,14 @@ neighbours. A calibrated ray can veto a proposed occluder. No additional
 camera views or reference geometry are needed. The [foreground tests](../../tests/unit/python/test_open3d_occlusion.py)
 cover the existing mesh prefix, depth breaks and memory limits.
 
+At an edge, a measured foreground point can appear in front of the
+older mesh in a neighbouring image. The [continuation tests](../../tests/unit/python/test_open3d_occlusion.py)
+check that extensions need an existing fit, three independent positions
+and a clear margin. The worker probes a slightly wider triangle to catch
+rays that graze the edge. It exports only measured faces at their original
+size. A blocked probe can reveal another blocker behind it, so both
+the probe and actual face checks repeat after deletions.
+
 The [edge pass](../../scripts/open3d_clearance.py) checks the opposite
 case. If two camera positions see through a provisional sweep face, the
 worker tests smaller pieces against nearby measurements. It keeps the
@@ -465,7 +473,11 @@ original triangle when a new corner lacks support. It also checks the
 surface behind a proposed cut and restores pieces that protect measured
 depth. The [edge tests](../../tests/unit/python/test_open3d_clearance.py)
 cover these guards and the fallback to the last accepted mesh. Both
-passes cost additional CPU time on qualifying scans. For evaluation,
+passes use the [bounded ray checks](../../tests/unit/python/test_open3d_sweep.py)
+to skip pixels outside a projected patch. After deleting a triangle, the
+worker retests rays that hit it, including rays that previously agreed.
+After subdivision it retests the entire batch. The [backdrop check](../../tests/unit/python/test_open3d_parallax.py)
+reuses results at identical witness points across neighbouring triangles. For evaluation,
 compare the same camera poses, count lost rays and distinguish newly
 filled gaps with incorrect depths from errors on existing hits.
 

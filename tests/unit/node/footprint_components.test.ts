@@ -169,6 +169,8 @@ test('Home\'s bar has the app icon, and the gear alone; a page\'s has Back namin
   const settingsButton = home.querySelector('.fp-bar-btn')!
   assert.equal(settingsButton.textContent, '')
   assert.equal(attr(settingsButton, 'aria-label'), 'Settings')
+  assert.ok(settingsButton.classList.contains('ci-icon-button'))
+  assert.equal(settingsButton.querySelector('.fp-icon')?.getAttribute('aria-hidden'), 'true')
   click(settingsButton)
   assert.equal(settings, 1)
 

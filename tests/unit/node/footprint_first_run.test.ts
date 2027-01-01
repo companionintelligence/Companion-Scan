@@ -278,11 +278,14 @@ test('A04 on a site without a server: nothing connected, no photos asked for and
   const view = firstRoomView(state({ name: 'scan', host: 'scan.ci.computer', builds: 'unknown', noServer: true }))
   assert.deepEqual(view, {
     ...firstRoomView(state()),
-    status: 'No server here',
-    get: 'A rough plan of the floor. The scan stays on this phone.',
+    status: 'Local only · No server',
+    getHeading: 'Scan your own room',
+    get: 'Make a rough floor plan. Your scan stays on this phone.',
     ask: null,
     noServer: {
-      body: 'Without a server, nothing gets named and nothing is built in 3D. If you have one, open Companion Scan from your Companion Hub instead.',
+      simulation: 'Practice without using your camera.',
+      server: 'Using a Scan server',
+      body: 'For object names and 3D models, open Companion Scan from your Companion Hub.',
       setUp: 'How to set one up',
     },
     starts: ['Start scanning'],

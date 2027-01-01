@@ -158,18 +158,22 @@ def protected_edges(v, f, disputed, fixed, origins):
     mesh = detail.scene(np.vstack((v, fixed)), np.vstack((f, faces)))
     middle = (disputed + np.roll(disputed, 1, axis=1)) * 0.5
     probes = np.concatenate((disputed, middle, disputed.mean(1, keepdims=True)), axis=1)
-    protected = np.zeros(len(disputed), bool)
+    # Subdivision shares vertices and edge midpoints. Shoot a single
+    # ray per identical probe, then propagate each miss to all its facets.
+    unique, reverse = np.unique(probes.reshape(-1, 3), axis=0, return_inverse=True)
+    protected = np.zeros(len(unique), bool)
     for origin in np.vstack((origins, origins.mean(0))):
         active = np.flatnonzero(~protected)
         if not len(active):
             return keep
-        points = probes[active].reshape(-1, 3)
+        points = unique[active]
         rays = np.empty((len(points), 6), dtype="f4")
         rays[:, :3] = origin
         rays[:, 3:] = points - origin
-        hit = mesh.cast_rays(o3d.core.Tensor(rays), nthreads=1)["t_hit"].numpy()
+        hit = mesh.cast_rays(o3d.core.Tensor.from_numpy(rays), nthreads=2)["t_hit"].numpy()
         backed = np.isfinite(hit) & (hit > 0)
-        protected[active] |= ~backed.reshape(-1, 7).all(axis=1)
+        protected[active] |= ~backed
+    protected = protected[reverse].reshape(-1, 7).any(axis=1)
     if protected.any():
         tree = cKDTree(disputed[protected].reshape(-1, 3))
         distance = tree.query(disputed.reshape(-1, 3), distance_upper_bound=0.005)[0]
