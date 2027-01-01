@@ -50,6 +50,7 @@
     <main id="workspace" tabindex="-1" hidden>
       <section id="stage" aria-label="3D preview">
         <div id="canvas"></div>
+        <span id="aim" aria-hidden="true" hidden>+</span>
         <nav aria-label="Room views">
           <button type="button" id="camera" hidden>Camera</button>
           <button type="button" id="fit">Fit room</button>
@@ -62,10 +63,30 @@
         <h1>Room proposal</h1>
         <span id="counts"></span>
         <p class="warning">Estimated geometry. Scale and object boundaries are unverified.</p>
+        <fieldset id="reference" hidden>
+          <legend>Reference length</legend>
+          <div class="buttons">
+            <button type="button" id="ref-start">Set length</button>
+            <button type="button" id="ref-clear" hidden>Clear estimate</button>
+          </div>
+          <div role="status" class="fine" id="ref-note"></div>
+          <div id="ref-edit" hidden>
+            <p id="ref-help" class="fine">Choose two points on unchanged surfaces. Tap or use the arrow keys and Enter on the model.</p>
+            <div class="buttons">
+              <button type="button" id="ref-undo">Undo point</button>
+              <button type="button" id="ref-cancel">Cancel</button>
+            </div>
+            <label for="length">Known distance in metres</label>
+            <div class="buttons">
+              <input id="length" type="number" inputmode="decimal" min="0.001" max="1000" step="any" required />
+              <button type="button" id="ref-apply" class="primary">Apply</button>
+            </div>
+          </div>
+        </fieldset>
         <fieldset id="movement">
           <legend>Move a component</legend>
           <select id="piece" aria-label="Movable component"></select>
-          <div class="offsets"><span>Offsets in model units</span><label><input type="checkbox" id="outline" /> Outline</label></div>
+          <div class="offsets"><span id="offset-units">Offsets in model units</span><label><input type="checkbox" id="outline" /> Outline</label></div>
           <label for="x">Across <output for="x" id="dx">0</output></label>
           <input id="x" type="range" aria-label="Across" />
           <label for="z">Depth <output for="z" id="dz">0</output></label>
