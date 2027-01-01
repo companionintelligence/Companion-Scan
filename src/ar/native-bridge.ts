@@ -144,6 +144,16 @@ export interface NativeWorldMapSaved {
 }
 
 export interface NativeDepthPayload {
+  /** Same ARFrame and sensor field, before display orientation and JPEG resizing.
+   * Confidence is one byte per turned depth pixel. Bridge only, never uploaded. */
+  alignment?: {
+    timestamp: number
+    quarterTurns: number
+    fullFrame: boolean
+    sensorWidth: number
+    sensorHeight: number
+    confidenceBase64?: string
+  }
   width: number
   height: number
   /** Float32 metres, little-endian, row-major. */
@@ -163,6 +173,8 @@ export interface NativeFrame {
   projection: number[]
   depth?: NativeDepthPayload
   // The rest is the iOS plugin's alone (`capabilities().keyframeJpeg`). Read it through ./native-codec.ts.
+  /** Clockwise quarter turns from the original camera image to this JPEG. */
+  quarterTurns?: number
   /** The camera image's size before any resize, in display orientation. */
   sourceWidth?: number
   sourceHeight?: number

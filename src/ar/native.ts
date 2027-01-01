@@ -71,6 +71,7 @@
  */
 import * as THREE from 'three'
 import type { ARProvider, CaptureRequest, EncodedKeyframe, HitResult, KeyframeRequest, Pose, RawDepth, RawFrame, SceneCapability } from './provider'
+import { depthFitsPhoto } from '../capture/coverage-depth.ts'
 import { keyframeDepthWanted } from '../capture/keyframe-depth-feature.ts'
 import { intrinsicsFromProjection, intrinsicsProblem } from './fiducial/tag-pose.ts'
 import { depthDimensionsOk, type DepthSource } from '../shared/keyframe-depth.ts'
@@ -137,8 +138,6 @@ const LIDAR_BUFFER_LIMIT = 8
 const DEFAULT_FOV_Y_DEG = 60
 /** Class on <html> while the native camera shows through the page. */
 const NATIVE_CLASS = 'native-ar'
-/** How far the depth grid's shape may be from the frame's and still be the same field of view. */
-const SAME_SHAPE_TOLERANCE = 0.01
 /** ARKit's error domain (ARErrorDomain), and its code for a camera the person has not allowed (ARError.Code.cameraUnauthorized). */
 const ARKIT_ERROR_DOMAIN = 'com.apple.arkit.error'
 const ARKIT_CAMERA_UNAUTHORIZED = 103
@@ -347,8 +346,8 @@ export type RoomCapture =
 
 /**
  * The depth map that came back with `frame`, as RawDepth. Throws when the payload, its size or the projection is not
- * usable. The registration is claimed only for ARKit, and only when the two grids have one shape (DepthRegistration,
- * ../shared/keyframe-depth.ts, says why).
+ * usable. Older ARKit maps and ARCore grids lack evidence for photo registration.
+ * They remain explicitly unverified, even at exactly the same resolution.
  *
  * The plugins send a display-oriented projection that maps onto the frame, so the intrinsics are in the pixels of their
  * JPEG. A camera has square pixels, so an fx and fy that disagree (intrinsicsProblem) mean the projection and
@@ -362,15 +361,49 @@ function rawDepthOf(frame: NativeFrame, source: DepthSource | null): RawDepth {
   const intrinsics = intrinsicsFromProjection(frame.projection, { width: frame.width, height: frame.height })
   const problem = intrinsicsProblem(intrinsics)
   if (problem) throw new Error(`the projection does not give the ${frame.width} x ${frame.height} frame its intrinsics (${problem})`)
-  const sameShape = Math.abs((width * frame.height) / (height * frame.width) - 1) <= SAME_SHAPE_TOLERANCE
-  return {
+  const depth: RawDepth = {
     width,
     height,
     meters: decodeFloat32Base64(metersBase64, width * height),
     intrinsics,
-    registration: source === 'arkit' && sameShape ? 'color-frame' : 'unverified',
+    registration: 'unverified',
     ...(source ? { source } : {}),
   }
+  const match = frame.depth!.alignment
+  if (source !== 'arkit' || (match === undefined && frame.quarterTurns === undefined)) return depth
+  const { quarterTurns, sourceWidth: w, sourceHeight: h } = frame
+  if (!match || !Number.isFinite(frame.timestamp) || frame.timestamp < 0 || frame.timestamp !== match.timestamp ||
+      match.fullFrame !== true || quarterTurns === undefined || ![0, 1, 2, 3].includes(quarterTurns) ||
+      quarterTurns !== match.quarterTurns || !w || !h || !Number.isSafeInteger(w) || !Number.isSafeInteger(h) ||
+      w !== (quarterTurns % 2 ? match.sensorHeight : match.sensorWidth) ||
+      h !== (quarterTurns % 2 ? match.sensorWidth : match.sensorHeight)) {
+    throw new Error('depth and JPEG do not identify the same oriented camera frame')
+  }
+  // The native encoder always fits the entire sensor to the requested long
+  // edge. Compare both rounded dimensions and the independent camera lens.
+  const fits = (x: number, y: number) => {
+    const resize = Math.max(x, y) / Math.max(w, h)
+    return resize > 0 && resize <= 1 && Math.round(w * resize) === x && Math.round(h * resize) === y
+  }
+  const lens = intrinsicsFromNative(frame.intrinsics, frame.width, frame.height)
+  if (!fits(frame.width, frame.height) || !fits(width, height) ||
+      !lens || !depthFitsPhoto({ ...depth, registration: 'color-frame' }, lens)) {
+    throw new Error('depth grid and full JPEG calibration disagree')
+  }
+  // Native confidence is in the same row order as the turned depth image.
+  // Unknown levels or a partial map must never pass as high-confidence depth.
+  if (match.confidenceBase64 !== undefined) {
+    const count = width * height
+    if (typeof match.confidenceBase64 !== 'string' || match.confidenceBase64.length !== 4 * Math.ceil(count / 3)) {
+      throw new Error('invalid confidence grid size')
+    }
+    const levels = base64ToBytes(match.confidenceBase64)
+    if (levels.length !== count || levels.some(v => v > 2)) throw new Error('invalid confidence grid')
+    for (let i = 0; i < count; i++) if (levels[i] === 0) depth.meters[i] = 0
+  }
+  if (!depth.meters.some(z => Number.isFinite(z) && z > 0)) throw new Error('no usable depth samples')
+  depth.registration = 'color-frame'
+  return depth
 }
 
 /** The depth map of a frame as RawDepth, or undefined: one that cannot be read costs the depth and never the frame. */
@@ -1316,15 +1349,16 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   }
 
   /**
-   * The LiDAR or ARCore depth map for the current frame, in metres, or null when the device
-   * cannot give one. Not part of ARProvider: only the native runtime has depth.
+   * Only expose a registered map here. This convenience path has no field
+   * to tell its consumer that a map belongs to an unverified camera.
    */
   async captureDepth(): Promise<{ width: number; height: number; meters: Float32Array } | null> {
     if (this.delegate || !this.plugin || !this.nativeRunning || this.sessionFailure !== null || this.roomCaptureOpen) return null
     const frame = await this.plugin.captureFrame({ depth: true })
-    if (!frame.depth) return null
-    const { width, height } = frame.depth
-    return { width, height, meters: decodeFloat32Base64(frame.depth.metersBase64, width * height) }
+    const depth = depthIfReadable(frame, this.depthSource)
+    if (depth?.registration !== 'color-frame') return null
+    const { width, height, meters } = depth
+    return { width, height, meters }
   }
 
   /**
