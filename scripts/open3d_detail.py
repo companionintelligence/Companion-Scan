@@ -17,6 +17,17 @@ RAY_THREADS = {'1': 1, '4': 4}.get(os.environ.get('SCAN_OPEN3D_RAY_THREADS'), 2)
 PATCH_MAX_MM = 2250
 
 
+class CaptureViews(tuple):
+    """Reusable camera evidence for one immutable depth folder and fusion attempt."""
+
+    def __new__(cls, folder, frames):
+        views = super().__new__(cls, frames)
+        views.folder = folder
+        views.measurements = None
+        views.edges = None
+        return views
+
+
 def nearest_support(support, vertices):
     """Share the ray thread budget on large, independent colour lookups."""
     if len(vertices) < 32768 or RAY_THREADS == 1:
@@ -62,22 +73,35 @@ def measured_rays(folder, frames):
         yield o3d.core.Tensor.from_numpy(rays), depth[y, x] * 0.001
 
 
+def _measured_batch(folder, frames):
+    # The volume stride bounds each group at 524288 rays (16 MiB including
+    # depths). Share only the immutable inputs, never the mesh or hit result.
+    cache = isinstance(frames, CaptureViews) and frames.folder == folder
+    if cache and frames.measurements is not None:
+        return frames.measurements
+    rows = list(measured_rays(folder, frames))
+    rays = np.vstack([r.numpy() for r, _ in rows]) if rows else None
+    batch = rays, tuple(z for _, z in rows)
+    if cache:
+        frames.measurements = batch
+    return batch
+
+
 def first_hits(folder, frames, points, faces, *, visible=None, coverage=None, masks=None, mesh=None):
     if mesh is None:
         mesh = scene(points, faces)
     hits = close = wrong = 0
     # The stride caps the whole group at 524288 rays. Query a single
     # tensor and split the returned depths at the original frame boundaries.
-    rows = list(measured_rays(folder, frames))
+    rays, rows = _measured_batch(folder, frames)
     if not rows:
         return 0, 0, 0
-    rays = np.vstack([r.numpy() for r, _ in rows])
     cast = mesh.cast_rays(o3d.core.Tensor.from_numpy(rays), nthreads=RAY_THREADS)
     offset = 0
     depths = cast["t_hit"].numpy()
     if visible is not None:
         visible[cast["primitive_ids"].numpy()[np.isfinite(depths)]] = True
-    for _, z in rows:
+    for z in rows:
         t = depths[offset:offset + len(z)]
         offset += len(z)
         measured = np.isfinite(t)
@@ -285,6 +309,9 @@ def edge_samples(folder, frames):
     Keep at most 12 x 45,000 points. Samples are only supporting evidence,
     never vertices. New triangles still come from one continuous depth cell.
     """
+    cache = isinstance(frames, CaptureViews) and frames.folder == folder
+    if cache and frames.edges is not None:
+        return frames.edges
     trees = {}
     for i in steep_views(frames):
         w, h, fx, fy, cx, cy, transform = frames[i]
@@ -299,6 +326,8 @@ def edge_samples(folder, frames):
         z = depth[y, x] * 0.001
         xyz = np.column_stack(((x * step + 0.5 - cx) * z / fx, (cy - y * step - 0.5) * z / fy, -z))
         trees[i] = cKDTree(xyz @ pose[:3, :3].T + pose[:3, 3])
+    if cache:
+        frames.edges = trees
     return trees
 
 

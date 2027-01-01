@@ -242,6 +242,20 @@ class SweepTests(unittest.TestCase):
         tiles[0, 0, 2] = .01
         self.assertIsNone(sweep._windows(sweep.patch_bounds(tiles[:1]), *args))
 
+    def test_local_bounds_keep_full_corners_of_separated_edge_repairs(self):
+        # A triangle wider than a grid cell must remain visible all the
+        # way to its tips. Empty pixels between the clusters can be skipped.
+        triangles = np.repeat(self.tile, 2049, axis=0)
+        triangles[:, :, 0] *= 4
+        triangles[:1024, :, 0] -= .45
+        triangles[1024:, :, 0] += .45
+        boxes = sweep.patch_bounds(triangles)
+        self.assertEqual(len(boxes), 2)
+        mask = sweep._windows(boxes, np.eye(4), 100, 100, 80, 50, 160, 100)
+        self.assertFalse(mask[:, 80].any())
+        for x, y, _ in triangles[[0, -1]].reshape(-1, 3):
+            self.assertTrue(mask[round(50 - 100 * y), round(80 + 100 * x)])
+
     def test_large_odd_patch_partitions_include_every_triangle(self):
         rng = np.random.default_rng(701)
         triangles = rng.normal(size=(3999, 3, 3)).astype('f4') * .003
