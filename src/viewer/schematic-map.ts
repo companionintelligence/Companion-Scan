@@ -198,7 +198,8 @@ export interface PlanFileData {
   wallHeights?: Array<readonly [number, number] | null>
   ceilingY?: number | null
   rooms: PlanPoint[][]
-  openings: Array<{ a: PlanPoint; b: PlanPoint; kind: 'door' | 'window' }>
+  /** `heights`: bottom and top, as `wallHeights`. `doorless`: an open doorway, with no door in it. */
+  openings: Array<{ a: PlanPoint; b: PlanPoint; kind: 'door' | 'window'; heights?: readonly [number, number]; doorless?: true }>
   /** The rooms whose outline is a loop of walls that closes, or the floor RoomPlan measured. Any other floor plane is the patch the phone tracked. */
   closed: PlanPoint[][]
   /** The footprints of the objects that were measured. */
@@ -252,7 +253,12 @@ export function readFloorPlanFile(json: unknown): PlanFileData | null {
     const record = opening as Record<string, unknown>
     const word = [record['kind'], record['type'], record['label'], record['semanticLabel']].find((w) => typeof w === 'string') as string | undefined
     const kind = word && /window/i.test(word) ? 'window' : 'door'
-    openings.push({ a: segment[0], b: segment[1], kind })
+    const { bottomZ, topZ } = record
+    openings.push({
+      a: segment[0], b: segment[1], kind,
+      ...(finite(bottomZ) && finite(topZ) && topZ > bottomZ ? { heights: [bottomZ, topZ] as const } : {}),
+      ...(record['doorless'] === true ? { doorless: true as const } : {}),
+    })
   }
   const text = (key: string) => (typeof plan[key] === 'string' ? plan[key] as string : null)
   return {

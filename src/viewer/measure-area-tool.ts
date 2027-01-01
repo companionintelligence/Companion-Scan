@@ -106,6 +106,8 @@ export function describeHit(object: THREE.Object3D, scanOf: ScanLookup, edits: O
     if (node.name === 'lingbot-map-points-group') reconstruction = true
     // The detail levels upgradeSemanticMeshes() (viewer.ts) draws in place of a detected object (./assets.ts).
     if (node.parent instanceof THREE.LOD && /^(medium|detailed)-/.test(node.name)) standIn = true
+    // So are the things of a solid home (./solid-home-view.ts).
+    if (node.userData['part'] === 'thing') standIn = true
     if (node.userData['scope'] === 'scan-root') {
       root = node
       break

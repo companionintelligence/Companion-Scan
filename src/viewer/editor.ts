@@ -20,6 +20,7 @@ import { UNDRAWN_THING_LAYER } from './detections.ts'
 import { kindColour } from './kind-colours.ts'
 import { objectNodeSet, resolveEditTarget } from './object-edits.ts'
 import { isSceneStructure, sceneNodeOf, sceneNodeTag } from './scene-nodes.ts'
+import { thingBehind } from './solid-home-view.ts'
 import { aimRay } from './view-ray.ts'
 
 // ── Semantic tag catalogue ─────────────────────────────────────────────────────
@@ -329,6 +330,8 @@ export class SceneEditor {
     // splat-detect overlay is display-only in the editor today — it cannot be
     // picked, inspected, or moved by the gizmo.
     while (obj && obj !== this._scene) {
+      // A stand-in of the solid home is clicked for the thing it stands for (./solid-home-view.ts).
+      obj = thingBehind(obj) ?? obj
       if (obj.parent && obj.parent instanceof THREE.LOD) {
         obj = obj.parent
         break
