@@ -29,7 +29,7 @@ def clip_return_patches(triangles, rays, observed, *, limit=65536, margin=0.055,
         distance = cKDTree(observed).query(triangles.mean(axis=1))[0]
         can_split = (lengths.max(axis=1) > 0.01) & (distance < 0.0025)
         remaining = np.where(can_split, 2, 0)
-    pending = None
+    pending = packed = None
     # Recast because removing a foreground triangle may expose a second
     # contradiction. Fail closed on deep or degenerate stacks.
     for _ in range(40):
@@ -37,46 +37,52 @@ def clip_return_patches(triangles, rays, observed, *, limit=65536, margin=0.055,
             return triangles
         geometry = triangles if probes is None else probes
         mesh = detail.scene(geometry.reshape(-1, 3), np.arange(geometry.size // 3).reshape(-1, 3))
-        if pending is None:
-            index = np.arange(len(triangles))
-            nearest = np.full(len(rays), -1, dtype=int)
-            active = rays
-        else:
-            active = rays[pending]
+        active = rays if pending is None else rays[pending]
         z, ids = cast(mesh, active[:, :6])
         bad = (z < active[:, 7]) & (np.abs(z - active[:, 6]) > margin)
+        if not bad.any() and packed is not None and len(active) < len(rays):
+            # Verify convergence on the complete scene. A ray exactly on a
+            # rounded edge may resolve differently in the child-only tree.
+            pending = None
+            z, ids = cast(mesh, rays[:, :6])
+            bad = (z < rays[:, 7]) & (np.abs(z - rays[:, 6]) > margin)
         if not bad.any():
             return triangles
         remove = np.unique(ids[bad])
         keep = np.ones(len(triangles), bool)
         keep[remove] = False
         split = remove[remaining[remove] > 0][: (limit - keep.sum()) // 4]
+        # Save the nearest face in its current numbering for every ray,
+        # even if it was idle on the last iteration. Recast any ray that
+        # hit a retired face and remap unaffected ids for the next round.
+        hits = np.where(ids < len(keep), ids.astype(int), -1)
+        if pending is None:
+            nearest = hits
+        else:
+            nearest[pending] = hits
+        dropped = np.r_[~keep, False]
+        recast = dropped[nearest]
+        remap = np.r_[np.cumsum(keep) - 1, -1]
+        nearest = remap[nearest]
         if not len(split):
-            # On deletion only rays that hit a deleted face can see a
-            # different nearest surface. Keep the last face for EVERY ray.
-            # A previously agreeing ray can wake up several rounds later.
-            hit = ids < len(index)
-            if pending is None:
-                nearest[hit] = index[ids[hit]]
-            else:
-                nearest[pending] = -1
-                nearest[pending[hit]] = index[ids[hit]]
-            dropped = np.zeros(index[-1] + 2, dtype=bool)
-            dropped[index[remove]] = True
-            pending = np.flatnonzero(dropped[nearest])
-            index = index[keep]
+            pending = np.flatnonzero(recast)
             if probes is not None:
                 probes = probes[keep]
             triangles = triangles[keep]
             remaining = remaining[keep]
             continue
-        # Subdivision can move an edge across a neighbouring sightline
-        # due to float32 rounding. Recast the entire sample set.
-        pending = None
         corners = triangles[split]
         midpoints = (corners + np.roll(corners, -1, axis=1)) * 0.5
         outer = np.stack([corners, midpoints, np.roll(midpoints, 1, axis=1)], axis=2)
         pieces = np.concatenate([outer, midpoints[:, None]], axis=1)
+        # A rounded half-edge can affect a neighbouring sightline.
+        # Check the children by themselves against all incoming rays,
+        # then recast their hits against the full remaining geometry.
+        child = detail.scene(pieces.reshape(-1, 3), np.arange(pieces.size // 3).reshape(-1, 3))
+        if packed is None:
+            packed = o3d.core.Tensor.from_numpy(np.ascontiguousarray(rays[:, :6], dtype="f4"))
+        recast |= child.test_occlusions(packed, nthreads=detail.RAY_THREADS).numpy()
+        pending = np.flatnonzero(recast)
         triangles = np.vstack([triangles[keep], pieces.reshape(-1, 3, 3)])
         remaining = np.concatenate([remaining[keep], np.repeat(remaining[split] - 1, 4)])
     return triangles[:0]
@@ -285,13 +291,10 @@ def rays(folder, frames, stride=1, *, bounds=None, all_views=False):
             continue
         y, x = np.divmod(ids, z.shape[1])
         depth = z.ravel()[ids] * .001
-        direction = (
-            np.column_stack(((x * stride + 0.5 - cx) / fx, (cy - y * stride - 0.5) / fy, -np.ones(len(x))))
-            @ m[:3, :3].T
-        )
-        packed = np.empty((len(direction), 6), dtype="f4")
+        local = np.column_stack(((x * stride + 0.5 - cx) / fx, (cy - y * stride - 0.5) / fy, -np.ones(len(x))))
+        packed = np.empty((len(ids), 6), dtype="f4")
         packed[:, :3] = m[:3, 3]
-        packed[:, 3:] = direction
+        np.matmul(local, m[:3, :3].T, out=packed[:, 3:])
         yield packed, depth
 
 

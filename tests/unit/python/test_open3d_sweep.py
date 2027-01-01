@@ -126,6 +126,25 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(len(sweep.clip_return_patches(stack, self.look, self.measured, limit=2)), 0)
         self.assertEqual(len(sweep.clip_return_patches(stack, self.look[:0], self.measured)), 0)
 
+    def test_subdivision_skips_idle_rays_but_verifies_all_before_return(self):
+        from unittest.mock import patch
+        # One foreground conflict. Independent distant rays still have
+        # valid hits when the first face is subdivided and renumbered.
+        rays = np.repeat(self.look, 25, axis=0)
+        rays[0, 3:5] = [.003, .001]
+        rays[0, 6] = 2.
+        rays[1:, 3] = np.linspace(.09, .11, 24)
+        side = self.tile + [.1, 0., 0.]
+        stack = np.vstack([self.tile, side])
+        expected = sweep.clip_return_patches(self.tile, rays[:1], self.measured)
+        with patch.object(sweep, 'cast', wraps=sweep.cast) as traced:
+            result = sweep.clip_return_patches(stack, rays, self.measured)
+        np.testing.assert_array_equal(result, np.vstack([side, expected]))
+        counts = [len(call.args[1]) for call in traced.call_args_list]
+        self.assertEqual(counts[0], len(rays))
+        self.assertIn(1, counts[1:-1])
+        self.assertEqual(counts[-1], len(rays))
+
     def test_subdivision_keeps_only_uncontested_portions(self):
         rays = self.look.copy()
         rays[0, 6] = 2
@@ -279,6 +298,28 @@ class SweepTests(unittest.TestCase):
             [(rays, z)] = sweep.rays(Path(folder), [frame], stride=2)
         np.testing.assert_allclose(z, [.101, 6., 1.])
         np.testing.assert_allclose(rays[:, 3:], [[.02, 1., 0.], [.04, 1., 0.], [0., 1., -.02]])
+
+    def test_full_sweep_packed_rays_follow_each_pose_and_lens(self):
+        from tempfile import TemporaryDirectory
+
+        z = np.array([[100, 101, 6000, 6001], [1000, 0, 1200, 900]], '<u2')
+        frames = []
+        with TemporaryDirectory() as root:
+            for i, fx in enumerate([100, 100, 200]):
+                pose = np.eye(4)
+                pose[:3, 3] = [i, 0, .5]
+                if i:
+                    pose[:2, :2] = [[0, -1], [1, 0]]
+                frames.append((4, 2, fx, 100, 1.5, .5, pose))
+                z.tofile(Path(root) / f'{i}.u16')
+            results = list(sweep.rays(Path(root), frames, all_views=True))
+        self.assertEqual(len(results), len(frames))
+        y, x = np.nonzero((z > 100) & (z <= 6000))
+        for (rays, depth), (_, _, fx, fy, cx, cy, pose) in zip(results, frames):
+            local = np.column_stack(((x + .5 - cx) / fx, (cy - y - .5) / fy, -np.ones(len(y))))
+            np.testing.assert_array_equal(rays[:, 3:], (local @ pose[:3, :3].T).astype('f4'))
+            np.testing.assert_array_equal(rays[:, :3], np.tile(pose[:3, 3], (len(y), 1)))
+            np.testing.assert_array_equal(depth, z[y, x] * .001)
 
     def test_candidate_query_preserves_only_eligible_pixel_centres(self):
         from tempfile import TemporaryDirectory
