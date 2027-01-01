@@ -3188,11 +3188,11 @@ async function main() {
     void readDetail(jpeg, view)
       .then((sample) => {
         if (!sample || generation !== photoGeneration || !allowed()) return
-        lastDetail = photoDetail(sample, lastSample)
-        if (!kept) lastDetail = { ...lastDetail, advice: 'Retake in soft, even light.' }
+        const detail = photoDetail(sample, lastSample)
+        lastDetail = !kept && detail.useful ? { ...detail, advice: 'Retake in soft, even light.' } : detail
         detailHud?.show(lastDetail)
         detailsInMap?.show(lastDetail)
-        if (!kept || lastDetail.tiles.filter((t) => t === 'detail' || t === 'overlap').length < 3) return
+        if (!kept || !detail.useful) return
         if (walkKind === 'whole-home' && !kfStreamer.active)
           roomPass.note(jpeg, sample, lastDetail, lastSample)
         lastSample = sample
