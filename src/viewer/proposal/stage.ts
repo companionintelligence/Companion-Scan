@@ -120,7 +120,7 @@ export function makeStage(
   }
   const resize = new ResizeObserver(layout)
   resize.observe(host)
-  controls.addEventListener('change', draw)
+  controls.addEventListener('change', () => { stream.interact(); draw() })
   controls.addEventListener('start', () => {
     view = 'free'
   })
@@ -207,6 +207,7 @@ export function makeStage(
       layout()
     },
     update(index: number, offsets: Offset[]) {
+      stream.interact()
       selected = index
       meshes.forEach((mesh, i) =>
         mesh.position.fromArray(proposal.parts[i].position).add(new THREE.Vector3(...offsets[i])),
