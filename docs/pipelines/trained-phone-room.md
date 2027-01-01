@@ -43,6 +43,8 @@ The `wideView` entry in `quality.json` samples a 96 × 96 grid around the starti
 
 ## Inspect the result
 
+The [trainer](../../scripts/video_room/train_splat.py) saves both opening camera angles. On a wide display the [flat preview](../../src/viewer/proposal/trained-stage.ts) zooms in just enough to keep its opening view inside the photo. Rotate the display to change the framing. Older reports with only a vertical angle keep their original framing. The headset supplies its own projection for each eye. Orbiting or moving can still reveal missing detail. [Framing tests](../../tests/unit/node/trained_room.test.ts)
+
 Select **Open trained splats** in Room proposal. Choose **room.ply** and **quality.json** together from one result folder. The viewer checks that their bytes match and rejects inconsistent scores. A digest identifies a matching pair. It cannot prove who produced the report. Keep both files private. Room details may be visible in the model. [Viewer validation tests](../../tests/unit/node/trained_room.test.ts)
 
 Drag to orbit, pinch or scroll to zoom, and use Reset view to return to a training camera. Where immersive VR is supported, inspect the preview there. Scale is estimated. Keep the original GLB for measured editing and alignment. A good appearance score cannot establish real distances, unseen geometry, clearances, object movement or a physical anchor. [Browser checks](../../tests/mock-trained-room.spec.ts)

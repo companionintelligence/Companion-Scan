@@ -16,7 +16,7 @@ export interface ImageScore {
 export interface TrainedRoom {
   bytes: ArrayBuffer
   wideView?: { supported: number, samples: number, thinBands: string[] }
-  camera: { transform: number[][], fovY: number, height?: number }
+  camera: { transform: number[][], fovY: number, fovX?: number, height?: number }
   iterations: number
   trainingFrames: number
   quality: {
@@ -41,8 +41,17 @@ function requireReport(ok: unknown): asserts ok {
 const within = (v: number, low: number, high: number) => Number.isFinite(v) && v >= low && v <= high
 const count = (v: number, low: number, high: number) => Number.isSafeInteger(v) && within(v, low, high)
 
-function checkCamera({ transform: m, fovY, height }: TrainedRoom['camera']) {
+/** Keep the flat preview inside both recorded fields of view. XR supplies its
+ * own projection. Older reports only recorded the vertical angle. */
+export function previewFov({ fovX, fovY }: Pick<TrainedRoom['camera'], 'fovX' | 'fovY'>, aspect: number) {
+  if (fovX === undefined) return fovY
+  const halfDegree = Math.PI / 360
+  return Math.min(fovY, Math.atan(Math.tan(fovX * halfDegree) / aspect) / halfDegree)
+}
+
+function checkCamera({ transform: m, fovY, fovX, height }: TrainedRoom['camera']) {
   requireReport(height === undefined || count(height, 1, 32768))
+  requireReport(fovX === undefined || within(fovX, 1, 179))
   requireReport(within(fovY, 1, 179) && Array.isArray(m) && m.length === 4 &&
     m.every(row => Array.isArray(row) && row.length === 4 && row.every(n => within(n, -1e6, 1e6))))
   requireReport(m[3].every((v, i) => v === Number(i === 3)))

@@ -2,12 +2,25 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { trainedFixture } from '../../support/trained-room.ts'
-import { readTrainedRoom } from '../../../src/viewer/proposal/trained-report.ts'
+import { previewFov, readTrainedRoom } from '../../../src/viewer/proposal/trained-report.ts'
 
 function open(fixture: ReturnType<typeof trainedFixture>) {
   const files = fixture.pair().map(({ name, buffer }) => new File([Uint8Array.from(buffer)], name))
   return readTrainedRoom(files.reverse())
 }
+
+test('wide screens stay inside the opening photo and rotation restores the original vertical angle', async () => {
+  const fixture = trainedFixture()
+  Object.assign(fixture.report.camera, { fovX: 73.7, fovY: 58.44 })
+  const { camera } = await open(fixture)
+  const aspect = 1.891
+  const vertical = previewFov(camera, aspect)
+  const horizontal = Math.atan(Math.tan(vertical * Math.PI / 360) * aspect) * 360 / Math.PI
+  assert.ok(vertical < camera.fovY)
+  assert.ok(Math.abs(horizontal - 73.7) < 1e-6)
+  assert.equal(previewFov(camera, 9 / 16), 58.44)
+  assert.equal(previewFov({ fovY: 58.44 }, aspect), 58.44)
+})
 
 test('the two local files are paired by digest and their contents validated independently', async () => {
   const f = trainedFixture()
@@ -57,6 +70,8 @@ test('incomplete and contradictory reports never show a passing result', async (
     r => { r.camera.transform[1][1] = -1 },
     r => { r.camera.transform[3][3] = 0 },
     r => { r.camera.fovY = 0 },
+    r => { Object.assign(r.camera, { fovX: 180 }) },
+    r => { Object.assign(r.camera, { fovX: '73' }) },
     r => { Object.assign(r.camera, { height: -1 }) },
   ]
   for (const edit of edits) {
