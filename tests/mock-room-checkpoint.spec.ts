@@ -73,5 +73,26 @@ test('a local whole-home phone pass uses the shutter, checkpoints and exports pr
     'walk-1/room-1-epoch-0/poses.json',
     'walk-1/room-2-epoch-0/poses.json',
   ])
+  await page.context().setOffline(false)
+  await page.reload()
+  await page.getByRole('button', { name: 'Review saved rooms' }).click({ timeout: 10000 })
+  await expect(page.getByText(/Track 1 · Epoch 0 · Rooms 1, 2/)).toBeVisible()
+  await page.getByRole('button', { name: 'Continue in room 3' }).click()
+  await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]/, { timeout: 15000 })
+  await page.locator('.fp-cam-panel').click()
+  await expect(panel).toContainText('Earlier coordinates are unaligned. Room 3')
+  await page.keyboard.press('Escape')
+  await page.locator('#capture-btn').click()
+  await expect(page.locator('.fp-coach .fp-photo-detail')).toBeVisible()
+  await page.locator('.fp-cam-panel').click()
+  page.once('dialog', (dialog) => dialog.accept())
+  const [again] = await Promise.all([page.waitForEvent('download', { timeout: 6000 }), button.click()])
+  const continued = unzipSync(await readFile(await again.path()))
+  for (const name of names) expect(Buffer.compare(continued[name], files[name])).toBe(0)
+  expect(Object.keys(continued).filter(name => name.endsWith('.json'))).toEqual([
+    'walk-1/room-1-epoch-0/poses.json',
+    'walk-1/room-2-epoch-0/poses.json',
+    'walk-2/room-3-epoch-0/poses.json',
+  ])
   expect(uploads).toEqual([])
 })

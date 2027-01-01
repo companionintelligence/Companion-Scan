@@ -21,6 +21,27 @@ Open the new **room.html** in a desktop browser with WebGL. Keep it private. It 
 
 You can also open **Place → Review a room proposal** in Scan and choose **Open room.glb**. Use **Camera** to return to the reference view, then orbit or use **Top view** to inspect holes. Select a movable piece and check its **Outline** before editing any offsets. Save an independent GLB with **Export copy**. See [room review](../product/ROOM_PROPOSALS.md) and the [editor tests](../../tests/mock-room-proposal.spec.ts).
 
+## Process an exported phone walk locally
+
+Extract **one** Scan phone archive into its own private directory. Select the directory containing `walk-1`, not a ZIP file or the directory containing the original phone library. Keep separate archives apart, even when the folder numbers match. Install the dependencies above, then run the worker from the repository root. Give it a new output directory with an existing parent outside the input tree.
+
+```sh
+python -m scripts.video_room.worker "$HOME/phone-export" "$HOME/private-room-results" --dense --photo-detail
+```
+
+To resume an interrupted job, repeat the same command and add `--resume`.
+
+```sh
+python -m scripts.video_room.worker "$HOME/phone-export" "$HOME/private-room-results" --dense --photo-detail --resume
+```
+
+The [phone export](../../src/capture/room-archive.ts) groups JPEGs by walk, room, tracking epoch and part. The [worker tests](../../scripts/video_room/test_worker.py) check the following behavior using generated captures.
+
+- The worker checks the whole input against each room's `poses.json` before reconstruction. Keep only the original files, with no links, hidden files or extra photos. A malformed export stops the queue. Each accepted part runs independently. The worker validates the poses and lens metadata but reconstructs from the photos. Even a phone marked as metric produces an unscaled proposal here.
+- Each completed part has its own folder, for example `walk-1-room-1-epoch-0-part-1`. Open its `room.glb` and read `review.json` before editing. An unsuccessful reconstruction leaves other results intact. A part with too few overlapping photographs may require another capture.
+- Keep `queue.json` and every `receipt.json` private and unchanged. Resume verifies fingerprints of the original manifest, photos, options and local pipeline files. A verified result is skipped. A missing result runs again. A changed or incomplete result is blocked and left alone. For changed inputs or settings, choose a fresh output directory.
+- Exit status 0 means all parts finished or verified. Status 1 indicates a failed or blocked part. Status 2 indicates invalid input, an incompatible resume or a setup error. Keep the input and output idle while the worker runs. A hard interruption may leave private `.scan-capture-*` or `.scan-result-*` staging directories beside the queue.
+
 ## Capture a useful walk
 
 - Move sideways in a smooth arc. Keep foreground and distant surfaces visible together. Show each object from several overlapping angles. Keep one lens, focus and lighting consistent. Pause the walk if people enter.

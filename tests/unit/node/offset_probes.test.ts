@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Vector3 } from 'three'
 import { extraProbes, offsetProbes, tiltedFloorProbes } from '../../support/offset-probes.mjs'
-import { compareViews, regressed } from '../../support/compare-depth-coverage.mjs'
+import { comparePixels, compareViews, regressed } from '../../support/compare-depth-coverage.mjs'
 
 function cameraRing() {
   const centre = new Vector3(3, 1.6, -8)
@@ -96,4 +96,17 @@ test('tilted floor probes cover every sector once and reject a capture at a test
     assert(forward.dot(centre.clone().sub(origin)) > 0)
   }
   assert.throws(() => tiltedFloorProbes([...ring, { pose: { position: probes[17]![1] } }], centre), /coincides/)
+})
+
+test('equal per-view totals can hide a lost ray and an inaccurate new hit', () => {
+  const gap = 'f46457', close = '35b9a1', bad = 'c588ff', off = '16202b'
+  const a = Buffer.from(gap + close + bad + bad + gap + off, 'hex')
+  const b = Buffer.from(bad + bad + close + gap + gap + off, 'hex')
+  const totals = { measured: 5, within5cm: 1, over10cm: 2, between: 0, missing: 2 }
+  assert.deepEqual(comparePixels(a, b, totals, totals),
+    { lost: 1, gained: 1, fixed: 1, hidden: 1, newFromGap: 1, newFromHit: 1 })
+  assert.throws(() => comparePixels(a, Buffer.alloc(a.length), totals, totals), /Unknown depth class/)
+  assert.throws(() => comparePixels(a, Buffer.from(off + close + bad + bad + gap + gap, 'hex'),
+    totals, totals), /Reference mask changed/)
+  assert.throws(() => comparePixels(a, b, totals, { ...totals, over10cm: 0 }), /does not match score/)
 })
