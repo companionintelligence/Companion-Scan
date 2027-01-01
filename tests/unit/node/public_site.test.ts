@@ -8,6 +8,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -84,12 +85,41 @@ test('the published scanner declares local capture even when the origin is a pre
     const original = read('index.html')
     const marker = '<meta name="scan-static-site" content="1">'
     assert.ok(!original.includes(marker), 'the build used by a real Scan server is unchanged')
+    mkdirSync(join(out, 'styles'))
+    writeFileSync(join(out, 'styles/app.css'), 'body { color: green; }')
+    writeFileSync(join(out, 'editor-start.js'), read('public/editor-start.js'))
     writeFileSync(file, original)
     for (let run = 0; run < 2; run++) {
       execFileSync(process.execPath, [join(ROOT, 'scripts/public-site.mjs'), out])
       const html = readFileSync(file, 'utf8')
       assert.ok(html.slice(0, html.indexOf('</head>')).includes(marker))
       assert.equal(html.split(marker).length, 2)
+    }
+  } finally {
+    rmSync(out, { recursive: true, force: true })
+  }
+})
+
+test('Pages versions the shared stylesheet and editor retry without renaming the offline fallback', () => {
+  const out = mkdtempSync(join(tmpdir(), 'public-site-'))
+  try {
+    const built = (name: string) => readFileSync(join(out, name), 'utf8')
+    const digest = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 12)
+    mkdirSync(join(out, 'styles'))
+    for (const name of ['index.html', 'viewer.html', 'scanner.html', 'public/404.html', 'public/smoke.html', 'public/editor-start.js', 'public/sw.js']) {
+      writeFileSync(join(out, name.replace('public/', '')), read(name))
+    }
+    for (const css of ['html {}', 'html {}', 'body {}']) {
+      writeFileSync(join(out, 'styles/app.css'), css)
+      execFileSync(process.execPath, [join(ROOT, 'scripts/public-site.mjs'), out])
+      const url = '/styles/app.css?v=' + digest(css)
+      for (const page of ['index.html', 'viewer.html', 'scanner.html', '404.html', 'smoke.html']) {
+        assert.ok(built(page).includes(`href="${url}"`), page)
+      }
+      assert.ok(built('editor-start.js').includes(`'${url}&retry=1'`))
+      assert.ok(built('viewer.html').includes(`src="/editor-start.js?v=${digest(built('editor-start.js'))}"`))
+      assert.equal(built('styles/app.css'), css)
+      assert.equal(built('sw.js'), read('public/sw.js'))
     }
   } finally {
     rmSync(out, { recursive: true, force: true })

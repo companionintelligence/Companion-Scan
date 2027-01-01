@@ -251,6 +251,18 @@ test('the stylesheet is asked of the network first, so a release is not drawn wi
   assert.equal(await worker.answer('/styles/app.css'), 'this release', 'the copy the last load kept is what an offline load is drawn with')
 })
 
+test('a versioned Pages stylesheet falls back to the precache before its first online load', async () => {
+  const worker = loadFetchHandler()
+  worker.keep('/styles/app.css', 'offline precache')
+  const path = '/styles/app.css?v=0123456789ab'
+  worker.setNetwork(async () => { throw new TypeError('Offline') })
+  assert.equal(await worker.answer(path), 'offline precache')
+  worker.setNetwork(async () => new Response('current version'))
+  assert.equal(await worker.answer(path), 'current version')
+  worker.setNetwork(async () => { throw new TypeError('Offline') })
+  assert.equal(await worker.answer(path), 'current version')
+})
+
 test('a hashed file of the bundle is still answered from the cache first: its address is its version', async () => {
   const worker = loadFetchHandler()
   worker.keep('/assets/index-3f9a1c.js', 'kept')
