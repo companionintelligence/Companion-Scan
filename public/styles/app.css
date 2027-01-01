@@ -2038,7 +2038,15 @@ html:has(> body.page-scan) .fp-stage {
         -webkit-tap-highlight-color: transparent;
       }
 .page-scan .fp-bar-btn.is-back { padding-left: 8px; gap: 2px; }
-.page-scan .fp-bar-btn.is-icon { width: 48px; padding: 0; justify-content: center; }
+/* Keep Scan's 48px minimum when using the CI-Common icon button. */
+.page-scan .ci-icon-button {
+  flex: none;
+  width: max(48px, var(--ci-icon-button-size, 2.75rem));
+  padding: 0;
+  justify-content: center;
+}
+.page-scan .ci-icon-button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.page-scan .fp-bar-btn.ci-icon-button:hover { background: var(--accent); }
 .page-scan .fp-bar-btn.is-icon > .fp-icon { width: 24px; height: 24px; }
 .page-scan .fp-bar-btn:active { background: var(--accent); }
 .page-scan .fp-mark { display: block; flex: none; }
@@ -4735,6 +4743,44 @@ body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #
 .page-scan .fp-simulation-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .page-scan .fp-simulation-link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .page-scan .fp-home .fp-simulation-link { margin-top: 12px; }
+
+/* A public visit can start with a practice room. Camera and server setup are separate choices. */
+.page-scan .fp-practice {
+  display: grid;
+  gap: var(--ci-icon-gap, 0.5rem);
+  margin-top: 1rem;
+  padding-bottom: 1.25rem;
+  text-align: center;
+  color: var(--muted-foreground);
+  border-bottom: 1px solid var(--border);
+}
+.page-scan .fp-practice .fp-simulation-link {
+  padding-inline: 0.5rem;
+  white-space: normal;
+}
+.page-scan .fp-practice .fp-simulation-link:focus-visible { outline-color: var(--ring); }
+.page-scan .fp-practice + .fp-get { margin-top: 1.25rem; }
+.page-scan .fp-practice ~ .fp-tips { margin-top: 1rem; }
+.page-scan .fp-practice ~ .fp-tips .fp-icon { color: var(--primary); }
+.page-scan .fp-practice ~ .fp-starts { margin-top: 0; }
+.page-scan .fp-local-server {
+  border-top: 1px solid var(--border);
+  margin-top: 0.5rem;
+}
+.page-scan .fp-local-server summary {
+  display: flex;
+  gap: var(--ci-icon-gap, 0.5rem);
+  align-items: center;
+  min-height: 48px;
+  color: var(--primary);
+  cursor: pointer;
+  font: var(--scan-type-button);
+  list-style: none;
+}
+.page-scan .fp-local-server summary::-webkit-details-marker { display: none; }
+.page-scan .fp-local-server summary:focus-visible { outline: 2px solid var(--ring); }
+.page-scan .fp-local-server summary .fp-icon:last-child { margin-left: auto; }
+.page-scan .fp-local-server[open] summary .fp-icon:last-child { transform: rotate(90deg); }
 
 /* Shared by replay, the spatial editor and headset entry screens. */
 .page-simulation, .page-webxr, .page-quest, .page-xr-world, .cs-help-dialog {
@@ -7843,7 +7889,7 @@ html:has(> body.page-explore) {
 .page-scan .fp-home-scan > .fp-way .fp-way-main { flex: none; }
 .page-scan .fp-home-scan > .fp-way .fp-way-line { display: none; }
 .page-scan .fp-ways-more {
-        flex: none; width: 48px; min-height: 52px; display: grid; place-items: center; padding: 0; border: 1px solid var(--primary); cursor: pointer;
+        min-height: 52px; display: grid; place-items: center; border: 1px solid var(--primary); cursor: pointer;
         border-radius: 0 var(--radius-xl) var(--radius-xl) 0; background: var(--primary); color: var(--primary-foreground);
         -webkit-tap-highlight-color: transparent;
       }

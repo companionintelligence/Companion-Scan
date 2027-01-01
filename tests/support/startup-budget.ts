@@ -746,11 +746,16 @@ export const FIRST_RUN_SERVER = { name: 'beta-red', host: 'beta-red.capybara-ulm
 
 /** Everything Your first room says in one state, in reading order. */
 export function firstRoomText(view: FirstRoomView): string[] {
+  // Include the optional server disclosure even though it starts closed.
+  if (view.noServer) return [
+    view.status, view.title, SIMULATION_LINK_LABEL, view.noServer.simulation, view.getHeading, view.get,
+    ...view.tips, ...view.starts, ...(view.primer ? [view.primer] : []), view.otherWays,
+    view.noServer.server, view.noServer.body, view.noServer.setUp,
+  ]
   return [
     view.status, view.title, ...view.tips, view.getHeading, view.get,
     ...(view.ask ? [view.ask.title, view.ask.body, view.ask.server, view.ask.where] : []),
     ...(view.given ? [view.given] : []),
-    ...(view.noServer ? [view.noServer.body, view.noServer.setUp] : []),
     ...view.starts,
     ...(view.primer ? [view.primer] : []),
     view.otherWays, SIMULATION_LINK_LABEL,
