@@ -99,8 +99,8 @@ class CompletionTests(unittest.TestCase):
 
     def test_revisit_preserves_the_last_verified_mask_in_every_camera(self):
         groups = [('a', [0]), ('b', [0])]
-        proposal, surface, filled, trimmed, sealed, repaired = [
-            (self.points + i, self.faces) for i in range(6)]
+        proposal, surface, filled, trimmed, sealed, repaired, stitched = [
+            (self.points + i, self.faces) for i in range(7)]
 
         def gather(*args, pending, residuals):
             pending.append('gaps')
@@ -109,11 +109,13 @@ class CompletionTests(unittest.TestCase):
 
         def score(folder, frames, points, faces, *, coverage, masks, mesh):
             stage = int(points[0, 0])
-            # The sealed mesh extends the surface in camera B. A second
-            # change may not trade that pixel for a new one elsewhere.
+            # Each pass gains a new pixel on camera B. Neither follow-up
+            # can exchange its predecessor's gain for an equal count.
             expanded = stage >= 4 and folder == 'b'
-            moved = expanded and stage == 5 and loses_pixel
-            mask = np.array([True, expanded and not moved, moved])
+            gain = stage >= 5 and expanded
+            moved = expanded and stage == lose_at
+            mask = np.array([True, expanded and not (moved and stage == 5),
+                             gain and not moved, moved])
             masks.append(mask)
             coverage.append(int(mask.sum()))
             return (int(mask.sum()), stage, 0)
@@ -123,12 +125,19 @@ class CompletionTests(unittest.TestCase):
              patch('open3d_clearance.trim', return_value=trimmed), \
              patch('open3d_occlusion.seal_gaps', return_value=sealed), \
              patch('open3d_occlusion.revisit', return_value=repaired) as repair, \
+             patch('open3d_occlusion.stitch_edges', return_value=stitched) as stitch, \
              patch.object(completion.detail, 'first_hits', side_effect=score):
-            for loses_pixel in (True, False):
-                result = completion.refine_return(groups, proposal, proposal, 50, self.support)
-                self.assertIs(result, sealed if loses_pixel else repaired)
-                self.assertIs(repair.call_args.args[1], sealed)
-                self.assertEqual(repair.call_args.args[-1], ['pixels'])
+            for lose_at, expected in ((5, sealed), (6, repaired), (None, stitched)):
+                with self.subTest(lose_at=lose_at):
+                    stitch.reset_mock()
+                    result = completion.refine_return(groups, proposal, proposal, 50, self.support)
+                    self.assertIs(result, expected)
+                    self.assertIs(repair.call_args.args[1], sealed)
+                    self.assertEqual(repair.call_args.args[-1], ['pixels'])
+                    if lose_at == 5:
+                        stitch.assert_not_called()
+                    else:
+                        self.assertIs(stitch.call_args.args[1], repaired)
 
     def test_axes_follow_nearest_valid_measurements_only(self):
         frame = 5, 5, 100, 200, 2.5, 2.5, np.eye(4)

@@ -487,6 +487,27 @@ coverage check](../../tests/unit/python/test_open3d_completion.py) keeps
 the last verified surface. An overflow discards the residual pass rather
 than selecting the first cameras in the walk.
 
+A source pixel can already have the right depth while a neighbouring
+view sees through a narrow gap. After a successful revisit, the worker
+looks for a measured step over 55 mm between neighbouring pixels. It
+uses only the near side, within 14 mm of the provisional layer. Zero
+depth cannot establish a step. At least three camera positions must
+support a corner, and four must support a face centre. Centres within
+0.2 mm of the mesh are discarded. In at least one direction from a
+recorded camera, the mesh behind the proposed centre must be over 5.5%
+farther away. At most one in sixteen directions may lack a backdrop.
+The worker tests both the actual facets and a 15% wider margin against
+capture rays. It adds at most 16,384 faces and respects the remaining
+mesh budget. If any validation pixel loses coverage, the worker keeps
+the previous mesh. The [silhouette tests](../../tests/unit/python/test_open3d_occlusion.py)
+exercise the two distance thresholds, missing depths and camera order.
+
+Validation batches the bounded set of rays for a camera group and splits
+the results back into individual masks. Large point sets can triangulate
+independent slabs concurrently within the ray thread limit. Results are
+combined in their original order. See the [mask tests](../../tests/unit/python/test_open3d_detail.py)
+and the [camera coverage tests](../../tests/unit/python/test_open3d_completion.py).
+
 The [edge pass](../../scripts/open3d_clearance.py) checks the opposite
 case. If two camera positions see through a provisional sweep face, the
 worker tests smaller pieces against nearby measurements. A free ray

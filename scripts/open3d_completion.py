@@ -137,7 +137,7 @@ def _valid_groups(groups, before, after, *, preserve_samples=False, saved_before
 def refine_return(groups, original, proposal, max_faces, support):
     """Accept only a validated parallax mesh, then try to repair its silhouettes."""
     from open3d_parallax import refine
-    from open3d_occlusion import refine as foreground, revisit, seal_gaps
+    from open3d_occlusion import refine as foreground, revisit, seal_gaps, stitch_edges
     from open3d_clearance import trim
 
     fitted = refine(groups, original, proposal, max_faces, support)
@@ -175,8 +175,16 @@ def refine_return(groups, original, proposal, max_faces, support):
                 candidate, accepted = sealed, sealed_checks
         if residuals:
             repaired = revisit(groups, candidate, start, max_faces, support, observations, residuals)
+            repaired_checks = []
             if repaired is not candidate and _valid_groups(
-                    groups, candidate, repaired, preserve_samples=True, saved_before=accepted):
+                    groups, candidate, repaired, preserve_samples=True, saved_before=accepted,
+                    save_after=repaired_checks):
+                # A measured edge can disappear from an oblique angle
+                # even if its own pixel already has an accurate first hit.
+                stitched = stitch_edges(groups, repaired, start, max_faces, support, observations)
+                if stitched is not repaired and _valid_groups(
+                        groups, repaired, stitched, preserve_samples=True, saved_before=repaired_checks):
+                    return stitched
                 return repaired
         return candidate
     return surface
