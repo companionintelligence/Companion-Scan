@@ -10447,6 +10447,12 @@ function parseVisitRequest(text: string): unknown {
 // Questions spend Hub capacity and disclose scene facts. Even on an open
 // installation, require a signed-in person or a saved Place's editing grant.
 registerSceneAgent(app, {
+  worldsDir: WORLDS_DIR,
+  agentAvailable: world => AGENT_MCP && (!PRIVATE_AGENT_MCP || (!!world.projectId && world.projectId !== 'proj-default')),
+  checkOwner: async c => {
+    const owner = (await accountOf(c))?.owner
+    return owner && c.req.header('X-Scan-Owner') !== undefined && destinationMatches(c, owner) ? owner.sub : undefined
+  },
   env: HUB_LINK.env, findWorld: readSavedScene,
   signedIn: async c => !!await accountOf(c),
   canEdit: async (c, world) => {
