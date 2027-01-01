@@ -100,15 +100,35 @@ class ParallaxTests(unittest.TestCase):
         halves[:, :, 2] = -.98
         left, right = np.split(sweep.triangles(halves), 2)
         tiles = np.vstack((self.tile, self.tile + [.05, 0, 0]))
-        cached = parallax._tile_scene(left)
+        cached = parallax._tile_scene(left), len(left)
         for tail in (right, right[:0], right * 2):
-            full = parallax.independent_tiles(tiles, self.origin, np.vstack((left, tail)))
-            split = parallax.independent_tiles(tiles, self.origin, tail, prefix=cached)
+            joined = np.vstack((left, tail))
+            full = parallax.independent_tiles(tiles, self.origin, joined)
+            split = parallax.independent_tiles(tiles, self.origin, joined, prefix=cached)
             np.testing.assert_array_equal(split, full)
         self.assertEqual(len(parallax.independent_tiles(tiles, self.origin, left)), 2)
         self.assertEqual(len(parallax.independent_tiles(tiles, self.origin, right)), 2)
         np.testing.assert_array_equal(
-            parallax.independent_tiles(tiles, self.origin, right, prefix=cached), tiles[1:])
+            parallax.independent_tiles(tiles, self.origin, np.vstack((left, right)), prefix=cached),
+            tiles[1:])
+
+    def test_vertex_contacts_recheck_the_complete_tile_scene(self):
+        from unittest.mock import patch
+
+        # A split accelerator may miss a vertex that a single scene hits,
+        # or vice versa. A near-corner contact in either part forces the
+        # original full-scene decision for all candidates in that frame.
+        corner = self.tile[:, :3] * .9
+        corner += (corner - corner.mean(1, keepdims=True)) * .00045
+        far = self.tile[:, :3] * 2
+        for first, last in ((corner, far), (far, corner)):
+            joined = np.vstack((first, last))
+            prefix = parallax._tile_scene(first), len(first)
+            expected = parallax.independent_tiles(self.tile, self.origin, joined)
+            with patch.object(parallax, '_tile_scene', wraps=parallax._tile_scene) as build:
+                actual = parallax.independent_tiles(self.tile, self.origin, joined, prefix=prefix)
+                self.assertIs(build.call_args.args[0], joined)
+                np.testing.assert_array_equal(actual, expected)
 
     def test_coincident_measurements_are_not_additive(self):
         large = np.array([[[-1, -1, -1], [1, -1, -1], [0, 1, -1]]], dtype='f4')
