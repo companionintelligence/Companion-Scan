@@ -32,7 +32,7 @@ export function roomSegments(all: CaptureRecord[]) {
   return [...segments].map(([label, rows]) => {
     const bytes = rows.reduce((n, r) => n + r.blob!.size, 0)
     return {
-      label: label + ' · ' + rows.length + ' photos', rows, bytes,
+      label: label + ' · ' + rows.length + (rows.length === 1 ? ' photo' : ' photos'), rows, bytes,
       usable: rows.length >= 18 && rows.length <= 480 && bytes <= 64 * 1024 * 1024,
     }
   })
