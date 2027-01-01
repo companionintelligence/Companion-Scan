@@ -24,11 +24,16 @@ ROOM = '/v1/room'
 FILES = {ROOM+'/room.ply': ('room.ply', 128*MB, 'application/octet-stream'),
          ROOM+'/quality.json': ('quality.json', 256*1024, 'application/json')}
 SITE = 'https://scan.ci.computer'
+# Keep the explicit native opt-ins aligned with server/origin.ts.
+SHELLS = {'capacitor://localhost', 'https://localhost', 'tauri://localhost',
+          'http://tauri.localhost', 'https://tauri.localhost'}
 MAX_ARCHIVE = 72*MB
 
 
 def origin(value, *, site=False):
     """No URL paths, credentials or extra URL components in the pairing text."""
+    if site and value in SHELLS:
+        return value
     require(re.fullmatch(r'https?://[a-z0-9.-]+(?::[1-9][0-9]{0,4})?', value))
     url = urlsplit(value)
     local = url.hostname in ('localhost', '127.0.0.1')
@@ -60,7 +65,8 @@ class Receiver(ThreadingHTTPServer):
     def __init__(self, output, *, port=8765, site=SITE, public=None, minutes=360):
         self.output = worker.root(output)
         require(self.output.parent.is_dir() and not self.output.exists())
-        self.site = origin(site, site=True)
+        self.sites = {origin(s, site=True) for s in ([site] if isinstance(site, str) else site)}
+        require(self.sites)
         require(1 <= minutes <= 720 and 0 <= port <= 65535)
         self.expires = time.monotonic()+60*minutes
         self.secret = secrets.token_urlsafe(32)
@@ -181,8 +187,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Connection', 'close')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Vary', 'Origin')
-        if hasattr(self, 'headers') and self.header('Origin') == self.server.site:
-            self.send_header('Access-Control-Allow-Origin', self.server.site)
+        if hasattr(self, 'headers') and self.header('Origin') in self.server.sites:
+            self.send_header('Access-Control-Allow-Origin', self.header('Origin'))
             if code == 204:
                 self.send_header('Access-Control-Allow-Methods', 'GET, POST')
                 self.send_header('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Scan-SHA256, '
@@ -197,7 +203,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def allowed(self):
         server = self.server
-        if (self.header('Origin') != server.site or self.header('Host') not in server.hosts
+        if (self.header('Origin') not in server.sites or self.header('Host') not in server.hosts
                 or self.path not in (ROOM, *FILES) or not server.alive()):
             self.reply(403)
             return False
@@ -291,7 +297,7 @@ class Handler(BaseHTTPRequestHandler):
 def serve(args):
     require(args.pair_file is not None or sys.stdout.isatty())
     train_splat.brush_binary()
-    with Receiver(args.output, port=args.port, site=args.site, public=args.origin,
+    with Receiver(args.output, port=args.port, site=args.site or SITE, public=args.origin,
                   minutes=args.ttl_minutes) as server:
         pair = server.address+'#'+server.secret+'\n'
         if args.pair_file:
@@ -313,7 +319,8 @@ def main():
     parser.add_argument('output', type=Path, help='Unused output folder in an existing private directory')
     parser.add_argument('--port', type=int, default=8765, help='Loopback port. Zero chooses a free port.')
     parser.add_argument('--origin', help='Private HTTPS origin forwarding to this loopback port')
-    parser.add_argument('--site', default=SITE, help='Allowed Scan origin. Defaults to the published site.')
+    parser.add_argument('--site', action='append', help='Allowed Scan origin. Repeat for multiple devices. '
+                        'Defaults to only the published site when omitted.')
     parser.add_argument('--pair-file', type=Path, help='Write the secret to a new private file instead of the terminal')
     parser.add_argument('--ttl-minutes', type=int, default=360, help='Stop after 1–720 minutes, including training')
     args = parser.parse_args()

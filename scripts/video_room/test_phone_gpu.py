@@ -62,7 +62,7 @@ class ReceiverTest(unittest.TestCase):
         self.addCleanup(private.cleanup)
         self.root = Path(private.name).resolve()
         self.output = self.root/'result'
-        self.server = app.Receiver(self.output, port=0)
+        self.server = app.Receiver(self.output, port=0, site=[app.SITE, 'capacitor://localhost'])
         self.addCleanup(self.server.server_close)
         self.thread = threading.Thread(target=self.server.serve_forever, args=(.01,))
         self.thread.start()
@@ -128,6 +128,20 @@ class ReceiverTest(unittest.TestCase):
         self.assertEqual(code, 403)
         self.assertNotIn('Access-Control-Allow-Origin', h)
         self.assertEqual(self.request()[2]['Cache-Control'], 'private, no-store')
+
+    def test_native_origins_require_exact_opt_in_and_same_bearer(self):
+        ios = 'capacitor://localhost'
+        self.assertEqual(self.request('OPTIONS', Origin=ios, Authorization=None)[2]['Access-Control-Allow-Origin'], ios)
+        self.assertEqual(self.request(Origin=ios)[0], 200)
+        self.assertEqual(self.request(Origin=ios, Authorization=None)[0], 401)
+        for denied in ['capacitor://other', 'null', 'https://localhost', 'tauri://localhost']:
+            self.assertEqual(self.request(Origin=denied)[0], 403)
+        for shell in app.SHELLS:
+            self.assertEqual(app.origin(shell, site=True), shell)
+        with app.Receiver(self.output, port=0) as local:
+            self.assertEqual(local.sites, {app.SITE})
+        with app.Receiver(self.output, port=0, site=['https://localhost']) as native:
+            self.assertEqual(native.sites, {'https://localhost'})
 
     def test_bad_content_never_claims_upload(self):
         for body, overrides in [(b'not a ZIP', {}), (archive(17), {}), (archive(split=True), {}),

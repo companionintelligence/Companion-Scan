@@ -17,11 +17,13 @@ python -m scripts.video_room.phone_gpu "$HOME/PrivateScan/kitchen-01" \
 
 For a browser on the GPU computer itself, omit `--origin` to use loopback. Allow local network access if your browser requests it. The default allowed browser origin is `https://scan.ci.computer`. For local development, use `--site http://localhost:5173` with your actual dev port. The code appears in the terminal. For local automation, `--pair-file` writes a new private file instead. Keep that file outside the output directory. [Receiver CLI and pairing tests](../../scripts/video_room/test_phone_gpu.py)
 
+For a native build, opt in to its [exact origin](../../server/origin.ts). Repeat `--site` for every client you want to allow. For example, `--site capacitor://localhost --site https://scan.ci.computer` allows the iOS shell and the Scan website. Android uses `https://localhost`. Desktop uses `tauri://localhost`, `http://tauri.localhost` or `https://tauri.localhost`, depending on the build. Each client still needs the private code. These settings cannot grant operating system permissions or make a private proxy reachable. [Native origin tests](../../scripts/video_room/test_phone_gpu.py)
+
 ## On the phone
 
 Use [Whole home](whole-home-capture.md) for a local walk. Keep one continuous room and camera track. Aim for overlapping high, counter-height and low passes, including both corners on each pass. Finish with ten distinct return views. The receiver accepts 18–480 photos in one track, up to 64 MiB of JPEGs. The [trainer](trained-phone-room.md) reserves the last ten before solving the training cameras. [Archive checks](../../scripts/video_room/test_phone_gpu.py) and [manifest checks](../../scripts/video_room/test_worker.py)
 
-In a Scan build with **Train on my GPU**, choose the desired track in the map or local History, paste the entire pairing code and check the computer's address before sending. The archive includes private photos and poses. Avoid using a code supplied by someone else. If your phone cannot reach this computer, use the [private ZIP workflow](trained-phone-room.md) instead.
+In a Scan build with **Train on my GPU**, choose the desired track in the map or local History. Copy the full code from your own GPU computer into **Private pairing code**. Include the address, the `#` and the secret after it. Keep the code out of chats, browser address bars, screenshots and logs. Verify that the displayed computer address is yours before choosing **Send and train**. The archive includes private photos and poses. If your phone cannot reach this computer, use the [private ZIP workflow](trained-phone-room.md) instead.
 
 ## Review or reconnect
 
