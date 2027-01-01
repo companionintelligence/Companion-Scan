@@ -429,6 +429,8 @@ export class KeyframeStreamer {
 
   /** Only a live server acknowledgement with the pose of the actual uploaded image. */
   onAcceptedView: ((view: AcceptedView) => void) | null = null
+  /** Local comparison only. Never emitted for a retry from disk or a queued image. */
+  onAcceptedImage: ((view: AcceptedView, jpeg: Blob) => void) | null = null
   /** Local only. A guided patch needs 25 extra depth samples until upload acknowledgement. */
   coverageTarget?: () => RescanPatch | undefined
   onStatus: ((s: StreamerStatus) => void) | null = null
@@ -1153,9 +1155,9 @@ export class KeyframeStreamer {
           if (ok) {
             this._sent++
             const grid = kf.depth && this.coverageGrids.get(kf.depth)
-            this._callListener('onAcceptedView', () => this.onAcceptedView?.({
-              ...kf.meta, requested: kf.requested, ...(grid ? { coverageDepth: grid } : {}),
-            }))
+            const accepted = { ...kf.meta, requested: kf.requested, ...(grid ? { coverageDepth: grid } : {}) }
+            this._callListener('onAcceptedView', () => this.onAcceptedView?.(accepted))
+            this._callListener('onAcceptedImage', () => this.onAcceptedImage?.(accepted, kf.blob))
             if (this._signInNeeded || this._kept) this._takenAgain()
           } else {
             this._failed++
