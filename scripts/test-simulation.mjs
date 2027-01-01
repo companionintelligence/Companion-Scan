@@ -34,7 +34,7 @@ for (const [file, id] of [['first-run','onboard-simulation'], ['first-run','firs
   assert.ok((await readFile('src/ui/fp/' + file + '.ts', 'utf8')).includes("simulationLink(doc, '" + id + "')"))
 }
 
-function checkExport(env, glb, metadata) {
+function checkExport(env, glb, metadata, repaired = true) {
   assert.equal(glb.toString('ascii', 0, 4), 'glTF')
   assert.equal(glb.readUInt32LE(4), 2)
   assert.equal(glb.readUInt32LE(8), glb.length)
@@ -62,6 +62,18 @@ function checkExport(env, glb, metadata) {
   assert.equal(scene.capturedAt, metadata.capturedAt)
   assert.equal(metadata.sceneGraph.referenceSpace, 'simulation-hdri')
   const [mesh] = metadata.sceneGraph.meshes
+  const repair = scene.simulation.surfaceRepair
+  if (repaired) {
+    assert.equal(repair?.version, 1)
+    assert.equal(repair.method, 'radial-edge-split')
+    assert.equal(repair.placement, 'original')
+    assert.ok(repair.addedTriangles > 0 && repair.addedVertices > 0)
+    assert.equal(repair.originalVertices + repair.addedVertices, mesh.vertexCount)
+    assert.equal(repair.originalTriangles + repair.addedTriangles, mesh.triangleCount)
+  } else {
+    assert.equal(repair, undefined)
+    assert.equal(mesh.vertexCount, 513 * 257)
+  }
   const surface = doc.nodes.find(node => node.name === mesh.glbNode)
   const primitive = doc.meshes[surface.mesh].primitives[0]
   assert.equal(doc.accessors[primitive.attributes.POSITION].count, mesh.vertexCount)
@@ -203,6 +215,28 @@ async function run(output) {
       const glb = await download(page, '#sim-export')
       const metadata = JSON.parse(await download(page, '#sim-metadata'))
       maxDrift = Math.max(maxDrift, checkExport(env, glb, metadata))
+      const toggle = page.locator('#sim-repair')
+      assert.equal(await toggle.getAttribute('aria-checked'), 'true')
+      const undoDir = process.env.SCAN_REPAIR_UNDO_DIR
+      if (env.name === first || undoDir) {
+        await toggle.click()
+        const original = await download(page, '#sim-export')
+        const originalMeta = JSON.parse(await download(page, '#sim-metadata'))
+        assert.equal(await toggle.getAttribute('aria-checked'), 'false')
+        checkExport(env, original, originalMeta, false)
+        assert.deepEqual(metadata.detections, originalMeta.detections)
+        assert.equal(originalMeta.sceneGraph.meshes[0].triangleCount, metadata.simulation.surfaceRepair.originalTriangles)
+        if (undoDir) {
+          const dir = join(undoDir, env.name)
+          await mkdir(dir, { recursive: true })
+          await writeFile(join(dir, 'scan.glb'), original)
+          await writeFile(join(dir, 'metadata.json'), JSON.stringify(originalMeta, null, 2))
+        }
+        await toggle.click()
+        assert.equal(await toggle.getAttribute('aria-checked'), 'true')
+        assert.ok(glb.equals(await download(page, '#sim-export')), 'Redo changed GLB')
+        assert.deepEqual(metadata, JSON.parse(await download(page, '#sim-metadata')))
+      }
       if (output) {
         const destination = join(output, env.name)
         await mkdir(destination, { recursive: true })

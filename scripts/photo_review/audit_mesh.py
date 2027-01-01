@@ -22,7 +22,7 @@ CAMERAS = {'0.jpg': (0, 90), '1.jpg': (-16, 80), '2.jpg': (16, 80)}
 CATALOG = Path(__file__).resolve().parents[2] / 'public/simulation/environments.json'
 
 
-def read_shell(path, scene):
+def read_shell(path, scene, *, with_uv=False):
     """Read only the indexed, world-space HDRI primitive written by Scan."""
     data = path.read_bytes()
     magic, version, size, length, kind = struct.unpack_from('<4sIII4s', data)
@@ -38,9 +38,19 @@ def read_shell(path, scene):
             raise ValueError(f'Simulation {key} mismatch')
     if source['environment'] != scene['name']:
         raise ValueError('Wrong environment')
-    node, = (n for n in doc['nodes'] if n.get('extras', {}).get('meshId') == 'simulated-hdri')
-    if {'translation', 'rotation', 'matrix', 'scale'}.intersection(node):
-        raise ValueError('Expected world-space mesh')
+    index, = (i for i, n in enumerate(doc['nodes']) if n.get('extras', {}).get('meshId') == 'simulated-hdri')
+    # The simulation writes positions directly in the scan frame. A transformed,
+    # instanced or detached primitive would require a different projection.
+    seen = set()
+    i = index
+    while True:
+        if i in seen or {'translation', 'rotation', 'matrix', 'scale'}.intersection(doc['nodes'][i]):
+            raise ValueError('Expected world-space mesh')
+        seen.add(i)
+        if i in doc['scenes'][doc['scene']]['nodes']:
+            break
+        i, = (j for j, n in enumerate(doc['nodes']) if i in n.get('children', []))
+    node = doc['nodes'][index]
     primitive, = doc['meshes'][node['mesh']]['primitives']
     if primitive.get('mode', 4) != 4:
         raise ValueError('Expected triangles')
@@ -52,15 +62,25 @@ def read_shell(path, scene):
                 or view['buffer'] != 0 or view.get('byteStride', 4*channels) != 4*channels):
             raise ValueError('Unexpected simulation accessor')
         start = view.get('byteOffset', 0)
-        block = binary[start:start+view['byteLength']]
-        return np.frombuffer(block, dtype, a['count']*channels, a.get('byteOffset', 0))
+        end = start + view['byteLength']
+        offset = a.get('byteOffset', 0)
+        count = a['count'] * channels
+        if not (0 <= start < end <= len(binary) and count > 0 and
+                0 <= offset <= view['byteLength'] - 4*count):
+            raise ValueError('Invalid simulation buffer bounds')
+        return np.frombuffer(binary[start:end], dtype, count, offset)
 
     xyz = accessor(primitive['attributes']['POSITION'], 'VEC3', 5126, '<f4', 3).reshape(-1, 3)
     faces = accessor(primitive['indices'], 'SCALAR', 5125, '<u4', 1).reshape(-1, 3)
-    if (len(xyz) != 513*257 or not np.isfinite(xyz).all() or not len(faces)
-            or faces.max() >= len(xyz) or not np.all(np.linalg.norm(xyz, axis=1) > 0)):
+    # Repairs can append vertices and triangles. Validate every referenced
+    # buffer before indexing it, including the additional texture coordinates.
+    uv = accessor(primitive['attributes']['TEXCOORD_0'], 'VEC2', 5126, '<f4', 2).reshape(-1, 2)
+    if (len(xyz) < 513*257 or not np.isfinite(xyz).all() or not len(faces)
+            or faces.max() >= len(xyz) or not np.all(np.linalg.norm(xyz, axis=1) > 0)
+            or len(uv) != len(xyz) or not ((uv >= 0) & (uv <= 1)).all()):
         raise ValueError('Invalid simulation shell')
-    return xyz, faces, hashlib.sha256(data).hexdigest()
+    result = xyz, faces, hashlib.sha256(data).hexdigest()
+    return (*result, uv) if with_uv else result
 
 
 def project(xyz, faces, yaw, width=WIDTH, height=HEIGHT, focal=WIDTH/2):

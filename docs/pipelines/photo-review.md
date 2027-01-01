@@ -47,3 +47,29 @@ Each scene loads the actual tagged GLB and renders three views in the same brows
 To test a replay GLB through the editor, set `SCAN_PHOTO_FIXTURE` to `$REPLAY/exports/empty_play_room_4k/scan.glb` and `SCAN_PHOTO_SOURCE` to `$FRAMES/empty_play_room_4k/1.jpg` before running the two photo editor specs. That test uses a mocked place and routes the actual browser payload to the Python worker. The server suite covers the signed-in HTTP route separately.
 
 All panorama views share one optical centre and source image. They can establish rotational consistency and visible gaps, but cannot validate translation, hidden surfaces, real-world distances or relocalization in a building. Use a separate moving capture with measured camera positions for those checks.
+
+## Automatic repair for simulated panoramas
+
+Open **Scan → Simulation** and select a panorama. **Surface repair** starts on. Turn it off to see and export the original surface. Turn it on again to restore the repaired preview and downloads. The GLB and JSON always use the same selection. Reopening an environment starts a new preview with repair enabled. This control applies to estimated panorama meshes only. Device scans, Quest and PICO room geometry, photo-review proposals and previously saved scans are unchanged.
+
+At a depth discontinuity the source grid deliberately has missing triangles. Scan extends the foreground and background independently toward an image edge. Distinct local contrast can move the split within the middle half of a grid interval. Otherwise it uses the midpoint. A three-way junction keeps independent depths. No added face spans a depth difference greater than 12 cm or 6% of its nearest radius. The repair skips poles, ambiguous slopes and unsupported areas. Small holes can remain. Translation can reveal different occlusions behind thin objects. Use a second measured view to establish their shape.
+
+Tag raycasts use the original surface only. The repair appends geometry to the original position, texture-coordinate and index buffers. The GLB scene extras and JSON sidecar include `simulation.surfaceRepair` with original and added counts, method, limits and placement source. The original download omits that field. The `originalSurface` helper restores the source arrays from an unmodified repaired grid and its metadata. Reordering or optimizing the buffers in another tool can invalidate that operation. Keep the original download when editing elsewhere.
+
+### Compare a repair and its undo
+
+Use a saved original replay with its matching photo review and mesh audit. Set `BEFORE` to its replay directory and `AUDIT` to the JSON from `audit_mesh.py --photos`. Use the same reviewed detector output for both runs. Set `AFTER` and `SCAN_REPAIR_UNDO_DIR` to new private output directories outside the checkout. Use the [recognition replay environment](../../scripts/recognition/README.md) with Memory and Compass source paths configured.
+
+```sh
+umask 077
+export SCAN_REPAIR_UNDO_DIR="${AFTER}-original"
+bash scripts/recognition/replay.sh "$DETECTIONS" "$AFTER" --min-boxes 55 --min-placed 55 --max-tags 140
+node scripts/recognition/check-photos.mjs "$AFTER" "$FRAMES" "$AFTER/photos"
+node scripts/recognition/check-repair-handoff.mjs "$BEFORE" "$AFTER"
+python scripts/photo_review/compare_repairs.py "$BEFORE/exports" "$AFTER/exports" "$AUDIT" "$AFTER/fixed.json"
+python scripts/photo_review/compare_repairs.py "$BEFORE/exports" "$SCAN_REPAIR_UNDO_DIR" "$AUDIT" "$AFTER/undo.json" --restored
+```
+
+With the undo directory set, the browser exports both versions in every panorama and checks that redo returns the same GLB bytes and equivalent JSON. The handoff check follows each source object through Memory's per-import ID mapping to Compass. It requires identical source IDs, labels, GLB positions, marker positions and matches for all 55 references within 25 cm.
+
+The independent mesh check verifies source file hashes, triangle bounds and original buffer prefixes. It holds the first review's cameras and regions fixed, even when a later review ranks different issues. It requires fewer missing pixels in each of the three original regions at both resolutions and no newly uncovered pixels in the 45 tested views. Pixel counts include overlapping views and measure visible coverage only.

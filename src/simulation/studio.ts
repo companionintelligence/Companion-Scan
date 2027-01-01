@@ -62,7 +62,14 @@ export interface SimulatorRoom extends EnvironmentBase {
   texture: string;
 }
 export type Environment = Panorama | SimulatorRoom;
+export interface SimulationSurface {
+  positions: Float32Array;
+  indices: Uint32Array;
+  uv: Float32Array;
+}
 export interface SimulationContext {
+  /** Display only. Raycasts always read the original arrays below. */
+  previewSurface?(surface: SimulationSurface): void;
   env: Environment;
   overlay: HTMLCanvasElement;
   positions: Float32Array;
