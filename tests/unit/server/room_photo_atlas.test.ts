@@ -36,6 +36,7 @@ const photo = (color: number, mm = 2000) => ({
 
 test('two calibrated views blend in linear light without changing geometry', async () => {
   const result = await bakePhoneAtlas(mesh, cameras, async (c: unknown) => photo(c === cameras[0] ? 90 : 110))
+  assert.ok(result)
   assert.deepEqual(result.positions, mesh.positions)
   assert.equal(result.stats.paired, result.stats.texels)
   assert.ok(result.uv.every((x: number) => x > 0 && x < 1))
@@ -70,6 +71,7 @@ test('depth edges keep the original vertex colour rather than receiving a foregr
     for (let i = 0; i < p.depth.samplesMm.length; i++) if (i % 96 < 48) p.depth.samplesMm[i] = 1100
     return p
   })
+  assert.ok(result)
   assert.ok(result.stats.paired > 0 && result.stats.paired < result.stats.texels)
   const pixels = await sharp(result.image).raw().toBuffer()
   assert.equal(pixels[0], 188)
