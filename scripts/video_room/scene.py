@@ -379,7 +379,7 @@ def _depth_evidence(view, points, faces):
     return depth, res, visible, np.maximum(z[faces].mean(1), 1e-12), conflicts
 
 
-def _visibility(view, points, faces, probes, normals, image):
+def _visibility(view, points, faces, probes, normals, image, photo=None):
     depth, res, visible, distance, conflicts = _depth_evidence(view, points, faces)
     # Use probes inside the triangle rather than testing the same three
     # feature pixels the solver has already matched.
@@ -394,11 +394,14 @@ def _visibility(view, points, faces, probes, normals, image):
     # Prefer larger projections, with a modest bias for well observed views.
     size = min(view.K[0, 0], view.K[1, 1]) / distance
     quality = np.where(visible, size * np.sqrt(facing) * (1+0.10*tracks), 0)
+    if photo is not None:
+        from .photo_detail import local_detail
+        quality *= local_detail(image, xy)
     samples = _nearest(cv2.GaussianBlur(image, (5, 5), 1.2), xy)
     return quality, samples.reshape(len(faces), -1), depth, res, conflicts
 
 
-def _photometry(points, views, frames, faces):
+def _photometry(points, views, frames, faces, photo=None):
     xyz = points[faces]
     probes = _probes(xyz)
     normals = np.cross(xyz[:, 1] - xyz[:, 0], xyz[:, 2] - xyz[:, 0])
@@ -420,15 +423,19 @@ def _photometry(points, views, frames, faces):
         except cv2.error as exc:
             raise ValueError('Could not read the calibrated keyframe') from exc
         require(image is not None and image.shape[:2] == view.size[::-1], 'Keyframe does not match calibration')
-        quality, sample, depth, res, blocked = _visibility(view, points, faces, probes, normals, image)
+        quality, sample, depth, res, blocked = _visibility(view, points, faces, probes, normals, image, photo)
         conflicts.append(blocked)
         # Prefer a canonical front view for shared detail.
-        quality *= 1 + 1.7 * (view is primary)
+        quality *= 1 + (.15 if photo is not None else 1.7) * (view is primary)
         scores.append(quality)
         samples.append(sample)
         textures.append((view, image, depth, res))
     scores = np.asarray(scores)
     samples = np.asarray(samples, np.float32)
+    if photo is not None:
+        from .photo_detail import balance_views
+        photo['source_views'] = len(textures)
+        photo['exposure_adjusted_views'] = balance_views(textures, samples, scores)
     # A hidden surface can be in frame but behind a passer-by or another object.
     # Reject disagreements before packing any of the corresponding pixels.
     # Sorting avoids an all-NaN statistic for faces the cameras cannot support.
@@ -583,7 +590,7 @@ def _pack(charts):
     raise ValueError('Could not pack texture atlas')
 
 
-def _paint(textures, scores, order, face_ids, xyz, fuse=False):
+def _paint(textures, scores, order, face_ids, xyz, fuse=False, photo=None):
     """Use the sharpest supported source, rejecting occlusion per texel."""
     out = np.zeros((len(order), len(xyz), 3), np.int16)
     trusted = np.zeros(out.shape[:2], bool)
@@ -597,11 +604,22 @@ def _paint(textures, scores, order, face_ids, xyz, fuse=False):
             view, image, depth, res = textures[cam]
             uv, z = view.project(xyz[indices])
             trusted[rank, indices] = z <= _nearest(depth, uv*res)*1.02
+            if photo is not None:
+                # Every bilinear tap must be inside the image and clear of a
+                # foreground discontinuity. Reject nonfinite projections.
+                safe = (z > 0) & (uv >= 0).all(1) & (uv < np.array(view.size)-1).all(1)
+                top_left = np.floor(np.where(safe[:, None], uv, 0))
+                for offset in ((0, 0), (1, 0), (0, 1), (1, 1)):
+                    safe &= z <= _nearest(depth, (top_left + offset)*res)*1.02
+                trusted[rank, indices] &= safe
             # OpenCV remap has a 32767-pixel per-dimension limit.
             for start in range(0, len(indices), 30000):
                 block = slice(start, start+30000)
                 out[rank, indices[block]] = cv2.remap(
                     image, uv[block, None, :].astype(np.float32), None, cv2.INTER_LINEAR)[:, 0]
+    if photo is not None:
+        from .photo_detail import blend_supported
+        return blend_supported(out, trusted, photo)
     rgb = np.zeros_like(out[0], dtype=np.uint8)
     covered = np.zeros(len(xyz), bool)
     for i in range(len(order)):
@@ -618,7 +636,7 @@ def _paint(textures, scores, order, face_ids, xyz, fuse=False):
     return rgb, covered
 
 
-def _bake(points, faces, charts, textures, scores, fuse=False):
+def _bake(points, faces, charts, textures, scores, fuse=False, photo=None):
     side, packed = _pack(charts)
     index = np.full((side, side), -1, np.int32)
     corners = np.zeros((len(faces), 3, 2))
@@ -639,7 +657,8 @@ def _bake(points, faces, charts, textures, scores, fuse=False):
     require(len(xs) >= 64, 'Too little supported texture')
     # Perspective-correct projection: interpolate in world space and project each
     # texel. No unmasked rectangular camera frames enter the atlas.
-    order = np.argsort(-scores, axis=0, kind='stable')[:3]
+    candidates = 6 if photo is not None else 3
+    order = np.argsort(-scores, axis=0, kind='stable')[:candidates]
     for start in range(0, len(xs), 100000):
         x, y = xs[start:start+100000], ys[start:start+100000]
         ids = index[y, x]
@@ -651,7 +670,7 @@ def _bake(points, faces, charts, textures, scores, fuse=False):
         weights = np.maximum(np.column_stack((1-s-r, s, r)), 0)
         weights /= weights.sum(1, keepdims=True)
         xyz = np.einsum('ni,nij->nj', weights, points[faces[ids]])
-        colors, valid = _paint(textures, scores, order, ids, xyz, fuse)
+        colors, valid = _paint(textures, scores, order, ids, xyz, fuse, photo)
         atlas[y, x] = colors
         missing[y[valid], x[valid]] = 0
     require((missing == 0).sum() >= len(xs)*0.60, 'Inconsistent keyframe appearance')
@@ -663,14 +682,15 @@ def _bake(points, faces, charts, textures, scores, fuse=False):
     return parts, atlas
 
 
-def build_scene(solution: dict, frames: list[Path], output: Path) -> dict:
+def build_scene(solution: dict, frames: list[Path], output: Path, *, photo_detail=False) -> dict:
     """Build a private, nonmetric GLB from the solve_frames result and its input frames."""
     points, views, scale, split = _tracked(solution, len(frames))
     patches = list(_patches(points[:split], scale))
     require(patches, 'No supported surface triangles')
     faces = np.concatenate([patch.faces for patch in patches])
     require(len(faces) <= MAX_TRIANGLES, 'Too many candidate triangles')
-    textures, scores = _photometry(points, views, frames, faces)
+    photo = dict(corroborated_texels=0, unconfirmed_texels=0) if photo_detail else None
+    textures, scores = _photometry(points, views, frames, faces, photo)
     charts = _charts(patches, scores, scale)
     dense = 'dense_points' in solution.get('metrics', {})
     if dense:
@@ -681,7 +701,18 @@ def build_scene(solution: dict, frames: list[Path], output: Path) -> dict:
             faces, scores = _infill(points, scale, faces, charts, scores, textures, reference=i)
     else:
         faces, scores = _infill(points, scale, faces, charts, scores, textures)
-    parts, atlas = _bake(points, faces, charts, textures, scores, fuse=dense)
+    if photo_detail:
+        # The normal dense pass skips both ends. Check these different
+        # sightlines for small openings with three agreeing views.
+        n = len(textures)
+        before = len(charts)
+        if n >= 3:
+            for i in (0, n-1):
+                if len(faces) < MAX_TRIANGLES:
+                    faces, scores = _infill(points, scale, faces, charts, scores, textures, reference=i)
+        photo['additional_proposal_triangles'] = sum(len(ids) for _, ids in charts[before:])
+        photo['inferred_triangles'] = sum(len(ids) for p, ids in charts if p.parent is not None)
+    parts, atlas = _bake(points, faces, charts, textures, scores, fuse=dense, photo=photo)
     primary = textures[len(textures)//2][0]
     _, depth = primary.project(points[primary.observed])
     w, h = primary.size
@@ -694,4 +725,5 @@ def build_scene(solution: dict, frames: list[Path], output: Path) -> dict:
     used = np.concatenate([chart.faces for chart, _ in charts])
     surfaces = sum(kind == 'surface' for kind, *_ in parts)
     return dict(triangles=len(used), surfaces=surfaces, components=len(parts)-surfaces,
-                points_used=len(np.unique(used)), atlas_size=len(atlas), bytes=len(raw), measured=False)
+                points_used=len(np.unique(used)), **({'appearance': photo} if photo_detail else {}),
+                atlas_size=len(atlas), bytes=len(raw), measured=False)

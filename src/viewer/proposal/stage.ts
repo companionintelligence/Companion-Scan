@@ -1,3 +1,4 @@
+import { surfaceStream, type Appearance } from './surface-splats.ts'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { FROM_ABOVE_DEG, fitPose } from '../camera-glide.ts'
@@ -66,6 +67,12 @@ export function makeStage(
   const draw = () => {
     if (!closed && !session && !renderer.getContext().isContextLost()) renderer.render(scene, camera)
   }
+  let style: Appearance = 'mesh'
+  const stream = surfaceStream([{ parts: proposal.parts, meshes, texture: atlas }], draw, n => {
+    const counter = document.getElementById('detail-count')
+    if (counter) counter.textContent = n ? n.toLocaleString() + ' surface splats · preview only' : ''
+  })
+  const refresh = () => stream.set(style, [0], Boolean(session))
   const mark = () => {
     highlight.visible = outline && selected !== -1
     if (highlight.visible) highlight.box.setFromObject(meshes[selected]).expandByScalar(0.004)
@@ -154,6 +161,7 @@ export function makeStage(
       return
     }
     session = vr
+    refresh()
     const previous = model.position.clone()
     const center = new THREE.Box3().setFromObject(model).getCenter(new THREE.Vector3())
     model.position.sub(center).add(new THREE.Vector3(0, -0.23, -1.4))
@@ -161,6 +169,7 @@ export function makeStage(
     const restore = () => {
       if (session !== vr) return
       session = null
+      refresh()
       if (closed) return
       renderer.setAnimationLoop(null)
       renderer.xr.enabled = false
@@ -185,6 +194,7 @@ export function makeStage(
   }
   return {
     span,
+    style(next: Appearance) { style = next; refresh() },
     fit,
     enter,
     outline(visible: boolean) {
@@ -210,6 +220,7 @@ export function makeStage(
       renderer.setAnimationLoop(null)
       void session?.end().catch(() => {})
       controls.dispose()
+      stream.dispose()
       highlight.dispose()
       material.dispose()
       atlas.dispose()

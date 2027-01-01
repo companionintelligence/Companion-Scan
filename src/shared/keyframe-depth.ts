@@ -39,11 +39,12 @@ export const KEYFRAME_DEPTH_MAX_PIXELS = 1_048_576
  *
  * `color-frame`: the depth grid covers the same field of view as the JPEG, so a depth sample (i, j) is the image point
  * ((i + 0.5) / width, (j + 0.5) / height). Claimed only for ARKit, whose scene depth is documented as registered to the
- * captured image and which the plugin turns the same way, and only when the two shapes agree. Not checked on a device.
+ * captured image. New captures require the same ARFrame timestamp, matching rotation, full sensor field and
+ * matching projection and lens. Older saved files carry no proof of these checks. Not checked on a device.
  *
  * `unverified`: neither that, nor that the intrinsics describe the JPEG, is established. ARCore's depth image is
  * registered to its GPU texture and the plugin does not map it to the CPU image the JPEG is made from, so every ARCore
- * map reads this.
+ * map reads this. New captures from older iOS bridges also remain unverified.
  */
 export const KEYFRAME_DEPTH_REGISTRATIONS = ['color-frame', 'unverified'] as const
 export type DepthRegistration = (typeof KEYFRAME_DEPTH_REGISTRATIONS)[number]

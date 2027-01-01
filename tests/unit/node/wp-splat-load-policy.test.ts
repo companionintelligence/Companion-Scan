@@ -649,3 +649,17 @@ test('the hint names the checkbox viewer.html puts on screen', () => {
   const page = readFileSync(new URL('../../../viewer.html', import.meta.url), 'utf8')
   assert.match(page, /id="splat-layer-toggle"[^>]*\/>\s*<span>Show trained splat<\/span>/)
 })
+
+test('aggregate budget defers detail before decoding, including a heavier fallback', async (t) => {
+  const { load, requested } = fakeLoader({ [SOG]: BROKEN })
+  t.mock.method(console, 'warn', () => {})
+  const attempts: (number | null)[] = []
+  const manifest = finishManifest({ sogBytes: 12500, compressedBytes: 50000 })
+  const layer = await fetchScanSplatLayer(SCAN, fetcherFor(trainManifest(), manifest), path => path, {
+    deviceClass: 'phone', load,
+    admit: async size => { attempts.push(size.bytes); return size.bytes === 12500 },
+  })
+  assert.equal(layer, null)
+  assert.deepEqual(attempts, [12500, 50000])
+  assert.deepEqual(requested, [SOG])
+})

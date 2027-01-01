@@ -137,6 +137,21 @@ class PipelineTest(unittest.TestCase):
         self.assertFalse(report['geometry']['measured'])
         self.assertEqual(report['geometry']['bytes'], (output/'room.glb').stat().st_size)
 
+    def test_baked_photos_keep_independent_checks_and_unscaled_output(self):
+        _sequence(self.source, 'walk', count=16)
+        output = self.home/'photos'
+        result = self.invoke('--frames', '--focal-px', 250, '--max-frames', 8, '--dense',
+                             '--photo-detail', self.source, output)
+        self.assertEqual(result.returncode, 0, result.stderr[-600:])
+        report = json.loads((output/'review.json').read_text())
+        self.assertFalse(report['geometry']['measured'])
+        stats = report['geometry']['appearance']
+        self.assertEqual(stats['source_views'], 8)
+        self.assertGreater(stats['corroborated_texels'], 100)
+        self.assertGreaterEqual(stats['inferred_triangles'], stats['additional_proposal_triangles'])
+        self.assertEqual(report['withheld']['attempted'], 5)
+        self.assertGreaterEqual(report['withheld']['registered'], 3)
+
     def test_reprojection_checks_depth_and_barycentric_interpolation(self):
         camera = dict(K=np.eye(3), R=np.eye(3), t=np.zeros(3))
         xy = np.array([[1,1,1],[7,1,1],[1,7,1]], float)

@@ -426,6 +426,7 @@ import {
 import { storeUploadedScan } from './world/scan_store.ts'
 import { baseRevisionOf, currentPatchRevision, expectedVersionOf, newerConflicts, nextUpdatedAt, stampPatchRevision } from '../src/world/patch-revision.ts'
 import { memorySnapshot } from './memory_snapshot.ts'
+import { homeHistory, homeRequest } from './home_history.ts'
 import { reviewedVisits, roomReviewRequest, type VisitSelection } from './room_replay.ts'
 import { namesObjectPatch, planObjectRevert } from '../src/world/object-revert.ts'
 import { planScanTagEdit } from './world/scan_tag_edit.ts'
@@ -5434,6 +5435,10 @@ async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
  * See `world_lock.ts`.
  */
 async function writeWorldUnlocked(world: WorldProject): Promise<void> {
+  if (world.homeLinks?.length) {
+    const active = new Set(world.scans.map(s => s.scanId))
+    world.homeLinks = world.homeLinks.filter(link => active.has(link.earlierScan) && active.has(link.laterScan))
+  }
   if (world.sceneGraph) world.sceneGraph = pruneSceneGraph(world.sceneGraph, new Set(world.scans.map(s => s.scanId)))
   world.updatedAt = new Date().toISOString()
   const tmp = `${worldPath(world.shareSlug)}.${crypto.randomUUID()}.tmp`
@@ -11075,7 +11080,10 @@ async function reviewRoom(world: WorldProject, selection: VisitSelection, reques
     }
   }
   await check()
-  return { ...reviewed, roomReview, check }
+  // A connected room history can grow without invalidating older pairs
+  // when a different scan is edited or the Memory destination changes.
+  const homeRevision = createHash('sha256').update(JSON.stringify([reviewed.pairId, generations])).digest('hex')
+  return { ...reviewed, roomReview, homeRevision, check }
 }
 
 async function reviewedMemoryDelivery(slug: string, scan: ScanManifest, payload: WorldJob['payload']) {
@@ -11088,6 +11096,50 @@ async function reviewedMemoryDelivery(slug: string, scan: ScanManifest, payload:
       visit.areaId !== scan.areaId) throw new Error('The reviewed room changed. Compare both visits again before sending.')
   return { visit, pairId: review.pairId, check: review.check }
 }
+
+// Explicit Scan-only links. Keep account grants independent of the full Memory upload.
+app.post('/worlds/:slug/visit-comparison/history', async c => {
+  c.header('Cache-Control', 'private, no-store')
+  const slug = c.req.param('slug')
+  if (!slug || safeSlug(slug) !== slug || c.req.query('token') !== undefined ||
+      !isJsonContentType(c.req.raw.headers.get('Content-Type'))) return c.json({error:'Invalid request.'}, 400)
+  const owner = await requestOwner(c)
+  if (!owner || !SESSION_GUARD_ON) return c.json({error:'Sign in to use private history.'}, 403)
+  const text = await readTextCapped(c.req.raw, 65536).catch(() => null)
+  const parsed = homeRequest.safeParse(parseVisitRequest(text ?? ''))
+  if (!parsed.success) return c.json({error:'Choose visits from the current Place.'}, 400)
+  const changed = {error:'Check your own aligned visits and compare again.'}
+  try {
+    return await withWorldLock(slug, async () => {
+      const world = await readSavedScene(slug)
+      if (!world) return c.json(WORLD_NOT_FOUND, 404)
+      const allowed = async () => {
+        const {caller, denied} = await worldAccess(c, world, 'editor')
+        return !denied && (caller.account === 'editor' || caller.account === 'owner') &&
+          isOwnedBy(owner, await requestOwner(c))
+      }
+      if (!await allowed()) return c.json({error:'Sign in to use private history.'}, 403)
+      const result = await homeHistory(world, owner.sub, parsed.data, async selection => {
+        const review = await reviewRoom(world, selection, c)
+        if (!review) return null
+        const sources = world.scans.filter(scan =>
+          scan.scanId === selection.earlierScan || scan.scanId === selection.laterScan)
+        return { ...review, check: async () => {
+          await review.check()
+          for (const scan of sources) {
+            const current = ownerFromRecord(await scanOwnershipRecord(scan.filename))
+            if (!isOwnedBy(current, owner)) throw new Error('Visit ownership changed.')
+          }
+        } }
+      })
+      if (!result || !await allowed()) return c.json(changed, 409)
+      if (result.write) await writeWorldUnlocked(world)
+      return c.json(result.data)
+    })
+  } catch {
+    return c.json(changed, 409)
+  }
+})
 
 app.post('/worlds/:slug/visit-comparison/memory', async c => {
   c.header('Cache-Control', 'private, no-store')

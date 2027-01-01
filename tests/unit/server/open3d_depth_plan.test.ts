@@ -62,7 +62,7 @@ test('every depth row is validated before sampling, even when it would be skippe
   const records = Array.from({ length: 95 }, (_, i) => view(i))
   for (const override of [{ arRunId: 'reset' }, { epoch: 3 }, { poseUnavailable: true }, { scaleMode: 'unknown' },
     { pose: null }, { file: '../kf-00001.jpg' }, { ...records[2] }, { depth: { ...records[1].depth, unit: 'm' } }]) {
-    assert.deepEqual(depthPlan([records[0], { ...records[1], ...override }, ...records.slice(2)]), { rows: [], followup: [], floor: [], sweep: [] })
+    assert.deepEqual(depthPlan([records[0], { ...records[1], ...override }, ...records.slice(2)]), { rows: [], followup: [], floor: [], sweep: [], parallax: [] })
   }
   for (const extra of [{ epoch: 3, arRunId: 'walk' }, { epoch: 2, arRunId: 'reset' }]) {
     const plan = depthPlan([...records, extra])
@@ -88,4 +88,72 @@ test('the overhead sweep uses distinct spare cameras and respects the 18 view li
     assert.equal(new Set([...rows, ...followup, ...sweep]).size, Math.min(count, 78))
     assert.deepEqual(rows, depthInputs(records))
   }
+})
+
+test('oblique depth uses disjoint spare samples only after a steep sweep', () => {
+  const records = Array.from({ length: 235 }, (_, i) => view(i, i % 2 ? 55 : 75))
+  const { rows, followup, sweep, parallax } = depthPlan(records)
+  assert.equal(parallax.length, 18)
+  assert.ok(parallax.every(row => row.index !== undefined && row.index % 2 === 1))
+  assert.equal(new Set([...rows, ...followup, ...sweep, ...parallax]).size, 96)
+  assert.deepEqual(depthPlan(records.map((_, i) => view(i, 55))).parallax, [])
+  assert.deepEqual(depthPlan(records.map((_, i) => view(i, i % 2 ? 40 : 80))).parallax, [])
+})
+
+// Every third row belongs to the 48-view walk. The other two rows provide
+// a steep and an oblique return for each sector.
+function rasterWalk(width: number, height: number, upward = 4) {
+  return Array.from({ length: 142 }, (_, i) => {
+    const row = view(i, i % 3 === 2 ? 55 : i % 3 === 1 || i < 3 * upward ? 75 : 0)
+    return { ...row, depth: { ...row.depth, width, height, intrinsics: { width: 3840, height: 2160 } } }
+  })
+}
+
+test('800×600 depth shortens the steep sweep uniformly while preserving the walk and overhead pass', () => {
+  const records = rasterWalk(800, 600)
+  const { rows, followup, sweep, parallax } = depthPlan(records)
+  assert.deepEqual(rows, depthInputs(records))
+  assert.deepEqual(followup.map(row => row.index), depthPlan(rasterWalk(480, 360)).followup.map(row => row.index))
+  const spare = records.filter(row => row.index % 3 === 1 && !followup.includes(row))
+  assert.deepEqual(sweep, Array.from({ length: 8 }, (_, i) => spare[Math.round(i * (spare.length - 1) / 7)]))
+  assert.equal(parallax.length, 18)
+  assert.equal(new Set([...rows, ...followup, ...sweep, ...parallax]).size, 86)
+})
+
+test('mixed sensors share the 21M upward budget, using the depth pose and raster at each angle', () => {
+  const records = rasterWalk(800, 600).map(row => row.index % 3 !== 2 ? row : {
+    ...row, pose: pose(-90), depth: {
+      file: row.file.replace('.jpg', '.sensor-depth.png'), kind: 'z', units: 'mm', pose: pose(55),
+      width: 1024, height: 1024, intrinsics: { fx: 800, fy: 800, cx: 512, cy: 512 },
+    },
+  })
+  const { sweep, parallax } = depthPlan(records)
+  assert.equal(sweep.length, 8)
+  // 4 upward walk + 12 overhead + 8 sweep leave 9,480,000 pixels.
+  assert.deepEqual(parallax, Array.from({ length: 9 }, (_, i) => records[2 + 3 * Math.round(i * 46 / 8)]))
+  const mixed = rasterWalk(480, 360).map(row => row.index % 3 !== 2 ? row :
+    { ...row, depth: { ...row.depth, width: 800, height: 600 } })
+  assert.equal(depthPlan(mixed).sweep.length, 18)
+  assert.equal(depthPlan(mixed).parallax.length, 18)
+})
+
+test('a saturated primary and overhead budget leaves those views intact and skips both optional returns', () => {
+  const records = rasterWalk(800, 600, 5)
+  const { rows, followup, sweep, parallax } = depthPlan(records)
+  assert.deepEqual(rows, depthInputs(records))
+  assert.equal(followup.length, 12)
+  assert.deepEqual(sweep, [])
+  assert.deepEqual(parallax, [])
+})
+
+test('a sweep with changing raster sizes keeps both ends of the arc within 4M pixels', () => {
+  const records = rasterWalk(480, 360)
+  const { followup } = depthPlan(records)
+  const spare = records.filter(row => row.index % 3 === 1 && !followup.includes(row))
+  for (const row of [spare[0], spare[spare.length - 1]]) {
+    row.depth.width = row.depth.height = 1024
+  }
+  const { sweep } = depthPlan(records)
+  // Two 1024² endpoints and eleven 480×360 interior views fit in 3,997,952 pixels.
+  assert.deepEqual(sweep, Array.from({ length: 13 }, (_, i) => spare[Math.round(i * (spare.length - 1) / 12)]))
 })

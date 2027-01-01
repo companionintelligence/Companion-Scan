@@ -156,10 +156,23 @@ function depthFrame(dw = 3, dh = 4, meters = Array.from({ length: dw * dh }, (_,
   }
 }
 
-async function native(options: { depth?: boolean; deviceDepth?: boolean; engine?: 'arkit' | 'arcore'; frame?: NativeFrame } = {}) {
+/** An uncropped 12 x 16 portrait sensor image resized to a 6 x 8 JPEG. */
+function alignedFrame(): NativeFrame {
+  const frame = depthFrame()
+  frame.sourceWidth = 12
+  frame.sourceHeight = 16
+  frame.quarterTurns = 1
+  frame.intrinsics = { fx: 7, fy: 7, cx: 3, cy: 4 }
+  frame.depth!.alignment = {
+    fullFrame: true, sensorWidth: 16, sensorHeight: 12, timestamp: frame.timestamp, quarterTurns: 1,
+  }
+  return frame
+}
+
+async function native(options: { depth?: boolean; deviceDepth?: boolean; engine?: 'arkit' | 'arcore'; keyframeJpeg?: boolean; frame?: NativeFrame } = {}) {
   const plugin = fakePlugin()
   const engine = options.engine ?? 'arkit'
-  plugin.capabilities = async () => ({ platform: engine === 'arkit' ? 'ios' : 'android', engine, supported: true, depth: options.deviceDepth ?? true })
+  plugin.capabilities = async () => ({ platform: engine === 'arkit' ? 'ios' : 'android', engine, supported: true, depth: options.deviceDepth ?? true, keyframeJpeg: options.keyframeJpeg })
   // As both plugins answer: depth is in the reply only when the call asked for it.
   plugin.nextFrame = async () => {
     const frame = options.frame ?? depthFrame()
@@ -190,7 +203,7 @@ test('a build that sends depth sends an iPhone\'s and not ARCore\'s, unless a se
 })
 
 test('turned on, the session starts with depth and one captureFrame returns the JPEG and its depth together', async () => {
-  const { plugin, provider } = await native({ depth: true })
+  const { plugin, provider } = await native({ depth: true, frame: alignedFrame() })
   assert.deepEqual(plugin.startOptions, [{ depth: true, hitGrid: 20 }])
   const frame = await provider.captureFrame(1000, { depth: true })
   assert.equal(plugin.captures, 1, 'one call: the depth is of the frame the JPEG is')
@@ -335,6 +348,79 @@ test('registration is not claimed for ARCore, nor for a depth grid of another sh
   assert.equal(fromArcore.depth?.source, 'arcore')
   const wide = await native({ depth: true, frame: depthFrame(16, 9) })
   assert.equal((await wide.provider.captureFrame(1000, { depth: true })).depth?.registration, 'unverified')
+})
+
+test('ARKit registration needs evidence from the same uncropped camera frame and the same quarter turn', async () => {
+  const bad: Array<(frame: NativeFrame) => void> = [
+    f => { f.depth!.alignment!.timestamp += .0001 },
+    f => { f.depth!.alignment!.timestamp = f.timestamp = NaN },
+    f => { f.depth!.alignment!.quarterTurns = 3 },
+    f => { f.depth!.alignment!.quarterTurns = f.quarterTurns = 0 },
+    f => { f.depth!.alignment!.fullFrame = false },
+    f => { f.depth!.alignment!.sensorHeight = 15 },
+    f => { f.sourceWidth = 11 },
+    f => { f.intrinsics!.fx = 8 },
+    f => { f.intrinsics!.cy = 3 },
+    f => { delete f.intrinsics },
+    f => { delete f.depth!.alignment },
+    f => { f.depth!.alignment!.confidenceBase64 = Buffer.alloc(12).toString('base64') },
+    f => { f.depth!.alignment!.confidenceBase64 = Buffer.alloc(11).toString('base64') },
+    f => { f.depth!.alignment!.confidenceBase64 = Buffer.alloc(12, 3).toString('base64') },
+  ]
+  for (const alter of bad) {
+    const frame = alignedFrame()
+    alter(frame)
+    const { provider } = await native({ depth: true, frame, keyframeJpeg: true })
+    const raw = await provider.captureFrame(1000, {depth:true})
+    assert.equal(raw.depth, undefined, String(alter))
+    assert.equal(raw.pixels.length, 6*8*4)
+    const encoded = await provider.captureKeyframe!({depth:true, maxLongEdgePx:8, quality:.8})
+    assert.equal(encoded.depth, undefined, String(alter))
+    assert.ok(encoded.jpeg.length)
+  }
+})
+
+test('legacy ARKit and unverified ARCore images cannot establish a registered colour map', async () => {
+  for (const engine of ['arkit','arcore'] as const) {
+    const frame=engine==='arkit' ? depthFrame() : alignedFrame()
+    const {provider}=await native({depth:true,frame,engine})
+    assert.equal((await provider.captureFrame(1000,{depth:true})).depth?.registration,'unverified')
+    assert.equal(await provider.captureDepth(),null)
+  }
+})
+
+test('the turn applies equally to depth and confidence. Low-confidence pixels become holes before encoding', async () => {
+  for (const turns of [0,1,2,3]) {
+    const frame=alignedFrame()
+    const depth=frame.depth!
+    const grid=depth.alignment!
+    frame.quarterTurns=grid.quarterTurns=turns
+    if (turns%2===0) {
+      frame.width=8; frame.height=6; frame.sourceWidth=16; frame.sourceHeight=12
+      frame.intrinsics={fx:7,fy:7,cx:4,cy:3}
+      frame.projection=projectionFor(7,7,4,3,8,6)
+      depth.width=4; depth.height=3
+    }
+    grid.confidenceBase64=Buffer.from([0,1,2,0,1,2,1,2,1,2,1,2]).toString('base64')
+    const {provider}=await native({depth:true,frame,keyframeJpeg:true})
+    const encoded=await provider.captureKeyframe!({depth:true,maxLongEdgePx:8,quality:.8})
+    assert.equal(encoded.depth?.registration,'color-frame')
+    assert.deepEqual(Array.from(encoded.depth!.meters.slice(0,5)),[0,1.25,1.5,0,2])
+    assert.equal((await provider.captureDepth())!.meters[3],0)
+    const wire=await encodeKeyframeDepth(encoded.depth!,{width:frame.width,height:frame.height})
+    assert.ok(!JSON.stringify(wire.meta).includes('confidence'))
+  }
+})
+
+test('the native camera snapshots ARFrame evidence before dispatch and turns confidence with the depth grid',()=>{
+  const swift=readFileSync(new URL('../../../mobile/ios/App/App/ScanARPlugin.swift',import.meta.url),'utf8')
+  const capture=swift.slice(swift.indexOf('@objc func captureFrame('),swift.indexOf('    private func displayDepth('))
+  assert.match(capture,/wantDepth && self.depthRequested \? frame.sceneDepth : nil/)
+  assert.match(capture,/sceneDepth\?\.confidenceMap[\s\S]*let depthTimestamp = frame.timestamp[\s\S]*self.encodeQueue.async/)
+  const payload=swift.slice(swift.indexOf('    private func displayDepth('),swift.indexOf('    /// A raycast from a normalised point'))
+  assert.equal(payload.split('turn.index(ofColumn: column, row: row, width: width, height: height)').length,3)
+  assert.match(payload,/CVPixelBufferGetWidth\(confidence\) == width, CVPixelBufferGetHeight\(confidence\) == height/)
+  assert.match(payload,/"alignment": match/)
 })
 
 test('a depth payload of the wrong size, or a projection that cannot be read, costs the depth and never the frame', async () => {

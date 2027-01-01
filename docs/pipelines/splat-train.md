@@ -856,3 +856,11 @@ Review the images in `$SCAN_SCREENSHOT_DIR/splat-train/screenshots/` before repl
 Keep the trained model and historical editor images above separate.
 
 See [the replay comparison](../testing/SPLAT_REPLAY.md) for matched image-only and recorded-camera runs.
+
+### Checking the editor headline
+
+A trained file can still be inspected before verification. [The quality stepper](../../src/viewer/quality-tier.ts) requires a passing geometric check and ten or more held-out frames in a consistent one-in-eight split. Pilot cutoffs are raw PSNR of at least 22 dB, SSIM of at least 0.80 and at most 25% difference in the worst grid cell when patch data exists. These choices are provisional. Missing, colour-corrected and inconsistent scores stay unverified. A passing image score cannot prove independent camera positions, coverage of the whole home, scale or movement. Inspect the worst region in Splat tools.
+
+[Room detail scheduling](../../src/viewer/splat-budget.ts) shares the device limits across trained scan layers. It reserves space before decode, including fallback attempts. Unknown counts or bytes reserve a full slot on that axis. The selected scan wins, followed by visible scan origins near the view target. After navigation the editor checks nearby rooms again. Meshes and outlines remain independently usable. This approximates visibility and does not verify doorways. Manually imported files, other overlays, decoded textures and GPU overhead are outside the estimate.
+
+Check the editor with [the quality and scheduling tests](../../tests/unit/node/quality_tier.test.ts). For an offline phone room, the [local editor](../../room-proposal.html) also offers a dense photo-detail command. Its surface preview does not earn the trained-splat badge.

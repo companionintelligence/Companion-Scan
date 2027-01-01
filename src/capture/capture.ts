@@ -6,9 +6,10 @@
  *   2. Converts the raw RGBA pixels to a Blob (JPEG) for the inference router
  *   3. Returns { blob, pose, timestamp } to the caller
  */
+import type { ArcLens } from './view-arc.ts'
 import type { ARProvider } from '../ar/provider'
 import { captureWhenFree } from '../ar/provider-plumbing.ts'
-import { FRAME_JPEG_MAX_LONG_EDGE_PX, FRAME_JPEG_QUALITY, blobToDataUrl, encodeFrameJpeg } from './frame-image.ts'
+import { FRAME_JPEG_MAX_LONG_EDGE_PX, FRAME_JPEG_QUALITY, fitLongEdge, blobToDataUrl, encodeFrameJpeg } from './frame-image.ts'
 
 export interface CaptureResult {
   blob: Blob
@@ -22,6 +23,7 @@ export interface CaptureResult {
   capturedAt: number
   /** Epoch of the image itself, before any async JPEG processing. */
   frameEpoch?: number
+  photoLens?: ArcLens
   /** Raw camera-frame dimensions before JPEG downscaling. Bboxes are normalized against this aspect. */
   frameWidth: number
   frameHeight: number
@@ -58,6 +60,15 @@ export class CaptureModule {
     // Read before the encode, which takes a while.
     const capturedAt = Date.now()
     const { pixels, width, height, pose, timestamp } = frame
+    const size = fitLongEdge(width, height, this._opts.maxLongEdgePx)
+    const lens = frame.intrinsics
+    const photoLens = {
+      ...size, fovYDeg: this.provider.getCameraFovY?.() ?? 0,
+      ...(lens && lens.width === width && lens.height === height ? {
+        fx: lens.fx * size.width / width, cx: lens.cx * size.width / width,
+        fy: lens.fy * size.height / height, cy: lens.cy * size.height / height,
+      } : {}),
+    }
 
     // Downscaled to maxLongEdgePx and encoded as JPEG (./frame-image.ts, which the keyframes use too): small, good for
     // VLM inference — bboxes are normalized 0..1 so downstream is resolution-agnostic. Only this encoder re-encodes once
@@ -68,7 +79,7 @@ export class CaptureModule {
       fallback: { maxBytes: MAX_BLOB_BYTES, quality: FALLBACK_QUALITY },
     })
 
-    return { blob, pose, timestamp, capturedAt, frameEpoch: frame.epoch, frameWidth: width, frameHeight: height }
+    return { blob, pose, timestamp, capturedAt, frameEpoch: frame.epoch, photoLens, frameWidth: width, frameHeight: height }
   }
 
   /**

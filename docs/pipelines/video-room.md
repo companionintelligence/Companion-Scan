@@ -49,3 +49,41 @@ python -m unittest discover -s scripts/video_room -t scripts -v
 ```
 
 The [pipeline tests](../../scripts/video_room/test_pipeline.py) run a generated video through decoding, reconstruction and GLB readback, check held-out projections and exercise invalid input and write protection. The [pose](../../scripts/video_room/test_solve.py), [flow](../../scripts/video_room/test_refine.py), [stereo](../../scripts/video_room/test_stereo.py) and [scene tests](../../scripts/video_room/test_scene.py) cover motion, triangulation, occlusion and surface boundaries. [Continuous integration](../../.github/workflows/video-room.yml) uses synthetic data only.
+
+## Compare a second texture pass
+
+Run a baseline and an optional photo pass with identical input, focal length settings and frame limit. Keep the two output folders separate.
+
+```sh
+python scripts/video-room.py --dense --max-frames 13 "$HOME/room.mp4" "$HOME/room-original"
+python scripts/video-room.py --dense --photo-detail --max-frames 13 "$HOME/room.mp4" "$HOME/room-photos"
+```
+
+The [lighting and occlusion tests](../../scripts/video_room/test_photo_detail.py) check how overlapping patches set a bounded exposure correction. The [projection code](../../scripts/video_room/scene.py) prefers local detail, checks the image samples against the visible depth and tries up to six views. It blends agreeing colours in linear light. The texture retains the lighting and shadows of the capture. Moving a lamp in the editor cannot change those baked shadows.
+
+Read `geometry.appearance` in the new review. The [end-to-end test](../../scripts/video_room/test_pipeline.py) checks that the proposal stays unscaled and independent views stay out of the texture pass.
+
+- `inferred_triangles` counts gap proposals, including `additional_proposal_triangles` from checks at the two ends of the walk. These are estimates. Do not use them to infer clearance or changes between visits.
+- `corroborated_texels` and `unconfirmed_texels` count samples inside the packed charts before edge padding. They do not measure the fraction of the room scanned.
+- Compare coverage and RGB error **for every matching held-out view**. A lower average can hide worse colour in an individual view. More visible area can also increase the error score. Check doorways, reflections and furniture boundaries in both exports. Keep the original if it looks better or if too few independent views register.
+
+Treat both models as private. The same [Build room option for measured depth](open3d.md#check-photo-detail-on-a-phone-depth-mesh) requires registered phone depth and cannot recover measurements from video alone.
+
+## Check ten consecutive views
+
+For a stricter test, record at least eight sharp training views and finish with ten distinct photos of the same surfaces from slightly different positions. Keep overlap with the end of the training walk. Run the following in a fresh private folder.
+
+```sh
+python scripts/video-room.py --frames --check-views --photo-detail "$HOME/frames" "$HOME/room-test"
+```
+
+The [holdout tests](../../scripts/video_room/test_holdout.py) verify that the last ten frames are set aside **before** training selection. For video, omit `--frames`. The ten images are consecutive samples from the decoder, which can skip original video frames. Use identical decoding and frame limits when comparing runs. The default sampling policy still applies when you omit `--check-views`.
+
+The command requires at least 18 input images or decoded samples. It refuses near-repeats of training or earlier test views and cannot be combined with `--best-segment`. It never replaces a hard check with an easier one. These views test the end of one walk. They cannot validate a different room or establish physical accuracy. Reserve another untouched walk for final evaluation if you use these results to tune a model.
+
+Read `withheld` in `review.json`. The [scoring tests](../../scripts/video_room/test_holdout.py) cover failed poses, incomplete coverage, unobserved parts and comparisons on matching pixels.
+
+- Check `attempted`, `registered` and `scored` first. Each of the ten samples appears once in `views` or `failures`. Samples are numbered 1–10 in capture order. `pose_failures` counts missing registrations. A registered camera can still fail rendering or cover fewer than 150 valid pixels. Missing scores carry no evidence of quality.
+- `worst_region` identifies the largest mean RGB error in a three-by-three image grid among tiles with at least 150 covered pixels. `least_covered_region` shows where the model leaves the largest fraction of an eligible tile empty. These locations refer to one camera view.
+- `unobserved_surfaces` lists GLB parts never seen in the scored views. `weakly_observed_surfaces` lists visible parts with fewer than two views covering at least 80 pixels each. These lists include movable candidates. Check `unobserved_triangles` and `unobserved_by_part` for hidden portions of otherwise visible parts. Triangle counts describe mesh coverage, not physical area. Missing geometry has no triangles to count.
+- With `--photo-detail`, the tool also builds a temporary baseline from the same training solve without the extra texture pass. `common` compares both renders with the same photo at the same estimated pose. Only pixels covered in both renders and inside the corrected image count. The aggregate error weights each pixel equally. A null score means no shared pixels. Check each view for regressions and compare `coverage` to `baseline_coverage`. The temporary baseline is discarded on exit.

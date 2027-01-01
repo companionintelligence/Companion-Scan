@@ -369,3 +369,40 @@ test('alignment review uses the chosen visit even with another overlapping walk 
   await expect(page.locator('#stitch-proposal')).toBeHidden()
   expect(writes.every(w => w.path === path || w.path.endsWith('/neighbour-match'))).toBe(true)
 })
+
+test('private history requires explicit confirmation, reopens a revision and forgets the pair locally', async ({ page }) => {
+  const {fold}=await kitchen(page)
+  const actions:string[]=[]
+  let linked=false
+  const pair={earlierScan,laterScan,revision,approval:'a'.repeat(64),shared:1,
+    earlier:'2026-11-08T18:00:00Z',later:'2026-11-14T18:00:00Z'}
+  await page.route('**'+path+'/history',route=>{
+    const body=route.request().postDataJSON()
+    actions.push(body.action)
+    if(body.action==='review')return route.fulfill({json:{...pair,room:'Kitchen',linked}})
+    if(body.action==='link'||body.action==='unlink'){
+      expect(body.approval).toBe(pair.approval)
+      linked=body.action==='link'
+      return route.fulfill({json:{linked}})
+    }
+    expect(body.scans).toContain(earlierScan)
+    expect(body.scans).toContain(laterScan)
+    return route.fulfill({json:{groups:linked?[{room:'Kitchen',visits:2,recurring:[{label:'Table',visits:2}],pairs:[pair]}]:[],
+      stale:[],nextOffset:null}})
+  })
+  const click=(name:string)=>fold.getByRole('button',{name,exact:true}).click()
+  await click('Review private link')
+  await expect(fold).toContainText('Nothing is sent to Memory')
+  expect(actions).toEqual(['review'])
+  await click('Link these visits')
+  await expect(fold).toContainText('Table in 2 visits')
+  await click('Compare pair')
+  await expect(fold).toContainText('Movement unverified')
+  await click('Private visit history')
+  await click('Unlink')
+  expect(linked).toBeTruthy()
+  await click('Remove link')
+  await expect(fold).toContainText('No links here yet')
+  expect(actions).toEqual(['review','link','list','list','unlink','list'])
+  expect(linked).toBeFalsy()
+})

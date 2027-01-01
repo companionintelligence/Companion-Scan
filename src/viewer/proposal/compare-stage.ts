@@ -1,3 +1,4 @@
+import { surfaceStream, type Appearance } from './surface-splats.ts'
 import type { PinController } from './compare-pin.ts'
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -69,7 +70,7 @@ export async function compareStage(
     stage.add(group)
     return {
       group,
-      meshes,
+      meshes, texture, parts: visit.proposal.parts,
       highlight,
       dispose() {
         for (const mesh of meshes) mesh.geometry.dispose()
@@ -129,6 +130,14 @@ export async function compareStage(
       renderer.render(scene, camera)
     }
     renderer.setScissorTest(false)
+  }
+  let style: Appearance = 'mesh'
+  const stream = surfaceStream(layers, draw, n => {
+    const counter = document.getElementById('detail-count')
+    if (counter) counter.textContent = n ? n.toLocaleString() + ' surface splats · preview only' : ''
+  })
+  function refresh() {
+    stream.set(style, mode === 'two' ? [0] : mode === 'one' ? [active] : [active, 0], Boolean(vr))
   }
   function poseFrom(index: number) {
     const view = visits[index].proposal.view!
@@ -312,6 +321,7 @@ export async function compareStage(
       const display = (m: Mode) => {
         show(m === 'two' ? 0 : active)
         mode = m
+        refresh()
         change(m)
       }
       display(oldMode === 'two' ? 'two' : 'one')
@@ -329,6 +339,7 @@ export async function compareStage(
         stage.quaternion.copy(orientation)
         controls.enabled = true
         mode = oldMode
+        refresh()
         change(mode)
         layout()
       }
@@ -379,9 +390,11 @@ export async function compareStage(
   return {
     reset,
     enter,
+    style(next: Appearance) { style = next; refresh() },
     setMode(next: Mode) {
       if (!vr) {
         mode = next
+        refresh()
         draw()
       }
     },
@@ -392,6 +405,7 @@ export async function compareStage(
     section(index: number) {
       if (!vr) {
         active = index + 1
+        refresh()
         fraction = 0.5
         reset('auto')
       }
@@ -403,6 +417,7 @@ export async function compareStage(
     dispose() {
       if (closed) return
       closed = true
+      stream.dispose()
       observer.disconnect()
       controls.dispose()
       renderer.setAnimationLoop(null)

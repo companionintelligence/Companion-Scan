@@ -1,3 +1,4 @@
+import type { Appearance } from './surface-splats.ts'
 import { registerPWA } from '../../pwa.ts'
 import { isCapacitorShell } from '../../shared/api-base.ts'
 import { saveFile } from '../../shared/save-file.ts'
@@ -20,6 +21,8 @@ function message(text: string) {
 }
 const file = el<HTMLInputElement>('file')
 const piece = el<HTMLSelectElement>('piece')
+const appearance = el<HTMLSelectElement>('appearance')
+appearance.onchange = () => review?.stage.style(appearance.value as Appearance)
 const outline = el<HTMLInputElement>('outline')
 outline.onchange = () => review?.stage.outline(outline.checked)
 const axes = ['x', 'y', 'z'].map((key) => el<HTMLInputElement>(key))
@@ -151,6 +154,8 @@ async function openRoom(input: File) {
     el('intro').hidden = true
     el('workspace').hidden = save.hidden = false
     another.hidden = standalone
+    appearance.value = 'mesh'
+    el('detail-count').textContent = ''
     stage.attach()
     refresh()
     message('')
@@ -229,13 +234,15 @@ if (standalone) {
 } else {
   const source = el<HTMLSelectElement>('source')
   const command = el('command')
-  source.disabled = button('open').disabled = button('copy').disabled = false
-  source.onchange = () => {
-    command.textContent =
-      source.value === 'photos'
-        ? 'python3 scripts/video-room.py --frames DIRECTORY OUTPUTDIR'
-        : 'python3 scripts/video-room.py VIDEO OUTPUTDIR'
+  const finish = el<HTMLSelectElement>('finish')
+  finish.disabled = source.disabled = button('open').disabled = button('copy').disabled = false
+  const updateCommand = () => {
+    const mode = finish.value === 'photo' ? ' --dense --photo-detail' : ''
+    const input = source.value === 'photos' ? ' --frames DIRECTORY' : ' VIDEO'
+    command.textContent = 'python3 scripts/video-room.py' + mode + input + ' OUTPUTDIR'
   }
+  source.onchange = finish.onchange = updateCommand
+  updateCommand()
   button('copy').onclick = async () => {
     try {
       await navigator.clipboard.writeText(command.textContent ?? '')

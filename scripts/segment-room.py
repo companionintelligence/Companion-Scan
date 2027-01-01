@@ -1,4 +1,4 @@
-"""Partition a private model using locally reviewed image outlines."""
+"""Partition a private model with local suggestions or reviewed outlines."""
 import argparse
 import json
 import os
@@ -13,6 +13,7 @@ os.environ['OPENCV_IO_MAX_IMAGE_HEIGHT'] = '16384'
 def main():
     import cv2
     import numpy as np
+    from video_room.auto_segment import auto_segment, NoSuggestions
     from video_room.frames import _photos
     from video_room.segment import MAX_BYTES, _read_file, segment
 
@@ -20,7 +21,9 @@ def main():
     parser.add_argument('model', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--frames', type=Path, required=True)
-    parser.add_argument('--seeds', type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--seeds', type=Path)
+    mode.add_argument('--auto', action='store_true', help='Suggest locked furniture groups offline.')
     args = parser.parse_args()
     if os.name == 'posix':
         os.umask(0o077)
@@ -31,11 +34,18 @@ def main():
     try:
         if args.frames.is_symlink():
             parser.error('Use original local keyframes.')
-        model, report = segment(_read_file(args.model, MAX_BYTES), _photos(args.frames),
-                                json.loads(_read_file(args.seeds, 2*1024**2)))
+        raw, files = _read_file(args.model, MAX_BYTES), _photos(args.frames)
+        if args.auto:
+            model, report = auto_segment(raw, files)
+        else:
+            model, report = segment(raw, files, json.loads(_read_file(args.seeds, 2*1024**2)))
         text = json.dumps(report, indent=2, allow_nan=False)+'\n'
+    except NoSuggestions as exc:
+        parser.error(str(exc))
     except (ValueError, KeyError, TypeError, IndexError, struct.error, OSError, OverflowError,
             RecursionError, cv2.error, np.linalg.LinAlgError):
+        if args.auto:
+            parser.error('No reliable automatic result. Check the local model and frames or use --seeds.')
         parser.error('Check the local GLB and masks. Each item needs two distinct, registered views.')
     try:
         args.output.mkdir(mode=0o700)
@@ -53,7 +63,8 @@ def main():
             raise
     except OSError:
         parser.error('Could not create the new private result folder.')
-    print(f"Grouped {len(report['segments'])} reviewed items. Keep room.glb and segments.json private.")
+    kind = 'locked suggestions for review' if args.auto else 'reviewed items'
+    print(f"Grouped {len(report['segments'])} {kind}. Keep room.glb and segments.json private.")
 
 
 if __name__ == '__main__':
