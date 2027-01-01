@@ -35,6 +35,7 @@ import type { ScanDestination } from '../shared/scan-destination.ts'
 import type { ObjectFactsPatch } from '../world/types'
 // Explicit .ts extension so Node's ESM loader can resolve this when detection_store.test.ts
 // imports the store directly — the same reason src/shared/test-homes.ts:10 carries one.
+import { HomeVault, type SealedHome } from './home-vault.ts'
 import { SCAN_DB_NAME } from '../shared/storage-keys.ts'
 import { applyFactsPatch, cleanFactsPatch, isFactsEmpty } from '../shared/object-facts.ts'
 import { isServerSessionId, newLocalSessionId } from '../shared/session-id.ts'
@@ -400,10 +401,11 @@ export class DetectionStore {
     ready(): Promise<unknown>
     current(destination: ScanDestination): boolean
     local(): boolean
+    home(): boolean
   }
 
-  guardHistory(ready: () => Promise<unknown>, current: (destination: ScanDestination) => boolean, local: () => boolean): void {
-    this.historyAccess = { ready, current, local }
+  guardHistory(ready: () => Promise<unknown>, current: (destination: ScanDestination) => boolean, local: () => boolean, home = local): void {
+    this.historyAccess = { ready, current, local, home }
   }
 
   private readable(row: { destination?: ScanDestination | null }): boolean {
@@ -418,7 +420,8 @@ export class DetectionStore {
    * the record even if no other change is made.
    */
   bindWalk(initial: ScanDestination | null | undefined, resolved: Promise<ScanDestination | null>): void {
-    if (this.onDisk.has(this._sessionId) && this.owner === undefined && initial !== undefined) this.beginSession()
+    if (this.owner === undefined && initial !== undefined && (this.onDisk.has(this._sessionId) ||
+        [...this._captures.values()].some(r => r.sessionId === this._sessionId && this.privateHome.has(r)))) this.beginSession()
     if (this.owner) return
     this.owner = initial ? { server: initial.server, subject: initial.subject } : initial
     if (initial !== null) return
@@ -454,6 +457,14 @@ export class DetectionStore {
   private reconnecting: Promise<void> | null = null
   /** Whether the browser closed the database and no save has been written to it since. See {@link lostDatabase}. */
   private _lostDatabase = false
+  private readonly homeVault = new HomeVault()
+  private readonly privateHome = new WeakSet<CaptureRecord>()
+  private readonly blockedHome = new Map<string, string>()
+  private readonly homeWrites = new WeakMap<CaptureRecord, symbol>()
+  private homeAllowed(): boolean {
+    return this.writable && this.owner === undefined && !!this.historyAccess?.local() && this.historyAccess.home()
+  }
+
   private memoryOnly = new WeakSet<CaptureRecord>()
 
   /** A session snapshot and an uploaded model do not prove that each photo was kept. */
@@ -595,6 +606,9 @@ export class DetectionStore {
       }
       if (!this.writable || previous !== this._sessionId || this.isErased(sessionId)) return false
     }
+    // A private local track must never enter the ordinary capture re-key path.
+    if ([...this._captures.values()].some(r => r.sessionId === previous && this.privateHome.has(r)) ||
+        [...this.blockedHome.values()].includes(previous)) return false
     this._sessionId = sessionId
 
     // No live scan (the last one was erased): nothing to carry over. Nothing is
@@ -1255,7 +1269,8 @@ export class DetectionStore {
 
   /** Every capture this store knows about, live and restored */
   get captures(): Map<string, CaptureRecord> {
-    return this._captures
+    if (!this.historyAccess || this.homeAllowed()) return this._captures
+    return new Map([...this._captures].filter(([, r]) => !this.privateHome.has(r)))
   }
 
   /** Access for deliberate local exports only, including after a restart. */
@@ -1268,12 +1283,13 @@ export class DetectionStore {
 
   localRoomPhotos(sessionId: string) {
     if (!this.writable || !this.historyAccess?.local() || this.isErased(sessionId) || isServerSessionId(sessionId)) return []
-    return [...this._captures.values()].filter(r => r.sessionId === sessionId && r.checkpoint && r.blob && r.arRunId)
+    return [...this.captures.values()].filter(r => r.sessionId === sessionId && r.checkpoint && r.blob && r.arRunId)
   }
 
   /** Look one capture up by id */
   getCapture(captureId: string): CaptureRecord | undefined {
-    return this._captures.get(captureId)
+    const r = this._captures.get(captureId)
+    return r && this.privateHome.has(r) && !this.homeAllowed() ? undefined : r
   }
 
   /**
@@ -1352,6 +1368,8 @@ export class DetectionStore {
    */
   async putCapture(input: {
     checkpoint?: RoomCheckpoint
+    /** Protect the photo even when tracking failed and no pose was accepted. */
+    privateHome?: boolean
     captureIndex: number
     timestamp: number
     pose: CaptureResult['pose']
@@ -1366,8 +1384,12 @@ export class DetectionStore {
   }): Promise<CaptureRecord | false> {
     // Refused before any id is minted: a frame taken now would land under the moved scan's id.
     if (!this.writable) return false
+    const guarded = input.privateHome || input.checkpoint?.wholeHome
+    const id = this.captureIdFor(input.captureIndex)
+    if (this.blockedHome.has(id) || (guarded && (!this.homeAllowed() ||
+        isServerSessionId(this._sessionId)))) return false
     const record: CaptureRecord = {
-      captureId: this.captureIdFor(input.captureIndex),
+      captureId: id,
       ...(input.checkpoint && this.owner === undefined ? { checkpoint:input.checkpoint } : {}),
       sessionId: this.ensureLiveSession(),
       captureIndex: input.captureIndex,
@@ -1382,7 +1404,9 @@ export class DetectionStore {
       ...(this._arRunId !== null ? { arRunId: this._arRunId } : {}),
       engine: input.engine ?? 'server',
     }
+    if (guarded) this.privateHome.add(record)
     const previous = this._captures.get(record.captureId)
+    if (previous && this.privateHome.has(previous)) return false
     this._captures.set(record.captureId, record)
     // The frame is written under the live session's id. A store that has learnt its scan
     // was moved writes no frame (see persistCapture). Until then a frame is written here,
@@ -1408,7 +1432,7 @@ export class DetectionStore {
    */
   async attachDetections(captureId: string, detectionKeys: string[]): Promise<boolean> {
     if (!this.writable) return false
-    const record = this._captures.get(captureId)
+    const record = this.getCapture(captureId)
     if (!record) return false
     const before = { detectionKeys: record.detectionKeys, status: record.status, error: record.error }
     // The keys arrive as main.ts derives them, `label:bucket(worldPos)`. Where this capture's run found an
@@ -1445,7 +1469,7 @@ export class DetectionStore {
    */
   async markCaptureFailed(captureId: string, error: string): Promise<boolean> {
     if (!this.writable) return false
-    const record = this._captures.get(captureId)
+    const record = this.getCapture(captureId)
     if (!record) return false
     const before = { status: record.status, error: record.error }
     record.status = 'failed'
@@ -1464,7 +1488,35 @@ export class DetectionStore {
   private async loadCaptures(): Promise<void> {
     if (!this.db) return
     try {
-      const records = (await idbGetAll<StoredCapture>(this.db, CAPTURES_STORE)).map(decodeFrame)
+      const rows = await idbGetAll<StoredCapture | SealedHome>(this.db, CAPTURES_STORE)
+      const records: CaptureRecord[] = []
+      const homes: (StoredCapture | SealedHome)[] = []
+      for (const row of rows) {
+        if ('homeSeal' in row || row.checkpoint?.wholeHome) {
+          this.blockedHome.set(row.captureId, row.sessionId)
+          homes.push(row)
+        } else records.push(decodeFrame(row))
+      }
+      if (homes.length) {
+        const sessions = await getAllSessions(this.db).catch(() => [])
+        const ready = await this.historyAccess?.ready().then(() => true, () => false)
+        const local = new Set(sessions.filter(s => ready && s.destination === undefined).map(s => s.sessionId))
+        for (const row of homes) {
+          const { sessionId, captureId } = row
+          if (!local.has(sessionId) || isServerSessionId(sessionId) || this.isErased(sessionId) || !this.homeAllowed()) continue
+          try {
+            // Previous plaintext checkpoints remain readable. Never try the
+            // legacy decoder when an envelope is present but fails to open.
+            const record = 'homeSeal' in row ? await this.homeVault.open(row) : decodeFrame(row)
+            if (!this.homeAllowed() || this.isErased(sessionId)) continue
+            this.blockedHome.delete(captureId)
+            this.privateHome.add(record)
+            records.push(record)
+          } catch {
+            console.warn('[store] a private checkpoint could not be opened and was left untouched')
+          }
+        }
+      }
       records.sort(storedOrder)
       for (const rec of records) {
         // An erase that started or finished while this read was in flight has its rows going, or gone.
@@ -1514,12 +1566,26 @@ export class DetectionStore {
     let outcome: CaptureRowOutcome | null
     try {
       try {
-        outcome = await idbPutCaptureRow(db, encodeFrame(record), checkSession && this.onDisk.has(sessionId))
+        let row: StoredCapture | SealedHome
+        if (this.privateHome.has(record)) {
+          if (!this.homeAllowed()) return false
+          const sealing = Symbol()
+          this.homeWrites.set(record, sealing)
+          row = await this.homeVault.seal(record)
+          if (!this.homeAllowed() || this.isErased(sessionId) || this._captures.get(captureId) !== record) return false
+          // A newer status write or a discard replaces an in-flight encryption.
+          if (this.homeWrites.get(record) !== sealing) return true
+          if (db !== this.db) {
+            this.memoryOnly.add(record)
+            return true
+          }
+        } else row = encodeFrame(record)
+        outcome = await idbPutCaptureRow(db, row, checkSession && this.onDisk.has(sessionId))
       } catch (error) {
         // A new transaction is required after the failed write. Do not retry quota
         // errors or turn a stale write into a new frame after a rename or erase.
         const kind = (error as { name?: string } | null)?.name
-        if (!blob || byteCopies.has(blob) || !['UnknownError', 'DataCloneError'].includes(kind ?? '') ||
+        if (this.privateHome.has(record) || !blob || byteCopies.has(blob) || !['UnknownError', 'DataCloneError'].includes(kind ?? '') ||
             blob.size > MAX_CAPTURE_BYTES || blob.type.length > 255) throw error
         // Mark it before yielding. A reconnect may replay this exact photo and
         // clear the warning before the original byte conversion finishes.
@@ -1572,7 +1638,7 @@ export class DetectionStore {
     const now = Date.now()
     const evictable = (): CaptureRecord[] =>
       [...this._captures.values()]
-        .filter((r) => r.status !== 'pending')
+        .filter((r) => r.status !== 'pending' && (!this.privateHome.has(r) || this.homeAllowed()))
         .sort((a, b) => EVICT_RANK[a.status] - EVICT_RANK[b.status] || storedOrder(a, b))
 
     // Age — a frame this old is not plausibly going to be re-inferred. It is aged by the wall-clock time it was stored
@@ -1636,7 +1702,7 @@ export class DetectionStore {
    */
   async discardFrame(captureId: string, reason: 'quality' | 'budget'): Promise<boolean> {
     if (!this.writable) return false
-    const record = this._captures.get(captureId)
+    const record = this.getCapture(captureId)
     if (!record?.blob) return false
     const before = { blob: record.blob, frameDropped: record.frameDropped }
     record.blob = null
@@ -1656,7 +1722,7 @@ export class DetectionStore {
    * budget has something to count from. A refused write leaves the record as it was.
    */
   private async stampCapturedAt(captureId: string, at: number): Promise<void> {
-    const record = this._captures.get(captureId)
+    const record = this.getCapture(captureId)
     if (!record) return
     const held = storedTime(record)
     if (held !== null && held <= at) return
@@ -1708,6 +1774,7 @@ export class DetectionStore {
 
   /** Remove a session's captures from memory, and return them. Awaits nothing. */
   private takeCaptures(sessionId: string): CaptureRecord[] {
+    this.homeVault.forget(sessionId)
     const taken: CaptureRecord[] = []
     for (const [key, rec] of [...this._captures]) {
       if (rec.sessionId !== sessionId) continue
@@ -2242,7 +2309,7 @@ type CaptureRowOutcome = { applied: true } | { applied: false, owner: string }
  * images. A null result stops replay when the session has gone.
  * A row under another sessionId is left as it is, and the outcome names the sessionId it holds.
  */
-function idbPutCaptureRow(db: IDBDatabase, record: CaptureRecord, mustExist: boolean): Promise<CaptureRowOutcome | null> {
+function idbPutCaptureRow(db: IDBDatabase, record: CaptureRecord | SealedHome, mustExist: boolean): Promise<CaptureRowOutcome | null> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(mustExist ? [STORE_NAME, CAPTURES_STORE] : CAPTURES_STORE, 'readwrite')
     tx.onabort = () => reject(tx.error ?? new Error('capture write aborted'))
@@ -2259,6 +2326,10 @@ function idbPutCaptureRow(db: IDBDatabase, record: CaptureRecord, mustExist: boo
       const owner = hit ? (hit.value as CaptureRecord).sessionId : record.sessionId
       if (owner !== record.sessionId) {
         resolve({ applied: false, owner })
+        return
+      }
+      if (hit && 'homeSeal' in hit.value && !('homeSeal' in record)) {
+        resolve(null)
         return
       }
       const write = () => {
