@@ -268,7 +268,18 @@ export function createHomeStitch() {
     }
   }
 
-  return { push, report, photo, reset }
+  // A small preview at shutter time, with no descriptors or live references.
+  function snapshot(frameEpoch: number) {
+    if (epoch !== frameEpoch || epoch < 0) return
+    const graph = report()
+    for (const trail of graph.trails) {
+      const stride = Math.ceil(trail.points.length / 12)
+      trail.points = trail.points.filter((_, i, points) => i % stride === 0 || i === points.length - 1)
+    }
+    return graph
+  }
+
+  return { push, report, photo, reset, snapshot }
 }
 
 /** The measured camera track, broken at every boundary. Never draw a route

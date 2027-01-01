@@ -176,6 +176,8 @@ export type CaptureStatus = 'pending' | 'inferred' | 'failed'
  * which of the two happened, so a missing frame always explains itself.
  */
 export interface RoomCheckpoint {
+  wholeHome?: boolean
+  graph?: import('../capture/home-stitch.ts').HomeStitchReport
   room: number
   epoch: number
   scaleMode?: import('../world/scale-mode.ts').ScaleMode

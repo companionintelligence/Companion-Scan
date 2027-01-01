@@ -53,6 +53,9 @@ test('two-sided crossing joins visits, backtracking reuses the first room ID wit
   home.push(tick(1, 0.1, 1))
   const crossing = home.push(tick(2, -0.7, 2, { doorId: door.id }))
   assert.deepEqual(crossing.doors, [{ from: 1, to: 2, widthM: 1, x: 0, z: 0 }])
+  const saved = home.snapshot(1)
+  assert.deepEqual(saved?.doors, crossing.doors)
+  assert.equal(home.snapshot(2), undefined)
   crossing.rooms[0].visits.push(100)
   home.push(tick(2, -1, 3))
   home.push(tick(2, -0.6, 4))
@@ -69,6 +72,8 @@ test('two-sided crossing joins visits, backtracking reuses the first room ID wit
   assert.equal(home.report().doors.length, 1)
   home.reset()
   assert.equal(home.report().rooms.length, 0)
+  assert.deepEqual(saved?.rooms.map(r => r.visits), [[1], [2]])
+  assert.equal(home.snapshot(1), undefined)
 })
 
 test('two measured wall ends, including rotated walls, support a tracked transition without a named door', () => {
