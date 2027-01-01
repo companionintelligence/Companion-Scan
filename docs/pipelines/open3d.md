@@ -79,6 +79,19 @@ Larger clouds use 4 cm voxels directly. If the fine pass falls outside the
 geometry budget, it retries once at 4 cm within the same deadline. Check
 `fusedDepth.voxelM` in the room summary for the actual grid spacing.
 
+[Queue and publication tests](../../tests/unit/server/room_queue.test.ts) exercise one active
+room build per server process and eight waiting jobs in arrival order. Cancelling a
+waiting job frees its slot. This queue neither coordinates multiple servers nor
+changes the job pump's persistent state.
+
+The worker [checkpoints supported triangles](../../tests/unit/python/test_open3d_checkpoint.py)
+inside its private workspace before refinement. Only a fusion timeout can select
+this snapshot. A first build may publish a preview marked `depthFallback` as
+`checkpoint` or, without usable geometry, `samples`. A preview cannot replace
+an existing room model. Rebuild to request full detail. Cancellation skips
+publication and the [simulator guard](../../tests/unit/python/test_replay_fused_depth.py)
+rejects both preview states from full-room scores.
+
 Both resolutions allow at most 2,500 blocks and 750,000 vertices, and
 require 20 to 500,000 supported triangles. Each vertex must be within
 5.5 cm of a measured sample. Vertices supported only by return depth

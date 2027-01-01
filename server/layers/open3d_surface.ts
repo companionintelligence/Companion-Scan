@@ -160,7 +160,7 @@ export async function fuseSurface(python: string, session: string, records: Keyf
       }
     }
     await writeFile(join(dir, 'observed.f32'), new Uint8Array(cloud.positions.buffer))
-  }, async dir => {
+  }, async (dir, checkpoint = false) => {
     async function bytes(name: string, max: number) {
       const path = join(dir, name)
       const { size } = await stat(path)
@@ -170,6 +170,8 @@ export async function fuseSurface(python: string, session: string, records: Keyf
     const metadata = join(dir, 'fusion.json')
     if ((await stat(metadata)).size > 256) throw Error('Invalid geometry metadata size')
     const { voxelM, truncationM, followupFrames, floorFrames, sweepFrames, parallaxFrames, uncolored }: Record<string, unknown> = JSON.parse(await readFile(metadata, 'utf8'))
+    if (checkpoint && [followupFrames, floorFrames, sweepFrames, parallaxFrames, uncolored].some(n => n !== undefined))
+      throw Error('Unexpected refinement in initial mesh')
     if ((voxelM !== .032 && voxelM !== .04) || truncationM !== .14) throw Error('Invalid geometry resolution')
     if (followupFrames !== undefined && (typeof followupFrames !== 'number' || !Number.isInteger(followupFrames)
       || followupFrames < 2 || followupFrames > 12)) throw Error('Invalid follow-up count')
@@ -186,7 +188,7 @@ export async function fuseSurface(python: string, session: string, records: Keyf
       || faces.some(i => i >= ids.length)) throw Error('Invalid geometry')
     if ((floorFrames || sweepFrames) ? !Number.isSafeInteger(uncolored) : uncolored !== undefined) throw Error('Invalid depth color metadata')
     const colors = surfaceColors(cloud.colors, ids, uncolored)
-    return { positions, colors, faces, frames: rows.length, ...(followupFrames ? { followupFrames } : {}),
+    return { positions, colors, faces, frames: rows.length, ...(checkpoint ? { checkpoint: true } : {}), ...(followupFrames ? { followupFrames } : {}),
       ...(floorFrames ? { floorFrames } : {}), ...(sweepFrames ? { sweepFrames } : {}),
       ...(parallaxFrames ? { parallaxFrames } : {}),
       ...(floorFrames || sweepFrames ? { uncolored } : {}), voxelM, truncationM }

@@ -209,6 +209,27 @@ def optional_depth(folder, *, floor=False, sweep=False, parallax=False):
         return []
 
 
+def checkpoint_surface(folder, vertices, triangles, colors, voxel_m):
+    """Publish only complete, supported geometry within this invocation.
+    Keep a successful fine result if refinement retries at a coarser scale.
+    Failure to cache must not prevent a normal solve.
+    """
+    ready = folder/'checkpoint'
+    temp = folder/'checkpoint.tmp'
+    try:
+        if ready.exists():
+            return
+        temp.mkdir(mode=0o700)
+        vertices.astype('<f4').tofile(temp/'vertices.f32')
+        triangles.astype('<u4').tofile(temp/'faces.u32')
+        colors.astype('<u4').tofile(temp/'colors.u32')
+        (temp/'fusion.json').write_text(json.dumps(dict(voxelM=voxel_m, truncationM=TRUNC_M)))
+        temp.rename(ready)
+    except OSError:
+        # The parent removes the entire private workspace, including partials.
+        pass
+
+
 def integrate(folder, frames, support, voxel_m):
     volume = o3d.pipelines.integration.ScalableTSDFVolume(
         voxel_length=voxel_m, sdf_trunc=TRUNC_M,
@@ -238,6 +259,7 @@ def integrate(folder, frames, support, voxel_m):
         raise SurfaceBudget("Supported surface outside face budget")
     used, inverse = np.unique(faces.ravel(), return_inverse=True)
     from open3d_detail import CaptureViews, recover_detail
+    checkpoint_surface(folder, v[used], inverse.reshape(-1, 3), ids[used], voxel_m)
     # Only the primary and repeated overhead walks retain evidence.
     # Keep these local so a coarse retry, another room, or a different
     # account can never reuse measurements from an earlier attempt.

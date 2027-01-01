@@ -2,10 +2,12 @@
  * owns cancellation and session deletion. Only the final GLB survives. */
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
-import { lstat, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { link, lstat, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { REPO_ROOT } from '../repo-root.ts'
 import { runWithDeadline } from '../run_with_deadline.ts'
+import { RoomQueue } from './room_queue.ts'
 
+const queue = new RoomQueue()
 export const ROOM_SUFFIX = '.room-model.bin'
 export function roomFile(filename: string): string {
   if (!/^[^./\\\x00-\x1f\x7f][^/\\\x00-\x1f\x7f]*\.glb$/.test(filename)) throw Error('Invalid scan file')
@@ -23,6 +25,8 @@ type RoomStats = {
   planePatchAreaM2: number
   pairedEstimateFraction: number
   field: boolean
+  fusedDepth?: { triangles: number }
+  depthFallback?: 'checkpoint' | 'samples'
   fieldNote: string
   points: number
   triangles: number
@@ -33,19 +37,39 @@ type RoomStats = {
   missing: number
 }
 /** What a finished room job says it built. A count of one is said in the singular: "1 camera view", "1 triangle". */
-export function roomBuiltNote(stats: Pick<RoomStats, 'cameras' | 'triangles' | 'points' | 'fieldNote'>): string {
+export function roomBuiltNote(stats: Pick<RoomStats, 'cameras' | 'triangles' | 'points' | 'fieldNote' | 'depthFallback' | 'fusedDepth'>): string {
   const count = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
-  return `Room built from ${count(stats.cameras, 'camera view')}. ${count(stats.triangles, 'triangle')}, ${count(stats.points, 'point')}. ${stats.fieldNote}`
+  const result = stats.depthFallback ? 'Room preview' : 'Room built'
+  return `${result} from ${count(stats.cameras, 'camera view')}. ${count(stats.triangles + (stats.fusedDepth?.triangles ?? 0), 'triangle')}, ${count(stats.points, 'point')}. ${stats.fieldNote}`
 }
 
-export async function reconstructRoom(options: {
+type RoomOptions = {
   scansDir: string
   filename: string
   sessionDir?: string
   metadata: Record<string, unknown>
   beforePublish?: () => Promise<void>
   signal?: AbortSignal
-}): Promise<RoomStats> {
+}
+
+export async function reconstructRoom(options: RoomOptions): Promise<RoomStats> {
+  return queue.run(() => buildRoom(options), options.signal)
+}
+
+/** Both files are on the same volume. Link-if-absent avoids racing an
+ * already completed reconstruction when a new refinement falls back. */
+export async function publishRoom(file: string, target: string, fallback: boolean): Promise<void> {
+  if (!fallback) return rename(file, target)
+  try {
+    await link(file, target)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST')
+      throw Error('Depth refinement did not finish. Kept the previous model. Try again.')
+    throw err
+  }
+}
+
+async function buildRoom(options: RoomOptions): Promise<RoomStats> {
   const { scansDir, filename, sessionDir, metadata, signal } = options
   const target = join(scansDir, roomFile(filename))
   signal?.throwIfAborted()
@@ -98,7 +122,7 @@ export async function reconstructRoom(options: {
     signal?.throwIfAborted()
     await options.beforePublish?.()
     signal?.throwIfAborted()
-    await rename(file, target)
+    await publishRoom(file, target, !!result.depthFallback)
     return result
   } finally {
     await rm(workspace, { recursive: true, force: true })

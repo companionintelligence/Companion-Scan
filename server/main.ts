@@ -8807,7 +8807,7 @@ async function _runRoomReconstructJob(slug: string, jobId: string, signal?: Abor
       job.updatedAt = new Date().toISOString()
       job.result = roomBuiltNote(result)
       job.artifacts = [{
-        type: 'room-model', label: '3D room', url: `/scans/${encodeURIComponent(filename)}/room.glb`,
+        type: 'room-model', label: result.depthFallback ? '3D room preview' : '3D room', url: `/scans/${encodeURIComponent(filename)}/room.glb`,
         metadata: { ...result, ...(requestedMap ? { mapAnything: estimate ? 'ready' : 'unavailable' } : {}) },
       }, ...roomArtifacts(filename, result.triangles > 0, capture, !!process.env.ROOM_BLENDER)]
       if (estimate && capture) {
