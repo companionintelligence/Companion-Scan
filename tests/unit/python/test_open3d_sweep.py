@@ -21,6 +21,17 @@ class SweepTests(unittest.TestCase):
         self.look = np.array([[0, 0, 0, 0, 0, -1, 1., 3.]])
         self.measured = self.tile.mean(axis=1)
 
+    def test_vertex_partition_preserves_xyz_order_and_corner_ids(self):
+        rng = np.random.default_rng(2846)
+        for n in (0, 1, 17, 1024):
+            cells = rng.integers(-5, 7, (n, 3, 3)).astype(float)
+            for points in (cells, -cells, cells[:, ::-1] + .001):
+                old, inverse = np.unique(points.reshape(-1, 3).astype('f4'), axis=0, return_inverse=True)
+                vertices, ids = sweep.fit(points)
+                self.assertEqual(vertices.tobytes(), old.tobytes())
+                self.assertEqual(ids.tobytes(), inverse.astype('u4').tobytes())
+                self.assertEqual(ids.shape, (n, 3))
+
     def test_depth_step_does_not_become_a_chord(self):
         z = np.ones((7, 13))
         z[:, 6:] *= 1.6
@@ -144,3 +155,35 @@ class SweepTests(unittest.TestCase):
     def test_no_headroom_keeps_accepted_faces(self):
         fixed = (*sweep.fit(self.tile), None)
         self.assertIsNone(sweep.measured_return([(Path('.'), []), (Path('.'), [])], [], fixed, 0, 1))
+
+    def test_disconnected_patch_windows_preserve_first_hits_once_in_raster_order(self):
+        from tempfile import TemporaryDirectory
+
+        rng = np.random.default_rng(311)
+        pose = np.eye(4)
+        pose[1:3, 1:3] = [[0, -1], [1, 0]]
+        h, w = 116, 211
+        frame = w, h, 123, 137, 98.25, 55.5, pose
+        offsets = rng.uniform(-.032, .032, (160, 1, 3))
+        offsets[:, 0, 0] += np.repeat([-.45, .55], 80)
+        triangles = self.tile + offsets
+        # Include a corner far outside its centroid cluster.
+        triangles[0, 0, 1] -= .26
+        triangles = triangles @ pose[:3, :3].T
+        mesh = sweep.detail.scene(*sweep.fit(triangles))
+
+        def hits(rays, depth):
+            keep = np.isfinite(sweep.cast(mesh, rays)[0])
+            return np.column_stack((rays[keep], depth[keep]))
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            rng.integers(0, 6200, (h, w), dtype='<u2').tofile(path / '0.u16')
+            full = next(sweep.rays(path, [frame]))
+            cropped = next(sweep.rays(path, [frame], bounds=sweep.patch_bounds(triangles)))
+            self.assertGreater(len(hits(*full)), 0)
+            self.assertLess(len(cropped[0]), len(full[0]) / 2)
+            np.testing.assert_array_equal(hits(*full), hits(*cropped))
+            triangles[0, 0, 1] = -.1
+            retry = next(sweep.rays(path, [frame], bounds=sweep.patch_bounds(triangles)))
+            np.testing.assert_array_equal(full[0], retry[0])

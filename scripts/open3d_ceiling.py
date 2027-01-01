@@ -88,8 +88,9 @@ def clear_sightlines(folder, frames, centres):
     return clear
 
 
-def seam_faces(points, normals, views, origins, support, mesh, folder, frames, *, detail_pass=False):
-    faces = candidates(points)
+def seam_faces(points, normals, views, origins, support, mesh, folder, frames, *, detail_pass=False, faces=None):
+    if faces is None:
+        faces = candidates(points)
     if not len(faces):
         return faces
     # Each triangle must contain measured vertices from two separated cameras.
@@ -148,15 +149,22 @@ def seam_faces(points, normals, views, origins, support, mesh, folder, frames, *
     return visible_seams(mesh, points, out, views, origins) if detail_pass else out
 
 
-def repair_ceiling(folder, frames, support, v, faces, *, detail_pass=False):
-    """Append seams only. The caller enforces the combined face budget."""
+def prepare_ceiling(folder, frames, support):
+    """Only triangulation is independent of the current surface."""
     data = samples(folder, frames, support)
-    if data is None:
+    return () if data is None else (*data, candidates(data[0]))
+
+
+def repair_ceiling(folder, frames, support, v, faces, *, detail_pass=False, prepared=None):
+    """Append seams only. The caller enforces the combined face budget."""
+    if prepared is None:
+        prepared = prepare_ceiling(folder, frames, support)
+    if not prepared:
         return v, faces
-    pos, normals, views = data
+    pos, normals, views, seams = prepared
     origins = np.array([np.asarray(frame[-1])[:3, 3] for frame in frames])
     added = seam_faces(pos, normals, views, origins, support, detail.scene(v, faces), folder, frames,
-                       detail_pass=detail_pass)
+                       detail_pass=detail_pass, faces=seams)
     if not len(added):
         return v, faces
     used, remap = np.unique(added.ravel(), return_inverse=True)

@@ -24,6 +24,53 @@ class CompletionTests(unittest.TestCase):
         self.support = cKDTree(self.points)
         self.colors = np.arange(4)
 
+    def test_scene_reuse_still_checks_every_group_and_pixel(self):
+        groups = [('a', [0]), ('b', [0])]
+        before = (self.points, self.faces)
+        after = (self.points, self.faces[1:])
+
+        def score(folder, frames, points, faces, *, coverage, masks, mesh):
+            self.assertIs(mesh, objs[0 if faces is self.faces else 1])
+            coverage.append(1)
+            moved = folder == 'b' and faces is not self.faces
+            masks.append(np.array([moved, not moved]))
+            return (1, int(faces is not self.faces), 0)
+
+        objs = [object(), object()]
+        with patch.object(completion.detail, 'scene', side_effect=objs) as build, \
+             patch.object(completion.detail, 'first_hits', side_effect=score) as measure:
+            self.assertFalse(completion._valid_groups(groups, before, after, preserve_samples=True))
+            self.assertEqual(build.call_count, 2)
+            self.assertEqual(measure.call_count, 4)
+
+    def test_return_reuses_only_the_accepted_surface_across_both_candidates(self):
+        groups = [('a', [0]), ('b', [0])]
+        proposal, surface, trimmed, filled = [(self.points + i, self.faces) for i in range(4)]
+        seen = []
+
+        def score(folder, frames, points, faces, *, coverage, masks, mesh):
+            stage = int(points[0, 0])
+            seen.append((stage, folder))
+            self.assertIs(mesh, points)
+            coverage.append(2)
+            # Trim improves the totals but moves a previously covered pixel
+            # in the second camera group. The untrimmed fill keeps both.
+            moved = folder == 'b' and stage != 2
+            masks.append(np.array([moved, True, not moved]))
+            return (2, min(stage, 2), 0)
+
+        with patch('open3d_parallax.refine', return_value=(surface, 1, [])), \
+             patch('open3d_occlusion.refine', return_value=filled), \
+             patch('open3d_clearance.trim', return_value=trimmed), \
+             patch.object(completion.detail, 'scene', side_effect=lambda v, f: v) as build, \
+             patch.object(completion.detail, 'first_hits', side_effect=score):
+            for run in (1, 2):
+                result = completion.refine_return(groups, proposal, proposal, 50, self.support)
+                self.assertIs(result, filled)
+                self.assertEqual(build.call_count, run * 4)
+                self.assertEqual(seen, [(0, 'a'), (1, 'a'), (0, 'b'), (1, 'b'),
+                                        (2, 'a'), (2, 'b'), (3, 'a'), (3, 'b')] * run)
+
     def test_axes_follow_nearest_valid_measurements_only(self):
         frame = 5, 5, 100, 200, 2.5, 2.5, np.eye(4)
         x = y = np.array([2])

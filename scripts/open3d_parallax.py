@@ -85,6 +85,31 @@ def observations_for(groups):
     return observations
 
 
+def _near_layer(tree, points):
+    """Exact 35 cm centroid test, sharing queries within a conservative cell."""
+    radius = .35
+    if len(points) < 256:
+        return np.isfinite(tree.query(points, distance_upper_bound=radius)[0])
+    # Distance to the nearest centroid changes by at most the distance
+    # moved. Every point in a 30 mm cube lies within 26 mm of its centre.
+    # Include a 1 mm rounding margin and recheck the whole ambiguous band.
+    cells = np.floor(points.astype(float, copy=False) / .03).astype(np.int64)
+    offset = cells.min(axis=0)
+    local = cells - offset
+    shape = local.max(axis=0) + 1
+    if int(shape[0]) * int(shape[1]) * int(shape[2]) > np.iinfo(np.intp).max:
+        return np.isfinite(tree.query(points, distance_upper_bound=radius)[0])
+    key = np.ravel_multi_index(local.T, shape)
+    _, first, inverse = np.unique(key, return_index=True, return_inverse=True)
+    centres = (cells[first] + .5) * .03
+    distance = tree.query(centres, distance_upper_bound=radius + .027)[0][inverse]
+    near = distance < radius
+    uncertain = np.abs(distance - radius) <= .027
+    if uncertain.any():
+        near[uncertain] = np.isfinite(tree.query(points[uncertain], distance_upper_bound=radius)[0])
+    return near
+
+
 def depth_tiles(observations, mesh, prefix, pieces, budget):
     """Use measured depth from the unresolved neighbourhood."""
     import open3d_sweep as sweep
@@ -94,12 +119,24 @@ def depth_tiles(observations, mesh, prefix, pieces, budget):
     conflict = np.zeros(len(pieces), bool)
     through_rays = []
     ray_count = 0
+    previous_lens = None
     for z, mat, fx, fy, cx, cy in observations:
         h, w = z.shape
         origin = mat[:3, 3]
-        y, x = np.mgrid[:h, :w]
-        direction = np.stack(((x + 0.5 - cx) / fx, (cy - y - 0.5) / fy, -np.ones_like(x)), axis=2) @ mat[:3, :3].T
-        rays = np.concatenate((np.broadcast_to(origin, direction.shape), direction), axis=2)
+        # Reuse a single pixel grid for consecutive identical calibrations.
+        # Compute corners and oblique witnesses in float64, but pack rays
+        # directly into Open3D's float32 buffer instead of copying twice.
+        lens = (h, w, fx, fy, cx, cy)
+        if lens != previous_lens:
+            grid = np.empty((h, w, 3))
+            grid[:, :, 0] = (np.arange(w) + .5 - cx) / fx
+            grid[:, :, 1] = ((cy - np.arange(h) - .5) / fy)[:, None]
+            grid[:, :, 2] = -1.
+            rays = np.empty((h, w, 6), dtype='f4')
+            previous_lens = lens
+        direction = grid @ mat[:3, :3].T
+        rays[:, :, :3] = origin
+        rays[:, :, 3:] = direction
         depth, ids = sweep.cast(mesh, rays)
         through = (ids >= prefix) & (z - depth > 0.055)
         if through.any():
@@ -107,14 +144,17 @@ def depth_tiles(observations, mesh, prefix, pieces, budget):
             if ray_count > 65536:
                 return None
             conflict[ids[through] - prefix] = True
-            through_rays.append(np.column_stack((rays[through], depth[through])))
-        pts = origin + direction * z[:, :, None]
+            vectors = direction[through]
+            through_rays.append(np.column_stack((np.broadcast_to(origin, vectors.shape), vectors, depth[through])))
+        pts = direction
+        pts *= z[:, :, None]
+        pts += origin
         residual = (z > 0.1) & (z < 3.8) & (depth - z > 0.055) & (pts[:, :, 1] > origin[1] + 0.1)
         if not residual.any():
             continue
         if residual.sum() > 150000:
             return None
-        residual[residual] = np.isfinite(tree.query(pts[residual], distance_upper_bound=0.35)[0])
+        residual[residual] = _near_layer(tree, pts[residual])
         if not residual.any():
             continue
         tiles = sweep.quad(z, pts, residual, 16, border=0.003).astype("f4")
@@ -125,7 +165,8 @@ def depth_tiles(observations, mesh, prefix, pieces, budget):
         centres = tiles.mean(1)
         check = np.column_stack((np.broadcast_to(origin, centres.shape), centres - origin))
         front, _ = sweep.cast(mesh, check)
-        local = np.isfinite(tree.query(centres, distance_upper_bound=0.35)[0]) & (front > 1.01)
+        local = front > 1.01
+        local[local] = _near_layer(tree, centres[local])
         candidates = _accepted(tiles[local], origin, front[local], observations)
         additions = independent_tiles(candidates, origin, extra)
         if not len(additions):

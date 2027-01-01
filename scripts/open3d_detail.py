@@ -48,8 +48,9 @@ def measured_rays(folder, frames):
         yield o3d.core.Tensor(rays), depth[y, x] * 0.001
 
 
-def first_hits(folder, frames, points, faces, *, visible=None, coverage=None, masks=None):
-    mesh = scene(points, faces)
+def first_hits(folder, frames, points, faces, *, visible=None, coverage=None, masks=None, mesh=None):
+    if mesh is None:
+        mesh = scene(points, faces)
     hits = close = wrong = 0
     for rays, z in measured_rays(folder, frames):
         cast = mesh.cast_rays(rays, nthreads=2)
@@ -503,12 +504,12 @@ def foreground_patches(folder, frames, support, v, faces, max_faces, *, windows=
         for step in ((4, 2, 1) if floor_rescan else (8, 4, 2, 1)):
             if not len(x) or (seam_test and step == 1):
                 break
-            if windows is None:
+            if windows is not None or len(x) * (step + 1) ** 2 <= depth.size * 2:
+                lo, hi = window_extrema(depth, y, x, step)
+            else:
                 opts = {"size": step + 1, "origin": -((step + 1) // 2)}
                 lo = minimum_filter(depth, **opts)[y, x]
                 hi = maximum_filter(depth, **opts)[y, x]
-            else:
-                lo, hi = window_extrema(depth, y, x, step)
             near = (lo < maximum) & (hi > 100)
             ok = (
                 (lo > 100)
