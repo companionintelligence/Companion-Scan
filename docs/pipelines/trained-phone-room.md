@@ -25,6 +25,12 @@ Ordered JPEGs and opaque PNGs are accepted in photo mode. Video checks use the l
 
 Brush receives a temporary dataset of corrected training images, camera transforms and a sparse seed. The worker supplies an opaque alpha channel for observed pixels and a 0.01 opacity matching weight. It requests 30,000 optimization steps, degree-three spherical harmonics and up to 300,000 Gaussians. It checks the view count, successful exit and final iteration export. Stopping the worker forcibly can leave private temporary files next to the output. Inspect them locally before cleanup. Use a new output path to rerun. [Worker](../../scripts/video_room/train_splat.py) and [dataset tests](../../scripts/video_room/test_splat_input.py)
 
+## Check the camera angles for VR
+
+After solving the cameras, the trainer estimates how much of a square 90° view the training photos cover. Check the terminal for edges that need another pass. For a kitchen, photograph the ceiling line above the cabinets, the floor along their bases and the corners on both sides. Overlap each pass with the one at counter height. Finish with the ten return views. [Camera angle tests](../../scripts/video_room/test_train_splat.py)
+
+The `wideView` entry in `quality.json` samples a 96 × 96 grid around the starting view. Each direction needs to fall inside at least two corrected training images. The trainer flags any outer third with fewer than 90% of its samples covered. This uses camera orientation and lens calibration alone. A photo can face a direction while an object blocks the view. The estimate cannot certify headset coverage, depth or appearance when you move. The ten-photo verdict and exit code remain separate. Even a passing model can show streaks outside the photographed area. [Trainer](../../scripts/video_room/train_splat.py) and [camera angle tests](../../scripts/video_room/test_train_splat.py)
+
 ## Inspect the result
 
 Select **Open trained splats** in Room proposal. Choose **room.ply** and **quality.json** together from one result folder. The viewer checks that their bytes match and rejects inconsistent scores. A digest identifies a matching pair. It cannot prove who produced the report. Keep both files private. Room details may be visible in the model. [Viewer validation tests](../../tests/unit/node/trained_room.test.ts)
