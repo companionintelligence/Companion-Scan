@@ -73,15 +73,7 @@ def _accepted(tiles, origin, front, observations):
     return tiles[idx[accept]]
 
 
-def depth_tiles(groups, mesh, prefix, pieces, budget):
-    """Use measured depth from the unresolved neighbourhood."""
-    import open3d_sweep as sweep
-
-    tree = cKDTree(pieces.mean(axis=1))
-    extra = np.empty((0, 3, 3), dtype="f4")
-    conflict = np.zeros(len(pieces), bool)
-    through_rays = []
-    ray_count = 0
+def observations_for(groups):
     observations = []
     for path, frames in groups:
         for i, (w, h, fx, fy, cx, cy, transform) in enumerate(frames):
@@ -90,6 +82,18 @@ def depth_tiles(groups, mesh, prefix, pieces, budget):
                 continue
             z = np.fromfile(path / f"{i}.u16", "<u2").reshape(h, w) * 0.001
             observations.append((z, mat, fx, fy, cx, cy))
+    return observations
+
+
+def depth_tiles(observations, mesh, prefix, pieces, budget):
+    """Use measured depth from the unresolved neighbourhood."""
+    import open3d_sweep as sweep
+
+    tree = cKDTree(pieces.mean(axis=1))
+    extra = np.empty((0, 3, 3), dtype="f4")
+    conflict = np.zeros(len(pieces), bool)
+    through_rays = []
+    ray_count = 0
     for z, mat, fx, fy, cx, cy in observations:
         h, w = z.shape
         origin = mat[:3, 3]
@@ -214,7 +218,7 @@ def retire(v, f, pieces, extra, conflict, origins, parallax, through_rays, budge
     return np.vstack((pieces[~affected], cells[np.repeat(touched, 16) & ~drop]))
 
 
-def supported_tiles(extra, support, returns):
+def supported_faces(extra, support, returns):
     """Require new corners to lie near RGB samples or registered return depth.
 
     A primary or steep follow-up view can suggest a tile with no registered
@@ -230,7 +234,7 @@ def supported_tiles(extra, support, returns):
         for i, (w, h, fx, fy, cx, cy, transform) in enumerate(frames):
             pending = np.flatnonzero(~seen)
             if not len(pending):
-                return extra
+                return np.ones(len(extra), bool)
             pose = np.asarray(transform)
             local = (points[pending] - pose[:3, 3]) @ pose[:3, :3]
             d = -local[:, 2]
@@ -243,11 +247,15 @@ def supported_tiles(extra, support, returns):
             z = np.fromfile(path / f"{i}.u16", "<u2").reshape(h, w)[y, x] * .001
             camera = np.column_stack(((x + .5 - cx) * z / fx, (cy - y - .5) * z / fy, -z))
             seen[pending[valid]] = (z > .1) & (np.linalg.norm(camera - local[valid], axis=1) < .055)
-    return extra[seen[faces].all(1)]
+    return seen[faces].all(1)
+
+
+def supported_tiles(extra, support, returns):
+    return extra[supported_faces(extra, support, returns)]
 
 
 def refine(groups, original, proposal, max_faces, support):
-    """Keep the pre-sweep model intact and clip only provisional additions."""
+    """Return the mesh, end of the provisional sweep and its shared depth observations."""
     from open3d_sweep import extend
 
     v, f = original
@@ -257,7 +265,8 @@ def refine(groups, original, proposal, max_faces, support):
     if (not 0 < len(pieces) <= 65536 or budget <= 0
             or sum(a * b for _, rows in groups for a, b, *_, m in rows if m[1][2] <= -.35) > 21000000):
         return None
-    candidate = depth_tiles(groups, detail.scene(av, af), len(f), pieces, budget)
+    observations = observations_for(groups)
+    candidate = depth_tiles(observations, detail.scene(av, af), len(f), pieces, budget)
     if candidate is None:
         return None
     extra, conflict, through_rays = candidate
@@ -269,4 +278,6 @@ def refine(groups, original, proposal, max_faces, support):
     origins = [np.array(row[6])[:3, 3] for _, rows in groups[:2] for row in rows]
     revised = retire(v, f, pieces, extra, conflict, origins, groups[0], through_rays, max_faces - len(f))
     points, faces = extend(v, f, np.vstack((revised, extra)))
-    return (points, faces) if len(points) <= 750000 else None
+    if len(points) > 750000:
+        return None
+    return (points, faces), len(f) + len(revised), observations
