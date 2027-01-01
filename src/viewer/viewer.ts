@@ -162,7 +162,7 @@ import {
 } from './panoptic-layer'
 import { readArtifact, type ArtifactRead } from './artifact-read'
 import { buildTrainJobRequest, buildOtherSplatRequest, buildDetectJobRequest } from './splat-toolbox'
-import { otherBuildText } from '../shared/splat-compare.ts'
+import { buildOf, otherBuildText } from '../shared/splat-compare.ts'
 import {
   buildFloorPlanJobRequest,
   floorPlanDownloadName,
@@ -5586,6 +5586,7 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
     void readOtherBuild(scan).then((other) => {
       if (!other || !otherBuild || stale()) return
       setText('splat-other-say', otherBuildText(m, other))
+      otherBuild.dataset.build = buildOf(other)
       otherBuild.hidden = false
     })
     // Only an unmeasured splat needs the note; a measured one says its scale inside the panel as before.
@@ -5614,7 +5615,7 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
 /** The run index of the build kept beside a scan's splat, when it has one. */
 async function readOtherBuild(scan: ScanManifest): Promise<SplatTrainManifest | null> {
   try {
-    const response = await fetchScanFile(otherSplatManifestUrl(scan))
+    const response = await fetchScanFile(otherSplatManifestUrl(scan), { cache: 'no-cache' })
     return response.ok && response.status !== 204 ? await response.json() as SplatTrainManifest : null
   } catch {
     return null
@@ -6080,7 +6081,7 @@ async function queueSplatToolboxJob(kind: 'train' | 'other' | 'detect'): Promise
   const checkViews = document.querySelector<HTMLInputElement>('#splat-check-views')
   const request = kind === 'train'
     ? buildTrainJobRequest(selectedScanId, checkViews?.dataset.chosen ? checkViews.checked : undefined)
-    : kind === 'other' ? buildOtherSplatRequest(selectedScanId)
+    : kind === 'other' ? buildOtherSplatRequest(selectedScanId, document.getElementById('splat-other')?.dataset.build)
     : buildDetectJobRequest(selectedScanId, prompt)
   // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
   const response = await reached(fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
@@ -12702,7 +12703,8 @@ function drawPicked(sheet = false): void {
   const checkViews = document.querySelector<HTMLInputElement>('#splat-check-views')
   const target = page === 'scan' ? selectedScanId ?? '' : ''
   if (checkViews && checkViews.dataset.scan !== target) {
-    checkViews.checked = true
+    checkViews.checked = false
+    checkViews.indeterminate = true
     delete checkViews.dataset.chosen
     checkViews.dataset.scan = target
   }

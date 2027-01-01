@@ -4,11 +4,12 @@
  */
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkPhotoIds, holdOutSamePhotos, keptCheckPhotos, stagedTrain, stageOther } from '../../../server/splat/splat_candidate.ts'
+import { checkPhotoIds, holdOutSamePhotos, keptCheckPhotos, shownAlready, stagedTrain, stageOther } from '../../../server/splat/splat_candidate.ts'
 import { holdsOut, photoCheckOf } from '../../../server/splat/splat_holdout.ts'
+import { referenceScene } from '../../../server/unsplat/capture.ts'
 
 const fit = (psnr: number, ids = ['a', 'b', 'c']) => ({
   status: 'ok', createdAt: '2026-01-02T03:04:05.000Z', timing: { elapsedMs: 60_000 }, evaluationSet: `poses-${psnr}`,
@@ -74,6 +75,45 @@ test('a build checked against other photos replaces the one before, which can be
   assert.equal(await read('.splat.ply'), 'second')
   await back()
   assert.equal(JSON.parse(await read('.splat-train.manifest.json')).trainedAt, '2026-01-02T03:04:05.000Z')
+})
+
+test('boxes found in the build that is put away are not taken for the one put back', async (t) => {
+  const { dir, build, back } = await folder(t)
+  const base = join(dir, 'walk')
+  const boxes = async () => (await referenceScene(base, (await stat(base + '.splat.ply')).mtimeMs)).boxes.map(({ label }) => label)
+  const ago = (seconds: number) => new Date(Date.now() - seconds * 1000)
+  await build('first', fit(22))
+  await utimes(base + '.splat.ply', ago(60), ago(60))
+  await build('second', fit(26))
+  await utimes(base + '.splat.ply', ago(30), ago(30))
+  await writeFile(base + '.splat-detect.manifest.json', JSON.stringify({ status: 'ok', input: 'splat' }))
+  await writeFile(base + '.interactions.json', JSON.stringify({ objects: [{ id: 'a', label: 'chair', position: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 }, rotation: { x: 0, y: 0, z: 0, w: 1 } }] }))
+  for (const file of ['.splat-detect.manifest.json', '.interactions.json']) await utimes(base + file, ago(10), ago(10))
+  assert.deepEqual(await boxes(), ['chair'])
+  await back()
+  assert.deepEqual(await boxes(), [])
+})
+
+test('a swap names the build it is for: done already it is not done twice, and another build is not taken for it', async (t) => {
+  const { dir, build } = await folder(t)
+  await build('first', fit(22))
+  await build('second', { ...fit(26), createdAt: '2026-02-02T00:00:00.000Z' })
+  const [first, second] = ['2026-01-02T03:04:05.000Z', '2026-02-02T00:00:00.000Z']
+  assert.equal(await shownAlready(dir, 'walk', first), null)
+  assert.equal(await shownAlready(dir, 'walk', undefined), null)
+  assert.ok(await shownAlready(dir, 'walk', second))
+  assert.equal(await stageOther(dir, 'walk', join(dir, 'staged'), second), null)
+  assert.ok(await stageOther(dir, 'walk', join(dir, 'staged'), first))
+})
+
+test('a build nobody could compare is shown, and the scored one is kept beside it', async (t) => {
+  const { build, read } = await folder(t)
+  await build('first', fit(26))
+  const { holdout: _, evaluationSet: __, ...unscored } = fit(0)
+  const made = await build('second', unscored as ReturnType<typeof fit>)
+  assert.equal(made.keptPrevious, undefined)
+  assert.match(made.outcome!, /could not be compared/)
+  assert.deepEqual([await read('.splat.ply'), await read('.splat-other.ply')], ['second', 'first'])
 })
 
 test('the photos last held out are held out again when the walk has grown or lost some', async (t) => {

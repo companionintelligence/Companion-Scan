@@ -526,7 +526,7 @@ A Brush run over 24 photos or more keeps every 8th photo out of training and sco
 nobody could tell whether a rebuild is better than what it replaces. `payload.evalHoldout` decides for one job: `true`
 also asks SplatKit and shorter walks (8 photos or more), and `false` trains on every photo. `SPLAT_PHOTO_CHECK=0` turns
 the default off. The splat then trains on 7 frames in 8. In the editor the choice is **Check against photos** beside
-**Train splat** ([toolbox tests](../../tests/mock-splat-toolbox.spec.ts)).
+**Train splat**, which is neither on nor off until somebody chooses ([toolbox tests](../../tests/mock-splat-toolbox.spec.ts)).
 
 What happens with the scores (`server/splat/splat_candidate.ts`, `src/shared/splat-compare.ts`; tests:
 [keep better](../../tests/unit/server/splat_keep_better.test.ts),
@@ -540,10 +540,11 @@ What happens with the scores (`server/splat/splat_candidate.ts`, `src/shared/spl
   8 px blocks), because trainers measure differently. This needs Brush's `--eval-save-to-disk` and at most 1,024 photos.
   A larger walk is scored and not compared.
 - **Which is kept.** The build that matches the shared photos better, by more than 0.25 dB or 0.005 SSIM. When the scores
-  disagree, or there are fewer than three shared photos, the new one. A build that failed its size and shape check never
+  disagree, there are fewer than three shared photos or one of the two was not scored, the new one. A build that failed its size and shape check never
   replaces one that passed.
 - **The other stays.** `<base>.splat-other.ply` and `<base>.splat-other.manifest.json` hold the one that is not shown,
-  until the next build. `payload.useOther: true` swaps the two. It trains nothing and needs no photos. The scan's splat
+  until the next build. `payload.useOther: true` swaps the two, and
+  `payload.otherBuild` (when it was trained) says which is meant, so a swap that is started again doesn't swap back. It trains nothing and needs no photos. The scan's splat
   takes twice the room on disk. Both go when the scan is deleted.
 - **A second walk of the same room is another scan.** Its photos are its own, so this does not choose between two scans.
 

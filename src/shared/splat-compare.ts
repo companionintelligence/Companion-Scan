@@ -18,6 +18,9 @@ export interface SplatFit {
   holdout?: SplatHoldoutScores
 }
 
+/** Which build a manifest is of, wherever it lies: when it was trained. `createdAt` moves on when it is shown again. */
+export const buildOf = ({ trainedAt, createdAt }: { trainedAt?: string; createdAt: string }): string => trainedAt ?? createdAt
+
 /** Fewer check photos in common than this say nothing about a room. */
 export const LEAST_SHARED_PHOTOS = 3
 /** Two trainings on the same photos differ by about this much on their own. */
@@ -81,7 +84,7 @@ export function buildOutcomeText(previous: SplatFit, made: SplatFit, kept: 'made
   }
   if (result.basis === 'none') {
     return kept === 'previous'
-      ? `Kept the photo-real 3D you had: the new one ${made.holdout ? 'did less well in its photo check' : 'was not checked against photos'}.`
+      ? 'Kept the photo-real 3D you had: the new one did less well in its photo check.'
       : 'It could not be compared with the one before, so that one is kept too.'
   }
   const [now, before] = scoresText(result.second, result.first)

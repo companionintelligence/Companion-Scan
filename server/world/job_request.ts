@@ -185,7 +185,7 @@ const REQUEST_FLAGS: Partial<Record<WorldJobType, ReadonlyArray<readonly [field:
 
 const REQUEST_VALUES: Partial<Record<WorldJobType, ReadonlyArray<readonly [field: string, reading: Reading]>>> = {
   // Every photo trained on and none checked is asked for with `false`, and is not what a request that says nothing gets.
-  'splat-train': [['evalHoldout', (value) => value === false ? 'false' : undefined]],
+  'splat-train': [['evalHoldout', (value) => value === false ? 'false' : undefined], ['otherBuild', nonEmptyText]],
   'room-reconstruct': [['mapAnything', (value) => typeof value === 'boolean' ? String(value) : undefined]],
   'splat-detect': [
     ['prompt', trimmedText],

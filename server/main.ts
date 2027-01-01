@@ -328,7 +328,7 @@ import { mapEnabled, stageMapEstimate, readMapEstimate } from './room/mapanythin
 import { reconstructRoom, roomBuiltNote, roomFile, ROOM_SUFFIX } from './room/reconstruct.ts'
 import { currentReconstructionSource, reconstructionGrants, verifyReconstructionInput } from './world/reconstruction_grants.ts'
 import { createHash } from 'node:crypto'
-import { keptCheckPhotos, OTHER_MANIFEST, OTHER_PLY, stagedTrain, stageOther } from './splat/splat_candidate.ts'
+import { keptCheckPhotos, OTHER_MANIFEST, OTHER_PLY, shownAlready, stagedTrain, stageOther } from './splat/splat_candidate.ts'
 import { runSplatTrain, type SplatTrainResult } from './splat/splat_train.ts'
 import { runSpirulaTrain } from './splat/spirula_train.ts'
 import { runSplatKitTrain } from './splat/splatkit_train.ts'
@@ -8842,9 +8842,12 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
     const base = scan.filename.replace(/\.glb$/, '')
     if (!safeScanName(scan.filename) || !scan.filename.endsWith('.glb')) throw Error('Invalid scan filename.')
     const checkPhotos = useOther || photoCheck === false ? [] : await keptCheckPhotos(SCANS_DIR, base)
-    const result = await stagedTrain<SplatTrainResult | Awaited<ReturnType<typeof runSpirulaTrain | typeof runSplatKitTrain>>>(SCANS_DIR, base, signal, async (stem) => {
+    type Trained = SplatTrainResult | Awaited<ReturnType<typeof runSpirulaTrain | typeof runSplatKitTrain>>
+    const shown = useOther ? await shownAlready<SplatTrainResult['manifest']>(SCANS_DIR, base, payload?.['otherBuild']) : null
+    if (shown) await removeSplatDerivativesOfPreviousRun({ scansDir: SCANS_DIR, base, trainWroteCompressed: false })
+    const result: Trained & { keptPrevious?: boolean; outcome?: string } = shown ? { status: 'ok', manifest: shown, gaussianCount: shown.gaussianCount, log: '', exitCode: 0 } : await stagedTrain<Trained>(SCANS_DIR, base, signal, async (stem) => {
       if (useOther) {
-        const manifest = await stageOther<SplatTrainResult['manifest']>(SCANS_DIR, base, stem)
+        const manifest = await stageOther<SplatTrainResult['manifest']>(SCANS_DIR, base, stem, payload?.['otherBuild'])
         if (!manifest) throw Error('There is no other version of this splat to go back to.')
         return { status: 'ok', manifest, gaussianCount: manifest.gaussianCount, log: '', exitCode: 0 }
       }
@@ -8900,7 +8903,7 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
           : refined.used
           ? ` Trained on refined poses for ${refined.frames} frame(s).`
           : ` Refined poses were asked for and not used: ${refined.reason}.`) + holdoutNote(payload?.['evalHoldout'] === true, result.manifest)
-        if (useOther) currentJob.result = 'The other version of the photo-real 3D is shown now. The one it replaced is kept.'
+        if (useOther) currentJob.result = 'The other version of the photo-real 3D is shown now.' + (shown ? '' : ' The one it replaced is kept.')
         currentJob.artifacts = jobArtifactsFor(currentJob, current)
         const plyName = `${base}.splat.ply`
         currentJob.artifacts ??= []

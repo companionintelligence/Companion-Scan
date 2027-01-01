@@ -34,9 +34,9 @@ export function buildTrainJobRequest(scanId: string, checkViews?: boolean): Spla
   }
 }
 
-/** Body for "Use the other version": the same job, told to put the kept build back and not to train. */
-export function buildOtherSplatRequest(scanId: string): SplatJobRequest {
-  return { type: 'splat-train', scanId, payload: { source: 'viewer-toolbox', requestedAt: new Date().toISOString(), useOther: true } }
+/** Body for "Use the other version": the same job, told to put the kept build back and not to train. `build` says which (buildOf). */
+export function buildOtherSplatRequest(scanId: string, build?: string): SplatJobRequest {
+  return { type: 'splat-train', scanId, payload: { source: 'viewer-toolbox', requestedAt: new Date().toISOString(), useOther: true, ...(build ? { otherBuild: build } : {}) } }
 }
 
 /**

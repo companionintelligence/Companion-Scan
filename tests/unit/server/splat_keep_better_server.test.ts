@@ -85,7 +85,7 @@ async function setUp(t: TestContext) {
     assert.equal(queued.status, 202, queued.text)
     return await waitForJob(server, 'default', queued.json<JobRecord>().jobId)
   }
-  const manifest = async (name: string) => (await server.get(`/scans/${scan.base}.${name}.manifest.json`)).json<{ holdout?: { photos?: Array<{ id: string; psnr: number }> }; trainedAt?: string }>()
+  const manifest = async (name: string) => (await server.get(`/scans/${scan.base}.${name}.manifest.json`)).json<{ holdout?: { photos?: Array<{ id: string; psnr: number }> }; createdAt?: string; trainedAt?: string }>()
   const score = async (name: string) => { const photos = (await manifest(name)).holdout!.photos!; return photos.reduce((sum, { psnr }) => sum + psnr, 0) / photos.length }
   const held = async () => (await readFile(join(tools, 'held'), 'utf8')).trim().split('\n')
   return { server, scan, train, manifest, score, held }
@@ -123,12 +123,20 @@ test('the better build is shown, the other is kept, and a person can have it bac
 
   // Its photos are gone, as they are once a server's keeping time is over. Going back needs none.
   await rm(scan.dir, { recursive: true, force: true })
-  const back = await train(0, { useOther: true })
+  const otherBuild = (await manifest('splat-other')).createdAt
+  const back = await train(0, { useOther: true, otherBuild })
   assert.equal(back.status, 'completed', back.error ?? '')
   assert.match(back.result ?? '', /^The other version of the photo-real 3D is shown now/)
   assert.equal(await score('splat-train'), sharp_)
   assert.equal(await score('splat-other'), best)
   assert.ok((await manifest('splat-train')).trainedAt)
+
+  // Run again, as a server that stopped before it noted the job as done does: the same build stays shown.
+  const again = await train(0, { useOther: true, otherBuild })
+  assert.equal(again.status, 'completed', again.error ?? '')
+  assert.ok(again.artifacts?.some(({ type }) => type === 'splat-ply'))
+  assert.equal(await score('splat-train'), sharp_)
+  assert.equal(await score('splat-other'), best)
 
   // Both builds go with the scan.
   assert.equal((await server.request('DELETE', `/scans/${scan.base}.glb`)).status, 200)

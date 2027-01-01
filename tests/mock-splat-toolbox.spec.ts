@@ -87,7 +87,7 @@ test.describe('Splat Toolbox consolidated panel + detect overlay', () => {
     await openSplatTools(page)
     await expect(page.locator('#btn-splat-train')).toBeVisible()
     const check = page.getByRole('checkbox', { name: 'Check against photos' })
-    await expect(check).toBeChecked()
+    await expect(check).toBeChecked({ indeterminate: true })
     await expect(page.locator('#btn-splat-detect')).toBeVisible()
     await expect(page.locator('#splat-detect-prompt')).toBeVisible()
     await expect(page.locator('#splat-layer-toggle')).toBeVisible()
@@ -122,10 +122,10 @@ test.describe('Splat Toolbox consolidated panel + detect overlay', () => {
     expect(plain).toMatchObject({ type: 'splat-train', scanId: `scan-${SCAN_BASE}` })
     expect(plain.payload?.evalHoldout).toBeUndefined()
     const check = page.getByRole('checkbox', { name: 'Check against photos' })
-    await check.uncheck()
-    expect((await train()).payload?.evalHoldout).toBe(false)
-    await check.check()
+    await check.click()
     expect((await train()).payload?.evalHoldout).toBe(true)
+    await check.click()
+    expect((await train()).payload?.evalHoldout).toBe(false)
   })
 
   test('a scan with another build says how it scored and can switch to it', async ({ page }) => {
@@ -149,7 +149,7 @@ test.describe('Splat Toolbox consolidated panel + detect overlay', () => {
       page.waitForRequest((r) => r.url().includes('/jobs') && r.method() === 'POST'),
       page.getByRole('button', { name: 'Use the other version' }).click(),
     ])
-    expect(request.postDataJSON()).toMatchObject({ type: 'splat-train', scanId: `scan-${SCAN_BASE}`, payload: { useOther: true } })
+    expect(request.postDataJSON()).toMatchObject({ type: 'splat-train', scanId: `scan-${SCAN_BASE}`, payload: { useOther: true, otherBuild: '2026-01-01T00:00:00Z' } })
   })
 
   test('a scan with one build offers no other', async ({ page }) => {

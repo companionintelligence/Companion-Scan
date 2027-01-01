@@ -48,7 +48,7 @@ test('the sentences give both numbers, the shown build second in the editor', ()
   assert.equal(buildOutcomeText(fit(24, .7), fit(25, .702), 'made'),
     'It matches the same 4 photos better than the one before (25.0 dB, against 24.0 dB).')
   assert.match(buildOutcomeText({ status: 'ok' }, fit(25, .7), 'made'), /could not be compared/)
-  assert.match(buildOutcomeText(fit(25, .7), { status: 'ok' }, 'previous'), /was not checked against photos/)
+  assert.match(buildOutcomeText(fit(25, .7), { status: 'ok' }, 'made'), /could not be compared/)
   assert.equal(otherBuildText(fit(26, .8), fit(24, .7)),
     'Another version is kept. It matches the same 4 photos less well (70.0%, this one 80.0%).')
   assert.match(otherBuildText(fit(26, .8), { status: 'ok' }), /could not be compared/)

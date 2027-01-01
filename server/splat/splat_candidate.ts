@@ -7,8 +7,8 @@
  */
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
-import { copyFile, link, lstat, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { buildOutcomeText, compareFits, type SplatFit } from '../../src/shared/splat-compare.ts'
+import { copyFile, link, lstat, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises'
+import { buildOf, buildOutcomeText, compareFits, type SplatFit } from '../../src/shared/splat-compare.ts'
 
 type Fit = SplatFit & { sessionId?: string; evaluationSet?: string }
 type Candidate = { status: string; manifest: Fit; compressedPlyPath?: string }
@@ -20,7 +20,8 @@ export const OTHER_PLY = '.splat-other.ply', OTHER_MANIFEST = '.splat-other.mani
 /**
  * Why the new model must not replace the old one, or nothing when it may. Photos both were checked against decide, by what
  * is in them, so corrected poses can be compared with the phone's own. Without those, only the same lenses, views, image
- * bytes and resolution count: a different walk or an unscored model is not evidence of an improvement.
+ * bytes and resolution count. A build that can't be compared is shown, as the one somebody just asked for, and the one it
+ * replaces is kept beside it.
  */
 export function regression(old: Fit, fresh: Fit): string | undefined {
   if (fresh.quality?.degenerate) return 'The new model failed its geometry checks.'
@@ -30,10 +31,7 @@ export function regression(old: Fit, fresh: Fit): string | undefined {
     return compared.better === 'first' ? 'The new fit lost detail on the same check photos.' : undefined
   }
   const a = old.holdout, b = fresh.holdout
-  if (!a) return
-  if (!b || (old.evaluationSet && !fresh.evaluationSet))
-    return 'The previous fit has check photos. Enable photo checks before retraining.'
-  if (!old.evaluationSet || old.evaluationSet !== fresh.evaluationSet) return
+  if (!a || !b || !old.evaluationSet || old.evaluationSet !== fresh.evaluationSet) return
   if ((a.psnr != null && b.psnr == null) || (a.ssim != null && b.ssim == null) ||
       (a.detail && !b.detail)) return 'The new fit did not finish the same photo checks.'
   if ((a.psnr != null && b.psnr != null && b.psnr < a.psnr - .25) ||
@@ -63,17 +61,31 @@ export async function keptCheckPhotos(dir: string, base: string): Promise<string
   return []
 }
 
-/** Puts the build kept beside the live one at `stem`, as a training would leave it. Null when there is none. */
-export async function stageOther<T extends Fit & { createdAt: string; trainedAt?: string; timing?: { elapsedMs?: number } }>(dir: string, base: string, stem: string): Promise<T | null> {
-  const other = await fitAt(join(dir, base + OTHER_MANIFEST))
-  if (other?.status !== 'ok' || !await regular(join(dir, base + OTHER_PLY))) return null
+type Dated = { createdAt: string; trainedAt?: string }
+
+/**
+ * The manifest of the build a scan shows when that is `build` already (buildOf, src/shared/splat-compare.ts). A swap the
+ * server stopped in and starts again would otherwise swap back.
+ */
+export async function shownAlready<T extends Fit & Dated>(dir: string, base: string, build: unknown): Promise<T | null> {
+  const live = await fitAt(join(dir, base + MANIFEST)) as T | null
+  return live?.status === 'ok' && typeof build === 'string' && buildOf(live) === build && await regular(join(dir, base + PLY)) ? live : null
+}
+
+/** Puts the build kept beside the live one at `stem`, as a training would leave it. Null when there is none, or when it isn't the `build` asked for. */
+export async function stageOther<T extends Fit & Dated & { timing?: { elapsedMs?: number } }>(dir: string, base: string, stem: string, build?: unknown): Promise<T | null> {
+  const other = await fitAt(join(dir, base + OTHER_MANIFEST)) as T | null
+  if (other?.status !== 'ok' || (typeof build === 'string' && buildOf(other) !== build) || !await regular(join(dir, base + OTHER_PLY))) return null
   // A second name for the same bytes, where the disk can: a splat runs to hundreds of megabytes.
   await link(join(dir, base + OTHER_PLY), stem + PLY).catch(() => copyFile(join(dir, base + OTHER_PLY), stem + PLY))
+  // Boxes and a fit made since it was last shown are of the other build. The server's readers tell by the files' times.
+  const now = new Date()
+  await utimes(stem + PLY, now, now)
   // A fit or boxes made from the build shown until now are not this one's. A reader tells by their being older than when
   // the build landed, which is `createdAt` and the training's length after it (src/viewer/splat-layer.ts).
-  const { createdAt, trainedAt, timing } = other as T
+  const { timing } = other
   const landed = new Date(Date.now() - (timing?.elapsedMs ?? 0)).toISOString()
-  const manifest = { ...other, trainedAt: trainedAt ?? createdAt, createdAt: landed } as T
+  const manifest = { ...other, trainedAt: buildOf(other), createdAt: landed } as T
   await writeFile(stem + MANIFEST, JSON.stringify(manifest, null, 2))
   return manifest
 }

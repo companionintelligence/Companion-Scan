@@ -15,7 +15,8 @@ const fit = {
 test('only comparable image scores veto a replacement, geometry failure always does', () => {
   const worse = {...fit,holdout:{...fit.holdout,psnr:30}}
   assert.match(regression(fit,worse)!,/detail/)
-  assert.match(regression(fit,{status:'ok'})!,/check photos/)
+  assert.equal(regression(fit,{status:'ok'}),undefined)
+  assert.equal(regression(fit,{...worse,evaluationSet:undefined}),undefined)
   assert.equal(regression(fit,{...worse,evaluationSet:'changed'}),undefined)
   assert.match(regression(fit,{...fit,quality:{degenerate:true}})!,/geometry/)
   assert.equal(regression(fit,fit),undefined)

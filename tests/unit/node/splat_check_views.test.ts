@@ -13,4 +13,6 @@ test('going back to the other version is a splat-train request that trains nothi
   assert.equal(request.type, 'splat-train')
   assert.equal(request.payload?.useOther, true)
   assert.equal(request.payload?.evalHoldout, undefined)
+  assert.equal(request.payload?.otherBuild, undefined)
+  assert.equal(buildOtherSplatRequest('one', 'then').payload?.otherBuild, 'then')
 })
