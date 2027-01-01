@@ -138,7 +138,7 @@ def refine_return(groups, original, proposal, max_faces, support):
     """Accept only a validated parallax mesh, then try to repair its silhouettes."""
     from open3d_parallax import refine
     from open3d_occlusion import refine as foreground, revisit, seal_gaps, stitch_edges
-    from open3d_clearance import trim, transfer_edges
+    from open3d_clearance import trim
 
     fitted = refine(groups, original, proposal, max_faces, support)
     if fitted is None:
@@ -192,14 +192,29 @@ def refine_return(groups, original, proposal, max_faces, support):
                     # away from the cut. Preserve the accepted edge blocks
                     # and require another improvement over the stitched mesh.
                     if alternatives and previous is filled:
-                        refined = transfer_edges(trimmed, alternatives[0], stitched, max_faces)
-                        if refined is not stitched and _valid_groups(
-                                groups, stitched, refined, preserve_samples=True, saved_before=final_checks):
-                            return refined
+                        return _finish_edges(groups, trimmed, alternatives[0], stitched, final_checks,
+                                             start, max_faces, support, observations)
                     return stitched
                 return repaired
         return candidate
     return surface
+
+
+def _finish_edges(groups, trimmed, alternate, stitched, checks, start, max_faces, support, observations):
+    """Keep the last accepted surface if either independent refinement fails."""
+    from open3d_clearance import transfer_edges, trim_corners
+
+    extended, witnessed = alternate
+    refined = transfer_edges(trimmed, extended, stitched, max_faces)
+    accepted = []
+    if refined is stitched or not _valid_groups(
+            groups, stitched, refined, preserve_samples=True, saved_before=checks, save_after=accepted):
+        return stitched
+    candidate = trim_corners(groups, refined, start, witnessed, max_faces, support, observations)
+    if candidate is not refined and _valid_groups(
+            groups, refined, candidate, preserve_samples=True, saved_before=accepted):
+        return candidate
+    return refined
 
 
 def add_followup(folder, frames, support, base, followup, fixed, accepted, exchange=None):

@@ -195,7 +195,7 @@ def depth_tiles(observations, mesh, prefix, pieces, budget):
     return extra, conflict, through_rays
 
 
-def _backdrop_misses(mesh, points, reverse, path, *, veto_by_face=None):
+def _backdrop_misses(mesh, points, reverse, path, *, veto_by_face=None, max_partial=4):
     """Group nearby probes and cast bounded batches across clear origins."""
     # np.unique sorts origins by XYZ. Visit
     # opposite ends of that ordering together to discover exposed edges
@@ -215,7 +215,7 @@ def _backdrop_misses(mesh, points, reverse, path, *, veto_by_face=None):
         # Allow only isolated partial misses in the second mask.
         counts = np.zeros(len(faces), np.int32)
         failed = np.zeros((batch, len(points)), bool)
-        limit = min(4, (len(path) - 1) // 32)
+        limit = min(max_partial, (len(path) - 1) // 32)
     for start in range(0, len(path), batch):
         eyes = path[start:start + batch, None, :]
         rays = np.empty((len(eyes), len(active), 6), dtype='f4')

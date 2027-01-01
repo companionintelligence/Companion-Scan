@@ -267,10 +267,10 @@ def _windows(bounds, pose, fx, fy, cx, cy, w, h):
     return mask
 
 
-def rays(folder, frames, stride=1, *, bounds=None):
+def rays(folder, frames, stride=1, *, bounds=None, all_views=False):
     for i, (w, h, fx, fy, cx, cy, m) in enumerate(frames):
         m = np.array(m)
-        if m[1, 2] > -0.35:
+        if not all_views and m[1, 2] > -0.35:
             continue
         # Reject invalid integer depths before converting and project
         # only the selected samples in row-major order.

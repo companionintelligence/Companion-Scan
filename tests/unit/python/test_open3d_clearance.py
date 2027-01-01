@@ -205,7 +205,8 @@ class ClearanceTests(unittest.TestCase):
             _, strict = clearance.trim([], base, 1, 2, 100, None, [self.view(1.5)], alternatives=alternatives)
         self.assertEqual(len(strict), 16)
         self.assertEqual(len(alternatives), 1)
-        self.assertEqual(len(alternatives[0][1]), 15)
+        self.assertEqual(len(alternatives[0][0][1]), 15)
+        self.assertEqual(alternatives[0][1].shape, (0, 3))
 
     def test_rejected_alternate_retains_the_validated_stitches(self):
         proposal, surface, filled, trimmed, repaired, stitched, enhanced = [
@@ -214,7 +215,7 @@ class ClearanceTests(unittest.TestCase):
             residuals.append(True)
             return filled
         def first_trim(*args, alternatives):
-            alternatives.append(trimmed)
+            alternatives.append((trimmed, np.zeros((0, 3), bool)))
             return trimmed
         for passes in (True, False):
             with patch.object(parallax, 'refine', return_value=(surface, 1, [])), \
@@ -228,3 +229,76 @@ class ClearanceTests(unittest.TestCase):
                 self.assertIs(result, enhanced if passes else stitched)
                 self.assertIs(valid.call_args.args[1], stitched)
                 self.assertTrue(valid.call_args.kwargs['preserve_samples'])
+
+    def test_all_corner_rotations_preserve_winding_and_area(self):
+        cuts = np.vstack([np.roll(mask, i) for mask in ([True, False, False], [False, True, True])
+                          for i in range(3)])
+        faces = np.repeat(self.face[None], 6, axis=0)
+        parts, use = clearance._corner_splits(faces, cuts)
+        self.assertEqual(use.sum(1).tolist(), [2, 2, 2, 1, 1, 1])
+        def area(t):
+            return np.cross(t[..., 1, :] - t[..., 0, :], t[..., 2, :] - t[..., 0, :])[..., 1]
+        ratio = area(parts) / area(faces)[:, None]
+        self.assertTrue((ratio[use] > 0).all())
+        np.testing.assert_allclose((ratio * use).sum(1), [.9375] * 3 + [.5625] * 3, atol=1e-6)
+
+    def test_corner_backstop_rejects_exposed_edges_and_near_mesh_eyes(self):
+        origins = np.array([[x, 0, 0] for x in np.linspace(-.1, .1, 32)])
+        back = self.face * [6., 2., 6.]
+        test = clearance._backed_corners
+        self.assertTrue(test(back, self.index, self.face[None], origins)[0])
+        self.assertFalse(test(back + [4., 0., 0.], self.index, self.face[None], origins)[0])
+        origins[3] = [0., 2., 0.]
+        self.assertFalse(test(back, self.index, self.face[None], origins)[0])
+
+    def test_corner_cut_preserves_other_layers_and_obeys_all_vetoes(self):
+        rows = [self.view(1.5, x) for x in np.linspace(-.01, .01, 4)]
+        mesh = np.vstack([self.face * i for i in (3, 1, 2)]), np.arange(9, dtype='u4').reshape(3, 3)
+        def attempt(*, keep=False, support=True, surface=.003, inside=.002, cap=4, views=rows):
+            witnessed = np.array([[True, False, False]])
+            with patch.object(clearance, 'distances', side_effect=[
+                        (np.array([.0005]), np.array([s])) for s in (surface, inside)]), \
+                    patch.object(clearance, '_backed_corners', return_value=np.array([True])), \
+                    patch.object(parallax, 'supported_faces', return_value=np.full(2, support)), \
+                    patch.object(clearance, 'required_by_capture', return_value=np.array([keep])):
+                return clearance.trim_corners([], mesh, 1, witnessed, cap, None, views)
+        v, f = attempt()
+        self.assertEqual(len(f), 4)
+        np.testing.assert_array_equal(f[:2], mesh[1][[0, 2]])
+        np.testing.assert_array_equal(v[:9], mesh[0])
+        for args in (dict(keep=True), dict(support=False), dict(surface=np.inf),
+                     dict(inside=.0003), dict(cap=3), dict(views=rows[:1] * 5)):
+            self.assertIs(attempt(**args), mesh)
+
+    def test_corner_recheck_uses_refined_surface_as_fallback(self):
+        refined, split = (self.face, self.index), (self.face * 2, self.index)
+        for passes in (True, False):
+            with patch.object(clearance, 'transfer_edges', return_value=refined), \
+                    patch.object(clearance, 'trim_corners', return_value=split), \
+                    patch.object(completion, '_valid_groups', side_effect=[True, passes]) as valid:
+                result = completion._finish_edges([], None, (None, 2), None, [], 1, 100, None, [])
+            self.assertIs(result, split if passes else refined)
+            self.assertIs(valid.call_args.args[1], refined)
+            self.assertIs(valid.call_args_list[0].kwargs['save_after'], valid.call_args.kwargs['saved_before'])
+            self.assertTrue(valid.call_args.kwargs['preserve_samples'])
+
+    def test_partial_exposure_inside_one_cut_restores_its_parent(self):
+        # At eye 9 the background no longer covers the near corner.
+        # All eight earlier eyes see the same point on the backstop.
+        eyes = np.zeros((9, 3))
+        eyes[-1, 0] = -.2
+        checks = np.array([[[0., 1., 0.], [.125, 1., -.15]]]), eyes
+        args = ([], self.face * 2, self.index, np.empty((0, 3, 3)), self.face[None])
+        self.assertFalse(clearance.required_by_capture(*args, cut_checks=(checks[0], eyes[:8]))[0])
+        self.assertTrue(clearance.required_by_capture(*args, cut_checks=checks)[0])
+
+    def test_corner_capture_guard_includes_horizontal_cameras(self):
+        with TemporaryDirectory() as tmp:
+            np.array([1000], dtype='<u2').tofile(Path(tmp) / '0.u16')
+            frames = [(1, 1, 100, 100, .5, .5, np.eye(4))]
+            face = self.face[:, [0, 2, 1]].copy()
+            face[:, 2] *= -1
+            args = ([(Path(tmp), frames)], face * 2, self.index, np.empty((0, 3, 3)), face[None])
+            checks = np.array([[[0., 0., -1.]]]), np.zeros((1, 3))
+            self.assertFalse(clearance.required_by_capture(*args)[0])
+            self.assertTrue(clearance.required_by_capture(*args, cut_checks=checks)[0])
