@@ -101,6 +101,26 @@ class ParallaxTests(unittest.TestCase):
         self.assertTrue(keep(v, f, seam, p[:0], org).all())
         self.assertFalse(keep(v, f, seam[:1], p[:0], org).any())
 
+    def test_shared_probes_cast_once_and_protect_all_owners(self):
+        from unittest.mock import patch
+        facet = self.tile[:, [0, 2, 3]]
+        twins = np.vstack([facet, facet[:, ::-1]])
+        origins = np.array([[0., 0., 0.], [.1, 0., 0.]])
+        # A backstop covering the entire patch. The only miss is on a
+        # shared corner in the first view, so the other six probes must
+        # still run at the second camera and at the centre.
+        with patch.object(parallax.detail, 'scene') as scene:
+            def cast(rays, nthreads):
+                hit = np.ones(len(rays.numpy()))
+                if len(hit) == 7:
+                    hit[0] = np.inf
+                return {'t_hit': parallax.o3d.core.Tensor(hit)}
+            scene.return_value.cast_rays.side_effect = cast
+            keep = parallax.protected_edges(facet[0], np.array([[0, 1, 2]]), twins, twins[:0], origins)
+            self.assertEqual(keep.tolist(), [True, True])
+            calls = scene.return_value.cast_rays.call_args_list
+            self.assertEqual([len(c.args[0].numpy()) for c in calls], [7, 6, 6])
+
     def test_budget_and_empty_sweep_fall_back(self):
         v = self.tile[0]
         f = np.array([[0, 1, 2]], dtype='u4')
