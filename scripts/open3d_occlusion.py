@@ -402,3 +402,126 @@ def revisit(groups, result, prefix, max_faces, support, observations, residuals)
         return result
     updated = sweep.extend(v, f, faces)
     return updated if len(updated[0]) <= 750000 else result
+
+
+def _depth_maximum(depth):
+    """3×3 maximum over finite measured depth, including clipped image edges."""
+    # Two separable three-pixel windows on a dense raster. Read neighbours
+    # from the previous pass only, so a step cannot spread more than once.
+    rows = depth.copy()
+    np.maximum(rows[1:], depth[:-1], out=rows[1:])
+    np.maximum(rows[:-1], depth[1:], out=rows[:-1])
+    peak = rows.copy()
+    np.maximum(peak[:, 1:], rows[:, :-1], out=peak[:, 1:])
+    np.maximum(peak[:, :-1], rows[:, 1:], out=peak[:, :-1])
+    return peak
+
+
+def _edge_samples(observations, tree):
+    """Locate measured foreground edges even when their own camera is already covered."""
+    batches = []
+    count = 0
+    for depth, pose, *lens in observations:
+        # Use adjacent measured pixels as evidence of a depth break. Zero
+        # represents missing data and cannot serve as a distant surface.
+        edge = (depth > .1) & (depth < 2.1) & (_depth_maximum(depth) - depth > .055)
+        y, x = np.divmod(np.flatnonzero(edge), depth.shape[1])
+        if not len(x):
+            continue
+        origin = pose[:3, 3]
+        points = origin + _project(pose, lens, y, x) * depth[y, x, None]
+        points = points[points[:, 1] > origin[1] + .1]
+        count += len(points)
+        if count > 196608:
+            return None
+        if len(points):
+            batches.append((points, np.broadcast_to(origin, points.shape)))
+    if not batches:
+        return None
+    points, eyes = map(np.vstack, zip(*batches))
+    near = np.isfinite(tree.query(points, distance_upper_bound=.014)[0])
+    if not 0 < near.sum() <= 131072:
+        return None
+    return points[near], eyes[near]
+
+
+def _sightlines(mesh, centres, origins):
+    """An existing background must be visible beyond the proposed foreground."""
+    # Directions end at each centre, so t=1 is the proposed surface.
+    # Use a relative setback (5.5% of range), unlike the 55 mm break
+    # between neighbouring depth measurements in the source image.
+    # Nearby rays tend to traverse the same parts of the scene. Keep each
+    # face in the query and invert the spatial permutation before selection.
+    origins = np.asarray(origins)
+    order = cKDTree(centres).indices
+    targets = centres[order]
+    displaced = np.zeros(len(centres), bool)
+    missing = np.zeros(len(centres), int)
+    rays = np.empty((4, len(centres), 6), dtype='f4')
+    for start in range(0, len(origins), len(rays)):
+        eyes = origins[start:start + len(rays), None, :]
+        batch = rays[:len(eyes)]
+        batch[:, :, :3] = eyes
+        np.subtract(targets, eyes, out=batch[:, :, 3:])
+        hit, _ = sweep.cast(mesh, batch)
+        finite = np.isfinite(hit)
+        displaced |= (finite & (hit > 1.055)).any(axis=0)
+        missing += (~finite).sum(axis=0)
+    keep = np.empty_like(displaced)
+    keep[order] = displaced & (missing <= len(origins) // 16)
+    return keep
+
+
+def stitch_edges(groups, result, prefix, max_faces, support, observations):
+    """Connect observed edges that become visible from a different angle."""
+    import open3d as o3d
+    from open3d_parallax import _votes
+
+    v, f = result
+    budget = min(max_faces - len(f), 16384)
+    if (budget <= 0 or not 0 <= prefix < len(f) or len(f) - prefix > 250000
+            or not groups or not observations or sum(z.size for z, *_ in observations) > 21000000):
+        return result
+    origins = np.unique([pose[:3, 3] for _, pose, *_ in observations], axis=0)
+    if not 4 <= len(origins) <= 96:
+        return result
+    samples = _edge_samples(observations, cKDTree(v[f[prefix:]].mean(1)))
+    if samples is None:
+        return result
+    points, eyes = samples
+    votes, through = _votes(points, observations)
+    use = (votes >= 3) & (through <= 4)
+    points, eyes = points[use], eyes[use]
+    if not len(points):
+        return result
+    mesh = detail.scene(v, f)
+
+    def separation(samples):
+        packed = o3d.core.Tensor.from_numpy(np.ascontiguousarray(samples, 'f4'))
+        return mesh.compute_distance(packed, nthreads=detail.RAY_THREADS).numpy()
+
+    seeds = separation(points) > .00015
+    if not seeds.any():
+        return result
+    context = np.isfinite(cKDTree(points[seeds]).query(points, distance_upper_bound=.012)[0])
+    if context.sum() > 98304:
+        return result
+    faces = _connect(points[context], seeds[context], eyes[context])
+    if faces is None or len(faces) > 98304:
+        return result
+    centres = faces.mean(1)
+    votes, through = _votes(centres, observations)
+    keep = (votes >= 4) & (through <= 3)
+    if not keep.any():
+        return result
+    keep[keep] = separation(centres[keep]) > .0002
+    if not keep.any():
+        return result
+    faces = faces[keep][_sightlines(mesh, centres[keep], origins)]
+    if not 0 < len(faces) <= budget:
+        return result
+    faces = _clip_supported(mesh, faces, groups, support, points[seeds], extension=True)
+    if faces is None or not len(faces):
+        return result
+    proposal = sweep.extend(v, f, faces)
+    return proposal if len(proposal[0]) <= 750000 else result

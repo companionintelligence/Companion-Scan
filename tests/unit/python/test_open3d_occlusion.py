@@ -307,3 +307,62 @@ class OcclusionTests(unittest.TestCase):
         np.testing.assert_array_equal(residuals[0][1], [0, 1])
         np.testing.assert_array_equal(residuals[0][2], [3, 0])
         np.testing.assert_array_equal(sampled[1], [False, True, True, False])
+
+    def test_edge_neighbourhood_matches_clipped_window(self):
+        rng = np.random.default_rng(92)
+        for shape in ((1, 1), (1, 6), (6, 1), (5, 9), (254, 212)):
+            depth = rng.integers(0, 5000, size=shape) * .001
+            expected = occlusion.maximum_filter(depth, 3)
+            np.testing.assert_array_equal(occlusion._depth_maximum(depth), expected)
+
+    def test_ordered_sightlines_preserve_face_order_and_misses(self):
+        mesh = occlusion.detail.scene(*self.original)
+        rng = np.random.default_rng(21)
+        centres = rng.uniform([-.06, .96, -.06], [.06, 1.1, .06], (127, 3)).astype('f4')
+        centres[::7] = centres[0]
+        eyes = rng.uniform(-.12, .12, (19, 3))
+        hits = []
+        for eye in eyes:
+            rays = np.column_stack((np.broadcast_to(eye, centres.shape), centres - eye))
+            hits.append(occlusion.sweep.cast(mesh, rays)[0])
+        hits = np.asarray(hits)
+        finite = np.isfinite(hits)
+        expected = ((hits > 1.055) & finite).any(0) & ((~finite).sum(0) <= len(eyes) // 16)
+        self.assertTrue(expected.any() and not expected.all())
+        np.testing.assert_array_equal(occlusion._sightlines(mesh, centres, eyes), expected)
+
+    def test_edges_use_only_the_nearer_side_of_a_measured_depth_break(self):
+        view = self.view(1.)
+        tree = cKDTree([[0., 1., 0.]])
+        for other in (0., 1., 1.04):
+            view[0][:, 4:] = other
+            self.assertIsNone(occlusion._edge_samples([view], tree))
+        view[0][:, 4:] = 1.2
+        self.assertIsNone(occlusion._edge_samples([view], self.support))
+        points, eyes = occlusion._edge_samples([view], tree)
+        self.assertEqual(len(points), 6)
+        np.testing.assert_allclose(points[:, 0], -.002)
+        np.testing.assert_allclose(points[:, 1], 1.)
+        np.testing.assert_array_equal(eyes, np.zeros_like(points))
+
+    def test_edge_stitch_needs_budget_measurements_and_distinct_eyes(self):
+        view = self.view(1.)
+        for count, prefix, limit in ((0, 1, 50000), (4, 1, 50000), (4, -1, 50000),
+                                     (4, 3, 50000), (4, 1, len(self.f))):
+            self.assertIs(occlusion.stitch_edges([('test', [])], self.original, prefix, limit,
+                                                 self.support, [view] * count), self.original)
+
+    def test_hole_or_nearby_wall_is_not_a_displaced_background(self):
+        mesh = occlusion.detail.scene(*self.original)
+        eyes = np.array([[.01, 0, 0], [-.01, 0, 0], [0, 0, .01], [0, 0, -.01]])
+        centres = np.array([[0, 1., 0], [0, 1.11, 0], [0, 1.16, 0], [.5, 1., 0]])
+        np.testing.assert_array_equal(occlusion._sightlines(mesh, centres, eyes),
+                                      [True, False, False, False])
+
+    def test_backdrop_gap_scales_with_range_at_a_fixed_metric_offset(self):
+        # Both centres are 40 mm in front of the same wall. At the farther
+        # eye the gap represents less than 5.5 percent of the centre range.
+        mesh = occlusion.detail.scene(*self.original)
+        centres = np.array([[0., 1.08, 0.]])
+        for y, expected in ((0., False), (.58, True)):
+            self.assertEqual(occlusion._sightlines(mesh, centres, [[0., y, 0.]])[0], expected)
