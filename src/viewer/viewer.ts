@@ -1332,10 +1332,13 @@ function initRenderer(): void {
   transformControls.addEventListener('dragging-changed', (event) => {
     isTransformDragging = !!(event as { value?: boolean }).value
     controls.enabled = !isTransformDragging
+    if (homeOn && !isTransformDragging) drawHomes()
   })
   transformControls.addEventListener('objectChange', () => {
     updateTransformReadout()
     updateWorldHud()
+    // A thing's stand-in in the solid home goes where the thing went, at the end of each step.
+    if (homeOn && !isTransformDragging) drawHomes()
   })
   // The editor moves things along the floor with arrows and a ring together (./floor-handles.ts).
   if (DESK_ON) {
@@ -7281,11 +7284,17 @@ async function renderObjectPicture(obj: THREE.Object3D): Promise<Blob | null> {
     applyLayerVisibility()
   }
   drawAs('solid')
+  // A solid home is drawn from a plan. The shot is of what was scanned, which the home stands in for.
+  const instead = homeInstead
+  if (instead.size > 0) {
+    homeInstead = new Set()
+    applyLayerVisibility()
+  }
   // The gizmo is not part of the object, the street map is not of the room, and nothing the editor draws for the objects
   // and the room is scanned. They are hidden for the shot only: the canvas is read in the same task as the render, before
   // it is shown.
   const roots = [...loadedScans.values()].filter((loaded) => loaded.loaded).map((loaded) => loaded.root)
-  const aside = [transformControls?.getHelper(), scene.getObjectByName('Map plane')].filter((node) => node !== undefined)
+  const aside = [transformControls?.getHelper(), scene.getObjectByName('Map plane'), ...[...solidHomes.values()].map(({ group }) => group ?? undefined)].filter((node) => node !== undefined)
   const hidden = [...aside, ...pictureHiddenNodes(roots)]
   const wasVisible = hidden.map((node) => node.visible)
   for (const node of hidden) node.visible = false
@@ -7298,6 +7307,10 @@ async function renderObjectPicture(obj: THREE.Object3D): Promise<Blob | null> {
   } finally {
     hidden.forEach((node, index) => { node.visible = wasVisible[index]! })
     drawAs(look)
+    if (instead.size > 0) {
+      homeInstead = instead
+      applyLayerVisibility()
+    }
   }
   if (!dataUrl) return null
   try {
@@ -8245,7 +8258,9 @@ function applyLayerVisibility(): void {
     // Dots hide the outlines behind them. A scan with nothing to outline keeps its dots.
     const dots = editor.mode !== 'wireframe' || !hasOutlines(loaded)
     // A solid home stands in for what a scan draws of the room, and the walk through it would cross its walls.
-    const homeHides = homeInstead.has(scanId)
+    // A scan being lined up is what the person moves, so it is drawn unless the home is drawn on it.
+    const moving = doing?.kind === 'lineup' && doing.scanId === scanId && !solidHomes.get(scanId)?.group
+    const homeHides = homeInstead.has(scanId) && !moving
     for (const [type, nodes] of loaded.layerNodes) {
       for (const node of nodes) {
         const visible = scanRendered(loaded) && globalLayerVisible[type]
@@ -9269,7 +9284,12 @@ document.querySelectorAll<HTMLButtonElement>('[data-workflow]').forEach((button)
 })
 
 document.getElementById('lingbot-map-points-toggle')?.addEventListener('change', (e) => {
-  setLingBotPointsVisible((e.target as HTMLInputElement).checked)
+  const on = (e.target as HTMLInputElement).checked
+  setLingBotPointsVisible(on)
+  // The model's dots take the solid home's place, as a look picked in Show does.
+  if (!on || !homeOn || !shownScans().some((scan) => lingbotOverlays.get(scan.scanId)?.manifest.status === 'ok')) return
+  lookAsked = 'model'
+  drawLook('model')
 })
 document.getElementById('lingbot-map-path-toggle')?.addEventListener('change', (e) => {
   setLingBotPathVisible((e.target as HTMLInputElement).checked)
@@ -9282,6 +9302,7 @@ document.getElementById('splat-layer-toggle')?.addEventListener('change', (e) =>
   setScanSplatVisible(on)
   if (!on) photoRealAlone = false
   if (on && before !== 'photoReal') lookBeforeSplat = before
+  if (on && shownScans().some((scan) => scanSplatLayers.get(scan.scanId)?.loaded)) homeOn = false
   // A splat that is drawn is Show's Photo-real: the outlines or dots give way to it, and come back once it is hidden. A
   // splat that isn't there leaves the look alone.
   if (lookNow() === before) {
@@ -9588,7 +9609,7 @@ const plannedScans = (): PlanScan[] => plannedRooms().map(({ id }) => planOf(id)
 /** Show has the rooms as a solid home. */
 let homeOn = false
 /** Each room's, by the scan it stands on. `of` is what it was worked out from and `group` is there while it is drawn. */
-const solidHomes = new Map<string, { of: string; home: SolidHome | null; nodes: Map<string, THREE.Object3D>; group: THREE.Group | null }>()
+const solidHomes = new Map<string, { of: string; plan: PlanFileData | null; home: SolidHome | null; nodes: Map<string, THREE.Object3D>; group: THREE.Group | null }>()
 /** The ground grid's depth under the floor of a solid home: clear of its slab. */
 const UNDER_HOME_M = 0.15
 /** The scans a solid home stands in for. */
@@ -9608,16 +9629,19 @@ function solidHomeOf(id: string, on: readonly string[]): SolidHome | null {
   const found = on.flatMap((other) => thingsSeen(thingNodes(loadedScans.get(other)!.root), root))
   const of = JSON.stringify([root.uuid, file?.loading ?? null, found.map(({ thing }) => thing)])
   const before = solidHomes.get(id)
-  if (before?.of === of) return before.home
+  // Each read of a plan file is another object, so a plan worked out again is told from the one before.
+  const plan = file?.plan ?? null
+  if (before?.of === of && before.plan === plan) return before.home
   if (before?.group) releaseSolidHome(before.group)
-  const home = solidHome(homeInput(scanMapData(root), file?.plan ?? null), found.map(({ thing }) => thing))
-  solidHomes.set(id, { of, home, nodes: new Map(found.map(({ thing, node }) => [thing.key, node])), group: null })
+  const home = solidHome(homeInput(scanMapData(root), plan), found.map(({ thing }) => thing))
+  solidHomes.set(id, { of, plan, home, nodes: new Map(found.map(({ thing, node }) => [thing.key, node])), group: null })
   return home
 }
 
 /** Draws the rooms' solid homes, or takes them away, and hides what they stand in for. Called when what is shown changed. */
 function drawHomes(): void {
   const instead = new Set<string>()
+  const standing = new Set<string>()
   let drawn = false
   for (const { id, on, scanIds } of homeOn ? plannedRooms() : []) {
     const home = solidHomeOf(id, on)
@@ -9627,10 +9651,11 @@ function drawHomes(): void {
       loadedScans.get(id)!.root.add(entry.group = solidHomeGroup(home, entry.nodes))
       drawn = true
     }
+    standing.add(id)
     for (const scanId of scanIds) instead.add(scanId)
   }
   for (const [id, entry] of solidHomes) {
-    if (!entry.group || instead.has(id)) continue
+    if (!entry.group || standing.has(id)) continue
     releaseSolidHome(entry.group)
     entry.group = null
   }
@@ -9647,7 +9672,7 @@ function drawHomes(): void {
 /** What the rooms' solid homes are made of, for Show. Null when none of them has walls. */
 function homeWords(): string | null {
   // A plan file says how high the ceiling is and which doorway has no door, and has the walls of a scan that came with none.
-  void ensureFloorPlanFiles(plannedRooms().map(({ id }) => id))
+  void ensureFloorPlanFiles(plannedRooms().flatMap(({ on }) => on))
   const homes = plannedRooms().flatMap(({ id, on }) => solidHomeOf(id, on) ?? [])
   return homes.length > 0 ? solidHomeText(homes) : null
 }
@@ -13088,6 +13113,7 @@ function startLineUp(scanId: string, visitReference?: string): void {
   if (visitReference) doing.visitReference = visitReference
   setPlan(true, false)
   stitch.setSeeThrough(scanId, true)
+  if (homeOn) applyLayerVisibility()
   floorHandles.show()
   moveMode?.enter('translate')
   closeSheets()
@@ -13145,6 +13171,7 @@ function endMove(how: 'back' | 'leave'): void {
   if (ended.kind === 'lineup') {
     stitch?.setSeeThrough(ended.scanId, ended.ghost)
     setPlan(ended.plan)
+    if (homeOn) applyLayerVisibility()
   }
   drawPicked()
 }

@@ -707,6 +707,17 @@ test.describe('Plan, details and objects added by hand', () => {
     await expect(page.locator('#details-status')).toHaveText('There is no picture of this object to describe.')
     expect(state.infer, 'the stock proxy and the planes are not sent to be described').toHaveLength(0)
     await expect(page.locator('#details-fill-ai')).toBeEnabled()
+    // Nor is the solid home drawn from those planes.
+    await openShow(page)
+    await page.locator('[data-look="home"]').click()
+    await expect(page.locator('[data-look="home"]')).toHaveAttribute('aria-pressed', 'true')
+    await closeShow(page)
+    expect(await selectObject(page, CHAIR)).toBe(true)
+    await unfold(page, '#picked-thing', ['thing-more'])
+    await page.locator('#details-status').evaluate((status) => { status.textContent = '' })
+    await page.click('#details-fill-ai')
+    await expect(page.locator('#details-status')).toHaveText('There is no picture of this object to describe.')
+    expect(state.infer, 'the solid home is not sent to be described').toHaveLength(0)
     expect(errors, errors.join('\n')).toEqual([])
   })
 

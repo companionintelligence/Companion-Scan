@@ -75,6 +75,18 @@ export interface HomeInput {
 const range = (outline: readonly { y: number }[]): readonly [number, number] => [Math.min(...outline.map((p) => p.y)), Math.max(...outline.map((p) => p.y))]
 const middle = (values: readonly number[]): number => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!
 
+/** A ceiling is this far over the floor at least, and one this much over the lowest is a floor above. */
+const LEAST_CEILING_M = 1.8
+const SAME_STOREY_M = 1.2
+
+/** The height of this storey's ceiling: its lowest one, as no wall goes on past it, without a box round a pipe or a beam. */
+function ceilingOf(planes: ReadonlyArray<{ y: number, area: number }>, floorY: number | null): number | null {
+  const over = planes.filter(({ y }) => floorY === null || y - floorY >= LEAST_CEILING_M).sort((a, b) => a.y - b.y)
+  const storey = over.filter(({ y }) => y - over[0]!.y < SAME_STOREY_M)
+  const biggest = storey.reduce((most, { area }) => Math.max(most, area), 0)
+  return storey.find(({ area }) => area >= biggest / 4)?.y ?? null
+}
+
 /**
  * What a home is drawn from: the planes the scan came with, with a floor-plan file for what those lack, as `scanPlan` does
  * for the flat plan. A file in the point cloud's own frame, or not in metres, can't be used.
@@ -88,14 +100,18 @@ export function homeInput(data: ScanMapData, file: PlanFileData | null): HomeInp
   const walls = upright('wall')
   const openings = (['door', 'window'] as const).flatMap((kind) => upright(kind).map((opening) => ({ ...opening, kind })))
   const floors = data.planes.filter(({ kind, outline }) => kind === 'floor' && outline.length >= 3).map(({ outline }) => outline.map(planPointOf))
-  const ceilings = data.planes.filter(({ kind }) => kind === 'ceiling').map(({ outline }) => outline.reduce((sum, p) => sum + p.y, 0) / outline.length)
+  const floorY = data.floorY ?? usable?.floorY ?? null
+  const ceilings = data.planes.filter(({ kind, outline }) => kind === 'ceiling' && outline.length > 0).map(({ outline }) => ({
+    y: outline.reduce((sum, p) => sum + p.y, 0) / outline.length,
+    area: areaOf(outline.map(planPointOf).map(({ u, v }) => [u, v] as const)),
+  }))
   return {
     walls: walls.length > 0 || !usable ? walls : usable.walls.map(([a, b], i) => ({ a, b, heights: usable.wallHeights?.[i] ?? null })),
     // The file says which doorway has no door in it. The planes don't.
     openings: usable?.openings.length ? usable.openings : openings,
     floors: floors.length > 0 || !usable ? floors : usable.rooms,
-    floorY: data.floorY ?? usable?.floorY ?? null,
-    ceilingY: usable?.ceilingY ?? (ceilings.length > 0 ? middle(ceilings) : null),
+    floorY,
+    ceilingY: usable?.ceilingY ?? ceilingOf(ceilings, floorY),
   }
 }
 
@@ -115,7 +131,7 @@ interface FloorGrid {
   has(x: number, z: number): boolean
   /** The floor in as few rectangles as rows of squares make. */
   boxes(): Array<{ x: number, z: number, w: number, d: number }>
-  /** Squares filled in over the ones tracked, as a share of them all. */
+  /** Squares filled in over the ones tracked, as a share of them all. Those a wall stands on aren't counted. */
   filled: number
 }
 
@@ -155,6 +171,7 @@ function floorGrid(loops: ReadonlyArray<ReadonlyArray<readonly [number, number]>
   const tracked = cells.reduce((sum, on) => sum + on, 0)
   // Out to the walls: from each bit of wall, straight away from it on both sides, to the floor if it is near. Twice, as a
   // corner has floor beside it only once its two walls have.
+  const underWalls = new Set<number>()
   for (let pass = 0; pass < 2; pass++) {
     const fill: number[] = []
     for (const [x1, z1, x2, z2] of walls) {
@@ -171,6 +188,7 @@ function floorGrid(loops: ReadonlyArray<ReadonlyArray<readonly [number, number]>
               fill.push(...way)
               break
             }
+            if (off === 0) underWalls.add(index)
             way.push(index)
           }
         }
@@ -198,7 +216,7 @@ function floorGrid(loops: ReadonlyArray<ReadonlyArray<readonly [number, number]>
   const all = cells.reduce((sum, on) => sum + on, 0)
   return {
     has: (x, z) => { const index = at(x, z); return index >= 0 && cells[index] === 1 },
-    filled: 1 - tracked / all,
+    filled: 1 - (tracked + [...underWalls].filter((index) => cells[index]).length) / all,
     boxes() {
       const open = new Map<string, { from: number, to: number, row: number, rows: number }>()
       const done: Array<{ from: number, to: number, row: number, rows: number }> = []
@@ -258,13 +276,17 @@ const JAMB_M = 0.06
 
 type LaidOpening = { line: PlanWall } & Omit<HomeInput['openings'][number], 'a' | 'b'>
 
-function isOpening({ kind, line: [x1, z1, x2, z2], heights }: LaidOpening, floorY: number): boolean {
+/** Whether it is one of this storey: a scan can hold the stairs and what was seen up or down them. */
+function isOpening({ kind, line: [x1, z1, x2, z2], heights }: LaidOpening, floorY: number, height: number): boolean {
   const wide = Math.hypot(x2 - x1, z2 - z1)
-  const tall = heights ? heights[1] - heights[0] : Infinity
+  const tall = heights ? Math.min(heights[1], floorY + height) - Math.max(heights[0], floorY) : Infinity
   return kind === 'door'
     ? wide >= DOOR_WIDE_M[0] && wide <= DOOR_WIDE_M[1] && tall >= DOOR_TALL_M && (!heights || heights[0] - floorY <= DOOR_FROM_M)
     : wide >= WINDOW_WIDE_M && tall >= WINDOW_TALL_M
 }
+
+const inTiles = (line: PlanWall): PlanWall => line.map((n) => n / FOOTPRINT_TILE_M) as unknown as PlanWall
+const lengthOf = ([x1, z1, x2, z2]: PlanWall): number => Math.hypot(x2 - x1, z2 - z1)
 
 /** A wall goes on through a door this near its line and its end. */
 const DOOR_LINE_M = 0.25
@@ -273,7 +295,7 @@ const DOOR_GAP_M = 0.8
 /**
  * The walls with the bits only their openings show. A phone finds no wall where there is glass or a way through, so a window
  * is often in a gap. A window is in a wall by what it is. A door counts where a wall runs up to it: one that stood open was
- * seen as its leaf, out in the room.
+ * seen as its leaf, out in the room. One that lies in a wall already adds nothing.
  */
 function withOpenings(walls: readonly PlanWall[], openings: readonly LaidOpening[]): PlanWall[] {
   const runsTo = ([x1, z1, x2, z2]: PlanWall): boolean => {
@@ -286,13 +308,17 @@ function withOpenings(walls: readonly PlanWall[], openings: readonly LaidOpening
       return Math.max(off(x1, z1), off(x2, z2)) <= DOOR_LINE_M + width * 0.1 && along[0]! <= length + DOOR_GAP_M && along[1]! >= -DOOR_GAP_M
     })
   }
-  return [...walls, ...openings.filter(({ kind, line }) => kind === 'window' || runsTo(line)).map(({ line }) => line)]
+  const tiled = walls.map(inTiles)
+  const inWall = (line: PlanWall): boolean => {
+    const fitted = openingInWall(inTiles(line), tiled)
+    return fitted !== null && lengthOf(fitted) >= lengthOf(inTiles(line)) * 0.9
+  }
+  return [...walls, ...openings.filter(({ kind, line }) => !inWall(line) && (kind === 'window' || runsTo(line))).map(({ line }) => line)]
 }
 
 /** The openings of each wall, along it and up from the floor. Two that run into each other are one: the door, or the two together. */
 function holesIn(walls: readonly PlanWall[], openings: readonly LaidOpening[], floorY: number, height: number): Hole[][] {
   const holes: Hole[][] = walls.map(() => [])
-  const inTiles = (line: PlanWall): PlanWall => line.map((n) => n / FOOTPRINT_TILE_M) as unknown as PlanWall
   const tiled = walls.map(inTiles)
   for (const { kind, line, heights, doorless } of openings) {
     const fitted = openingInWall(inTiles(line), tiled)
@@ -450,7 +476,9 @@ function standThing(thing: SeenThing, turn: number, floorY: number, height: numb
   if (thing.box) {
     const [w, h, d] = thing.box.size
     if (![w, h, d].every((side) => side > 0.01 && side <= MAX_THING_M)) return null
-    const own = thing.box.turn - turn
+    // On another floor.
+    if (up + h / 2 <= 0.05 || up - h / 2 >= height) return null
+    const own = thing.box.turn + turn
     // A box says nothing of its front. What stands at a wall has its back to the nearest; a bed has its head there.
     const quarter = Math.PI / 2
     const ways = [0, 1, 2, 3].map((i) => ({ turn: own + i * quarter, size: (i % 2 ? [d, h, w] : [w, h, d]) as Size }))
@@ -485,12 +513,16 @@ function standThing(thing: SeenThing, turn: number, floorY: number, height: numb
     stood.x = near.x + near.ux * along + nx * out
     stood.z = near.z + near.uz * along + nz * out
     stood.turn = Math.atan2(nx, nz)
-  } else if (near) {
-    // Out of the wall it was seen at, on the side it was seen on.
-    const inside = WALL_M / 2 + Math.abs(near.uz) * size[0] / 2 + Math.abs(near.ux) * size[2] / 2 - near.off
-    if (inside > 0) {
-      stood.x -= near.uz * near.side * inside
-      stood.z += near.ux * near.side * inside
+  } else {
+    // Out of every wall it was seen at, on the side it was seen on.
+    for (const wall of walls) {
+      const by = nearestWall(at.x, at.z, [wall])
+      if (!by) continue
+      const off = ((stood.z - by.z) * by.ux - (stood.x - by.x) * by.uz) * by.side
+      const inside = WALL_M / 2 + Math.abs(by.uz) * size[0] / 2 + Math.abs(by.ux) * size[2] / 2 - off
+      if (inside <= 0) continue
+      stood.x -= by.uz * by.side * inside
+      stood.z += by.ux * by.side * inside
     }
   }
   return stood
@@ -534,7 +566,7 @@ export function solidHome(input: HomeInput, things: readonly SeenThing[] = []): 
   const spot = ({ u, v }: PlanPoint): readonly [number, number] => { const at = turned(u, -v, turn); return [at.x, at.z] }
   const square = ({ a, b }: { a: PlanPoint, b: PlanPoint }): PlanWall => [...spot(a), ...spot(b)]
   const scaled = (wall: PlanWall, by: number): PlanWall => wall.map((n) => n * by) as unknown as PlanWall
-  const openings = input.openings.map(({ a, b, ...rest }) => ({ ...rest, line: square({ a, b }) })).filter((opening) => isOpening(opening, floorY))
+  const openings = input.openings.map(({ a, b, ...rest }) => ({ ...rest, line: square({ a, b }) })).filter((opening) => isOpening(opening, floorY, height))
   const tidy = tidyWalls(withOpenings(standing.map(square), openings).map((wall) => scaled(wall, 1 / FOOTPRINT_TILE_M))).map((wall) => scaled(wall, FOOTPRINT_TILE_M))
   const floor = floorGrid(input.floors.map((loop) => loop.map(spot)), tidy)
   const walls = tidy.map((wall) => cutToFloor(wall, floor)).filter((wall) => wall !== null)

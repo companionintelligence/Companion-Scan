@@ -173,10 +173,10 @@ const RECIPES: Record<ThingKind, Recipe> = {
   block: { boxes: (size) => [part(size, 'main', 0, 1, 0, 1, 0, 1)] },
 }
 
-/** The first that matches, so a coffee table is low and an armchair is no chair. */
+/** Matched at the end of a name, which is what the thing is: a table lamp is a lamp. The first that matches, so a coffee table is low. */
 const WORDS: ReadonlyArray<readonly [RegExp, ThingKind]> = [
   [/\b(armchair|recliner|lounge chair|easy chair)\b/, 'armchair'],
-  [/\b(sofa|couch|loveseat|settee|sectional|futon)\b/, 'sofa'],
+  [/\b(sofa|couch|loveseat|settee|sectional|futon|sofa bed)\b/, 'sofa'],
   [/\b(coffee|side|end|low) table\b|\b(ottoman|nightstand|bedside table|footstool)\b/, 'lowTable'],
   [/\b(chair|stool|bench)\b/, 'chair'],
   [/\b(bed|crib|cot|mattress)\b/, 'bed'],
@@ -188,7 +188,7 @@ const WORDS: ReadonlyArray<readonly [RegExp, ThingKind]> = [
   [/\b(washer|dryer|washerdryer|washing machine|dishwasher)\b/, 'washer'],
   [/\b(counter|countertop|kitchen island|island|worktop)\b/, 'counter'],
   [/\b(shelf|shelves|shelving|bookcase|bookshelf|rack)\b/, 'shelf'],
-  [/\b(cabinet|cupboard|dresser|drawers?|sideboard|storage|credenza|console|tv stand|buffet|vanity)\b/, 'cabinet'],
+  [/\b(cabinet|cupboard|dresser|drawers?|sideboard|storage|credenza|console table|media console|tv stand|buffet|vanity)\b/, 'cabinet'],
   [/\b(tv|television|monitor|screen)\b/, 'tv'],
   [/\btoilet\b/, 'toilet'],
   [/\b(sink|basin)\b/, 'sink'],
@@ -203,7 +203,9 @@ const ROOM_WORDS = /\b(wall|floor|ceiling|door|doorway|window|opening|baseboard|
 /** What stands in for a thing called this. Null for what none does: part of the room or, when it wasn't measured, a small thing. */
 export function thingKind(label: string, measured: boolean): ThingKind | null {
   const word = label.toLowerCase().replace(/[_-]+/g, ' ').trim()
-  const kind = WORDS.find(([is]) => is.test(word))?.[1]
+  const noun = word.replace(/\(.*?\)/g, ' ').replace(/\bchest of drawers\b/, 'dresser').split(/ (?:with|of|in|on|under|by|for) /)[0]!
+    .replace(/( units?|[\s#\d.,:]+)+$/, '').trim()
+  const kind = WORDS.find(([is]) => new RegExp(`(?:${is.source})$`).test(noun))?.[1]
   if (kind) return measured || RECIPES[kind].usual ? kind : null
   return measured && word && !ROOM_WORDS.test(word) ? 'block' : null
 }
