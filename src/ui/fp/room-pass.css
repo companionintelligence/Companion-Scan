@@ -1,0 +1,37 @@
+.fp-room-pass:not([hidden]) {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 0;
+  border-block: 1px solid var(--border);
+}
+.fp-room-pass [role='img'] {
+  display: grid;
+  grid-template-columns: repeat(3, 18px);
+  gap: 2px;
+}
+.fp-room-pass [data-angles] {
+  background: #ffc879;
+  color: #09202d;
+  font: 700 14px/18px system-ui;
+  border-radius: 3px;
+  text-align: center;
+}
+.fp-room-pass [data-angles='1'] { background: #acc7db; }
+.fp-room-pass [data-angles='2'] { background: #83e4c3; }
+.fp-room-pass > :last-child {
+  grid-column: 1 / -1;
+  color: var(--muted-foreground);
+}
+
+/* The generic history action is a 36px overlay button. The map sits on a
+   light or dark sheet, and both export actions must stay readable. */
+.page-scan .fp-checkpoint button.ci-inline-btn {
+  min-height: 44px;
+  justify-content: center;
+  white-space: normal;
+  background: var(--secondary);
+  color: var(--foreground);
+  border-color: var(--border);
+}
