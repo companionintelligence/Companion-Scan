@@ -18,6 +18,19 @@ except ModuleNotFoundError as exc:
 
 @unittest.skipIf(geometry is None, "Run with scripts/requirements-open3d.txt")
 class SurfaceCorrection(unittest.TestCase):
+    def test_compaction_keeps_sorted_vertices_and_corner_order(self):
+        rng = np.random.default_rng(420)
+        for count, size in [(0, 0), (2, 5), (117, 4), (229, 219), (10000, 24000)]:
+            for dtype in ('i4', 'u4', 'i8'):
+                faces = rng.integers(0, max(1, count), (size, 3), dtype=dtype)[:, ::-1]
+                if count > 2:
+                    faces[faces % 5 == 0] = count - 1
+                used, new = geometry.vertex_indices(count, faces)
+                ref, ids = np.unique(faces.ravel(), return_inverse=True)
+                np.testing.assert_array_equal(used, ref)
+                np.testing.assert_array_equal(new, ids.reshape(faces.shape))
+                np.testing.assert_array_equal(used[new], faces)
+
     def test_half_cell_limit_and_triangle_collapse(self):
         points = np.array(
             [
