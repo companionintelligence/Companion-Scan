@@ -7,7 +7,11 @@ Use a phone to record the room and a private computer with a supported GPU to tr
 1. Choose **More ways to scan → Whole home** on the phone. Use one lens and steady lighting. Move sideways in a slow arc, keeping a fixed corner or cabinet seam visible. Pause if someone crosses the view. Avoid collecting the same view while turning in place.
 2. For a kitchen, walk along the counter in both directions. Overlap the views at the sink, stove and door frame. Include high and low angles and clear views of floor edges. Watch for dark or washed-out tiles in **Last photo**. Aim for 40–70 distinct photographs. Each part needs at least eight usable training views plus ten check views.
 3. Finish with **ten different views of those same surfaces**. Take a short return pass at a slightly different height. End before leaving the room. The last ten images in the sequence are reserved before the solver runs. A tracking break, new room or new export part starts another sequence.
-4. Choose **Export private room photos** on the map or in local history. Transfer the original ZIP privately to the training computer. The ZIP can contain personal photographs and poses in plaintext. Keep it outside synced folders and source repositories. See the [capture guide](whole-home-capture.md) for recovery and retention limits.
+4. For manual transfer, choose **Export private room photos** on the map or in local history. Transfer the original ZIP privately to the training computer. The ZIP can contain personal photographs and poses in plaintext. Keep it outside synced folders and source repositories. See the [capture guide](whole-home-capture.md) for recovery and retention limits.
+
+## Send one room directly
+
+To skip moving ZIP files by hand, [pair your GPU computer](phone-gpu.md). For one uninterrupted local room, choose **Train on my GPU** in the map or History, check the track, number of private photos and computer address, then choose **Send and train**. After acceptance you can close the panel. Use **Open from my GPU** in [Room proposal](https://scan.ci.computer/room-proposal) with the same private code to reconnect on another device during the receiver session. For the manual workflow, use the ZIP from step 4. [Transfer and reconnect tests](../../tests/mock-phone-gpu.spec.ts) and [retry and scope tests](../../tests/unit/node/phone_gpu.test.ts)
 
 ## Train on the computer
 
