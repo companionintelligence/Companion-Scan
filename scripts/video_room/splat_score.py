@@ -158,13 +158,64 @@ def _project(model, K, R, t, width, height):
     hi = np.floor(np.clip(xy+radius, -1, size-1)).astype(np.int64)
     spans = hi-lo+1
     areas = np.prod(spans, axis=1)
-    _require(areas.sum() <= MAX_WORK)
     keep = areas > 0
     c = cov[keep]
     det = c[:, 0, 0]*c[:, 1, 1] - c[:, 1, 0]**2
     _require(np.all(det > 0))
     conic = np.column_stack((c[:, 1, 1], -2*c[:, 0, 1], c[:, 0, 0]))/(2*det[:, None])
-    return ids[keep], xy[keep], conic, lo[keep], spans[keep, 0], areas[keep]
+    return ids[keep], xy[keep], conic, lo[keep], spans[keep], areas[keep], c[:, 1, 1]
+
+
+def _batches(counts, size):
+    """Yield consecutive groups with at most one item's spill into the next bin."""
+    ends = np.cumsum(counts)
+    for batch in np.split(np.arange(len(counts)), np.flatnonzero(np.diff(ends//size))+1):
+        if len(batch):
+            yield batch
+
+
+def _repeat(batch, counts):
+    """Expand a consecutive batch and return the offset inside each item."""
+    lengths = counts[batch]
+    indices = np.repeat(batch, lengths)
+    return indices, np.arange(len(indices))-np.repeat(np.cumsum(lengths)-lengths, lengths)
+
+
+def _pixels(xy, conic, lo, spans, areas, variance_y, opacity):
+    if areas.sum() <= MAX_WORK:
+        for batch in _batches(areas, BATCH):
+            i, offset = _repeat(batch, areas)
+            yield i, lo[i, 0]+offset%spans[i, 0], lo[i, 1]+offset//spans[i, 0]
+        return
+
+    # The bounding boxes of thin, tilted splats can be mostly empty. For each
+    # scanline solve A*dx² + B*dy*dx + C*dy² <= log(255*opacity). The residual
+    # after completing the square is dy²/(2*variance_y). Pad the roots slightly
+    # and keep the original per-pixel alpha test as the final authority.
+    heights = spans[:, 1]
+    remaining = MAX_WORK - int(heights.sum())
+    _require(remaining >= 0)
+    cutoff = np.log(255*opacity)
+    for group in _batches(heights, 65536):
+        i, row = _repeat(group, heights)
+        y = lo[i, 1]+row
+        dy = y-xy[i, 1]
+        a = conic[i, 0]
+        mid = xy[i, 0] - conic[i, 1]*dy/(2*a)
+        width2 = (cutoff[i] - .5*dy**2/variance_y[i])/a
+        radius = np.sqrt(np.maximum(0, width2)) + 1.e-5
+        left = lo[i, 0]
+        right = left+spans[i, 0]-1
+        start = np.clip(np.ceil(mid-radius), left, right+1).astype(np.int64)
+        end = np.clip(np.floor(mid+radius), left-1, right).astype(np.int64)
+        lengths = np.maximum(0, end-start+1)
+        remaining -= int(lengths.sum())
+        _require(remaining >= 0)
+        for batch in _batches(lengths, BATCH):
+            line, offset = _repeat(batch, lengths)
+            if len(line):
+                yield i[line], start[line]+offset, y[line]
+
 
 
 def _camera(K, R, t):
@@ -181,21 +232,12 @@ def render(model, K, R, t, width, height):
     """Return RGB uint8 and accumulated opacity, in OpenCV pixel coordinates."""
     _require(0 < width <= MAX_EDGE and 0 < height <= MAX_EDGE)
     K, R, t = _camera(K, R, t)
-    ids, xy, conic, lo, widths, areas = _project(model, K, R, t, width, height)
+    ids, xy, conic, lo, spans, areas, variance_y = _project(model, K, R, t, width, height)
     colours = _colours(model, ids, model.centres[ids] + t@R)
     opacity = model.opacity[ids]
     rgb = np.zeros((width*height, 3))
     transmission = np.ones(width*height)
-    ends = np.cumsum(areas)
-    cuts = np.flatnonzero(np.diff(ends//BATCH))+1
-    for batch in np.split(np.arange(len(ids)), cuts):
-        if not len(batch):
-            continue
-        # Generate each clipped bounding box without allocating a splat × image array.
-        i = np.repeat(batch, areas[batch])
-        offset = np.arange(len(i)) + ends[batch[0]]-areas[batch[0]] - (ends[i]-areas[i])
-        x = lo[i, 0]+offset%widths[i]
-        y = lo[i, 1]+offset//widths[i]
+    for i, x, y in _pixels(xy, conic, lo, spans, areas, variance_y, opacity):
         dx, dy = x-xy[i, 0], y-xy[i, 1]
         sigma = conic[i, 0]*dx**2 + conic[i, 1]*dx*dy + conic[i, 2]*dy**2
         a = np.minimum(.999, opacity[i]*np.exp(-np.maximum(0, sigma)))
