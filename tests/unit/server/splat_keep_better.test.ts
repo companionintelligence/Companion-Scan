@@ -4,10 +4,10 @@
  */
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkPhotoIds, holdOutSamePhotos, keptCheckPhotos, shownAlready, stagedTrain, stageOther } from '../../../server/splat/splat_candidate.ts'
+import { checkPhotoIds, endSwap, finishedSinceShown, holdOutSamePhotos, keptCheckPhotos, shownAlready, stagedTrain, stageOther } from '../../../server/splat/splat_candidate.ts'
 import { holdsOut, photoCheckOf } from '../../../server/splat/splat_holdout.ts'
 import { referenceScene } from '../../../server/unsplat/capture.ts'
 
@@ -104,6 +104,49 @@ test('a swap names the build it is for: done already it is not done twice, and a
   assert.ok(await shownAlready(dir, 'walk', second))
   assert.equal(await stageOther(dir, 'walk', join(dir, 'staged'), second), null)
   assert.ok(await stageOther(dir, 'walk', join(dir, 'staged'), first))
+})
+
+test('a swap leaves a manifest no older than its splat, and only small copies made since count as its own', async (t) => {
+  const { dir, build, back } = await folder(t)
+  await build('first', fit(22))
+  await build('second', fit(26))
+  const changed = async (suffix: string) => (await stat(join(dir, 'walk' + suffix))).mtimeMs
+  const finish = join(dir, 'walk.splat-finish.manifest.json')
+  await writeFile(finish, '{}')
+  await utimes(finish, new Date(Date.now() - 5000), new Date(Date.now() - 5000))
+  await back()
+  assert.ok(await changed('.splat-train.manifest.json') >= await changed('.splat.ply'))
+  assert.equal(await finishedSinceShown(dir, 'walk'), false)
+  await utimes(finish, new Date(Date.now() + 1000), new Date(Date.now() + 1000))
+  assert.equal(await finishedSinceShown(dir, 'walk'), true)
+})
+
+test('a swap the server stopped in keeps the build it replaced, or offers none when that is gone', async (t) => {
+  const { dir, build, read } = await folder(t)
+  const named = (psnr: number, createdAt: string) => ({ ...fit(psnr), scanId: 's-walk', createdAt })
+  await build('first', named(22, '2026-01-01T00:00:00.000Z'))
+  await build('second', named(26, '2026-02-02T00:00:00.000Z'))
+  // Stopped with the first live again, and the second only under its rollback name.
+  const stop = async (rollback: boolean) => {
+    if (rollback) {
+      const held = join(dir, '.fit-x', 'previous-y')
+      await mkdir(held, { recursive: true })
+      for (const ext of ['.splat.ply', '.splat-train.manifest.json']) await copyFile(join(dir, 'walk' + ext), join(held, 'file' + ext))
+    }
+    await copyFile(join(dir, 'walk.splat-other.ply'), join(dir, 'walk.splat.ply'))
+    await copyFile(join(dir, 'walk.splat-other.manifest.json'), join(dir, 'walk.splat-train.manifest.json'))
+  }
+  await stop(true)
+  await endSwap(dir, 'walk')
+  assert.deepEqual([await read('.splat.ply'), await read('.splat-other.ply')], ['first', 'second'])
+  assert.equal((await readdir(dir)).some((name) => name.startsWith('.fit-')), false)
+  await endSwap(dir, 'walk')
+  assert.equal(await read('.splat-other.ply'), 'second')
+
+  await stop(false)
+  await endSwap(dir, 'walk')
+  assert.equal(await read('.splat.ply'), 'second')
+  assert.equal((await readdir(dir)).some((name) => name.includes('splat-other')), false)
 })
 
 test('a build nobody could compare is shown, and the scored one is kept beside it', async (t) => {

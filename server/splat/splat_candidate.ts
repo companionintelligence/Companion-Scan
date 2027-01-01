@@ -7,10 +7,10 @@
  */
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
-import { copyFile, link, lstat, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises'
+import { copyFile, link, lstat, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { buildOf, buildOutcomeText, compareFits, type SplatFit } from '../../src/shared/splat-compare.ts'
 
-type Fit = SplatFit & { sessionId?: string; evaluationSet?: string }
+type Fit = SplatFit & { sessionId?: string; scanId?: string; evaluationSet?: string }
 type Candidate = { status: string; manifest: Fit; compressedPlyPath?: string }
 
 /** What a scan's splat is called on disk, and the build kept beside it. Both go with the scan (main.ts SPLAT_ARTIFACT_MIME). */
@@ -72,6 +72,33 @@ export async function shownAlready<T extends Fit & Dated>(dir: string, base: str
   return live?.status === 'ok' && typeof build === 'string' && buildOf(live) === build && await regular(join(dir, base + PLY)) ? live : null
 }
 
+/** Whether the small copies splat-finish makes are of the build a scan shows: they were made after it landed. */
+export async function finishedSinceShown(dir: string, base: string): Promise<boolean> {
+  const [finished, shown] = await Promise.all(['.splat-finish.manifest.json', PLY].map((name) => stat(join(dir, base + name)).then(({ mtimeMs }) => mtimeMs, () => 0)))
+  return finished! > shown!
+}
+
+/**
+ * Ends a swap the server stopped in once the build asked for was live: that build is then also the one kept beside it, and
+ * the one it replaced is only under its rollback name. Puts that one beside it, or where it is gone offers none.
+ */
+export async function endSwap(dir: string, base: string): Promise<void> {
+  const [live, other] = await Promise.all([fitAt(join(dir, base + MANIFEST)), fitAt(join(dir, base + OTHER_MANIFEST))]) as Array<Fit & Dated | null>
+  if (!live || !other || buildOf(live) !== buildOf(other)) return
+  for (const folder of (await readdir(dir)).filter((name) => name.startsWith('.fit-'))) {
+    for (const previous of (await readdir(join(dir, folder)).catch(() => [])).filter((name) => name.startsWith('previous-'))) {
+      const stem = join(dir, folder, previous, 'file')
+      const old = await fitAt(stem + MANIFEST) as Fit & Dated | null
+      if (old?.status !== 'ok' || !live.scanId || old.scanId !== live.scanId || buildOf(old) === buildOf(live) || !await regular(stem + PLY)) continue
+      await keepOther(dir, base, stem + PLY, stem + MANIFEST)
+      await rm(join(dir, folder), { recursive: true, force: true })
+      return
+    }
+  }
+  await rm(join(dir, base + OTHER_MANIFEST), { force: true })
+  await rm(join(dir, base + OTHER_PLY), { force: true })
+}
+
 /** Puts the build kept beside the live one at `stem`, as a training would leave it. Null when there is none, or when it isn't the `build` asked for. */
 export async function stageOther<T extends Fit & Dated & { timing?: { elapsedMs?: number } }>(dir: string, base: string, stem: string, build?: unknown): Promise<T | null> {
   const other = await fitAt(join(dir, base + OTHER_MANIFEST)) as T | null
@@ -87,6 +114,8 @@ export async function stageOther<T extends Fit & Dated & { timing?: { elapsedMs?
   const landed = new Date(Date.now() - (timing?.elapsedMs ?? 0)).toISOString()
   const manifest = { ...other, trainedAt: buildOf(other), createdAt: landed } as T
   await writeFile(stem + MANIFEST, JSON.stringify(manifest, null, 2))
+  // A reader drops a manifest older than its splat, and the clock a write is stamped with can run behind this one.
+  await utimes(stem + MANIFEST, now, now)
   return manifest
 }
 

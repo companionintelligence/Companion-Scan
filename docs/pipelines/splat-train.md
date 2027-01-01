@@ -540,8 +540,9 @@ What happens with the scores (`server/splat/splat_candidate.ts`, `src/shared/spl
   8 px blocks), because trainers measure differently. This needs Brush's `--eval-save-to-disk` and at most 1,024 photos.
   A larger walk is scored and not compared.
 - **Which is kept.** The build that matches the shared photos better, by more than 0.25 dB or 0.005 SSIM. When the scores
-  disagree, there are fewer than three shared photos or one of the two was not scored, the new one. A build that failed its size and shape check never
-  replaces one that passed.
+  disagree, the new one. With fewer than three shared photos the whole run's scores decide, if both runs held out the very
+  same photos from the same positions at the same size. Otherwise, and when one of the two was not scored, the new one. A
+  build that failed its size and shape check never replaces one that passed.
 - **The other stays.** `<base>.splat-other.ply` and `<base>.splat-other.manifest.json` hold the one that is not shown,
   until the next build. `payload.useOther: true` swaps the two, and
   `payload.otherBuild` (when it was trained) says which is meant, so a swap that is started again doesn't swap back. It trains nothing and needs no photos. The scan's splat

@@ -328,7 +328,7 @@ import { mapEnabled, stageMapEstimate, readMapEstimate } from './room/mapanythin
 import { reconstructRoom, roomBuiltNote, roomFile, ROOM_SUFFIX } from './room/reconstruct.ts'
 import { currentReconstructionSource, reconstructionGrants, verifyReconstructionInput } from './world/reconstruction_grants.ts'
 import { createHash } from 'node:crypto'
-import { keptCheckPhotos, OTHER_MANIFEST, OTHER_PLY, shownAlready, stagedTrain, stageOther } from './splat/splat_candidate.ts'
+import { endSwap, finishedSinceShown, keptCheckPhotos, OTHER_MANIFEST, OTHER_PLY, shownAlready, stagedTrain, stageOther } from './splat/splat_candidate.ts'
 import { runSplatTrain, type SplatTrainResult } from './splat/splat_train.ts'
 import { runSpirulaTrain } from './splat/spirula_train.ts'
 import { runSplatKitTrain } from './splat/splatkit_train.ts'
@@ -8844,7 +8844,10 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
     const checkPhotos = useOther || photoCheck === false ? [] : await keptCheckPhotos(SCANS_DIR, base)
     type Trained = SplatTrainResult | Awaited<ReturnType<typeof runSpirulaTrain | typeof runSplatKitTrain>>
     const shown = useOther ? await shownAlready<SplatTrainResult['manifest']>(SCANS_DIR, base, payload?.['otherBuild']) : null
-    if (shown) await removeSplatDerivativesOfPreviousRun({ scansDir: SCANS_DIR, base, trainWroteCompressed: false })
+    if (shown) {
+      await endSwap(SCANS_DIR, base)
+      if (!await finishedSinceShown(SCANS_DIR, base)) await removeSplatDerivativesOfPreviousRun({ scansDir: SCANS_DIR, base, trainWroteCompressed: false })
+    }
     const result: Trained & { keptPrevious?: boolean; outcome?: string } = shown ? { status: 'ok', manifest: shown, gaussianCount: shown.gaussianCount, log: '', exitCode: 0 } : await stagedTrain<Trained>(SCANS_DIR, base, signal, async (stem) => {
       if (useOther) {
         const manifest = await stageOther<SplatTrainResult['manifest']>(SCANS_DIR, base, stem, payload?.['otherBuild'])
