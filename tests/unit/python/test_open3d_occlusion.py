@@ -196,3 +196,87 @@ class OcclusionTests(unittest.TestCase):
                                              self.support, [], pending)
                 self.assertIs(result, self.original)
                 self.assertEqual(build.call_args.args[-1], min(remaining, 32))
+
+    def test_recast_only_keeps_unresolved_foreground_and_its_neighbours(self):
+        from unittest.mock import patch
+        depth = np.array([[1., 1., 1., 1., 1., 0.]])
+        obs = [(depth, self.pose, 250, 250, 2.5, .5)]
+        layer = np.array([[[0., 1., 0.]] * 3])
+        residuals = []
+        with patch.object(occlusion.sweep, 'cast', return_value=(
+                np.array([1., 1.2, 1.15, np.inf, .5]), np.array([1, 1, 0, -1, 1]))):
+            occlusion._samples(None, layer, 1, obs, residuals=residuals)
+        self.assertEqual(len(residuals), 1)
+        np.testing.assert_array_equal(residuals[0][2], [1, 2])
+        near = cKDTree([[0., 1., 0.]])
+        with patch.object(occlusion.sweep, 'cast', return_value=(np.array([1., 1.2]), None)):
+            points, seeds, _ = occlusion._revisit_samples(None, obs, residuals, near)
+            np.testing.assert_array_equal(seeds, [False, True, False])
+            np.testing.assert_allclose(points[:, 0], [-.004, 0., .004])
+            far = cKDTree([[0., 1.2, 0.]])
+            self.assertIsNone(occlusion._revisit_samples(None, obs, residuals, far))
+        with patch.object(occlusion.sweep, 'cast', return_value=(np.array([1., np.inf]), None)):
+            self.assertIsNone(occlusion._revisit_samples(None, obs, residuals, near))
+
+    def test_revisit_needs_four_independent_views_and_budget(self):
+        # Four overlapping depth images of a flat foreground surface.
+        # Repeated frames from one position must not satisfy the vote.
+        z, pose, lens = np.ones((6, 16)), self.pose, (250, 250, 8, 3)
+        self.v[:, 1] = 1.08
+        def run(offsets, limit=500000):
+            observations, residuals, rows = [], [], []
+            with TemporaryDirectory() as folder:
+                for i, offset in enumerate(offsets):
+                    eye = pose.copy()
+                    eye[0, 3] = offset
+                    observations.append((z, eye, *lens))
+                    residuals.append((i, *np.nonzero(z)))
+                    rows.append((16, 6, *lens, eye))
+                    np.rint(z * 1000).astype('<u2').tofile(Path(folder) / f'{i}.u16')
+                return occlusion.revisit([(Path(folder), rows)], self.original, 1, limit,
+                                         self.support, observations, residuals)
+        offsets = [-.016, -.0055, .0055, .016]
+        self.assertIs(run([0.] * 5), self.original)
+        self.assertIs(run(offsets[:3]), self.original)
+        self.assertIs(run(offsets, len(self.f)), self.original)
+        self.assertIs(run(offsets, len(self.f) + 1), self.original)
+        v, f = run(offsets)
+        self.assertGreater(len(f), len(self.f))
+        np.testing.assert_array_equal(v[:len(self.v)], self.v)
+        np.testing.assert_array_equal(f[:len(self.f)], self.f)
+        np.testing.assert_allclose(v[f[len(self.f):], 1], 1.)
+
+    def test_revisit_overflow_discards_partial_camera_history(self):
+        from unittest.mock import patch
+        z = np.ones((257, 256))
+        layer = np.array([[[0., 1., 0.]] * 3])
+        residuals = []
+        def cast(mesh, rays):
+            return np.full(len(rays), 1.2), np.zeros(len(rays), int)
+        with patch.object(occlusion.sweep, 'cast', side_effect=cast):
+            occlusion._samples(None, layer, 1, [(row, self.pose, 2000, 2000, 128, 128)
+                                                 for row in (z[:1], z, z[:1])], residuals=residuals)
+        self.assertEqual(residuals, [])
+
+    def test_truncated_context_cannot_seed_a_partial_revisit(self):
+        from unittest.mock import patch
+        z = np.ones((257, 256))
+        layer = np.array([[[0., 1., 0.]] * 3])
+        residuals = []
+        def cast(mesh, rays):
+            # Fewer than 65536 residuals, but too many neighbours.
+            return np.where(np.arange(len(rays)) % 2, 1.2, 1.), np.ones(len(rays), int)
+        with patch.object(occlusion.sweep, 'cast', side_effect=cast):
+            data = [(z, self.pose, 2000, 2000, 128, 128)]
+            self.assertIsNone(occlusion._samples(None, layer, 1, data, residuals=residuals))
+        self.assertEqual(residuals, [])
+
+    def test_large_layer_prefilter_retains_exact_vertex_comparison(self):
+        face = self.v[self.f[:1]]
+        other = face.copy()
+        other[0, 1, 2] += .1
+        original = np.repeat(face, 32768, axis=0)
+        repeated = np.roll(face[:, ::-1], 1, axis=1).astype(float)
+        repeated[0, 0, 0] += 1e-10
+        patches = np.vstack((repeated, other, other[:, ::-1]))
+        np.testing.assert_array_equal(occlusion._novel(patches, original), other)

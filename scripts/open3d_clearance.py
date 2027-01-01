@@ -133,8 +133,8 @@ def trim(groups, proposal, start, end, max_faces, support, observations):
                                         np.vstack((origins, .5 * (origins + mid))))
     cut = np.zeros(len(cells), bool)
     # With no nearby surface evidence the boundary is unknown. Otherwise
-    # require the passing sightline to be three times closer to the centre.
-    cut[candidates] = np.isfinite(measured) & (measured > 3 * free)
+    # require the passing sightline to be within 40% of the nearest measured distance.
+    cut[candidates] = np.isfinite(measured) & (measured > 2.5 * free)
     cut[disputed] &= ~backstop
     # Only consider marginal cells already protected by independent
     # witnesses and a solid backdrop. Never enlarge the disputed band.

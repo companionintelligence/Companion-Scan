@@ -75,7 +75,7 @@ class CompletionTests(unittest.TestCase):
         groups = [('a', [0]), ('b', [0])]
         proposal, surface, filled, trimmed, sealed = [(self.points + i, self.faces) for i in range(5)]
 
-        def collect(*args, pending):
+        def collect(*args, pending, residuals):
             pending.append('measurements')
             return filled
 
@@ -96,6 +96,39 @@ class CompletionTests(unittest.TestCase):
                 self.assertIs(result, trimmed if loses_pixel else sealed)
                 self.assertIs(seal.call_args.args[1], trimmed)
                 self.assertEqual(seal.call_args.args[-1], 'measurements')
+
+    def test_revisit_preserves_the_last_verified_mask_in_every_camera(self):
+        groups = [('a', [0]), ('b', [0])]
+        proposal, surface, filled, trimmed, sealed, repaired = [
+            (self.points + i, self.faces) for i in range(6)]
+
+        def gather(*args, pending, residuals):
+            pending.append('gaps')
+            residuals.append('pixels')
+            return filled
+
+        def score(folder, frames, points, faces, *, coverage, masks, mesh):
+            stage = int(points[0, 0])
+            # The sealed mesh extends the surface in camera B. A second
+            # change may not trade that pixel for a new one elsewhere.
+            expanded = stage >= 4 and folder == 'b'
+            moved = expanded and stage == 5 and loses_pixel
+            mask = np.array([True, expanded and not moved, moved])
+            masks.append(mask)
+            coverage.append(int(mask.sum()))
+            return (int(mask.sum()), stage, 0)
+
+        with patch('open3d_parallax.refine', return_value=(surface, 1, [])), \
+             patch('open3d_occlusion.refine', side_effect=gather), \
+             patch('open3d_clearance.trim', return_value=trimmed), \
+             patch('open3d_occlusion.seal_gaps', return_value=sealed), \
+             patch('open3d_occlusion.revisit', return_value=repaired) as repair, \
+             patch.object(completion.detail, 'first_hits', side_effect=score):
+            for loses_pixel in (True, False):
+                result = completion.refine_return(groups, proposal, proposal, 50, self.support)
+                self.assertIs(result, sealed if loses_pixel else repaired)
+                self.assertIs(repair.call_args.args[1], sealed)
+                self.assertEqual(repair.call_args.args[-1], ['pixels'])
 
     def test_axes_follow_nearest_valid_measurements_only(self):
         frame = 5, 5, 100, 200, 2.5, 2.5, np.eye(4)

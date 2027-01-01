@@ -137,7 +137,7 @@ def _valid_groups(groups, before, after, *, preserve_samples=False, saved_before
 def refine_return(groups, original, proposal, max_faces, support):
     """Accept only a validated parallax mesh, then try to repair its silhouettes."""
     from open3d_parallax import refine
-    from open3d_occlusion import refine as foreground, seal_gaps
+    from open3d_occlusion import refine as foreground, revisit, seal_gaps
     from open3d_clearance import trim
 
     fitted = refine(groups, original, proposal, max_faces, support)
@@ -155,21 +155,29 @@ def refine_return(groups, original, proposal, max_faces, support):
     # Only provisional sweep faces may be cut. Preserve the accepted
     # foreground and trim as a separate fallback before filling gaps.
     start = len(original[1])
-    pending = []
-    filled = foreground(groups, surface, start, max_faces, support, observations, pending=pending)
+    pending, residuals = [], []
+    filled = foreground(groups, surface, start, max_faces, support, observations,
+                        pending=pending, residuals=residuals)
     trimmed = trim(groups, filled, start, end, max_faces, support, observations)
     for previous, candidate in ((filled, trimmed), (surface, filled)):
         if candidate is previous:
             continue
-        accepted = [] if pending else None
+        accepted = [] if pending or residuals else None
         if not _valid_groups(groups, surface, candidate, preserve_samples=True,
                              saved_before=measured, save_after=accepted):
             continue
         if pending:
             sealed = seal_gaps(groups, candidate, max_faces, support, observations, pending[0])
-            if sealed is not candidate and _valid_groups(groups, candidate, sealed, preserve_samples=True,
-                                                        saved_before=accepted):
-                return sealed
+            sealed_checks = []
+            if sealed is not candidate and _valid_groups(
+                    groups, candidate, sealed, preserve_samples=True,
+                    saved_before=accepted, save_after=sealed_checks):
+                candidate, accepted = sealed, sealed_checks
+        if residuals:
+            repaired = revisit(groups, candidate, start, max_faces, support, observations, residuals)
+            if repaired is not candidate and _valid_groups(
+                    groups, candidate, repaired, preserve_samples=True, saved_before=accepted):
+                return repaired
         return candidate
     return surface
 
