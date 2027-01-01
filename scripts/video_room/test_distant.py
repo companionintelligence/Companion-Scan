@@ -9,7 +9,7 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from . import distant, scenery, splat_score as score, train_splat as app
+from . import distant, pane_picker, scenery, splat_score as score, train_splat as app
 from .test_splat_score import write, gaussian, camera
 
 
@@ -77,7 +77,7 @@ class DirectionalTraining(unittest.TestCase):
         path = self.train/'panes.json'
         path.write_text(json.dumps(dict(calibration='a'*64)))
         with patch.object(app.panes, 'triangulate') as solve, \
-                patch('scripts.video_room.pane_picker.calibration', return_value='b'*64):
+                patch.object(pane_picker, 'calibration', return_value='b'*64):
             with self.assertRaisesRegex(ValueError, 'do not match'):
                 app._extract_scenery(self.train, path)
             solve.assert_not_called()
@@ -108,7 +108,7 @@ class DirectionalTraining(unittest.TestCase):
     def test_picker_never_runs_brush_or_receives_withheld_photos(self):
         target = self.train/'private.html'
         with patch.object(app, 'prepare_splat', return_value=(self.train, [None]*10, {})), \
-                patch('scripts.video_room.pane_picker.write_picker') as picker, \
+                patch.object(pane_picker, 'write_picker') as picker, \
                 patch.object(app, 'fit') as brush:
             self.assertEqual(app.build(self.train, True, target, None, 96, pick=True), 0)
             picker.assert_called_once_with(self.train, target)
