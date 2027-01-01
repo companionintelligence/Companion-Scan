@@ -606,3 +606,29 @@ class DenseDetailTests(unittest.TestCase):
             self.frames, geometry.cKDTree(self.samples), points, faces, points, interior=True)
         np.testing.assert_array_equal(refined[:4], ring)
         self.assertAlmostEqual(refined[4, 0], 0.)
+
+    def test_batched_queries_preserve_per_camera_masks_depth_and_visible_faces(self):
+        # The first camera sees the central column alone. The second
+        # frame is empty and the last has a single off-axis depth sample.
+        v = np.array([[-.3, -.3, -1.], [.3, -.3, -1.], [-.3, .3, -1.], [.3, .3, -1.]])
+        f = np.array([[0, 1, 2], [1, 2, 3]])
+        poses = [np.eye(4) for _ in range(3)]
+        poses[-1][0, 3] = .5
+        frames = [(9, 5, 8, 8, 4.5, 2.5, pose) for pose in poses]
+        views = np.zeros((3, 5, 9), '<u2')
+        views[0] = 1000
+        views[2, 0, 0] = 1200
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            for i, z in enumerate(views):
+                z.tofile(path / f'{i}.u16')
+            coverage, masks, visible = [], [], np.zeros(2, dtype=bool)
+            out = geometry.first_hits(path, frames, v, f, visible=visible, coverage=coverage, masks=masks)
+            self.assertEqual(out, (3, 2, 1))
+            self.assertEqual(coverage, [2, 1])
+            self.assertEqual(len(masks), 2)
+            np.testing.assert_array_equal(masks[0], [False, True, False] * 2)
+            np.testing.assert_array_equal(masks[1], [True])
+            self.assertTrue(visible.all())
+            views[1].tofile(path / '0.u16')
+            self.assertEqual(geometry.first_hits(path, frames[:2], v, f), (0, 0, 0))

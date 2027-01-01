@@ -280,3 +280,30 @@ class OcclusionTests(unittest.TestCase):
         repeated[0, 0, 0] += 1e-10
         patches = np.vstack((repeated, other, other[:, ::-1]))
         np.testing.assert_array_equal(occlusion._novel(patches, original), other)
+
+    def test_parallel_slabs_keep_serial_face_order_and_winding(self):
+        from unittest.mock import patch
+        rng = np.random.default_rng(7823)
+        points = rng.uniform(-.12, .12, (8192, 3))
+        seeds = rng.random(len(points)) > .5
+        eyes = rng.normal(size=points.shape)
+        def triangulate(count):
+            with patch.object(occlusion.detail, 'RAY_THREADS', count):
+                return occlusion._connect(points, seeds, eyes)
+        expected = triangulate(1)
+        self.assertGreater(len(expected), 0)
+        np.testing.assert_array_equal(triangulate(4), expected)
+
+    def test_sparse_foreground_keeps_exact_image_indices(self):
+        from unittest.mock import patch
+        depth = np.asfortranarray([[0., 1., 0., 1.], [1., 0., 1., 0.]])
+        layer = np.array([[[0., 1., 0.]] * 3])
+        obs = [(depth, self.pose, 250, 250, 2., 1.)]
+        hit = np.array([1., 1.2, 1.2, np.inf])
+        residuals = []
+        with patch.object(occlusion.sweep, 'cast', return_value=(hit, np.ones(4, int))):
+            sampled, _ = occlusion._samples(None, layer, 1, obs, residuals=residuals)
+        self.assertEqual(len(residuals), 1)
+        np.testing.assert_array_equal(residuals[0][1], [0, 1])
+        np.testing.assert_array_equal(residuals[0][2], [3, 0])
+        np.testing.assert_array_equal(sampled[1], [False, True, True, False])

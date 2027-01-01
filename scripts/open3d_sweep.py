@@ -249,16 +249,19 @@ def rays(folder, frames, stride=1, *, bounds=None):
         m = np.array(m)
         if m[1, 2] > -0.35:
             continue
-        z = np.fromfile(folder / f"{i}.u16", "<u2").reshape(h, w)[::stride, ::stride] * 0.001
-        valid = (z > .10) & (z < 6.001)
+        # Reject invalid integer depths before converting and project
+        # only the selected samples in row-major order.
+        z = np.fromfile(folder / f"{i}.u16", "<u2").reshape(h, w)[::stride, ::stride]
+        valid = (z > 100) & (z <= 6000)
         if bounds is not None and stride == 1:
             mask = _windows(bounds, m, fx, fy, cx, cy, w, h)
             if mask is not None:
                 valid &= mask
-        y, x = np.where(valid)
-        if not len(y):
+        ids = np.flatnonzero(valid)
+        if not len(ids):
             continue
-        depth = z[y, x]
+        y, x = np.divmod(ids, z.shape[1])
+        depth = z.ravel()[ids] * .001
         direction = (
             np.column_stack(((x * stride + 0.5 - cx) / fx, (cy - y * stride - 0.5) / fy, -np.ones(len(x))))
             @ m[:3, :3].T
