@@ -11,6 +11,7 @@
     "test:release": "node scripts/release/rehearse.mjs --run",
     "test:android:modes": "node scripts/native/test-android-modes.mjs",
     "test:simulation": "node scripts/check-simulation.mjs && node scripts/python.mjs -B scripts/check-simulation-poses.py && node scripts/test-simulation.mjs --server",
+    "test:photo-review": "node scripts/python.mjs -B -m unittest scripts.photo_review.test_recover scripts.photo_review.test_compare scripts.photo_review.test_review && node --test tests/unit/node/photo-review.test.ts",
     "test:simulation:client": "node scripts/check-simulation.mjs && node scripts/test-simulation.mjs",
     "prebuild:public-site": "npm run test:simulation",
     "dev": "vite --host",

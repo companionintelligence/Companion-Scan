@@ -469,6 +469,7 @@ import { registerScanDetailsRoutes, settleScanDetails } from './world/scan_detai
 import { registerScanLocationsRoute } from './world/scan_locations.ts'
 import { registerVpsMapRoutes } from './vps/vps_map_routes.ts'
 import { registerLocalizeRoute } from './vps/localize_route.ts'
+import { reviewPhotos } from './photo_review.ts'
 import { clearRgbdReference, locateInScan } from './vps/rgbd.ts'
 import { editSceneGraph, pruneSceneGraph, querySceneGraph, sceneNeighbors, SceneGraphError, type SceneTag } from './scene_graph/graph.ts'
 import { collectSceneTags, projectSceneGraph, compassFeatures } from './scene_graph/integration.ts'
@@ -11803,6 +11804,50 @@ async function placeAreasOf(projectId: string): Promise<readonly PlaceArea[] | u
   return projects?.find((project) => project.projectId === projectId)?.areas
 }
 
+// Both local workers require an owning session, not a shared world link or an agent credential.
+// Repeat the lookup before returning private output, including the fallback for legacy, unowned scans.
+async function stillOwnsScan(c: Context, filename: string, accountId: string | undefined) {
+  const current = await accountOf(c)
+  if (!current || current.id !== accountId) return false
+  const record = await scanOwnershipRecord(filename)
+  return isOwnedBy(ownerFromRecord(record), current.owner) || (record?.owner === undefined && current.role === 'owner')
+}
+
+const photoReviews = createIngestSlots(1)
+app.post('/worlds/:slug/scans/:scanId/photo-review', async c => {
+  c.header('Cache-Control', 'private, no-store')
+  const account = await accountOf(c)
+  if (!account) return c.json({ error: 'Photo review requires the scan owner.' }, 403)
+  const world = await findWorld(c.req.param('slug'))
+  if (!world) return c.json(WORLD_NOT_FOUND, 404)
+  const { denied } = await worldAccess(c, world, 'editor')
+  if (denied) return denied
+  const scan = world.scans.find(s => s.scanId === c.req.param('scanId'))
+  if (!scan || !safeScanName(scan.filename) || !scan.filename.endsWith('.glb') || scanIsBeingDeleted(scan.filename) ||
+      !belongsToWorldProject(world.projectId ?? null, scanProjectId(await readScanSidecar(scan.filename) ?? {}))) {
+    return c.json({ error: 'Scan unavailable' }, 404)
+  }
+  if (!(await stillOwnsScan(c, scan.filename, account.id))) return c.json({ error: 'Photo review requires the scan owner.' }, 403)
+  if (!isJsonContentType(c.req.header('content-type'))) return c.json(NOT_JSON_BODY, 415)
+  // Reserve before reading any image bytes. Never queue or persist a private photo.
+  const release = photoReviews.take()
+  if (!release) return c.json({ error: 'Photo review is busy. Try again shortly.' }, 503, { 'Retry-After': '15' })
+  try {
+    const revision = await exportSourceRevision(world, false)
+    if (!revision) return c.json({ error: 'Scan changed' }, 409)
+    const result = await reviewPhotos(c.req.raw)
+    if ('error' in result) return c.json({ error: result.error }, result.status)
+    const latest = await findWorld(c.req.param('slug'))
+    if (!latest || scanIsBeingDeleted(scan.filename) || !(await stillOwnsScan(c, scan.filename, account.id)) ||
+        (await worldAccess(c, latest, 'editor')).denied || revision !== await exportSourceRevision(latest, false)) {
+      return c.json({ error: 'Scan changed' }, 409)
+    }
+    return c.json(result.report)
+  } finally {
+    release()
+  }
+})
+
 // The GeoJSON and both GLBs use the same resolved, edited object centres.
 app.get('/worlds/:slug/scans/:scanId/tagged.glb', taggedDownload)
 // No anonymous, member-link or agent-credential execution. A request cannot supply a file, binary, script or operation.
@@ -11827,12 +11872,7 @@ async function taggedDownload(c: Context) {
       !belongsToWorldProject(world.projectId ?? null, scanProjectId(await readScanSidecar(scan.filename) ?? {}))) {
     return c.json({ error: 'Scan unavailable' }, 404)
   }
-  const ownsScan = async () => {
-    const current = await accountOf(c)
-    if (!current || current.id !== account?.id) return false
-    const record = await scanOwnershipRecord(scan.filename)
-    return isOwnedBy(ownerFromRecord(record), current.owner) || (record?.owner === undefined && current.role === 'owner')
-  }
+  const ownsScan = () => stillOwnsScan(c, scan.filename, account?.id)
   if (blender && !(await ownsScan())) return unavailable()
   if (status) {
     const enabled = await fs.access(binary!, fs.constants.X_OK).then(() => fs.stat(binary!)).then(stat => stat.isFile(), () => false)

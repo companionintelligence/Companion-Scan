@@ -124,3 +124,5 @@ Use a new output directory for each replay. To validate the binary glTF files, i
 ## Optional checks on the same 15 environments
 
 Set `SCAN_BLENDER_TEST_BIN` to an installed Blender 5 executable before running `replay.sh` to verify each tagged GLB through the [Blender worker](../../docs/pipelines/blender-exchange.md) before Memory reads it. Keep output private. Run [check-layouts.sh](check-layouts.md) on the resulting replay directory to exercise proposals and revocation in a disposable database.
+
+See [photo review](../../docs/pipelines/photo-review.md) for the calibrated 45-view camera check, editable correction proposals and independent GLB coverage verification after replay.

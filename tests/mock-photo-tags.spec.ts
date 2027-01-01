@@ -67,7 +67,7 @@ const BACKDROP = [
  * A binary glTF with one triangle in a node "chair" at (0, 0.5, -1.5), labelled as a detection is, with `extras` added;
  * with `backdrop`, the BACKDROP walls as well.
  */
-function chairGlb(extras: Record<string, unknown> = {}, backdrop = false): Buffer {
+function chairGlb(extras: Record<string, unknown> = {}, backdrop = false, colour = false): Buffer {
   const meshes: Array<{ name: string; vertices: number[]; translation: number[]; extras?: Record<string, unknown> }> = [
     { name: 'chair', vertices: [-0.2, -0.2, 0, 0.2, -0.2, 0, 0, 0.2, 0], translation: [0, 0.5, -1.5], extras: { label: 'chair', objectId: CHAIR_ID, confidence: 0.9, ...extras } },
     ...(backdrop ? BACKDROP.map(({ name, z, x0, x1 }) => ({
@@ -77,6 +77,8 @@ function chairGlb(extras: Record<string, unknown> = {}, backdrop = false): Buffe
     })) : []),
   ]
   const chunks = meshes.map((mesh) => Buffer.from(new Float32Array(mesh.vertices).buffer))
+  // The two six-vertex walls can share one set of vertex colours.
+  if (colour) chunks.push(Buffer.from(new Float32Array(18).fill(0.65).buffer))
   const positions = Buffer.concat(chunks)
   let offset = 0
   const views = chunks.map((chunk) => {
@@ -90,15 +92,15 @@ function chairGlb(extras: Record<string, unknown> = {}, backdrop = false): Buffe
     scene: 0,
     scenes: [{ nodes: meshes.map((_, i) => i) }],
     nodes: meshes.map((mesh, i) => ({ name: mesh.name, mesh: i, translation: mesh.translation, ...(mesh.extras ? { extras: mesh.extras } : {}) })),
-    meshes: meshes.map((_, i) => ({ primitives: [{ attributes: { POSITION: i } }] })),
-    accessors: meshes.map((mesh, i) => ({
+    meshes: meshes.map((_, i) => ({ primitives: [{ attributes: { POSITION: i, ...(colour && i > 0 ? { COLOR_0: meshes.length } : {}) } }] })),
+    accessors: [...meshes.map((mesh, i) => ({
       bufferView: i,
       componentType: 5126,
       count: mesh.vertices.length / 3,
       type: 'VEC3',
       min: [0, 1, 2].map((axis) => Math.min(...bounds(mesh.vertices, axis))),
       max: [0, 1, 2].map((axis) => Math.max(...bounds(mesh.vertices, axis))),
-    })),
+    })), ...(colour ? [{ bufferView: meshes.length, componentType: 5126, count: 6, type: 'VEC3' }] : [])],
     bufferViews: views,
     buffers: [{ byteLength: positions.length }],
   }))
@@ -627,4 +629,83 @@ test('the editor retries a missing stylesheet once before a headset frame handof
   await expect(page.getByRole('button', { name: /^(Copy|Save) for Photo Time Machine$/ })).toBeInViewport()
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
   expect(requests).toBe(2)
+})
+
+test('a tag without a reconstructed surface cannot generate a camera correction', async ({ page }) => {
+  const state: MockState = { patches: [], posted: [] }
+  await mockPlace(page, state)
+  await openPhoto(page)
+  await page.getByRole('button', { name: 'Check reconstruction' }).click()
+  await expect(page.getByRole('dialog', { name: 'Photo review' })).toContainText('textured or vertex-coloured mesh')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('#photo-viewer')).toBeVisible()
+  expect(state.posted).toHaveLength(0)
+})
+
+if (process.env.SCAN_PHOTO_FIXTURE && process.env.SCAN_PHOTO_SOURCE) {
+  test('opens an exported Play room scan and compares the photo with the OpenCV worker', async ({ page }) => {
+    const state: MockState = { patches: [], posted: [] }
+    const { spawnSync } = await import('node:child_process')
+    const turn = -(315 - 16 - 6) * Math.PI / 360
+    const focal = 480 / Math.tan(40 * Math.PI / 180)
+    const photo = {
+      ...FRAME,
+      pose: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: Math.sin(turn), z: 0, w: Math.cos(turn) } },
+      intrinsics: { width: 960, height: 720, fovYDeg: 64, fx: focal, fy: focal, cx: 480, cy: 360 },
+    }
+    await mockPlace(page, state, [photo])
+    await page.route('**/scans/photo-scan.glb*', route => route.fulfill({ path: process.env.SCAN_PHOTO_FIXTURE! }))
+    await page.route('**/sessions/sess-photo/keyframes/kf-00000.jpg*', route => route.fulfill({ path: process.env.SCAN_PHOTO_SOURCE! }))
+    await page.route('**/worlds/default/scans/photo-scan/photo-review', async route => {
+      const worker = spawnSync(process.env.SCAN_PHOTO_REVIEW_PYTHON || 'python3', ['-B', 'scripts/photo_review/review.py'], {
+        input: route.request().postDataBuffer()!, maxBuffer: 7000000, timeout: 35000,
+      })
+      expect(worker.status).toBe(0)
+      await route.fulfill({ contentType: 'application/json', body: worker.stdout })
+    })
+    await openPhoto(page)
+    await page.getByRole('button', { name: 'Check reconstruction' }).click()
+    const panel = page.getByRole('dialog', { name: 'Photo review' })
+    await expect(panel).toContainText('Rotation only', { timeout: 20000 })
+    await expect(panel).toContainText('no rendered sample')
+    await page.screenshot({ path: test.info().outputPath('verified-coverage.png') })
+    await page.keyboard.press('Escape')
+    expect(state.posted).toHaveLength(0)
+  })
+}
+
+test('a reviewed offset stages a cancellable tag move at its current depth', async ({ page }) => {
+  test.setTimeout(120000)
+  const state: MockState = { patches: [], posted: [] }
+  const tracked = { ...FRAME, poseSource: 'device', intrinsics: { width: 320, height: 320, fovYDeg: 60, fx: 300, fy: 300, cx: 160, cy: 160 } }
+  await mockPlace(page, state, [tracked])
+  await page.route('**/scans/photo-scan.glb*', route => route.fulfill({ contentType: 'model/gltf-binary', body: chairGlb({}, true, true) }))
+  await page.route('**/worlds/default/scans/photo-scan/photo-review', async route => {
+    const view = route.request().postDataJSON().views[0]
+    const depth = Buffer.from(view.depth, 'base64')
+    expect(depth.readUInt16LE(2 * (160 * 320 + 220))).toBe(3000)
+    expect(depth.readUInt16LE(2 * (160 * 320 + 100))).toBe(7000)
+    expect(view.targets).toHaveLength(1)
+    expect(view.targets[0].id).toBe(TARGET_ID)
+    const photo = 'data:image/png;base64,' + PHOTO.toString('base64')
+    const camera = { mode: 'rotation', rotation: [[1,0,0],[0,1,0],[0,0,1]], translation: null, inliers: 50, heldOut: 12, errorPx: 0.25, reason: 'Fixture' }
+    await route.fulfill({ json: {
+      revision: 'fixture',
+      views: [{frame:view.frame, photo, render:photo, width:320, height:320, camera}],
+      issues: [{frame:view.frame, targetId:TARGET_ID, label:'Chair', kind:'alignment', score:0.8, views:1, dx:20/320, dy:0, box:view.targets[0].box, detail:'Offset fixture'}],
+    } })
+  })
+  await openPhoto(page)
+  await page.getByRole('button', { name: 'Check reconstruction' }).click()
+  const panel = page.getByRole('dialog', { name: 'Photo review' })
+  await panel.getByText('Keep proposal').click()
+  await panel.getByRole('checkbox').check()
+  await panel.getByText('Apply to editor draft').click()
+  await expect(panel).toContainText('Move staged')
+  page.once('dialog', dialog => dialog.accept())
+  await page.keyboard.press('Escape')
+  await expect(page.locator('#move-cancel')).toBeVisible()
+  await page.locator('#move-cancel').click()
+  await expect(page.locator('#move-cancel')).toBeHidden()
+  expect(state.posted).toHaveLength(0)
 })
