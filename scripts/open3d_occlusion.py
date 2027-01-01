@@ -475,6 +475,8 @@ def _sightlines(mesh, centres, origins):
     # between neighbouring depth measurements in the source image.
     # Nearby rays tend to traverse the same parts of the scene. Keep each
     # face in the query and invert the spatial permutation before selection.
+    import open3d as o3d
+
     origins = np.asarray(origins)
     order = cKDTree(centres).indices
     targets = centres[order]
@@ -486,7 +488,18 @@ def _sightlines(mesh, centres, origins):
         batch = rays[:len(eyes)]
         batch[:, :, :3] = eyes
         np.subtract(targets, eyes, out=batch[:, :, 3:])
-        hit, _ = sweep.cast(mesh, batch)
+        # A hit before 1.05 proves both coverage and absence of a
+        # displaced background. Leave a gap to the 1.055 cutoff so all
+        # borderline hits and misses get the original nearest-hit test.
+        near = mesh.test_occlusions(o3d.core.Tensor.from_numpy(batch), tfar=1.05,
+                                    nthreads=detail.RAY_THREADS).numpy()
+        if near.all():
+            continue
+        if near.any():
+            hit = np.zeros(near.shape, dtype='f4')
+            hit[~near], _ = sweep.cast(mesh, batch[~near])
+        else:
+            hit, _ = sweep.cast(mesh, batch)
         finite = np.isfinite(hit)
         displaced |= (finite & (hit > 1.055)).any(axis=0)
         missing += (~finite).sum(axis=0)
