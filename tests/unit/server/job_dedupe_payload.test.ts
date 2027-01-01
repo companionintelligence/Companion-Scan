@@ -79,6 +79,7 @@ test('a request with none of these fields keeps the key it always had', () => {
   assertEquals(key('place-register', { source: 'upload' }), 'target:scan-a')
   assertEquals(key('splat-train', { useRefinedPoses: true }), 'target:scan-a:refined')
   assertEquals(key('splat-train', { useRefinedPoses: true, evalHoldout: true }), 'target:scan-a:refined:holdout')
+  assert(key('splat-train', { useRefinedPoses: false }) !== key('splat-train'), 'the recorded poses by name are not the default')
   assertEquals(key('export-world'), 'world')
   assertEquals(key('thing-correspondence', { anything: 1 }), 'world')
   assertEquals(key('keyframe-purge', { dryRun: false }), 'world:purge')
