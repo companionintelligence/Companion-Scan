@@ -10,9 +10,12 @@ export async function trainedStage(
   current: () => boolean,
   fail: () => void,
 ) {
+  // Keep extended precision within the training budget. Larger legacy
+  // models use the original compact encoding to bound mobile GPU memory.
+  const extended = room.quality.count <= 300_000
   const mesh = new SplatMesh({
     fileBytes: room.bytes, fileType: SplatFileType.PLY, fileName: 'room.ply',
-    raycastable: false, editable: false, lod: false,
+    raycastable: false, editable: false, lod: false, extSplats: extended,
   })
   const scene = new THREE.Scene()
   const camera = new THREE.PerspectiveCamera(room.camera.fovY, 1, 0.003, 100)
@@ -91,9 +94,22 @@ export async function trainedStage(
     }
     gl.debug.onShaderError = () => queueMicrotask(fail)
     canvas.addEventListener('webglcontextlost', fail, { once: true })
+    // Brush sorts on camera Z and adds 0.3 pixel² to the projected
+    // covariance without opacity compensation. Spark's blurAmount also
+    // reduces opacity, which darkens thin splats. Use preBlurAmount only.
     spark = new SparkRenderer({
       renderer: gl, onDirty: draw, enableLod: false, maxPixelRadius: 384,
+      accumExtSplats: extended, sortRadial: false, maxStdDev: 3.33,
+      preBlurAmount: 0.3, blurAmount: 0,
     })
+    // Variance scales quadratically with focal length in render pixels.
+    // Older reports lack a source height. Use native filtering in that case.
+    const projection = camera.projectionMatrix.elements[5]
+    const source = room.camera.height && room.camera.height * projection
+    function filter(height: number, focal: number) {
+      if (!spark || !source) return
+      spark.preBlurAmount = THREE.MathUtils.clamp(0.3 * (height * focal / source) ** 2, 0.3, 6)
+    }
     scene.add(mesh, spark)
     controls = new OrbitControls(camera, canvas)
     const orbit = controls
@@ -114,6 +130,7 @@ export async function trainedStage(
       gl.setSize(w, h, false)
       camera.aspect = w / h
       camera.updateProjectionMatrix()
+      filter(canvas.height, camera.projectionMatrix.elements[5])
       draw()
     }
     resize = new ResizeObserver(layout)
@@ -144,7 +161,11 @@ export async function trainedStage(
       try {
         const eyes = new THREE.PerspectiveCamera(60, 1, 0.01, 100)
         await gl.xr.setSession(vr)
-        if (!closed && session === vr) gl.setAnimationLoop(() => gl.render(scene, eyes))
+        if (!closed && session === vr) gl.setAnimationLoop(() => {
+          const eye = gl.xr.getCamera().cameras[0]
+          if (eye?.viewport) filter(eye.viewport.w, eye.projectionMatrix.elements[5])
+          gl.render(scene, eyes)
+        })
       } catch (error) {
         await vr.end().catch(() => {})
         restore()

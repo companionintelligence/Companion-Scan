@@ -15,7 +15,7 @@ export interface ImageScore {
 }
 export interface TrainedRoom {
   bytes: ArrayBuffer
-  camera: { transform: number[][], fovY: number }
+  camera: { transform: number[][], fovY: number, height?: number }
   iterations: number
   trainingFrames: number
   quality: {
@@ -40,7 +40,8 @@ function requireReport(ok: unknown): asserts ok {
 const within = (v: number, low: number, high: number) => Number.isFinite(v) && v >= low && v <= high
 const count = (v: number, low: number, high: number) => Number.isSafeInteger(v) && within(v, low, high)
 
-function checkCamera({ transform: m, fovY }: TrainedRoom['camera']) {
+function checkCamera({ transform: m, fovY, height }: TrainedRoom['camera']) {
+  requireReport(height === undefined || count(height, 1, 32768))
   requireReport(within(fovY, 1, 179) && Array.isArray(m) && m.length === 4 &&
     m.every(row => Array.isArray(row) && row.length === 4 && row.every(n => within(n, -1e6, 1e6))))
   requireReport(m[3].every((v, i) => v === Number(i === 3)))

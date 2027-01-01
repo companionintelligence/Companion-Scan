@@ -57,6 +57,7 @@ test('incomplete and contradictory reports never show a passing result', async (
     r => { r.camera.transform[1][1] = -1 },
     r => { r.camera.transform[3][3] = 0 },
     r => { r.camera.fovY = 0 },
+    r => { Object.assign(r.camera, { height: -1 }) },
   ]
   for (const edit of edits) {
     const f = trainedFixture()

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 import { WALK_ACCOUNT_BOUNDARY_KEY } from '../src/shared/storage-keys.ts'
 import { trainedFixture } from './support/trained-room.ts'
@@ -70,4 +71,54 @@ test('a trained room enters immersive VR and returns without requesting a physic
   await expect(page.locator('#trained-canvas canvas')).toBeInViewport({ ratio: 0.98 })
   await page.locator('#trained-close').click()
   await expect(page.locator('canvas')).toHaveCount(0)
+})
+
+test('Brush depth order keeps the front splat red and the thin blue splat bright at two resolutions', async ({ page }) => {
+  const { ply, start, report, pair } = trainedFixture()
+  // Deliberately overlap a red splat that is nearer in Z and a green
+  // splat that is nearer by radius. The third is much smaller than a pixel.
+  const stride = (ply.length - start) / report.quality.count
+  for (let i = 0; i < report.quality.count; i++) {
+    const pos = start + i * stride
+    ply.writeFloatLE(i < 3 ? 8 : -32, pos + stride - 44)
+    for (let j = 0; j < 3; j++) {
+      ply.writeFloatLE(i === j ? 1.7 : -1.7, pos + j * 4)
+      ply.writeFloatLE(Math.log(i === 2 ? 0.0004 : 0.24), pos + stride - 24 + j * 4)
+    }
+    ply.writeFloatLE([0.82, 0.65, 0][i] ?? 0, pos + stride - 12)
+    ply.writeFloatLE(0, pos + stride - 8)
+    ply.writeFloatLE(i === 1 ? -2.04 : -2, pos + stride - 4)
+  }
+  report.sha256 = createHash('sha256').update(ply).digest('hex')
+  Object.assign(report.camera, { height: 256 })
+  await page.setViewportSize({ width: 1080, height: 760 })
+  await page.goto('/room-proposal.html')
+  await page.addStyleTag({ content: '#trained-stage {position:fixed;top:0;left:0;z-index:5} #trained-stage nav {display:none}' })
+  for (const scale of [1, 2]) {
+    await page.locator('#trained-stage').evaluate((el, s) => {
+      el.style.width = 384 * s + 'px'
+      el.style.height = 256 * s + 'px'
+    }, scale)
+    await page.locator('#trained-files').setInputFiles(pair())
+    await page.locator('#trained-reset:enabled').waitFor({ state: 'attached', timeout: 45_000 })
+    const image = await page.locator('#trained-canvas canvas').screenshot()
+    const [red, green, blue] = await page.evaluate(async png => {
+      const img = new Image()
+      img.src = 'data:image/png;base64,' + png
+      await img.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = img.width
+      canvas.height = img.height
+      const ctx = canvas.getContext('2d')!
+      ctx.drawImage(img, 0, 0)
+      const x = img.width / 2, y = img.height / 2
+      const front = ctx.getImageData(Math.round(x + img.width / 4), y, 1, 1).data
+      const tiny = ctx.getImageData(x, y, 1, 1).data
+      return [front[0], front[1], tiny[2]]
+    }, image.toString('base64'))
+    expect(red).toBeGreaterThan(190)
+    expect(green).toBeLessThan(55)
+    expect(blue).toBeGreaterThan(scale === 1 ? 75 : 165)
+    await page.locator('#trained-close').evaluate(el => (el as HTMLButtonElement).click())
+  }
 })
