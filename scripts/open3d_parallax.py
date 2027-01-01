@@ -14,18 +14,35 @@ def _tile_scene(faces):
 
 def independent_tiles(tiles, origin, earlier, *, prefix=None):
     """Keep tiles with at least one probe clear of both earlier layers."""
-    if not len(tiles) or (not len(earlier) and prefix is None):
+    if not len(tiles) or not len(earlier):
         return tiles
     probes = np.concatenate((tiles, tiles.mean(1, keepdims=True)), axis=1).reshape(-1, 3)
     rays = np.column_stack((np.broadcast_to(origin, probes.shape), probes - origin))
     packed = o3d.core.Tensor.from_numpy(rays.astype('f4'))
 
-    def clear(mesh):
-        return mesh.cast_rays(packed, nthreads=1)['t_hit'].numpy() > 1.01
+    def clear(mesh, *, check_corners=False):
+        result = mesh.cast_rays(packed, nthreads=1)
+        visible = result['t_hit'].numpy() > 1.01
+        if check_corners:
+            # A ray exactly on a vertex can round differently under a
+            # different BVH partition. Retry the entire view against the
+            # original single scene on any near-corner blocker. The margin
+            # only controls retries, never the depth or acceptance cutoff.
+            u, v = result['primitive_uvs'].numpy().T
+            if np.any(~visible & (np.maximum(np.maximum(u, v), 1 - u - v) >= .999)):
+                return None
+        return visible
 
-    visible = clear(prefix) if prefix is not None else True
-    if len(earlier):
-        visible = visible & clear(_tile_scene(earlier))
+    if prefix is None:
+        visible = clear(_tile_scene(earlier))
+    else:
+        mesh, size = prefix
+        visible = clear(mesh, check_corners=size < len(earlier))
+        if visible is not None and size < len(earlier):
+            tail = clear(_tile_scene(earlier[size:]), check_corners=True)
+            visible = None if tail is None else visible & tail
+        if visible is None:
+            visible = clear(_tile_scene(earlier))
     return tiles[visible.reshape(-1, 5).any(1)]
 
 
@@ -145,7 +162,6 @@ def depth_tiles(observations, mesh, prefix, pieces, budget):
     through_rays = []
     ray_count = 0
     cached = None
-    prefix_size = 0
     previous_lens = None
     for z, mat, fx, fy, cx, cy in observations:
         h, w = z.shape
@@ -200,10 +216,9 @@ def depth_tiles(observations, mesh, prefix, pieces, budget):
         # All five probes must check both layers at the original cutoff.
         if not len(candidates):
             continue
-        if len(extra) - prefix_size >= 8192:
-            cached = _tile_scene(extra)
-            prefix_size = len(extra)
-        additions = independent_tiles(candidates, origin, extra[prefix_size:], prefix=cached)
+        if len(extra) - (cached[1] if cached else 0) >= 8192:
+            cached = _tile_scene(extra), len(extra)
+        additions = independent_tiles(candidates, origin, extra, prefix=cached)
         if not len(additions):
             continue
         new = sweep.triangles(additions)
