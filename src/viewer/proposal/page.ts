@@ -1,3 +1,4 @@
+import { installTrainedReview } from './trained.ts'
 import type { Appearance } from './surface-splats.ts'
 import { registerPWA } from '../../pwa.ts'
 import { isCapacitorShell } from '../../shared/api-base.ts'
@@ -323,11 +324,25 @@ if (standalone) {
     if (event.persisted) void load()
   })
 } else {
+  installTrainedReview()
   const source = el<HTMLSelectElement>('source')
   const command = el('command')
   const finish = el<HTMLSelectElement>('finish')
   finish.disabled = source.disabled = button('open').disabled = button('copy').disabled = false
-  const updateCommand = () => {
+  const updateCommand = (event?: Event) => {
+    if (source.value === 'archive') {
+      if (event?.target === finish && finish.value !== 'trained') source.value = 'video'
+      else finish.value = 'trained'
+    }
+    const trained = finish.value === 'trained'
+    el('trained-tip').hidden = el('trained-output').hidden = !trained
+    el('mesh-tip').hidden = el('mesh-output').hidden = trained
+    if (trained) {
+      const input = source.value === 'archive' ? 'walk.zip OUTPUTDIR --archive'
+        : source.value === 'photos' ? 'DIRECTORY OUTPUTDIR --frames' : 'VIDEO OUTPUTDIR'
+      command.textContent = 'python -m scripts.video_room.train_splat ' + input
+      return
+    }
     const mode = finish.value === 'photo' ? ' --dense --photo-detail' : ''
     const input = source.value === 'photos' ? ' --frames DIRECTORY' : ' VIDEO'
     command.textContent = 'python3 scripts/video-room.py' + mode + input + ' OUTPUTDIR'

@@ -18,7 +18,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; min-height: 100dvh; }
-body:has(#workspace:not([hidden])) { height: 100dvh; display: flex; flex-direction: column; }
+body:has(:is(#workspace,#trained-review):not([hidden])) { height: 100dvh; display: flex; flex-direction: column; }
 a, button, select { color: inherit; font: inherit; font-weight: 650; min-height: 44px; }
 @media (pointer: coarse) {
   input, select, textarea { font-size: 16px; }
@@ -74,9 +74,9 @@ label { display: flex; justify-content: space-between; font-size: 14px; font-wei
 select { width: 100%; }
 #source { margin-top: 6px; }
 code { display: block; background: #041820; padding: 12px; border-radius: 10px; overflow-wrap: anywhere; margin: 12px 0; user-select: all; }
-#workspace { display: grid; min-height: 0; flex: 1; grid-template-columns: minmax(0, 1fr) min(340px, 38vw); }
-#stage { position: relative; background: radial-gradient(ellipse at 52% 45%, #1b4049, #051923 90%); }
-#canvas { position: absolute; inset: 0; }
+#workspace, #trained-review { display: grid; min-height: 0; flex: 1; grid-template-columns: minmax(0, 1fr) min(340px, 38vw); }
+#stage, #trained-stage { position: relative; background: radial-gradient(ellipse at 52% 45%, #1b4049, #051923 90%); }
+#canvas, #trained-canvas { position: absolute; inset: 0; }
 canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 canvas:active { cursor: grabbing; }
 nav { display: flex; gap: 8px; position: absolute; top: 12px; left: max(12px, env(safe-area-inset-left)); }
@@ -142,7 +142,7 @@ dialog::backdrop { background: #03151caa; }
   .buttons button { font-size: 13px; }
 }
 @media (max-width: 750px) and (orientation: portrait) {
-  #workspace { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) min(48dvh, 408px); }
+  #workspace, #trained-review { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) min(48dvh, 408px); }
   aside { border-top: 1px solid var(--edge); border-left: 0; }
   aside h1 { display: inline-block; margin-right: 10px; }
   fieldset { display: grid; grid-template-columns: 95px minmax(0, 1fr); column-gap: 16px; align-items: center; }
@@ -152,7 +152,7 @@ dialog::backdrop { background: #03151caa; }
   legend { margin: 6px 0; }
 }
 @media (max-height: 460px) and (orientation: landscape) {
-  #workspace { grid-template-columns: minmax(0, 1fr) min(46vw, 300px); }
+  #workspace, #trained-review { grid-template-columns: minmax(0, 1fr) min(46vw, 300px); }
   #hint { display: none; }
 }
 #workspace:focus { outline: none; }
@@ -177,4 +177,32 @@ label[for="appearance"] { display: block; margin: 14px 0 6px; font-size: 14px; }
 @media (max-width: 750px) {
   #movement:has(output[data-estimate]) { grid-template-columns: 124px minmax(0, 1fr); }
   #movement output[data-estimate] { margin-left: 6px; overflow-wrap: anywhere; text-align: right; }
+}
+
+#trained-open { margin: 6px 0; }
+#trained-help { margin: 6px 0; }
+#trained-error:empty { display: none; }
+#trained-review { outline: none; }
+#trained-stage { min-width: 0; }
+#trained-result { color: var(--mint); margin: 12px 0; font-weight: 700; }
+#trained-result.caution { color: var(--gold); }
+#trained-stats { padding: 12px; background: #061c25; border-radius: 12px; font-variant-numeric: tabular-nums; }
+#trained-stats > div + div { margin-top: 4px; color: var(--muted); font-size: 13px; }
+#trained-progress:not(:empty) {
+  position: absolute;
+  inset-inline: 16px;
+  top: 45%;
+  padding: 10px;
+  text-align: center;
+  background: #061c25ed;
+  border-radius: 14px;
+}
+@media (max-width: 750px) {
+  #trained-open { width: 100%; }
+  #trained-review aside { font-size: 14px; }
+  #trained-review aside p { margin: 9px 0; }
+  #trained-review nav { flex-wrap: wrap; }
+}
+@media (max-width: 750px) and (orientation: portrait) {
+  #trained-review { grid-template-rows: minmax(0, 1fr) 40dvh; }
 }
