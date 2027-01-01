@@ -25,13 +25,19 @@ python -m scripts.video_room.train_splat "$HOME/photos" "$HOME/photo-review" --f
 python -m scripts.video_room.train_splat "$HOME/room.mp4" "$HOME/video-review"
 ```
 
-Ordered JPEGs and opaque PNGs are accepted in photo mode. Video checks use the last ten **decoded samples**. The default cap is 64 training views. Use `--max-frames` to set a limit from 8 to 96. The worker checks the phone export against its manifest and independently recovers camera positions from the images. It keeps local runs, rooms, tracking epochs and parts separate. A ZIP can produce multiple result folders. [Archive and interruption tests](../../scripts/video_room/test_train_splat.py)
+Ordered JPEGs and opaque PNGs are accepted in photo mode. Video checks use the last ten **decoded samples**. Phone exports and photo folders keep up to 96 training views by default so an extra pass across a window can contribute. Video keeps its 64-view default. See [the budget regression](../../scripts/video_room/test_train_splat.py). Use `--max-frames` to set a limit from 8 to 96. The worker checks the phone export against its manifest and independently recovers camera positions from the images. It keeps local runs, rooms, tracking epochs and parts separate. A ZIP can produce multiple result folders. [Archive and interruption tests](../../scripts/video_room/test_train_splat.py)
 
 Brush receives a temporary dataset of corrected training images, camera transforms and a sparse seed. The worker supplies an opaque alpha channel for observed pixels and a 0.01 opacity matching weight. It requests 30,000 optimization steps, degree-three spherical harmonics and up to 300,000 Gaussians. It checks the view count, successful exit and final iteration export. Stopping the worker forcibly can leave private temporary files next to the output. Inspect them locally before cleanup. Use a new output path to rerun. [Worker](../../scripts/video_room/train_splat.py) and [dataset tests](../../scripts/video_room/test_splat_input.py)
+
+## Capture bright windows
+
+When glare persists, keep a window frame and a fixed indoor edge visible. If the path is clear, take short sideways steps in both directions, first including the upper frame and then including the sill and floor. Do this before the ten return photos. The [room pass tests](../../tests/unit/node/room_pass.test.ts) cover the cue, tracking and return split. Reflections and views through glass can still change with perspective.
 
 ## Check the camera angles for VR
 
 After solving the cameras, the trainer estimates how much of a square 90° view the training photos cover. Check the terminal for edges that need another pass. For a kitchen, photograph the ceiling line above the cabinets, the floor along their bases and the corners on both sides. Overlap each pass with the one at counter height. Finish with the ten return views. [Camera angle tests](../../scripts/video_room/test_train_splat.py)
+
+If the middle photo has weak edge coverage, the [trainer](../../scripts/video_room/train_splat.py) also checks the captured heading nearest the centre of the angular range. It switches only when that frame covers more directions and has fewer weak edges. The [opening view regression](../../scripts/video_room/test_train_splat.py) checks the report against the selected camera. The ten return images never participate in this choice.
 
 The `wideView` entry in `quality.json` samples a 96 × 96 grid around the starting view. Each direction needs to fall inside at least two corrected training images. The trainer flags any outer third with fewer than 90% of its samples covered. This uses camera orientation and lens calibration alone. A photo can face a direction while an object blocks the view. The estimate cannot certify headset coverage, depth or appearance when you move. The ten-photo verdict and exit code remain separate. Even a passing model can show streaks outside the photographed area. [Trainer](../../scripts/video_room/train_splat.py) and [camera angle tests](../../scripts/video_room/test_train_splat.py)
 

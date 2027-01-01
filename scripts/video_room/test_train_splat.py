@@ -49,6 +49,30 @@ class AngleTest(unittest.TestCase):
         # A relative quarter turn covers more of the top, leaving one corner.
         self.assertEqual(app.angle_check([turned]*4 + [shifted]*5)['supported'], 96*96 - 32*32)
 
+    def test_side_pass_in_the_middle_does_not_aim_the_viewer_at_an_uncovered_edge(self):
+        # A long pass across a window can put an atypical heading in the middle.
+        frames = [self.frame() for _ in range(9)]
+        frames[4]['transform_matrix'][:3] = [[.8, 0, .6, 0], [0, 1, 0, 0], [-.6, 0, .8, 0]]
+        self.assertIn('left', app.angle_check(frames)['thinBands'])
+        index, angles = app.opening_view(frames)
+        self.assertNotEqual(index, 4)
+        self.assertEqual(angles['supported'], 96**2)
+        self.assertEqual(angles, app.angle_check(frames, index))
+
+    def test_unchanged_if_no_improvement_or_middle_already_covered(self):
+        frames = [self.frame(fl_x=250) for _ in range(8)]
+        self.assertEqual(app.opening_view(frames), (4, app.angle_check(frames)))
+        frames = [self.frame() for _ in range(8)]
+        self.assertEqual(app.opening_view(frames), (4, app.angle_check(frames)))
+
+    def test_preserve_extra_phone_angles_but_respect_requested_budgets(self):
+        for args, limit in [([], 64), (['--frames'], 96), (['--archive'], 96),
+                            (['--frames', '--max-frames', '48'], 48)]:
+            with self.subTest(args=args), patch.object(app, 'run', return_value=0) as run, \
+                 patch.object(app.os, 'umask'), patch('sys.argv', ['train', 'in', 'out', *args]):
+                self.assertEqual(app.main(), 0)
+                self.assertEqual(run.call_args.args[0].max_frames, limit)
+
     def test_corrupt_calibration(self):
         for bad in [self.frame(fl_x=0), self.frame(cy=float('nan')), self.frame(transform_matrix=[[1]])]:
             with self.assertRaises(ValueError):
