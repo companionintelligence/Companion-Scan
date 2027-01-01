@@ -632,3 +632,18 @@ class DenseDetailTests(unittest.TestCase):
             self.assertTrue(visible.all())
             views[1].tofile(path / '0.u16')
             self.assertEqual(geometry.first_hits(path, frames[:2], v, f), (0, 0, 0))
+
+    def test_parallel_colour_lookup_preserves_nearest_indices_at_ties(self):
+        from unittest.mock import patch
+
+        rng = np.random.default_rng(179)
+        cloud = rng.normal(size=(600, 3))
+        tree = geometry.cKDTree(np.vstack((cloud, cloud)))
+        vertices = np.resize(cloud, (33000, 3)).astype('f4')
+        for n in (32000, 32768, 33000):
+            expected = tree.query(vertices[:n])
+            for cap in (1, 2, 4):
+                with patch.object(geometry, 'RAY_THREADS', cap):
+                    actual = geometry.nearest_support(tree, vertices[:n])
+                for result, reference in zip(actual, expected):
+                    np.testing.assert_array_equal(result, reference)

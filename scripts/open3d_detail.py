@@ -17,6 +17,13 @@ RAY_THREADS = {'1': 1, '4': 4}.get(os.environ.get('SCAN_OPEN3D_RAY_THREADS'), 2)
 PATCH_MAX_MM = 2250
 
 
+def nearest_support(support, vertices):
+    """Share the ray thread budget on large, independent colour lookups."""
+    if len(vertices) < 32768 or RAY_THREADS == 1:
+        return support.query(vertices)
+    return support.query(vertices, workers=RAY_THREADS)
+
+
 def steep_views(frames):
     # Inspect the closest-to-vertical sweeps first and bound the extra work.
     return sorted(
@@ -100,7 +107,7 @@ def refine_surface(v, faces, support, voxel_m, ids=None):
     the original surface when the fixed iteration budget is exhausted.
     """
     if ids is None:
-        _, ids = support.query(v)
+        _, ids = nearest_support(support, v)
     delta = support.data[ids] - v
     distance = np.linalg.norm(delta, axis=1)
     weight = np.minimum(1.0, (voxel_m / 2) / np.maximum(distance, 1.0e-9))
@@ -633,7 +640,7 @@ def recover_detail(folder, frames, support, v, faces, voxel_m, ids, max_faces):
         baseline = first_hits(folder, frames, limited, capped)
         fallback = refined, faces, ids
         if improves(original, baseline):
-            distance, nearest = support.query(limited.astype("f4"))
+            distance, nearest = nearest_support(support, limited.astype("f4"))
             if distance.max() <= 0.055:
                 fallback = limited, capped, nearest
             else:
@@ -653,7 +660,7 @@ def recover_detail(folder, frames, support, v, faces, voxel_m, ids, max_faces):
     accepted = first_hits(folder, frames, points, tris, visible=visible)
     if not improves(baseline, accepted):
         return fallback
-    distance, nearest = support.query(points.astype("f4"))
+    distance, nearest = nearest_support(support, points.astype("f4"))
     if distance.max() > 0.055:
         return fallback
     # At the patch limit, compete for unused pairs. Keep the accepted mesh if
@@ -674,7 +681,7 @@ def recover_detail(folder, frames, support, v, faces, voxel_m, ids, max_faces):
                     return points, tris, nearest
                 trial, triangles = exchanged
             if improves(accepted, first_hits(folder, frames, trial, triangles)):
-                distance, colors = support.query(trial.astype("f4"))
+                distance, colors = nearest_support(support, trial.astype("f4"))
                 if distance.max() <= 0.055:
                     return trial, triangles, colors
     return points, tris, nearest
