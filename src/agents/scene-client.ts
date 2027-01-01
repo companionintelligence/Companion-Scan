@@ -178,13 +178,19 @@ function walkCommand(target: WalkTarget, question: string): SceneReply | null {
   const command = removeRequestEnding(request)
   const result = { local: true, source: 'On this device' }
   const selection = selectedAtSend(target)
-  if (selection && /^(?:show(?: me)?|find|highlight|locate) (?:it|this one|that one|the selected tag)$/.test(command))
+  if (selection && /^(?:show(?: me)?|find|highlight|locate|where is|where[’']s) (?:it|(?:this|that|(?:the )?selected) (?:one|tag|object))$/.test(command))
     return { ...result, answer: 'Showing the selected ' + selection.kind + ' tag ' + selection.ordinal + '.', cameraAction: 'show-selected' }
   // Interpret follow-ups on the device, even when the Hub is offline. Never put
   // private tag names, the pointed patch or a command callback in chat history.
   if (target.rescan) {
     const rescanHere = target.rescan
-    const local = (intent: RescanIntent) => ({ ...result, ...rescanHere(intent) })
+    const local = (intent: RescanIntent) => {
+      const reply = rescanHere(intent)
+      if (selection && intent.action === 'pin' && intent.point !== 'center' && reply.actions)
+        return { ...result, ...reply, actions: reply.actions.map(a => a.id === 'find:' + selection.kind
+          ? { id: 'show-selected', label: 'Show selected tag' } : a) }
+      return { ...result, ...reply }
+    }
     // A sighting, projected box or photo is never a pair of measured edges.
     // Leave calculations with explicit quantities to the units-aware solver.
     const quantity = /\d\s*(?:(?:mm|cm|m|inches|inch|ft|feet|foot|(?:milli|centi)?met(?:er|re)s?)\b|in\b(?! (?:the|this|that|my)\b)|['"′″])/.test(command)
@@ -222,7 +228,7 @@ function walkCommand(target: WalkTarget, question: string): SceneReply | null {
     if (rescan && rescan[1] !== 'next') {
       const what = rescan[1]!
       if (/^(?:the )?selected(?: one| tag| object)?$/.test(what)) return local({ action: 'pin', point: 'selection' })
-      if (/^(?:what i(?:’m|'m| am) (?:looking|pointing) at|the one in (?:the )?cent(?:er|re))$/.test(what))
+      if (/^(?:what i(?:’m|'m| am) (?:looking|pointing) at|(?:the one in )?(?:the )?cent(?:er|re))$/.test(what))
         return local({ action: 'pin', point: 'center' })
       if (what === 'it') return local({ action: 'retry' })
       if (/^(?:this|that)(?: one| tag| object)?$/.test(what)) return local({ action: 'pin', point: selection ? 'selection' : 'either' })
@@ -306,6 +312,8 @@ function walkCommand(target: WalkTarget, question: string): SceneReply | null {
   const full = removeRequestEnding(raw)
   const group = full.replace(/^all /, '')
   const candidates = new Set([raw, raw.replace(/[.!?]$/, ''), full, group, group.replace(/^(?:the|my) /, '')])
+  const exactName = selection ? group.replace(/^(?:this|that|(?:the )?selected) /, '') : group
+  candidates.add(exactName)
   const named = new Map(labels.map(label => [squeezeText(label).toLowerCase(), label]))
   let kind: string | undefined
   for (const name of candidates) {
@@ -322,6 +330,8 @@ function walkCommand(target: WalkTarget, question: string): SceneReply | null {
     actions: [{ id: 'things', label: actions.things }, { id: 'guide', label: actions.guide }] }
   if (selection && briefKind(kind) === selection.kind && !full.startsWith('all '))
     return { ...result, answer: 'Showing the selected ' + selection.kind + ' tag ' + selection.ordinal + '.', cameraAction: 'show-selected' }
+  if (exactName !== group && !full.startsWith('all '))
+    return { ...result, answer: 'That name doesn’t match the selected tag. Select the tag you want, then ask again.' }
   return { ...result, answer: 'Look for the highlighted tags in the camera. Use List to review the matches.', cameraAction: 'find:' + kind,
     actions: [{ id: 'find:' + kind, label: 'Find ' + kind }, { id: 'things', label: actions.things }] }
 }
