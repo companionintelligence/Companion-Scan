@@ -271,7 +271,7 @@ def rays(folder, frames, stride=1, *, bounds=None):
 
 def cast(mesh, rays):
     packed = o3d.core.Tensor.from_numpy(np.ascontiguousarray(rays, dtype="f4"))
-    result = mesh.cast_rays(packed, nthreads=2)
+    result = mesh.cast_rays(packed, nthreads=detail.RAY_THREADS)
     return result["t_hit"].numpy(), result["primitive_ids"].numpy()
 
 

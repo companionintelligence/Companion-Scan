@@ -565,3 +565,13 @@ The [phone atlas tests](../../tests/unit/server/room_photo_atlas.test.ts) cover 
 This pass preserves the original depth scene and adds a separately textured copy of its triangles. The lighting is baked in. A missing or oversized texture leaves the original depth layer available within the existing file budget. Keep the GLB private because photographs may reveal identifiable details. Unset the switch and restart to disable the pass for future builds.
 
 To exercise the optional build test with Open3D installed, run `SCAN_TSDF_PYTHON="$WORK/o3d/bin/python" node tests/unit/server/room_photo_atlas.test.ts`.
+
+### CPU limits for reconstruction
+
+The [server worker](../../server/register/open3d.ts) uses up to four
+threads for fusion ray queries when Node reports eight or more available
+logical CPUs. Smaller hosts use two, or one on a single CPU. On a shared
+host set `SCAN_OPEN3D_RAY_THREADS` to `1` or `2` in the server environment
+to lower the cap. A setting of `4` still respects the host limit. This
+does not change the alignment budget or the 90-second fusion deadline.
+See the [worker limit tests](../../tests/unit/server/open3d.test.ts).
