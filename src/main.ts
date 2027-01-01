@@ -1080,6 +1080,7 @@ async function main() {
   const localAngles = new RoomPhotoViews()
   const checkpoints = new RoomCheckpoints()
   const homeStitch = createHomeStitch()
+  let separateTrack = false
   let roomSinceRequest = 0
   let newestImageRequest = 0
   let photoGeneration = 0
@@ -1695,6 +1696,7 @@ async function main() {
     roomSweep.reset()
     roomPhotoViews.reset()
     resetPhotoDetail()
+    separateTrack = false
     checkpoints.reset()
     homeStitch.reset()
     returnPass.reset()
@@ -1712,9 +1714,31 @@ async function main() {
   // The history drawer needs only the store, so it is wired before the WebGPU probe
   // below. After it, the history button did nothing for up to 2 s where
   // requestAdapter() never answers (WebKit, so Safari): a tap there was lost.
+  const homeAccess = capturePlaceRequest()
+  const standaloneHome = () => homeAccess() && (appHasNoServer() || staticScanSite()) && !readOnlyScanner &&
+    !helperProjectId && !isGuestLink(document) && !captureSession().signed && !startPressed && !startSpent && !store.arRunId
   const history = new SessionHistory(store, resetScanner, backStack())
   if (readOnlyScanner) history.setReadOnly()
   history.mount()
+  if (!readOnlyScanner) history.enableHomeResume((id, next) => {
+    if (!standaloneHome() || store.sessionId !== id || !store.localRoomPhotos(id).length) return
+    history.close()
+    checkpoints.reset()
+    checkpoints.room = next
+    homeStitch.reset()
+    separateTrack = true
+    walkKind = 'whole-home'
+    walkRoomName = null
+    homeWays.walk?.()
+  }, standaloneHome)
+  if (standaloneHome() && [...store.captures.values()].some(r => r.checkpoint?.wholeHome && r.blob)) {
+    const review = document.createElement('button')
+    review.className = 'fp-btn is-secondary is-block'
+    review.textContent = 'Review saved rooms'
+    review.onclick = () => { if (standaloneHome()) void history.open() }
+    startBtn?.after(review)
+    globalThis.addEventListener(PLACE_ACCESS_ENDED, () => review.remove())
+  }
   globalThis.addEventListener(PLACE_ACCESS_ENDED, () => {
     history.close()
     document.getElementById('history-body')?.replaceChildren()
@@ -2159,7 +2183,10 @@ async function main() {
         photoRun && photoRun === store.arRunId && photoRoom === checkpoints.room &&
         frameEpoch === scanFrameEpochs.currentEpoch && !endingScan && !photosPaused && !reanchor.recordingHeld &&
         trackingIsUsable(provider.trackingStatus())
-        ? { room: photoRoom, epoch: frameEpoch, lens: photoLens, scaleMode: provider.scaleMode?.() } : undefined
+        ? {
+            room: photoRoom, epoch: frameEpoch, lens: photoLens, scaleMode: provider.scaleMode?.(),
+            ...(walkKind === 'whole-home' ? { wholeHome: true, graph: homeStitch.snapshot(frameEpoch) } : {}),
+          } : undefined
       const capturePersisted = store.putCapture({ captureIndex, timestamp, pose, blob, checkpoint, engine: photoEngine })
       void capturePersisted.then(record => {
         if (record && record.sessionId === store.sessionId && store.hasUnsavedPhotos) {
@@ -4510,7 +4537,7 @@ async function main() {
           if (box.isConnected || !map.firstChild) map.replaceChildren(homeStitchSketch(document, report))
           const id = report.rooms.find((r) => r.visits.includes(checkpoints.room))?.id ?? checkpoints.room
           status.textContent =
-            'Room ' +
+            (separateTrack ? 'New track. Earlier coordinates are unaligned. ' : '') + 'Room ' +
             id +
             ' · ' +
             report.doors.length +
