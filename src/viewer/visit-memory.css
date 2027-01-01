@@ -51,3 +51,13 @@
 .page-viewer .visits-export .ed-btn { white-space: normal; height: auto; padding: 8px; }
 .page-viewer .visits-export .visits-location:not([hidden]) { display: flex; align-items: start; gap: 8px; }
 .page-viewer .visits-location input { width: auto; flex: none; }
+.page-viewer .visit-memory .home-history:not(:empty) {
+  display: grid;
+  gap: .5rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: .75rem;
+  border: 1px solid var(--ed-line);
+  border-radius: .75rem;
+}
+.page-viewer .visit-memory .home-history:empty { display: none; }

@@ -7,6 +7,7 @@ import { h, iconEl } from '../ui/fp/dom.ts'
 import { readWhoAmI } from '../ui/account-chip.ts'
 import { compareRefused } from './visit-access.ts'
 import { transferControl } from './visit-transfer.ts'
+import { homeHistoryControls } from './home-history.ts'
 import { visitExport } from './visit-export.ts'
 import './visit-memory.css'
 
@@ -82,10 +83,18 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
   const timeline = h(doc, 'div', 'visits-timeline', {}, [
     currentDate, h(doc, 'div', 'visits-slider', {}, [older, slider, newer]), all,
   ])
+  const history = homeHistoryControls(doc, host.scene, pair => {
+    if (!fold.open || host.scene()?.key !== key) return reset(changed)
+    later.value = pair.laterScan
+    chooseEarlier()
+    earlier.value = pair.earlierScan
+    if (!earlier.value || !later.value) return reset(changed)
+    void read(0, pair.revision)
+  })
   const body = h(doc, 'div', 'ed-fold-body', {}, [
     h(doc, 'label', '', {}, ['Earlier visit', earlier]),
     h(doc, 'label', '', {}, ['Later visit', later]),
-    compare, timeline, message, results,
+    compare, timeline, history.browse, history.out, message, results,
   ])
   const fold = h(doc, 'details', 'ed-fold visit-memory', { hidden: '' }, [
     h(doc, 'summary', '', {}, [iconEl(doc, 'clock', 18), 'Compare visits', iconEl(doc, 'chevron-down', 18)]), body,
@@ -115,6 +124,7 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
     newer.disabled = index === dates.length - 1
   }
   function release() {
+    history.clear()
     review?.abort()
     stopSharing()
     pending?.abort()
@@ -240,6 +250,7 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
       slug: scene.slug, token: scene.token, earlierScan: data.earlier.scan, laterScan: data.later.scan, revision: data.revision,
     }, review.signal))
     if (scene && !data.legacyFrame && data.total > data.singleCount) {
+      results.append(history.link({earlierScan: data.earlier.scan, laterScan: data.later.scan, revision: data.revision}))
       stopSharing()
       sharing = visitExport(doc, scene, { earlierScan: data.earlier.scan, laterScan: data.later.scan, revision: data.revision })
       results.append(sharing.container)
@@ -254,7 +265,7 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
     pending = controller
     const current = () => !controller.signal.aborted && fold.open && host.scene()?.key === scene.key
     const query = { earlierScan: earlier.value, laterScan: later.value, offset, limit, revision }
-    if (!pick) { review?.abort(); stopSharing(); results.replaceChildren() }
+    if (!pick) { history.clear(); review?.abort(); stopSharing(); results.replaceChildren() }
     compare.disabled = true
     message.textContent = pick ? 'Checking sighting…' : 'Comparing visits…'
     try {
@@ -321,6 +332,7 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
   earlier.addEventListener('change', () => reset())
   later.addEventListener('change', chooseEarlier)
   slider.addEventListener('input', () => {
+    history.clear()
     pending?.abort()
     pending = undefined
     compare.disabled = false
