@@ -4,7 +4,7 @@ import { openMovingTag, startArScan, withoutSavedPlaces } from './support/start-
 test.use({ serviceWorkers: 'block', viewport: { width: 411, height: 915 }, isMobile: true, hasTouch: true })
 test.beforeEach(withoutSavedPlaces)
 
-test('a tap on the second of two matching objects binds Ask and its ring to only that tag', async ({ page }) => {
+test('@rescan-replay a tap on the second of two matching objects binds Ask and its ring to only that tag', async ({ page }) => {
   const requests: { live: { focus?: { kind: string; token: string; ordinal: number } } }[] = []
   await page.route(/\/capture\/ask$/, route => {
     const body = route.request().postDataJSON()
@@ -45,7 +45,7 @@ test('a tap on the second of two matching objects binds Ask and its ring to only
   await expect(ring).toHaveCount(0)
 })
 
-test('a late answer cannot target a different camera reusing the same bucket', async ({ page }) => {
+test('@rescan-replay a late answer cannot target a different camera reusing the same bucket', async ({ page }) => {
   await page.routeWebSocket('**/*', () => {})
   await page.route('**/selection-fixture', route => route.fulfill({
     contentType: 'text/html', body: '<!doctype html><meta charset="utf-8"><body></body>',

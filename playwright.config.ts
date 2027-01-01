@@ -114,7 +114,7 @@ export default defineConfig({
     // a full rescan and reload without granting a real camera or using a phone.
     {
       name: 'webkit-rescan',
-      testMatch: /mock-rescan-(?:guide|patches)\.spec\.ts/,
+      testMatch: /mock-(?:rescan-(?:guide|patches)|selected-ask)\.spec\.ts/,
       grep: /@rescan-replay/,
       use: {
         ...devices['iPhone 15'],
