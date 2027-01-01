@@ -148,7 +148,7 @@ import { LivePoints, setLivePose } from './live-preview.ts'
 import { loadSemanticAsset, createMediumPolyAsset } from './assets'
 import { fetchLingBotMapArtifacts, type LingBotMapOverlay } from './lingbot-map'
 import { attachSparkRenderer, loadSplat, disposeSplat, type LoadedSplat, type SplatSource } from './splat-viewer'
-import { fetchScanSplatLayer, disposeScanSplatLayer, splatPlyUrl, splatManifestUrl, splatSogUrl, formatFinishStats, formatPhotoCheck, formatSplatReadyStatus, formatAlignmentStatus, isSplatRefused, formatSplatRefusal, describeSplatRefusal, SplatLoadError, type ScanSplatLayer, type SplatPlace } from './splat-layer'
+import { fetchScanSplatLayer, disposeScanSplatLayer, splatPlyUrl, splatManifestUrl, otherSplatManifestUrl, splatSogUrl, formatFinishStats, formatPhotoCheck, formatSplatReadyStatus, formatAlignmentStatus, isSplatRefused, formatSplatRefusal, describeSplatRefusal, SplatLoadError, type ScanSplatLayer, type SplatPlace } from './splat-layer'
 import { createSplatObjectReview, drawPhotoCheck } from './splat-object-review.ts'
 import { fetchScanDetectLayer, type ScanDetectLayer } from './splat-detect-layer'
 import {
@@ -161,7 +161,8 @@ import {
   type ScanPanopticLayer,
 } from './panoptic-layer'
 import { readArtifact, type ArtifactRead } from './artifact-read'
-import { buildTrainJobRequest, buildDetectJobRequest } from './splat-toolbox'
+import { buildTrainJobRequest, buildOtherSplatRequest, buildDetectJobRequest } from './splat-toolbox'
+import { otherBuildText } from '../shared/splat-compare.ts'
 import {
   buildFloorPlanJobRequest,
   floorPlanDownloadName,
@@ -247,6 +248,7 @@ import { editorLiveRoom } from '../rtc/live-room.ts'
 import type {
   EditPatch,
   FloorPlanManifest,
+  SplatTrainManifest,
   FrameObservation,
   LayerType,
   PlaceArea,
@@ -5414,6 +5416,8 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
   stats.title = ''
   splatReadyLayer = null
   setSplatDownloadLink(null)
+  const otherBuild = document.getElementById('splat-other')
+  if (otherBuild) otherBuild.hidden = true
   const scan = world?.scans.find(s => s.scanId === scanId)
   if (!scan) {
     status.textContent = 'Select a scan to see its trained Gaussian splat.'
@@ -5514,6 +5518,11 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
     const poorLine = splatState(m) === 'poor' ? m.remediation ?? 'Do not rely on what it shows.' : ''
     stats.textContent = [poorLine, trainedLine, finishLine, alignLine].filter(Boolean).join(' ')
     drawPhotoCheck(stats, formatPhotoCheck(m))
+    void readOtherBuild(scan).then((other) => {
+      if (!other || !otherBuild || stale()) return
+      setText('splat-other-say', otherBuildText(m, other))
+      otherBuild.hidden = false
+    })
     // Only an unmeasured splat needs the note; a measured one says its scale inside the panel as before.
     splatAlignmentNote = layer.alignment && layer.alignment.state !== 'aligned' && layer.alignment.state !== 'capture'
       ? alignLine
@@ -5535,6 +5544,16 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
   }
 
   void refreshSplatDetectPanel(scanId)
+}
+
+/** The run index of the build kept beside a scan's splat, when it has one. */
+async function readOtherBuild(scan: ScanManifest): Promise<SplatTrainManifest | null> {
+  try {
+    const response = await fetchScanFile(otherSplatManifestUrl(scan))
+    return response.ok && response.status !== 204 ? await response.json() as SplatTrainManifest : null
+  } catch {
+    return null
+  }
 }
 
 /** Reveal (or hide) the .ply, .sog and Unsplat downloads for a scan with a trained splat. */
@@ -5985,16 +6004,18 @@ function discardPanopticLayer(scanId: string): void {
   scanPanopticLayers.delete(scanId)
 }
 
-async function queueSplatToolboxJob(kind: 'train' | 'detect'): Promise<void> {
+async function queueSplatToolboxJob(kind: 'train' | 'other' | 'detect'): Promise<void> {
   if (!world) return
   if (!selectedScanId) {
-    const statusId = kind === 'train' ? 'splat-layer-status' : 'splat-detect-status'
+    const statusId = kind !== 'detect' ? 'splat-layer-status' : 'splat-detect-status'
     setText(statusId, 'Select a scan first, then run this job.')
     return
   }
   const prompt = (document.getElementById('splat-detect-prompt') as HTMLInputElement | null)?.value
+  const checkViews = document.querySelector<HTMLInputElement>('#splat-check-views')
   const request = kind === 'train'
-    ? buildTrainJobRequest(selectedScanId, document.querySelector<HTMLInputElement>('#splat-check-views')?.checked)
+    ? buildTrainJobRequest(selectedScanId, checkViews?.dataset.chosen ? checkViews.checked : undefined)
+    : kind === 'other' ? buildOtherSplatRequest(selectedScanId)
     : buildDetectJobRequest(selectedScanId, prompt)
   // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
   const response = await reached(fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
@@ -6007,10 +6028,10 @@ async function queueSplatToolboxJob(kind: 'train' | 'detect'): Promise<void> {
   world.jobs.unshift(job)
   renderWorldPanel()
   if (selectedScanId) {
-    if (kind === 'train') redrawIfUnsent('splat-layer-status', refreshSplatLayerPanel, selectedScanId)
+    if (kind !== 'detect') redrawIfUnsent('splat-layer-status', refreshSplatLayerPanel, selectedScanId)
     else redrawIfUnsent('splat-detect-status', refreshSplatDetectPanel, selectedScanId)
   }
-  flashButton(kind === 'train' ? 'btn-splat-train' : 'btn-splat-detect', 'Queued')
+  flashButton(`btn-splat-${kind}`, 'Queued')
   setTimeout(() => { void refreshJobs() }, 1000)
 }
 
@@ -9221,6 +9242,16 @@ document.getElementById('btn-splat-train')?.addEventListener('click', () => {
     if (error instanceof JobRequestUnsent) setText('splat-layer-status', unsentLine(roomServerName(), error))
     flashButton('btn-splat-train', 'Failed')
   })
+})
+document.getElementById('btn-splat-other')?.addEventListener('click', () => {
+  void queueSplatToolboxJob('other').catch(error => {
+    console.error('[viewer] splat switch failed:', error)
+    setText('splat-other-say', error instanceof JobRequestUnsent ? unsentLine(roomServerName(), error) : `Could not switch: ${errorMessage(error)}`)
+    flashButton('btn-splat-other', 'Failed', 'error')
+  })
+})
+document.getElementById('splat-check-views')?.addEventListener('change', (e) => {
+  (e.target as HTMLElement).dataset.chosen = '1'
 })
 document.getElementById('panoptic-objects-toggle')?.addEventListener('change', (e) => {
   setPanopticVisible((e.target as HTMLInputElement).checked)
@@ -12602,11 +12633,12 @@ function drawPicked(sheet = false): void {
   // The crop must never outlive its return control.
   if (page !== 'scan' && splatReviewPanel?.open) splatReviewPanel.open = false
   const view = page ? pageView(page) : null
-  // Reserving photos changes a fit. Keep that choice local to this scan.
+  // Reserving photos changes a fit. Keep that choice local to this scan: another starts at the server's own default.
   const checkViews = document.querySelector<HTMLInputElement>('#splat-check-views')
   const target = page === 'scan' ? selectedScanId ?? '' : ''
   if (checkViews && checkViews.dataset.scan !== target) {
-    checkViews.checked = false
+    checkViews.checked = true
+    delete checkViews.dataset.chosen
     checkViews.dataset.scan = target
   }
   pickedPanel.show(view)

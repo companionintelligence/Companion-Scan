@@ -283,6 +283,11 @@ export function scanArtifactBase(scan: ScanManifest): string {
   return scanArtifactBaseOf(scan.filename)
 }
 
+/** URL of the run index of the build kept beside a scan's trained splat (server/splat/splat_candidate.ts). */
+export function otherSplatManifestUrl(scan: ScanManifest): string {
+  return `/scans/${encodeURIComponent(`${scanArtifactBase(scan)}.splat-other.manifest.json`)}`
+}
+
 /** URL of a scan's splat-train manifest on the gated artifact route. */
 export function splatManifestUrl(scan: ScanManifest): string {
   return `/scans/${encodeURIComponent(`${scanArtifactBase(scan)}.splat-train.manifest.json`)}`

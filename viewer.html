@@ -1014,12 +1014,20 @@
                     </div>
 
                     <label class="ed-check" data-edit>
-                      <input type="checkbox" id="splat-check-views" autocomplete="off" aria-describedby="splat-check-help" />
+                      <input type="checkbox" id="splat-check-views" autocomplete="off" checked aria-describedby="splat-check-help" />
                       <span>Check against photos</span>
                     </label>
-                    <p class="ed-say" id="splat-check-help" data-edit>Brush and SplatKit can reserve 1 in 8 photos for scoring. Training replaces the current splat. See Jobs for results.</p>
+                    <p class="ed-say" id="splat-check-help" data-edit>Keeps 1 in 8 photos back to score the result. A new splat that scores worse on the same photos does not replace this one.</p>
                     <div class="ed-pair" data-edit>
                       <button class="ed-btn is-line" id="btn-splat-train" aria-describedby="job-target-splat">Train splat</button>
+                    </div>
+
+                    <!-- The build that is not shown (server/splat/splat_candidate.ts). -->
+                    <div id="splat-other" hidden>
+                      <p class="ed-say" id="splat-other-say"></p>
+                      <div class="ed-pair" data-edit>
+                        <button type="button" class="ed-btn is-line" id="btn-splat-other">Use the other version</button>
+                      </div>
                     </div>
 
                     <label class="ed-check">

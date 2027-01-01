@@ -7,12 +7,46 @@ import { SPLAT_HOLDOUT_EVERY } from './splat_holdout.ts'
 
 type Detail = NonNullable<SplatHoldoutScores['detail']>
 
-// Bound extra PNG writes, memory and CPU on check-views jobs. Larger runs
-// still get Brush's normal aggregate scores and never request disk renders.
+/** What is measured of the held-out frames: the worst patch, and each frame's own scores in the order they were held out. */
+export interface PhotoCheckViews { detail: Detail; photos: Array<{ psnr: number; ssim: number }> }
+
+// Bound extra PNG writes, memory and CPU. Larger runs still get Brush's normal
+// aggregate scores and never request disk renders.
 export function canCheckDetail(frames: number, maxResolution: number) {
-  // A 200-frame walk at the 1920 px default fits. Decode one pair at a time.
-  return frames >= SPLAT_HOLDOUT_EVERY && frames <= 512 && maxResolution >= 4 && maxResolution <= 4096 &&
-    Math.ceil(frames / SPLAT_HOLDOUT_EVERY) * maxResolution ** 2 <= 96_000_000
+  // A 1,000-frame walk at the 1920 px default fits. Decode one pair at a time.
+  return frames >= SPLAT_HOLDOUT_EVERY && frames <= 1024 && maxResolution >= 4 && maxResolution <= 4096 &&
+    Math.ceil(frames / SPLAT_HOLDOUT_EVERY) * maxResolution ** 2 <= 480_000_000
+}
+
+/** A perfect copy has no finite PSNR. */
+const PSNR_CAP = 99
+
+/** PSNR over the three colours, and SSIM on brightness over 8 px blocks: one measure for every trainer and machine. */
+export function photoScores(reference: Buffer, render: Buffer, width: number, height: number): { psnr: number; ssim: number } {
+  let squared = 0
+  for (let i = 0; i < reference.length; i++) squared += (reference[i] - render[i]) ** 2
+  const psnr = squared === 0 ? PSNR_CAP : Math.min(PSNR_CAP, 10 * Math.log10(255 ** 2 * reference.length / squared))
+  const block = Math.min(8, width, height)
+  const [c1, c2] = [(0.01 * 255) ** 2, (0.03 * 255) ** 2]
+  const luma = (picture: Buffer, i: number) => 0.299 * picture[i] + 0.587 * picture[i + 1] + 0.114 * picture[i + 2]
+  let total = 0, blocks = 0
+  for (let top = 0; top + block <= height; top += block) {
+    for (let left = 0; left + block <= width; left += block) {
+      let a = 0, b = 0, aa = 0, bb = 0, ab = 0
+      for (let y = top; y < top + block; y++) {
+        for (let x = left; x < left + block; x++) {
+          const i = (y * width + x) * 3
+          const p = luma(reference, i), q = luma(render, i)
+          a += p; b += q; aa += p * p; bb += q * q; ab += p * q
+        }
+      }
+      const n = block * block
+      a /= n; b /= n
+      total += (2 * a * b + c1) * (2 * (ab / n - a * b) + c2) / ((a * a + b * b + c1) * (aa / n - a * a + bb / n - b * b + c2))
+      blocks++
+    }
+  }
+  return { psnr, ssim: total / blocks }
 }
 
 function difference(reference: Buffer, render: Buffer, width: number, height: number, frameIndex: number): Detail {
@@ -40,8 +74,8 @@ function difference(reference: Buffer, render: Buffer, width: number, height: nu
 /** Runs on the machine that did the fit. Only report a position if *every*
  * expected final render can be paired, in transforms.json order. Keep the
  * original split scores when a backend, format or optional decoder differs. */
-export async function checkBrushDetail(dataset: string, out: string, iteration: number, frames: number,
-                                       maxResolution: number, signal?: AbortSignal): Promise<Detail | undefined> {
+export async function checkBrushViews(dataset: string, out: string, iteration: number, frames: number,
+                                      maxResolution: number, signal?: AbortSignal): Promise<PhotoCheckViews | undefined> {
   if (!canCheckDetail(frames, maxResolution) || !Number.isSafeInteger(iteration) || iteration < 1) return
   const folder = join(out, 'eval_' + iteration)
   try {
@@ -55,6 +89,7 @@ export async function checkBrushDetail(dataset: string, out: string, iteration: 
     if (names.length !== Math.ceil(frames / SPLAT_HOLDOUT_EVERY) || names.some(n => !n.isFile())) return
     const { default: sharp } = await import('sharp')
     let worst: Detail | undefined
+    const photos: PhotoCheckViews['photos'] = []
     for (let index = 0; index < frames; index += SPLAT_HOLDOUT_EVERY) {
       if (signal?.aborted) return
       const png = files[index].slice('images/'.length, -4) + '.png'
@@ -71,8 +106,9 @@ export async function checkBrushDetail(dataset: string, out: string, iteration: 
       if (a.length !== width * height * 3 || b.length !== a.length) return
       const detail = difference(a, b, width, height, index)
       if (!worst || detail.patchErrorPct > worst.patchErrorPct) worst = detail
+      photos.push(photoScores(a, b, width, height))
     }
-    return worst
+    return worst && { detail: worst, photos }
   } catch {
     return
   } finally {

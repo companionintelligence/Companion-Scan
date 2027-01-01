@@ -175,14 +175,17 @@ const fromZero: Reading = (value) => (typeof value === 'number' && Number.isFini
 const photoMethod: Reading = (value) => (requestsPhotoMethod({ method: value }) ? 'sfm' : undefined)
 
 const REQUEST_FLAGS: Partial<Record<WorldJobType, ReadonlyArray<readonly [field: string, suffix: string]>>> = {
-  // Refined poses, and every 8th frame held out and scored: neither is the plain training that may be waiting.
-  'splat-train': [['useRefinedPoses', ':refined'], ['evalHoldout', ':holdout']],
+  // Refined poses, every 8th frame held out and scored, and the build kept beside the one shown: none of them is the
+  // plain training that may be waiting.
+  'splat-train': [['useRefinedPoses', ':refined'], ['evalHoldout', ':holdout'], ['useOther', ':other']],
   'grounded-sam2': [['preferForward', ':forward'], ['species', ':species']],
   // A GeoPose in the export is off unless the job asks for it.
   'export-world': [['includeGeoPose', ':geopose']],
 }
 
 const REQUEST_VALUES: Partial<Record<WorldJobType, ReadonlyArray<readonly [field: string, reading: Reading]>>> = {
+  // Every photo trained on and none checked is asked for with `false`, and is not what a request that says nothing gets.
+  'splat-train': [['evalHoldout', (value) => value === false ? 'false' : undefined]],
   'room-reconstruct': [['mapAnything', (value) => typeof value === 'boolean' ? String(value) : undefined]],
   'splat-detect': [
     ['prompt', trimmedText],

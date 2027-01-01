@@ -623,8 +623,8 @@ export interface SplatPoseCoverage {
 }
 
 /**
- * How well a splat draws the frames its trainer kept out of training: a `splat-train` run asked with
- * `payload.evalHoldout` holds out every 8th frame (server/splat/splat_holdout.ts). Raw scores, not colour-corrected
+ * How well a splat draws the frames its trainer kept out of training: a `splat-train` run on a
+ * long enough walk holds out every 8th frame (server/splat/splat_holdout.ts). Raw scores, not colour-corrected
  * ones, so a trainer that reports the corrected kind does not compare. The spec is
  * docs/factory/24-capture-and-solve-lessons/0002-splat-quality-scores.md.
  */
@@ -638,6 +638,12 @@ export interface SplatHoldoutScores {
   /** Largest mean absolute sRGB difference on a 4 by 4 grid across all checked views.
    * Zero-based dataset index and top-left raster coordinates. Mean is for that view. */
   detail?: { frameIndex: number; col: number; row: number; meanErrorPct: number; patchErrorPct: number }
+  /**
+   * The score of each check photo, measured by this server the same way for every build. `id` stands for the picture and
+   * the size it was scored at, whatever position the camera was given, so two builds are compared on the photos both
+   * have (src/shared/splat-compare.ts). Absent when the trainer left no pictures to measure.
+   */
+  photos?: Array<{ id: string; psnr: number; ssim: number }>
   /** On the held-out frames. Null when the trainer gives none (then `missing` names it). */
   psnr: number | null
   ssim: number | null
@@ -654,6 +660,11 @@ export interface SplatHoldoutScores {
 /** splat_train.ts's manifest — the Brush CLI driver. */
 export interface SplatTrainManifest extends PipelineManifestBase {
   tool: 'brush'
+  /**
+   * When it was trained, on a build a person put back (server/splat/splat_candidate.ts). `createdAt` is then moved
+   * on to when it was put back, so what was derived from the build it replaced reads as older than it.
+   */
+  trainedAt?: string
   /** Fingerprint of checked input images, poses and lens data, for like-for-like retraining. */
   evaluationSet?: string
   sessionDir: string
@@ -680,7 +691,7 @@ export interface SplatTrainManifest extends PipelineManifestBase {
   depthSeed?: { points: number; keyframes: number }
   /** Present when the run was asked for the pose-refine job's poses (server/colmap/pose_refine.ts). */
   refinedPoses?: RefinedPoseUse
-  /** Present when the run was asked to hold frames out (`evalHoldout`) and its trainer scored them. */
+  /** Present when the run held frames out (server/splat/splat_holdout.ts) and its trainer scored them. */
   holdout?: SplatHoldoutScores
   /** Asked for and not measured: why, in one sentence. Present instead of `holdout`, never beside it. */
   holdoutError?: string

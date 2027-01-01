@@ -3,8 +3,10 @@
  * The spec is docs/factory/24-capture-and-solve-lessons/0002-splat-quality-scores.md.
  *
  * A run asked with `payload.evalHoldout === true` keeps every SPLAT_HOLDOUT_EVERY-th frame out of training and scores
- * the splat on those frames. It is opt-in because a held-out run trains on 7 frames in 8, so its splat is not the one a
- * person would otherwise get.
+ * the splat on those frames. A Brush run that says nothing about it does the same once it has SPLAT_CHECK_FRAMES frames,
+ * because without scores nobody can tell whether a rebuild is better than what it replaces (splat_candidate.ts). It
+ * trains on 7 frames in 8, so a short walk keeps all of its own, `false` asks for none, and SPLAT_PHOTO_CHECK=0 turns
+ * the default off.
  *
  * Pure: a driver hands over what its trainer printed, and this reads it and builds the manifest's `holdout` field. Brush
  * and SplatKit report held-out scores. Spirula does not yet support this option.
@@ -14,6 +16,22 @@ import type { SplatHoldoutScores } from '../../src/world/types.ts'
 
 /** Every Nth frame is held out. The number the SplatKit command takes as `--holdout`. */
 export const SPLAT_HOLDOUT_EVERY = 8
+
+/** From this many frames a build is scored without being asked: three check photos, and 21 to train on. */
+export const SPLAT_CHECK_FRAMES = 24
+
+/** Asked for (true), left to the walk's length ('auto'), or not wanted (false). */
+export type PhotoCheck = boolean | 'auto'
+
+/** What a splat-train request says about check photos, with the server's own default where it says nothing. */
+export function photoCheckOf(payload: Record<string, unknown> | undefined, env: Record<string, string | undefined> = process.env): PhotoCheck {
+  const asked = payload?.['evalHoldout']
+  return typeof asked === 'boolean' ? asked : env['SPLAT_PHOTO_CHECK'] === '0' ? false : 'auto'
+}
+
+/** Whether a run over this many frames holds some out. */
+export const holdsOut = (check: PhotoCheck | undefined, frames: number): boolean =>
+  check === true ? frames >= SPLAT_HOLDOUT_EVERY : check === 'auto' && frames >= SPLAT_CHECK_FRAMES
 
 /** What a trainer measured, before it is rounded and checked into the manifest's shape. */
 export interface HoldoutMeasurement {
@@ -179,7 +197,7 @@ export function brushEvaluation(log: string, iteration: number) {
 
 /** Revalidate every field on the coordinator, including worker responses.
  * A previous checkpoint, partial load or unsupported worker cannot certify this export. */
-export function brushHoldout(evidence: unknown, frames: number, iteration: number) {
+export function brushHoldout(evidence: unknown, frames: number, iteration: number, photoIds: readonly string[] = []) {
   const e = evidence as Record<string, unknown> | null
   const held = Math.ceil(frames / SPLAT_HOLDOUT_EVERY)
   if (frames < SPLAT_HOLDOUT_EVERY) return { holdoutError: 'Brush needs at least eight views for this check' }
@@ -202,6 +220,15 @@ export function brushHoldout(evidence: unknown, frames: number, iteration: numbe
         meanErrorPct >= 0 && meanErrorPct <= patchErrorPct && patchErrorPct <= 100) {
       holdout.detail = { frameIndex, col, row, meanErrorPct: round(meanErrorPct, 2)!, patchErrorPct: round(patchErrorPct, 2)! }
     }
+  }
+  // One pair of scores for each held-out frame in turn. The worker sends numbers only: which photo each is, is known here.
+  if (Array.isArray(e.photos) && e.photos.length === held && photoIds.length === held) {
+    const photos = (e.photos as unknown[]).map((photo, i) => {
+      const { psnr, ssim } = (photo ?? {}) as Record<string, unknown>
+      return typeof psnr === 'number' && psnr >= 0 && psnr <= 100 && typeof ssim === 'number' && Math.abs(ssim) <= 1
+        ? { id: photoIds[i]!, psnr: round(psnr, 2)!, ssim: round(ssim, 4)! } : null
+    })
+    if (photos.every((photo) => photo !== null)) holdout.photos = photos
   }
   return { holdout }
 }

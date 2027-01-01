@@ -190,8 +190,9 @@ export async function startServer(env: Record<string, string> = {}, options: Sta
 }
 
 /** A valid binary glTF whose scene has no nodes: enough for the server to hold a scan of. */
-export function emptyGlb(): Uint8Array<ArrayBuffer> {
-  const json = new TextEncoder().encode(JSON.stringify({ asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [] }] }))
+/** `padTo`: at least this many bytes, for a world that takes a very small file with no photos for no scan. */
+export function emptyGlb(padTo = 0): Uint8Array<ArrayBuffer> {
+  const json = new TextEncoder().encode(JSON.stringify({ asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [] }], ...(padTo ? { extras: { pad: 'x'.repeat(padTo) } } : {}) }))
   const padded = new Uint8Array(new ArrayBuffer(Math.ceil(json.length / 4) * 4)).fill(0x20)
   padded.set(json)
   const out = new Uint8Array(new ArrayBuffer(12 + 8 + padded.length))

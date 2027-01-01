@@ -60,7 +60,7 @@ Mobile app   ──upload .glb──►  API server   ──fork──►  brush
 | `BRUSH_DEVICE` | *(unset)* | Server — forwarded as `CUBECL_WGPU_DEFAULT_DEVICE` only when set. Selects the wgpu adapter (**not** HIP). Leave unset on a single-GPU host and on Apple Silicon, where there is no `DiscreteGpu` and a stale pin selects nothing. Set `DiscreteGpu(1)` only on the multi-GPU AMD box, to reach the non-Ollama 7900 XTX and avoid the `llvmpipe` software adapter. |
 | `BRUSH_TRAIN_ITERS` | `15000` | Total training iterations. |
 | `BRUSH_SH_DEGREE` | `2` | Spherical-harmonic degree of the splats. |
-| `BRUSH_MAX_RES` | `1280` | Max image resolution loaded into training. |
+| `BRUSH_MAX_RES` | `1920` | Max image resolution loaded into training. |
 | `SPLAT_TRAIN_DEPTH_SEED` | *(unset: on)* | Server, Brush and Spirula. `0` stops a splat from starting from the depth the phone measured (Seeded from the phone's depth, below). |
 | `SPLAT_TRAIN_MIN_SHARPNESS` | *(unset: off)* | Server, both backends. Leaves keyframes under this sharpness out of the training dataset ([Blurred keyframes](#blurred-keyframes-opt-in)). |
 | `SPLAT_TRAIN_RELATIVE_SHARPNESS` | *(unset, off)* | Optional fraction of the sharpness of a retained near-duplicate. Valid above zero through 0.5. |
@@ -520,23 +520,43 @@ How the command's result becomes a manifest (`server/splat/splatkit_train.ts`):
   request with `useRefinedPoses` is answered with `refinedPoses: { used: false, … }` on the manifest, and the job's
   result says so, as it does for the other two trainers.
 
-### Held-out scores (opt-in)
+### Held-out scores, and which build is kept
 
-The [holdout tests](../../tests/unit/server/splat_holdout.test.ts) cover both
-SplatKit split orders and check count consistency. A split with more views
-than captured or a mismatch in the sampled interval yields a holdout error.
-A score outside the valid SSIM range is treated as missing. These checks
-validate reported scores. They do not establish that two splats were scored
-on the same images.
+A Brush run over 24 photos or more keeps every 8th photo out of training and scores the splat on them. Without scores
+nobody could tell whether a rebuild is better than what it replaces. `payload.evalHoldout` decides for one job: `true`
+also asks SplatKit and shorter walks (8 photos or more), and `false` trains on every photo. `SPLAT_PHOTO_CHECK=0` turns
+the default off. The splat then trains on 7 frames in 8. In the editor the choice is **Check against photos** beside
+**Train splat** ([toolbox tests](../../tests/mock-splat-toolbox.spec.ts)).
 
-A `splat-train` job asked with `payload.evalHoldout === true` keeps every 8th frame out of training and scores the
-splat on them. It is off unless asked, because the splat then trains on 7 frames in 8, so it is not the one a person
-would otherwise get, and a held-out run is its own job: it is not deduped with a plain run waiting for the same scan.
-In the editor, select **Check against photos** beside **Train splat**. Check the job result for scores.
-A successful train replaces the previous splat. Use a copy for comparisons. A retrain that is skipped, with no trainer
-on the server for example, ends as a skip like a first training and leaves the previous splat and its manifest as they
-are (`tests/unit/server/splat_candidate.test.ts`).
-See the [training driver tests](../../tests/unit/server/splat_train.test.ts) and [toolbox tests](../../tests/mock-splat-toolbox.spec.ts).
+What happens with the scores (`server/splat/splat_candidate.ts`, `src/shared/splat-compare.ts`; tests:
+[keep better](../../tests/unit/server/splat_keep_better.test.ts),
+[the whole job](../../tests/unit/server/splat_keep_better_server.test.ts),
+[the comparison](../../tests/unit/node/splat_compare.test.ts)):
+
+- **The same photos again.** A rebuild holds out the photos the shown splat was checked on, also when the walk has grown
+  or lost photos. Photos are matched by their content and the size they are scored at, not by camera position. So a build
+  on refined poses can be compared with one on the phone's own. Each is scored from the positions it was trained with.
+- **One measure.** The server measures each held-out picture itself (`holdout.photos`: PSNR, and SSIM on brightness over
+  8 px blocks), because trainers measure differently. This needs Brush's `--eval-save-to-disk` and at most 1,024 photos.
+  A larger walk is scored and not compared.
+- **Which is kept.** The build that matches the shared photos better, by more than 0.25 dB or 0.005 SSIM. When the scores
+  disagree, or there are fewer than three shared photos, the new one. A build that failed its size and shape check never
+  replaces one that passed.
+- **The other stays.** `<base>.splat-other.ply` and `<base>.splat-other.manifest.json` hold the one that is not shown,
+  until the next build. `payload.useOther: true` swaps the two. It trains nothing and needs no photos. The scan's splat
+  takes twice the room on disk. Both go when the scan is deleted.
+- **A second walk of the same room is another scan.** Its photos are its own, so this does not choose between two scans.
+
+The check photos come from the same walk, so a good score says little about views far from where the person walked. On a
+rebuild with refined poses the check photos were refined too.
+
+The [holdout tests](../../tests/unit/server/splat_holdout.test.ts) cover both SplatKit split orders and check count
+consistency. A split with more views than captured or a mismatch in the sampled interval yields a holdout error. A score
+outside the valid SSIM range is treated as missing. A held-out run that was asked for is its own job: it is not deduped
+with a plain run waiting for the same scan. A retrain that is skipped, with no trainer on the server for example, ends as
+a skip like a first training and leaves the previous splat and its manifest as they are
+([candidate tests](../../tests/unit/server/splat_candidate.test.ts)).
+See also the [training driver tests](../../tests/unit/server/splat_train.test.ts).
 
 - **SplatKit.** The command is run with `--holdout 8`. Its `done` event carries `holdout.heldOut.{psnr, ssim}` and
   `holdout.training.{psnr, ssim}`, and its log says how many frames it held out. The manifest gets `holdout`

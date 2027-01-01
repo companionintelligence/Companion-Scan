@@ -24,6 +24,8 @@ export const PLACE_SCAN_ARTIFACT_SUFFIXES = [
   '.compressed.ply',
   '.sog',
   '.splat-train.manifest.json',
+  // How the build kept beside it did. Not its splat, which nothing draws until it is put back.
+  '.splat-other.manifest.json',
   '.splat-finish.manifest.json',
   '.splat-align.manifest.json',
   // What the editor's detection layers read.

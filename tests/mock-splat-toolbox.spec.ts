@@ -87,8 +87,6 @@ test.describe('Splat Toolbox consolidated panel + detect overlay', () => {
     await openSplatTools(page)
     await expect(page.locator('#btn-splat-train')).toBeVisible()
     const check = page.getByRole('checkbox', { name: 'Check against photos' })
-    await expect(check).not.toBeChecked()
-    await check.check()
     await expect(check).toBeChecked()
     await expect(page.locator('#btn-splat-detect')).toBeVisible()
     await expect(page.locator('#splat-detect-prompt')).toBeVisible()
@@ -108,18 +106,57 @@ test.describe('Splat Toolbox consolidated panel + detect overlay', () => {
     await pipelineScreenshot(page, 'splat-train', 'toolbox-panel.png')
   })
 
-  test('Train splat sends the selected scan and the optional photo check', async ({ page }) => {
+  test('Train splat sends the selected scan, and what the person chose about the photo check', async ({ page }) => {
     await answerJobPosts(page)
     await openSplatFixture(page)
     await openSplatTools(page)
-    await page.getByRole('checkbox', { name: 'Check against photos' }).check()
+    const train = async () => {
+      const [request] = await Promise.all([
+        page.waitForRequest((r) => r.url().includes('/jobs') && r.method() === 'POST'),
+        page.locator('#btn-splat-train').click(),
+      ])
+      return request.postDataJSON() as { type: string; scanId: string; payload?: { evalHoldout?: boolean } }
+    }
+    // Left alone, the server decides: a short walk is not worth keeping photos back from.
+    const plain = await train()
+    expect(plain).toMatchObject({ type: 'splat-train', scanId: `scan-${SCAN_BASE}` })
+    expect(plain.payload?.evalHoldout).toBeUndefined()
+    const check = page.getByRole('checkbox', { name: 'Check against photos' })
+    await check.uncheck()
+    expect((await train()).payload?.evalHoldout).toBe(false)
+    await check.check()
+    expect((await train()).payload?.evalHoldout).toBe(true)
+  })
+
+  test('a scan with another build says how it scored and can switch to it', async ({ page }) => {
+    await answerJobPosts(page)
+    const photos = (psnr: number, ssim: number) => ['a', 'b', 'c', 'd'].map((id) => ({ id, psnr, ssim }))
+    const scored = (psnr: number, ssim: number) => ({
+      every: 8, heldOutFrames: 4, trainingFrames: 28, psnr, ssim, lpips: null, computedBy: 'trainer',
+      colourCorrected: false, trainerVersion: null, photos: photos(psnr, ssim),
+    })
+    await page.route(`**/scans/${SCAN_BASE}.splat-train.manifest.json*`, async (route) => {
+      const manifest = await (await route.fetch()).json() as object
+      await route.fulfill({ json: { ...manifest, holdout: scored(26, .8) } })
+    })
+    await page.route(`**/scans/${SCAN_BASE}.splat-other.manifest.json*`, (route) =>
+      route.fulfill({ json: { status: 'ok', tool: 'brush', createdAt: '2026-01-01T00:00:00Z', holdout: scored(24, .7) } }))
+    await openSplatFixture(page)
+    await openSplatTools(page)
+    await expect(page.locator('#splat-other-say')).toHaveText(
+      'Another version is kept. It matches the same 4 photos less well (70.0%, this one 80.0%).')
     const [request] = await Promise.all([
       page.waitForRequest((r) => r.url().includes('/jobs') && r.method() === 'POST'),
-      page.locator('#btn-splat-train').click(),
+      page.getByRole('button', { name: 'Use the other version' }).click(),
     ])
-    expect(request.postDataJSON()).toMatchObject({
-      type: 'splat-train', scanId: `scan-${SCAN_BASE}`, payload: { evalHoldout: true },
-    })
+    expect(request.postDataJSON()).toMatchObject({ type: 'splat-train', scanId: `scan-${SCAN_BASE}`, payload: { useOther: true } })
+  })
+
+  test('a scan with one build offers no other', async ({ page }) => {
+    await openSplatFixture(page)
+    await openSplatTools(page)
+    await expect(page.locator('#btn-splat-train')).toBeVisible()
+    await expect(page.locator('#splat-other')).toBeHidden()
   })
 
   test('Detect objects POSTs a splat-detect job with the typed prompt', async ({ page }) => {

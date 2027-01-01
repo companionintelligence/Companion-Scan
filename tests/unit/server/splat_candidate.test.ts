@@ -41,12 +41,15 @@ test('failed, cancelled or incomplete candidates leave the prior pair intact', a
     if (mode === 'accepted') {
       await attempt
       assert.equal(await readFile(ply,'utf8'),'new')
+      assert.equal(await readFile(join(dir,'walk.splat-other.ply'),'utf8'),'old')
     } else {
-      await assert.rejects(attempt)
+      if (['worse','degenerate'].includes(mode)) assert.equal((await attempt).keptPrevious,true)
+      else await assert.rejects(attempt)
       assert.equal(await readFile(ply,'utf8'),'old')
       assert.deepEqual(JSON.parse(await readFile(manifest,'utf8')),fit)
     }
-    assert.equal((await readdir(dir)).length,2)
+    // A build that lost is kept beside the one that is shown. One that failed or came out misshapen is not.
+    assert.equal((await readdir(dir)).length,['worse','cleanup','accepted'].includes(mode) ? 4 : 2)
   }
 })
 

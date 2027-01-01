@@ -21,14 +21,22 @@ export interface SplatJobRequest {
   payload?: Record<string, unknown>
 }
 
-/** Body for the Train-splat button: a splat-train job for the selected scan. */
-export function buildTrainJobRequest(scanId: string, checkViews = false): SplatJobRequest {
+/**
+ * Body for the Train-splat button: a splat-train job for the selected scan. `checkViews` is what the person chose about
+ * check photos. Left out, the server decides by how many photos the walk has.
+ */
+export function buildTrainJobRequest(scanId: string, checkViews?: boolean): SplatJobRequest {
   return {
     type: 'splat-train',
     scanId,
     payload: { source: 'viewer-toolbox', requestedAt: new Date().toISOString(),
-      ...(checkViews ? { evalHoldout: true } : {}) },
+      ...(checkViews === undefined ? {} : { evalHoldout: checkViews }) },
   }
+}
+
+/** Body for "Use the other version": the same job, told to put the kept build back and not to train. */
+export function buildOtherSplatRequest(scanId: string): SplatJobRequest {
+  return { type: 'splat-train', scanId, payload: { source: 'viewer-toolbox', requestedAt: new Date().toISOString(), useOther: true } }
 }
 
 /**
