@@ -195,7 +195,7 @@ def depth_tiles(observations, mesh, prefix, pieces, budget):
     return extra, conflict, through_rays
 
 
-def _backdrop_misses(mesh, points, reverse, path):
+def _backdrop_misses(mesh, points, reverse, path, *, veto_by_face=None):
     """Group nearby probes and cast bounded batches across clear origins."""
     # np.unique sorts origins by XYZ. Visit
     # opposite ends of that ordering together to discover exposed edges
@@ -209,6 +209,13 @@ def _backdrop_misses(mesh, points, reverse, path):
     # Cap the temporary ray buffer at 12 MiB. Each query still covers the
     # final, possibly partial batch and all seven probes of every live face.
     batch = min(8, 524288 // len(points))
+    if veto_by_face is not None:
+        # Count distinct directions, never the number of failed probes.
+        # A single view losing the entire facet is always a veto.
+        # Allow only isolated partial misses in the second mask.
+        counts = np.zeros(len(faces), np.int32)
+        failed = np.zeros((batch, len(points)), bool)
+        limit = min(4, (len(path) - 1) // 32)
     for start in range(0, len(path), batch):
         eyes = path[start:start + batch, None, :]
         rays = np.empty((len(eyes), len(active), 6), dtype='f4')
@@ -217,25 +224,39 @@ def _backdrop_misses(mesh, points, reverse, path):
         packed = o3d.core.Tensor.from_numpy(rays)
         backed = mesh.test_occlusions(packed, nthreads=detail.RAY_THREADS).numpy()
         missed[active] |= ~backed.all(0)
-        if start + batch < len(path):
-            # One miss protects the entire face. A shared probe must stay
-            # active until every face that references it has a witness.
+        if veto_by_face is not None:
+            current = failed[:len(eyes)]
+            current.fill(False)
+            current[:, active] = ~backed
+            missed_probes = current[:, faces]
+            counts += missed_probes.any(axis=2).sum(axis=0, dtype=np.int32)
+            counts[missed_probes.all(axis=2).any(axis=0)] = limit + 1
+            live = counts <= limit
+        else:
             live = ~missed[faces].any(axis=1)
+        if start + batch < len(path):
+            # A shared probe stays active until all incident facets are protected.
             if not live.any():
                 break
             used = np.zeros(len(points), bool)
             used[faces[live]] = True
             active = order[used[order]]
+    if veto_by_face is not None:
+        veto_by_face[:] = counts > limit
     return missed
 
 
-def protected_edges(v, f, disputed, fixed, origins):
+def protected_edges(v, f, disputed, fixed, origins, *, consensus=None):
     """Return a keep mask. Only directly contradicted facets may be retired.
 
     Test the proposed replacement as a whole, excluding all disputed facets
     so they cannot act as one another's backstop. Preserve a 5 mm band at
     unsupported edges. These samples bound the check to the measured walk,
     so independent views are still needed to verify coverage.
+
+    The return value always uses the strict mask. For a sufficiently
+    sampled walk the optional list also receives a partial-miss mask.
+    Both masks include the border around every unsupported facet.
     """
     origins = np.unique(np.asarray(origins, dtype=float), axis=0)
     keep = np.ones(len(disputed), bool)
@@ -264,6 +285,14 @@ def protected_edges(v, f, disputed, fixed, origins):
     # Group only origins already known to be clear of the mesh. Preserve
     # the explicit positive-depth check if any eye is near a surface.
     if clear.all() and len(path) >= 8 and len(unique) <= 262144:
+        if consensus is not None and len(path) >= 65:
+            sparse = np.ones(len(disputed), bool)
+            hits = _backdrop_misses(mesh, unique, reverse, path, veto_by_face=sparse)
+            strict = hits[reverse].reshape(-1, 7).any(axis=1)
+            # Keep both guards independent. A strong clearance witness
+            # cannot open a path for a weaker neighbouring cell.
+            consensus.append(_border(disputed, sparse))
+            return _border(disputed, strict)
         protected = _backdrop_misses(mesh, unique, reverse, path)
     else:
         for origin, any_hit in zip(path, clear):
@@ -281,7 +310,10 @@ def protected_edges(v, f, disputed, fixed, origins):
                 hit = mesh.cast_rays(packed, nthreads=detail.RAY_THREADS)["t_hit"].numpy()
                 backed = np.isfinite(hit) & (hit > 0)
             protected[active] |= ~backed
-    protected = protected[reverse].reshape(-1, 7).any(axis=1)
+    return _border(disputed, protected[reverse].reshape(-1, 7).any(axis=1))
+
+
+def _border(disputed, protected):
     if protected.any():
         tree = cKDTree(disputed[protected].reshape(-1, 3))
         distance = tree.query(disputed.reshape(-1, 3), distance_upper_bound=0.005)[0]

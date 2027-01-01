@@ -138,7 +138,7 @@ def refine_return(groups, original, proposal, max_faces, support):
     """Accept only a validated parallax mesh, then try to repair its silhouettes."""
     from open3d_parallax import refine
     from open3d_occlusion import refine as foreground, revisit, seal_gaps, stitch_edges
-    from open3d_clearance import trim
+    from open3d_clearance import trim, transfer_edges
 
     fitted = refine(groups, original, proposal, max_faces, support)
     if fitted is None:
@@ -158,7 +158,9 @@ def refine_return(groups, original, proposal, max_faces, support):
     pending, residuals = [], []
     filled = foreground(groups, surface, start, max_faces, support, observations,
                         pending=pending, residuals=residuals)
-    trimmed = trim(groups, filled, start, end, max_faces, support, observations)
+    alternatives = []
+    trimmed = trim(groups, filled, start, end, max_faces, support, observations,
+                   alternatives=alternatives if residuals else None)
     for previous, candidate in ((filled, trimmed), (surface, filled)):
         if candidate is previous:
             continue
@@ -182,8 +184,18 @@ def refine_return(groups, original, proposal, max_faces, support):
                 # A measured edge can disappear from an oblique angle
                 # even if its own pixel already has an accurate first hit.
                 stitched = stitch_edges(groups, repaired, start, max_faces, support, observations)
+                final_checks = [] if alternatives else None
                 if stitched is not repaired and _valid_groups(
-                        groups, repaired, stitched, preserve_samples=True, saved_before=repaired_checks):
+                        groups, repaired, stitched, preserve_samples=True, saved_before=repaired_checks,
+                        save_after=final_checks):
+                    # A changed foreground can move edge samples even
+                    # away from the cut. Preserve the accepted edge blocks
+                    # and require another improvement over the stitched mesh.
+                    if alternatives and previous is filled:
+                        refined = transfer_edges(trimmed, alternatives[0], stitched, max_faces)
+                        if refined is not stitched and _valid_groups(
+                                groups, stitched, refined, preserve_samples=True, saved_before=final_checks):
+                            return refined
                     return stitched
                 return repaired
         return candidate
