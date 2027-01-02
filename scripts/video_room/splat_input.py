@@ -14,6 +14,7 @@ import numpy as np
 from .frames import _photos, _read, prepare
 from .quality import _locate
 from .solve import solve_frames
+from .splat_retry import make_retry
 from .worker import root
 
 
@@ -158,6 +159,7 @@ def _novel(camera, points, prior, k, shape):
 def _views(solution, walk, thumbs, k, maps, failures):
     """Locate each untouched view independently. Missing poses retain a slot."""
     checks = []
+    match = make_retry(solution, walk.frames)
     prior = list(solution['cameras'])
     points = solution['points']
     for sample, (path, _) in enumerate(walk.checks, 1):
@@ -166,10 +168,18 @@ def _views(solution, walk, thumbs, k, maps, failures):
         # A return pass may overlap the beginning or middle of the walk.
         # Choose candidate *training* anchors, never other held-out photos.
         anchors = sorted(range(len(thumbs)), key=lambda i: cv2.absdiff(thumbs[i], thumb).mean())
+        # A single training image can yield consistent optical flow at the
+        # wrong pose. Prefer independent landmark support across cameras.
+        # Choose once, before the novelty check and any rendered comparison.
         try:
-            fit = _locate(solution, walk.frames, image, anchors)
-        except cv2.error:
+            fit = match(image, anchors)
+        except (cv2.error, ValueError, np.linalg.LinAlgError):
             fit = None
+        if fit is None:
+            try:
+                fit = _locate(solution, walk.frames, image, anchors)
+            except cv2.error:
+                fit = None
         if fit is None:
             failures.append(dict(sample=sample, reason='pose'))
             checks.append(None)

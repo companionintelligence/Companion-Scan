@@ -183,6 +183,8 @@ const REQUEST_FLAGS: Partial<Record<WorldJobType, ReadonlyArray<readonly [field:
 }
 
 const REQUEST_VALUES: Partial<Record<WorldJobType, ReadonlyArray<readonly [field: string, reading: Reading]>>> = {
+  // Asked for by name: the default corrects the positions first.
+  'splat-train': [['useRefinedPoses', (value) => value === false ? 'recorded' : undefined]],
   'room-reconstruct': [['mapAnything', (value) => typeof value === 'boolean' ? String(value) : undefined]],
   'splat-detect': [
     ['prompt', trimmedText],

@@ -182,7 +182,7 @@ the notices. The Android release build signs from four environment variables or 
 
 1. Update the [native version sources](../../scripts/native/check-versions.mjs), including package locks, Quest,
    both iOS configurations and the diagnostics fallback. Increment both Android codes and the iOS build together.
-   Run `node scripts/native/check-versions.mjs --tag v0.2.9` with the proposed tag and [rehearse the release](../release/README.md).
+   Run `node scripts/native/check-versions.mjs --tag v0.2.10` with the proposed tag and [rehearse the release](../release/README.md).
 2. Dispatch **Native Release** with the tag `v<version>` (for example `v0.2.0`; `v0.1.0` is the
    container pre-release), `publish` on, and `android_signing`: `auto` signs with the release key when the four
    secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`
@@ -198,8 +198,8 @@ With `publish` off, the default, the run is a dry run: it builds the same instal
 them as artifacts for 7 days and publishes nothing, and `auto` signs with a throwaway key even when
 the release key is set.
 
-The Android job runs in the environment `android-signing` in every run, a dry run too. It waits for
-that environment's reviewer. A run from a branch the environment does not allow stops there. The
+The Android job runs in the environment `android-signing` in every run, a dry run too. A run from a
+branch the environment does not allow stops there. The
 release key signs only a build of `main`: from any other branch, `keystore`, or `auto` with `publish`
 on, stops before the APK is built.
 
@@ -214,13 +214,14 @@ Each workflow is started by hand, on its own or as part of the
 [Release](../../.github/workflows/release.yml) workflow, which runs them all after the tests
 ([the release guide](../release/README.md#release-in-one-run)). With its `sign` input off, the default, it builds unsigned and
 uploads nothing. With `sign` on, on `main` only, it signs with the secrets of a GitHub environment,
-and says what it did not sign when one is missing. Create each environment with a required
-reviewer and `main` as its only deployment branch before adding secrets.
+and says what it did not sign when one is missing. Create each environment with `main` as its only
+deployment branch before adding secrets. None has a required reviewer, so a run of `main` signs and
+uploads without waiting for anyone.
 
 | Workflow | Builds | Signs and uploads |
 |---|---|---|
 | [Desktop Build](../../.github/workflows/desktop-build.yml) | The desktop installers | `sign`, environment `desktop-signing`: Developer ID with notarization on macOS, Azure Artifact Signing on Windows ([desktop/README.md](../../desktop/README.md#signing)) |
-| [Android Release](../../.github/workflows/android-release.yml) | The Android app: an app bundle and a release APK for phones, a release WebXR-only APK for headsets | `sign`, environment `android-signing`: the upload key (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`). `upload`: Google Play's internal testing track, as a draft (a release the testers get when Release runs it), with `PLAY_SERVICE_ACCOUNT_JSON`. Never production |
+| [Android Release](../../.github/workflows/android-release.yml) | The Android app: an app bundle and a release APK for phones, a release WebXR-only APK for headsets | `sign`, environment `android-signing`: the upload key (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`). `upload`: Google Play's internal testing track, as a release the testers get (`release_status` `draft` leaves it for the Play Console), with `PLAY_SERVICE_ACCOUNT_JSON`. Never production |
 | [iOS Release](../../.github/workflows/ios-release.yml) | The iOS app: an unsigned archive; signed, an App Store Connect `.ipa` | `sign`, environment `ios-signing`: `APPLE_TEAM_ID`, `IOS_DIST_CERT_P12_BASE64`, `IOS_DIST_CERT_PASSWORD`, `IOS_PROVISIONING_PROFILE_BASE64`. `upload`: App Store Connect (TestFlight) with `APPSTORE_ISSUER_ID`, `APPSTORE_KEY_ID`, `APPSTORE_PRIVATE_KEY`; nothing is submitted for review. `runner` `xcode-27` builds with the iOS 27 SDK, required from April 2027 |
 | [Quest Release](../../.github/workflows/quest-release.yml) | The Quest app's release APK, checked as Meta asks | `sign`, environment `quest-release`: `QUEST_KEYSTORE_BASE64`, `QUEST_KEYSTORE_PASSWORD`, variables `QUEST_KEY_ALIAS` and `QUEST_CERT_SHA256`, the release certificate's SHA-256: the job fails without it. Nothing is uploaded to Meta ([meta-quest.md](meta-quest.md#release-build)) |
 

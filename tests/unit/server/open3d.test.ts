@@ -1,11 +1,20 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { depthInputs } from '../../../server/layers/open3d_surface.ts'
-import { surfaceRefiner } from '../../../server/register/open3d.ts'
+import { rayThreadLimit, surfaceRefiner } from '../../../server/register/open3d.ts'
 import { guardRegistrationPatch } from '../../../server/register/place_register.ts'
 import { yawTranslationMatrix } from '../../../server/register/scan_match.ts'
 import { readSurfaceFit, readPlaceRegisterResult, buildRegisterPatch, PLACE_REGISTER_PROPOSAL_ARTIFACT } from '../../../src/world/register-proposal.ts'
 import type { WorldJob, WorldProject } from '../../../src/world/types.ts'
+
+test('bound ray threads to host capacity and operator limits on fusion only', () => {
+  assert.equal(rayThreadLimit('fuse', 1), '1')
+  assert.equal(rayThreadLimit('fuse', 7, '4'), '2')
+  assert.equal(rayThreadLimit('fuse', 8), '4')
+  assert.equal(rayThreadLimit('align', 16), '2')
+  for (const n of ['1', '2', '4']) assert.equal(rayThreadLimit('fuse', 16, n), n)
+  for (const invalid of ['', '64', '-1', 'auto']) assert.equal(rayThreadLimit('fuse', 16, invalid), '2')
+})
 
 const identity = yawTranslationMatrix(0, 0, 0, 0)
 const fit = { delta: yawTranslationMatrix(.02,.01,0,.01), beforeM:.018, residualM:.006, overlap:.84, samples:514 }

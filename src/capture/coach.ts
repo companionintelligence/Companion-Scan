@@ -135,6 +135,8 @@ export interface CoachInput {
   photos?: PhotoGuide | null
   /** Live framing only. Never a quality verdict or a completion requirement. */
   revisit?: string
+  /** Private retained photos. Framing advice only, independent of the verdict. */
+  roomPass?: string
   /**
    * An Object walk. Its own line takes the place of the room's walls and floor lines, which ask for walls and a floor it
    * doesn't scan, whenever the photo guide says nothing: photos for 3D off, paused or not reaching the server (#968).
@@ -202,6 +204,8 @@ export function coachLine(input: CoachInput): CoachLine {
   if (!input.slipped && input.photos?.next && input.trackingUsable && (input.photos.object || input.sinceFirstPoseMs >= COACH_WALLS_MS)) {
     return line('sweep-photo-' + input.photos.next, viewHint(input.photos, !!input.headset)!, 'guide')
   }
+  if (input.roomPass && !input.object && !input.slipped && input.trackingUsable && input.sinceFirstPoseMs >= COACH_WALLS_MS)
+    return line('sweep-room-pass', input.roomPass, 'guide')
   if (!input.slipped && input.sweep && input.trackingUsable && input.sinceFirstPoseMs >= COACH_WALLS_MS) {
     const direction = input.sweep === 'ceiling' ? 'ceiling' : 'floor'
     return line(`sweep-${direction}`, SWEEP_HINT[direction], 'guide')
@@ -299,9 +303,9 @@ export class Coach {
     const blocks = next.kind === 'block'
     const held = current !== null && current.kind !== 'block' && current.id !== 'loading' && now - this.shownAt < COACH_HOLD_MS
     // Do not carry "Looks complete" into a new tracking epoch or past the first real photo.
-    const newSweep = current?.kind === 'ready' && (signals.photos?.next || signals.sweep)
+    const newSweep = current?.kind === 'ready' && (signals.photos?.next || signals.sweep || signals.roomPass)
     // Directional cues expire as soon as the camera or tracking changes.
-    if (held && current?.id !== 'revisit' && !blocks && !newSweep && !input.trackingOnly && !input.cameraTimedOut) return current
+    if (held && current?.id !== 'revisit' && current?.id !== 'sweep-room-pass' && !blocks && !newSweep && !input.trackingOnly && !input.cameraTimedOut) return current
     if (next.id === 'slipped') {
       this.slippedOwed = false
       this.slippedAt = now

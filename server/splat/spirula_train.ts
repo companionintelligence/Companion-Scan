@@ -64,8 +64,8 @@
 import { resolve } from 'node:path'
 import { locateTool, runnerToolLookup, toolSkip } from '../exec_probe.ts'
 import { budgetFromEnv, finishRun, intFromEnv, KILL_GRACE_MS, runWithDeadline, writeRunnerManifest } from '../run_with_deadline.ts'
-import { buildDatasetWithAutoPoses } from './auto_poses.ts'
-import { loadRefinedPoses, refinedPoseUse } from '../colmap/pose_refine.ts'
+import { buildDatasetWithAutoPoses, refinedPosesForTraining, type RefinedPosesChoice } from './auto_poses.ts'
+import { refinedPoseUse } from '../colmap/pose_refine.ts'
 // ADR 0001 — these three are the splat-train driver's, not Brush's: the
 // session-dir predicate, the manifest-sized stderr condenser, and the PLY
 // header vertex count are all backend-independent, and a second copy of any of
@@ -182,7 +182,7 @@ export interface SpirulaTrainRunOptions {
   /** Provenance forwarded into the manifest. */
   provenance?: { sessionId: string; scanId?: string }
   /** Train on the session's accepted `pose-refine` poses, as `SplatTrainRunOptions.useRefinedPoses`. Off by default. */
-  useRefinedPoses?: boolean
+  useRefinedPoses?: RefinedPosesChoice
   /**
    * Stops the run when it fires: the job pump passes its job's signal, so a job
    * it has given up on does not leave its child running (F-27).
@@ -314,7 +314,7 @@ export async function runSpirulaTrain(opts: SpirulaTrainRunOptions): Promise<Spi
   // 2. Session → Nerfstudio dataset, with COLMAP auto-solve for a pose-less
   //    session: the policy splat_train.ts uses, from the same function
   //    (auto_poses.ts). Only the camera-model spelling and the dataset dir differ.
-  const refined = opts.useRefinedPoses ? await loadRefinedPoses(sessionDir) : null
+  const refined = await refinedPosesForTraining(sessionDir, opts.useRefinedPoses, opts.autoSolvePoses, { signal: opts.signal })
   const built = await buildDatasetWithAutoPoses({
     sessionDir,
     ...(refined?.ok ? { refinedPoses: refined.set } : {}),

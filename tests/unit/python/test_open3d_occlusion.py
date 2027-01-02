@@ -150,3 +150,276 @@ class OcclusionTests(unittest.TestCase):
         q = occlusion._connect(points, np.ones(len(points), bool), np.zeros_like(points))
         self.assertEqual(len(q), 4)
         self.assertTrue((np.ptp(q[:, :, 1], axis=1) == 0).all())
+
+    def test_measured_gaps_require_distinct_views_and_nearby_edges(self):
+        points = np.array([[0., 1., 0.], [.005, 1., 0.], [0., 1., .005]])
+        samples = points[:2], np.ones(2, bool), points[:2] * 0
+        adjacent = [(points[2:], points[2:] * 0)]
+        corner = np.array([[.005, 1., .005]])
+        views = []
+        for x in np.arange(6) * .02 - .05:
+            pose = self.pose.copy()
+            pose[0, 3] = x
+            views.append((np.ones((48, 48)), pose, 200, 200, 24, 24))
+
+        def fill(observations, p=corner, limit=5, prior=points[None]):
+            return occlusion._gap_patches(samples, adjacent, [(p, p * 0)], prior, observations, limit)
+
+        result = fill(views)
+        self.assertGreater(len(result), 0)
+        self.assertTrue(np.any(np.all(result == corner.astype('f4'), axis=2), axis=1).all())
+        self.assertEqual(len(fill(views, limit=1)), 1)
+        self.assertEqual(len(fill(views, prior=result[:, ::-1])), 0)
+        self.assertIsNone(fill(views, limit=0))
+        self.assertIsNone(fill(views, p=corner + [.02, 0., 0.]))
+        self.assertIsNone(fill(views[:1] * 10))
+        self.assertFalse(len(fill(views[:5])))
+
+    def test_gap_without_an_occluded_measurement_cannot_seed_a_fit(self):
+        from unittest.mock import patch
+
+        missed = np.array([[[-.001, 1., 0.]] * 3])
+        gaps = []
+        depth = np.array([[1., 0., np.nan]])
+        view = depth, self.pose, 250, 250, .5, .5
+        with patch.object(occlusion.sweep, 'cast', return_value=(np.array([np.inf]), np.array([1]))):
+            self.assertIsNone(occlusion._samples(None, missed, 1, [view], gaps=gaps))
+        np.testing.assert_allclose(gaps[0][0], [[0., 1., 0.]])
+
+    def test_gap_rechecks_available_budget_after_trim(self):
+        from unittest.mock import patch
+
+        pending = (None, None, None, None, 32)
+        with patch.object(occlusion, '_gap_patches', return_value=None) as build:
+            for remaining in (0, 2, 100):
+                result = occlusion.seal_gaps([], self.original, len(self.f) + remaining,
+                                             self.support, [], pending)
+                self.assertIs(result, self.original)
+                self.assertEqual(build.call_args.args[-1], min(remaining, 32))
+
+    def test_recast_only_keeps_unresolved_foreground_and_its_neighbours(self):
+        from unittest.mock import patch
+        depth = np.array([[1., 1., 1., 1., 1., 0.]])
+        obs = [(depth, self.pose, 250, 250, 2.5, .5)]
+        layer = np.array([[[0., 1., 0.]] * 3])
+        residuals = []
+        with patch.object(occlusion.sweep, 'cast', return_value=(
+                np.array([1., 1.2, 1.15, np.inf, .5]), np.array([1, 1, 0, -1, 1]))):
+            occlusion._samples(None, layer, 1, obs, residuals=residuals)
+        self.assertEqual(len(residuals), 1)
+        np.testing.assert_array_equal(residuals[0][2], [1, 2])
+        near = cKDTree([[0., 1., 0.]])
+        with patch.object(occlusion.sweep, 'cast', return_value=(np.array([1., 1.2]), None)):
+            points, seeds, _ = occlusion._revisit_samples(None, obs, residuals, near)
+            np.testing.assert_array_equal(seeds, [False, True, False])
+            np.testing.assert_allclose(points[:, 0], [-.004, 0., .004])
+            far = cKDTree([[0., 1.2, 0.]])
+            self.assertIsNone(occlusion._revisit_samples(None, obs, residuals, far))
+        with patch.object(occlusion.sweep, 'cast', return_value=(np.array([1., np.inf]), None)):
+            self.assertIsNone(occlusion._revisit_samples(None, obs, residuals, near))
+
+    def test_revisit_needs_four_independent_views_and_budget(self):
+        # Four overlapping depth images of a flat foreground surface.
+        # Repeated frames from one position must not satisfy the vote.
+        z, pose, lens = np.ones((6, 16)), self.pose, (250, 250, 8, 3)
+        self.v[:, 1] = 1.08
+        def run(offsets, limit=500000):
+            observations, residuals, rows = [], [], []
+            with TemporaryDirectory() as folder:
+                for i, offset in enumerate(offsets):
+                    eye = pose.copy()
+                    eye[0, 3] = offset
+                    observations.append((z, eye, *lens))
+                    residuals.append((i, *np.nonzero(z)))
+                    rows.append((16, 6, *lens, eye))
+                    np.rint(z * 1000).astype('<u2').tofile(Path(folder) / f'{i}.u16')
+                return occlusion.revisit([(Path(folder), rows)], self.original, 1, limit,
+                                         self.support, observations, residuals)
+        offsets = [-.016, -.0055, .0055, .016]
+        self.assertIs(run([0.] * 5), self.original)
+        self.assertIs(run(offsets[:3]), self.original)
+        self.assertIs(run(offsets, len(self.f)), self.original)
+        self.assertIs(run(offsets, len(self.f) + 1), self.original)
+        v, f = run(offsets)
+        self.assertGreater(len(f), len(self.f))
+        np.testing.assert_array_equal(v[:len(self.v)], self.v)
+        np.testing.assert_array_equal(f[:len(self.f)], self.f)
+        np.testing.assert_allclose(v[f[len(self.f):], 1], 1.)
+
+    def test_revisit_overflow_discards_partial_camera_history(self):
+        from unittest.mock import patch
+        z = np.ones((257, 256))
+        layer = np.array([[[0., 1., 0.]] * 3])
+        residuals = []
+        def cast(mesh, rays):
+            return np.full(len(rays), 1.2), np.zeros(len(rays), int)
+        with patch.object(occlusion.sweep, 'cast', side_effect=cast):
+            occlusion._samples(None, layer, 1, [(row, self.pose, 2000, 2000, 128, 128)
+                                                 for row in (z[:1], z, z[:1])], residuals=residuals)
+        self.assertEqual(residuals, [])
+
+    def test_truncated_context_cannot_seed_a_partial_revisit(self):
+        from unittest.mock import patch
+        z = np.ones((257, 256))
+        layer = np.array([[[0., 1., 0.]] * 3])
+        residuals = []
+        def cast(mesh, rays):
+            # Fewer than 65536 residuals, but too many neighbours.
+            return np.where(np.arange(len(rays)) % 2, 1.2, 1.), np.ones(len(rays), int)
+        with patch.object(occlusion.sweep, 'cast', side_effect=cast):
+            data = [(z, self.pose, 2000, 2000, 128, 128)]
+            self.assertIsNone(occlusion._samples(None, layer, 1, data, residuals=residuals))
+        self.assertEqual(residuals, [])
+
+    def test_large_layer_prefilter_retains_exact_vertex_comparison(self):
+        face = self.v[self.f[:1]]
+        other = face.copy()
+        other[0, 1, 2] += .1
+        original = np.repeat(face, 32768, axis=0)
+        repeated = np.roll(face[:, ::-1], 1, axis=1).astype(float)
+        repeated[0, 0, 0] += 1e-10
+        patches = np.vstack((repeated, other, other[:, ::-1]))
+        np.testing.assert_array_equal(occlusion._novel(patches, original), other)
+
+    def test_parallel_slabs_keep_serial_face_order_and_winding(self):
+        from unittest.mock import patch
+        rng = np.random.default_rng(7823)
+        points = rng.uniform(-.12, .12, (8192, 3))
+        seeds = rng.random(len(points)) > .5
+        eyes = rng.normal(size=points.shape)
+        def triangulate(count):
+            with patch.object(occlusion.detail, 'RAY_THREADS', count):
+                return occlusion._connect(points, seeds, eyes)
+        expected = triangulate(1)
+        self.assertGreater(len(expected), 0)
+        np.testing.assert_array_equal(triangulate(4), expected)
+
+    def test_sparse_foreground_keeps_exact_image_indices(self):
+        from unittest.mock import patch
+        depth = np.asfortranarray([[0., 1., 0., 1.], [1., 0., 1., 0.]])
+        layer = np.array([[[0., 1., 0.]] * 3])
+        obs = [(depth, self.pose, 250, 250, 2., 1.)]
+        hit = np.array([1., 1.2, 1.2, np.inf])
+        residuals = []
+        with patch.object(occlusion.sweep, 'cast', return_value=(hit, np.ones(4, int))):
+            sampled, _ = occlusion._samples(None, layer, 1, obs, residuals=residuals)
+        self.assertEqual(len(residuals), 1)
+        np.testing.assert_array_equal(residuals[0][1], [0, 1])
+        np.testing.assert_array_equal(residuals[0][2], [3, 0])
+        np.testing.assert_array_equal(sampled[1], [False, True, True, False])
+
+    def test_edge_neighbourhood_matches_clipped_window(self):
+        rng = np.random.default_rng(92)
+        for shape in ((1, 1), (1, 6), (6, 1), (5, 9), (254, 212)):
+            depth = rng.integers(0, 5000, size=shape) * .001
+            expected = occlusion.maximum_filter(depth, 3)
+            np.testing.assert_array_equal(occlusion._depth_maximum(depth), expected)
+
+    def test_ordered_sightlines_preserve_face_order_and_misses(self):
+        mesh = occlusion.detail.scene(*self.original)
+        rng = np.random.default_rng(21)
+        centres = rng.uniform([-.06, .96, -.06], [.06, 1.1, .06], (127, 3)).astype('f4')
+        centres[::7] = centres[0]
+        eyes = rng.uniform(-.12, .12, (19, 3))
+        hits = []
+        for eye in eyes:
+            rays = np.column_stack((np.broadcast_to(eye, centres.shape), centres - eye))
+            hits.append(occlusion.sweep.cast(mesh, rays)[0])
+        hits = np.asarray(hits)
+        finite = np.isfinite(hits)
+        expected = ((hits > 1.055) & finite).any(0) & ((~finite).sum(0) <= len(eyes) // 16)
+        self.assertTrue(expected.any() and not expected.all())
+        np.testing.assert_array_equal(occlusion._sightlines(mesh, centres, eyes), expected)
+
+    def test_sightline_prefilter_keeps_threshold_rays_and_counts_misses(self):
+        from unittest.mock import patch
+
+        mesh = occlusion.detail.scene(*self.original)
+        # One trivial hit, three around the displacement boundary, one
+        # complete miss. The fifth eye also exercises a partial batch.
+        ratios = np.array([1., 1.051, 1.05499, 1.05501, 1.2])
+        centres = np.zeros((len(ratios), 3), dtype='f4')
+        centres[:, 1] = 1.12 / ratios
+        centres[-1, 0] = .5
+        eyes = np.zeros((5, 3))
+        with patch.object(occlusion.sweep, 'cast', wraps=occlusion.sweep.cast) as cast:
+            keep = occlusion._sightlines(mesh, centres, eyes)
+            self.assertEqual(keep.tolist(), [False, False, False, True, False])
+            self.assertEqual([call.args[1].shape for call in cast.call_args_list], [(16, 6), (4, 6)])
+            cast.reset_mock()
+            self.assertFalse(occlusion._sightlines(mesh, centres[:1], eyes).any())
+            cast.assert_not_called()
+        self.assertTrue(occlusion._sightlines(mesh, centres[3:4], eyes).all())
+
+    def test_edges_use_only_the_nearer_side_of_a_measured_depth_break(self):
+        view = self.view(1.)
+        tree = cKDTree([[0., 1., 0.]])
+        for other in (0., 1., 1.04):
+            view[0][:, 4:] = other
+            self.assertIsNone(occlusion._edge_samples([view], tree))
+        view[0][:, 4:] = 1.2
+        self.assertIsNone(occlusion._edge_samples([view], self.support))
+        points, eyes = occlusion._edge_samples([view], tree)
+        self.assertEqual(len(points), 6)
+        np.testing.assert_allclose(points[:, 0], -.002)
+        np.testing.assert_allclose(points[:, 1], 1.)
+        np.testing.assert_array_equal(eyes, np.zeros_like(points))
+
+    def test_edge_stitch_needs_budget_measurements_and_distinct_eyes(self):
+        view = self.view(1.)
+        for count, prefix, limit in ((0, 1, 50000), (4, 1, 50000), (4, -1, 50000),
+                                     (4, 3, 50000), (4, 1, len(self.f))):
+            self.assertIs(occlusion.stitch_edges([('test', [])], self.original, prefix, limit,
+                                                 self.support, [view] * count), self.original)
+
+    def test_hole_or_nearby_wall_is_not_a_displaced_background(self):
+        mesh = occlusion.detail.scene(*self.original)
+        eyes = np.array([[.01, 0, 0], [-.01, 0, 0], [0, 0, .01], [0, 0, -.01]])
+        centres = np.array([[0, 1., 0], [0, 1.11, 0], [0, 1.16, 0], [.5, 1., 0]])
+        np.testing.assert_array_equal(occlusion._sightlines(mesh, centres, eyes),
+                                      [True, False, False, False])
+
+    def test_backdrop_gap_scales_with_range_at_a_fixed_metric_offset(self):
+        # Both centres are 40 mm in front of the same wall. At the farther
+        # eye the gap represents less than 5.5 percent of the centre range.
+        mesh = occlusion.detail.scene(*self.original)
+        centres = np.array([[0., 1.08, 0.]])
+        for y, expected in ((0., False), (.58, True)):
+            self.assertEqual(occlusion._sightlines(mesh, centres, [[0., y, 0.]])[0], expected)
+
+    def test_facet_keys_keep_first_winding_and_handle_index_limits(self):
+        rng = np.random.default_rng(478)
+        for upper in (750000, 1 << 21, 1 << 22):
+            rows = rng.integers(0, upper, (1024, 3))
+            rows[0] = [0, upper - 1, 1]
+            rows[1] = [0, 1, 1]
+            faces = np.vstack((rows, rows[::-1, ::-1], rows[:, [1, 2, 0]]))
+            expected = np.unique(np.sort(faces, axis=1), axis=0, return_index=True)[1]
+            for dtype in ('u4', 'i8'):
+                np.testing.assert_array_equal(occlusion._first_facets(faces.astype(dtype)), expected)
+        self.assertEqual(len(occlusion._first_facets(np.empty((0, 3), int))), 0)
+
+    def test_dense_and_sparse_frames_preserve_pixels_across_calibrations(self):
+        from unittest.mock import patch
+        depth = np.ones((5, 8))
+        depth[1, 2] = 0.
+        depth[2, 1] = 4.
+        sparse = np.zeros_like(depth)
+        sparse[2, 2:5] = 1.
+        layer = np.array([[[0., 1., 0.]] * 3])
+        obs = [(z, self.pose, fx, 250, 4., 2.5) for z, fx in
+               ((depth, 250), (sparse, 150), (depth, 250), (depth, 300))]
+        def project(_, rays):
+            return np.full(len(rays), 1.2), np.ones(len(rays), int)
+        residuals, expected = [], []
+        with patch.object(occlusion.sweep, 'cast', side_effect=project):
+            (points, seeds, _), _ = occlusion._samples(None, layer, 1, obs, residuals=residuals)
+        self.assertEqual(len(residuals), len(obs))
+        for i, (z, pose, *lens) in enumerate(obs):
+            y, x = np.nonzero(z == 1)
+            expected.append(occlusion._project(pose, lens, y, x))
+            self.assertEqual(i, residuals[i][0])
+            np.testing.assert_array_equal(y, residuals[i][1])
+            np.testing.assert_array_equal(x, residuals[i][2])
+        np.testing.assert_array_equal(points, np.vstack(expected))
+        self.assertTrue(seeds.all())

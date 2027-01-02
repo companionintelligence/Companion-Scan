@@ -606,3 +606,68 @@ class DenseDetailTests(unittest.TestCase):
             self.frames, geometry.cKDTree(self.samples), points, faces, points, interior=True)
         np.testing.assert_array_equal(refined[:4], ring)
         self.assertAlmostEqual(refined[4, 0], 0.)
+
+    def test_batched_queries_preserve_per_camera_masks_depth_and_visible_faces(self):
+        # The first camera sees the central column alone. The second
+        # frame is empty and the last has a single off-axis depth sample.
+        v = np.array([[-.3, -.3, -1.], [.3, -.3, -1.], [-.3, .3, -1.], [.3, .3, -1.]])
+        f = np.array([[0, 1, 2], [1, 2, 3]])
+        poses = [np.eye(4) for _ in range(3)]
+        poses[-1][0, 3] = .5
+        frames = [(9, 5, 8, 8, 4.5, 2.5, pose) for pose in poses]
+        views = np.zeros((3, 5, 9), '<u2')
+        views[0] = 1000
+        views[2, 0, 0] = 1200
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            for i, z in enumerate(views):
+                z.tofile(path / f'{i}.u16')
+            coverage, masks, visible = [], [], np.zeros(2, dtype=bool)
+            out = geometry.first_hits(path, frames, v, f, visible=visible, coverage=coverage, masks=masks)
+            self.assertEqual(out, (3, 2, 1))
+            self.assertEqual(coverage, [2, 1])
+            self.assertEqual(len(masks), 2)
+            np.testing.assert_array_equal(masks[0], [False, True, False] * 2)
+            np.testing.assert_array_equal(masks[1], [True])
+            self.assertTrue(visible.all())
+            views[1].tofile(path / '0.u16')
+            self.assertEqual(geometry.first_hits(path, frames[:2], v, f), (0, 0, 0))
+
+    def test_capture_views_reuse_inputs_only_for_the_same_walk_and_folder(self):
+        pose = np.eye(4)
+        pose[1:3, 1:3] = [[0., -1.], [1., 0.]]
+        frames = [(9, 9, 20., 20., 4.5, 4.5, pose)]
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            other = path / 'other'
+            other.mkdir()
+            np.full((9, 9), 1000, '<u2').tofile(path / '0.u16')
+            np.full((9, 9), 2000, '<u2').tofile(other / '0.u16')
+            views = geometry.CaptureViews(path, frames)
+            batch = geometry._measured_batch(path, views)
+            trees = geometry.edge_samples(path, views)
+            self.assertIs(batch, geometry._measured_batch(path, views))
+            self.assertIs(trees, geometry.edge_samples(path, views))
+            np.testing.assert_array_equal(batch[1][0], 1.)
+            np.testing.assert_array_equal(trees[0].data[:, 1], 1.)
+            np.testing.assert_array_equal(geometry._measured_batch(other, views)[1][0], 2.)
+            np.testing.assert_array_equal(geometry.edge_samples(other, views)[0].data[:, 1], 2.)
+            np.zeros((9, 9), '<u2').tofile(path / '0.u16')
+            retry = geometry.CaptureViews(path, frames)
+            self.assertEqual(geometry._measured_batch(path, retry), (None, ()))
+            self.assertEqual(geometry.edge_samples(path, retry), {})
+
+    def test_parallel_colour_lookup_preserves_nearest_indices_at_ties(self):
+        from unittest.mock import patch
+
+        rng = np.random.default_rng(179)
+        cloud = rng.normal(size=(600, 3))
+        tree = geometry.cKDTree(np.vstack((cloud, cloud)))
+        vertices = np.resize(cloud, (33000, 3)).astype('f4')
+        for n in (32000, 32768, 33000):
+            expected = tree.query(vertices[:n])
+            for cap in (1, 2, 4):
+                with patch.object(geometry, 'RAY_THREADS', cap):
+                    actual = geometry.nearest_support(tree, vertices[:n])
+                for result, reference in zip(actual, expected):
+                    np.testing.assert_array_equal(result, reference)

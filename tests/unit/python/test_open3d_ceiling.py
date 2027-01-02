@@ -45,6 +45,20 @@ class CeilingSeamTests(unittest.TestCase):
             return ceiling.seam_faces(self.points, self.normals, self.views, self.origins,
                                       self.support, mesh, self.folder, self.frames, detail_pass=detail_pass)
 
+    def test_staged_triangulation_still_measures_the_updated_surface(self):
+        data = self.points, self.normals, self.views
+        with patch.object(ceiling, 'samples', return_value=data), \
+             patch.object(ceiling, 'candidates', return_value=self.faces) as build:
+            prepared = ceiling.prepare_ceiling(self.folder, self.frames, self.support)
+            _, first = ceiling.repair_ceiling(self.folder, self.frames, self.support,
+                                              self.base, self.faces, prepared=prepared)
+            self.assertEqual(len(first), 2)
+            # The proposal now overlaps an existing surface. Recheck visibility.
+            _, second = ceiling.repair_ceiling(self.folder, self.frames, self.support,
+                                               self.points, self.faces, prepared=prepared, detail_pass=True)
+            self.assertIs(second, self.faces)
+            self.assertEqual(build.call_count, 1)
+
     def test_detail_pass_requires_visibility_at_every_corner_of_a_curved_seam(self):
         self.normals[0] = [np.sqrt(.51), .7, 0.]
         self.assertFalse(self.seams().size)

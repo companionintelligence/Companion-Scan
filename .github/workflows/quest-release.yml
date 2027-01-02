@@ -21,9 +21,10 @@ name: Quest Release
 # Quest 3 test build paired with a Scan server and finished a walk on 2026-12-14, before on-device detection landed
 # (docs/targets/meta-quest.md).
 #
-# Only the sign job sees the secrets. Create the environment (Settings, Environments) with a required reviewer and main
-# as its only deployment branch before adding them: GitHub creates a missing environment on first use, with no
-# protection. Only the optional public Sentry ingestion DSN is bundled. Signing credentials stay in the sign job.
+# Only the sign job sees the secrets. Create the environment (Settings, Environments) with main as its only deployment
+# branch before adding them: GitHub creates a missing environment on first use, with no protection. It has no required
+# reviewer, so a run of main signs without waiting for anyone. Only the optional public Sentry ingestion DSN is
+# bundled. Signing credentials stay in the sign job.
 on:
   workflow_dispatch:
     inputs:
@@ -53,7 +54,7 @@ permissions:
 env:
   ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
-# A newer run cancels an older one, but never a signing run, which may be waiting for its environment's approval.
+# A newer run cancels an older one, but never a signing run, which may be part-way through signing.
 # github.workflow is the caller's name in a run release.yml started, so a dispatch here never cancels a release's run.
 concurrency:
   group: quest-release-${{ github.workflow }}-${{ github.ref }}-${{ inputs.sign }}

@@ -1,13 +1,38 @@
 """Bounded first-pass corrections for registered depth. No reference scene or scoring view."""
 
+import os
+
 import numpy as np
 import open3d as o3d
 from scipy.ndimage import maximum_filter, minimum_filter
 from scipy.spatial import cKDTree
 
 
+# The server chooses a per-worker cap. Standalone scripts keep their
+# previous two-thread default and never forward arbitrary numeric input.
+RAY_THREADS = {'1': 1, '4': 4}.get(os.environ.get('SCAN_OPEN3D_RAY_THREADS'), 2)
+
+
 # Bound near-field detail recovery to the tested range.
 PATCH_MAX_MM = 2250
+
+
+class CaptureViews(tuple):
+    """Reusable camera evidence for one immutable depth folder and fusion attempt."""
+
+    def __new__(cls, folder, frames):
+        views = super().__new__(cls, frames)
+        views.folder = folder
+        views.measurements = None
+        views.edges = None
+        return views
+
+
+def nearest_support(support, vertices):
+    """Share the ray thread budget on large, independent colour lookups."""
+    if len(vertices) < 32768 or RAY_THREADS == 1:
+        return support.query(vertices)
+    return support.query(vertices, workers=RAY_THREADS)
 
 
 def steep_views(frames):
@@ -45,20 +70,43 @@ def measured_rays(folder, frames):
         rays = np.empty((len(x), 6), np.float32)
         rays[:, :3] = pose[:3, 3]
         rays[:, 3:] = camera @ pose[:3, :3].T
-        yield o3d.core.Tensor(rays), depth[y, x] * 0.001
+        yield o3d.core.Tensor.from_numpy(rays), depth[y, x] * 0.001
 
 
-def first_hits(folder, frames, points, faces, *, visible=None, coverage=None, masks=None):
-    mesh = scene(points, faces)
+def _measured_batch(folder, frames):
+    # The volume stride bounds each group at 524288 rays (16 MiB including
+    # depths). Share only the immutable inputs, never the mesh or hit result.
+    cache = isinstance(frames, CaptureViews) and frames.folder == folder
+    if cache and frames.measurements is not None:
+        return frames.measurements
+    rows = list(measured_rays(folder, frames))
+    rays = np.vstack([r.numpy() for r, _ in rows]) if rows else None
+    batch = rays, tuple(z for _, z in rows)
+    if cache:
+        frames.measurements = batch
+    return batch
+
+
+def first_hits(folder, frames, points, faces, *, visible=None, coverage=None, masks=None, mesh=None):
+    if mesh is None:
+        mesh = scene(points, faces)
     hits = close = wrong = 0
-    for rays, z in measured_rays(folder, frames):
-        cast = mesh.cast_rays(rays, nthreads=2)
-        t = cast["t_hit"].numpy()
+    # The stride caps the whole group at 524288 rays. Query a single
+    # tensor and split the returned depths at the original frame boundaries.
+    rays, rows = _measured_batch(folder, frames)
+    if not rows:
+        return 0, 0, 0
+    cast = mesh.cast_rays(o3d.core.Tensor.from_numpy(rays), nthreads=RAY_THREADS)
+    offset = 0
+    depths = cast["t_hit"].numpy()
+    if visible is not None:
+        visible[cast["primitive_ids"].numpy()[np.isfinite(depths)]] = True
+    for z in rows:
+        t = depths[offset:offset + len(z)]
+        offset += len(z)
         measured = np.isfinite(t)
         if masks is not None:
             masks.append(measured)
-        if visible is not None:
-            visible[cast["primitive_ids"].numpy()[measured]] = True
         error = np.abs(t[measured] - z[measured])
         if coverage is not None:
             coverage.append(len(error))
@@ -83,7 +131,7 @@ def refine_surface(v, faces, support, voxel_m, ids=None):
     the original surface when the fixed iteration budget is exhausted.
     """
     if ids is None:
-        _, ids = support.query(v)
+        _, ids = nearest_support(support, v)
     delta = support.data[ids] - v
     distance = np.linalg.norm(delta, axis=1)
     weight = np.minimum(1.0, (voxel_m / 2) / np.maximum(distance, 1.0e-9))
@@ -261,6 +309,9 @@ def edge_samples(folder, frames):
     Keep at most 12 x 45,000 points. Samples are only supporting evidence,
     never vertices. New triangles still come from one continuous depth cell.
     """
+    cache = isinstance(frames, CaptureViews) and frames.folder == folder
+    if cache and frames.edges is not None:
+        return frames.edges
     trees = {}
     for i in steep_views(frames):
         w, h, fx, fy, cx, cy, transform = frames[i]
@@ -275,6 +326,8 @@ def edge_samples(folder, frames):
         z = depth[y, x] * 0.001
         xyz = np.column_stack(((x * step + 0.5 - cx) * z / fx, (cy - y * step - 0.5) * z / fy, -z))
         trees[i] = cKDTree(xyz @ pose[:3, :3].T + pose[:3, 3])
+    if cache:
+        frames.edges = trees
     return trees
 
 
@@ -503,12 +556,12 @@ def foreground_patches(folder, frames, support, v, faces, max_faces, *, windows=
         for step in ((4, 2, 1) if floor_rescan else (8, 4, 2, 1)):
             if not len(x) or (seam_test and step == 1):
                 break
-            if windows is None:
+            if windows is not None or len(x) * (step + 1) ** 2 <= depth.size * 2:
+                lo, hi = window_extrema(depth, y, x, step)
+            else:
                 opts = {"size": step + 1, "origin": -((step + 1) // 2)}
                 lo = minimum_filter(depth, **opts)[y, x]
                 hi = maximum_filter(depth, **opts)[y, x]
-            else:
-                lo, hi = window_extrema(depth, y, x, step)
             near = (lo < maximum) & (hi > 100)
             ok = (
                 (lo > 100)
@@ -616,7 +669,7 @@ def recover_detail(folder, frames, support, v, faces, voxel_m, ids, max_faces):
         baseline = first_hits(folder, frames, limited, capped)
         fallback = refined, faces, ids
         if improves(original, baseline):
-            distance, nearest = support.query(limited.astype("f4"))
+            distance, nearest = nearest_support(support, limited.astype("f4"))
             if distance.max() <= 0.055:
                 fallback = limited, capped, nearest
             else:
@@ -636,7 +689,7 @@ def recover_detail(folder, frames, support, v, faces, voxel_m, ids, max_faces):
     accepted = first_hits(folder, frames, points, tris, visible=visible)
     if not improves(baseline, accepted):
         return fallback
-    distance, nearest = support.query(points.astype("f4"))
+    distance, nearest = nearest_support(support, points.astype("f4"))
     if distance.max() > 0.055:
         return fallback
     # At the patch limit, compete for unused pairs. Keep the accepted mesh if
@@ -657,7 +710,7 @@ def recover_detail(folder, frames, support, v, faces, voxel_m, ids, max_faces):
                     return points, tris, nearest
                 trial, triangles = exchanged
             if improves(accepted, first_hits(folder, frames, trial, triangles)):
-                distance, colors = support.query(trial.astype("f4"))
+                distance, colors = nearest_support(support, trial.astype("f4"))
                 if distance.max() <= 0.055:
                     return trial, triangles, colors
     return points, tris, nearest

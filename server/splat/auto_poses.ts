@@ -21,8 +21,15 @@
  * the manifest's `poseCoverage.partial` says so instead of the run passing as a
  * splat of the whole walk.
  */
-import { type BuildDatasetOptions, buildBrushDataset, isPartialPosesError } from './splat_train_dataset.ts'
+import { type BuildDatasetOptions, buildBrushDataset, isPartialPosesError, readKeyframes, recordHasPose } from './splat_train_dataset.ts'
 import { runColmapPoses } from '../colmap/colmap_poses.ts'
+import {
+  DEFAULT_MIN_REFINE_FRAMES,
+  type LoadedRefinedPoses,
+  loadRefinedPoses,
+  runPoseRefine,
+  whyNotRefined,
+} from '../colmap/pose_refine.ts'
 
 type Dataset = Awaited<ReturnType<typeof buildBrushDataset>>
 
@@ -41,6 +48,54 @@ export interface AutoPosesDeps {
   solve?: (opts: { sessionDir: string; signal?: AbortSignal }) => ReturnType<typeof runColmapPoses>
   /** The trainer job's signal, handed to the COLMAP solve so it stops with the job. */
   signal?: AbortSignal
+}
+
+/**
+ * `true`: the accepted refinement and no other, so the manifest says when there is none. `false`: the recorded poses.
+ * `'auto'`: the accepted refinement, made first when the walk has none.
+ */
+export type RefinedPosesChoice = boolean | 'auto'
+
+export interface RefinedPosesDeps {
+  refine?: (opts: { sessionDir: string; signal?: AbortSignal }) => Promise<unknown>
+  /** The trainer job's signal, handed to COLMAP so it stops with the job. */
+  signal?: AbortSignal
+}
+
+/**
+ * The refined poses a training is to use (server/colmap/pose_refine.ts), or null for the recorded ones with nothing to
+ * say about it.
+ *
+ * A walk's poses come from the phone's own tracking, which drifts by centimetres over a room, and a splat trained on
+ * them is soft where two passes disagree. `'auto'` has COLMAP correct them once, before the first training, for the
+ * same reason a session with no poses is solved here: nobody should have to know the step exists. An answer COLMAP
+ * already gave for these photos is not asked for again, a refusal included. SPLAT_TRAIN_AUTO_POSES=0 (or
+ * `autoSolvePoses: false`) turns it off with the other one. Whatever goes wrong, the training goes on with the recorded
+ * poses and its manifest says why.
+ */
+export async function refinedPosesForTraining(
+  sessionDir: string,
+  choice: RefinedPosesChoice | undefined,
+  autoSolvePoses?: boolean,
+  deps: RefinedPosesDeps = {},
+): Promise<LoadedRefinedPoses | null> {
+  if (!choice) return null
+  const found = await loadRefinedPoses(sessionDir)
+  if (found.ok || choice === true) return found
+  // A session with no poses of its own is the solver's to pose, below: there is nothing to correct.
+  const posed = (await readKeyframes(sessionDir)).filter(recordHasPose).length
+  if (posed < DEFAULT_MIN_REFINE_FRAMES || !(autoSolvePoses ?? process.env.SPLAT_TRAIN_AUTO_POSES !== '0')) return null
+  const refused = await whyNotRefined(sessionDir, { settledOnly: true })
+  if (refused) return { ok: false, reason: refused }
+  try {
+    await (deps.refine ?? runPoseRefine)({ sessionDir, ...(deps.signal ? { signal: deps.signal } : {}) })
+  } catch (err) {
+    deps.signal?.throwIfAborted()
+    return { ok: false, reason: `the refinement failed: ${messageOf(err)}` }
+  }
+  deps.signal?.throwIfAborted()
+  const made = await loadRefinedPoses(sessionDir)
+  return made.ok ? made : { ok: false, reason: await whyNotRefined(sessionDir) ?? made.reason }
 }
 
 export async function buildDatasetWithAutoPoses(

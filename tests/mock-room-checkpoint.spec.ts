@@ -17,19 +17,8 @@ test('a local whole-home phone pass uses the shutter, checkpoints and exports pr
       if (/infer|keyframes|upload-scan/.test(r.url())) uploads.push(new URL(r.url()).pathname)
       return route.fulfill({ status: 404 })
     }
-    if (new URL(r.url()).pathname.endsWith('/xr8-mock.js')) {
-      // Render the synthetic high-contrast chart in diffuse light so these
-      // photos qualify for retention. Leave the app's quality filters intact.
-      const response = await route.fetch()
-      const body = (await response.text()).replace(
-        'var imageData = feedCtx.getImageData',
-        `
-        feedCtx.fillStyle='rgba(130,130,130,.48)'
-        feedCtx.fillRect(0,0,FEED_W,FEED_H)
-        var imageData = feedCtx.getImageData`,
-      )
-      return route.fulfill({ response, body })
-    }
+    // Keep the original high-contrast room. The local export must retain
+    // textured photos without reducing contrast in the camera fixture.
     if (r.isNavigationRequest()) {
       const response = await route.fetch()
       return route.fulfill({
@@ -49,11 +38,17 @@ test('a local whole-home phone pass uses the shutter, checkpoints and exports pr
   await page.context().setOffline(true)
   await page.locator('#capture-btn').click()
   await expect(tiles).toHaveCount(12, { timeout: 8000 })
+  await expect(page.locator('.fp-cam-sending')).toBeHidden()
+  await expect(page.locator('.fp-coach-ctx')).toContainText('Room 1 · 1/30 views')
   await page.locator('.fp-cam-panel').click()
   const panel = page.locator('.fp-checkpoint')
   await expect(panel).toContainText('Room 1')
+  const pass = panel.locator('.fp-room-pass')
+  await expect(pass).toContainText('1 retained')
+  await expect(pass.locator('[data-angles]')).toHaveCount(9)
   await panel.getByText('Start next room').click()
   await expect(panel).toContainText('Room 2')
+  await expect(pass).toContainText('0/30 views · 0 retained')
   await expect(panel.locator('.fp-photo-detail')).toBeHidden()
   await page.keyboard.press('Escape')
   await page.locator('#capture-btn').click()
@@ -81,6 +76,7 @@ test('a local whole-home phone pass uses the shutter, checkpoints and exports pr
   await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]/, { timeout: 15000 })
   await page.locator('.fp-cam-panel').click()
   await expect(panel).toContainText('Earlier coordinates are unaligned. Room 3')
+  await expect(pass).toContainText('0/30 views · 0 retained')
   await page.keyboard.press('Escape')
   await page.locator('#capture-btn').click()
   await expect(page.locator('.fp-coach .fp-photo-detail')).toBeVisible()

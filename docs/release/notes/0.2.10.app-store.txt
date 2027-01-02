@@ -1,0 +1,7 @@
+A walk asks once about photos for 3D, takes enough of them and keeps them when there is no server. After your first saved scan, Scan can let your AI know your home with one yes. Saved rooms are drawn as a map with their walls, doors, windows and larger furniture.
+
+On an iPhone or iPad with LiDAR, saving a room opens Apple's RoomPlan as the last step. Its walls, doors and furniture go into the floor plan. Skip saves the scan without it.
+
+Scan now fills an iPad's screen and turns with it during a walk. Pop-ups open as a card in the middle of a tablet's screen.
+
+The editor has a Scan button that goes back to scanning. It opens on outlines over the street map.

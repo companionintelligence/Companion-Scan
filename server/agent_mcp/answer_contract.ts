@@ -51,6 +51,7 @@ export const METHODS = {
   'photo-triangulation': 'estimated from overlapping registered photo observations. Review before use',
   'spatial-distance': 'distance between two recorded locations or oriented boxes in one coordinate frame',
   'clear-floor': 'room grid after removing measured furniture and walls',
+  'surface-fit': 'sampled distance or location between a room plane and registered observations',
   'fit-margin': 'residual opening or height after subtracting the requested size and clearance',
   'route-length': 'path through contiguous cells in the room model',
   'floor-plan': 'the floor-plan job\'s room outlines',
