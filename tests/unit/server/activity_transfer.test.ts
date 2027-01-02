@@ -122,12 +122,16 @@ test('unknown origin stays unknown and unverified placements cannot accompany on
 })
 
 test('the anonymous protocol check returns only the fixed app marker when the editor supports it', async t => {
-  const server = await startServer({...SIGN_IN_ON, STATIC_DIR:'./public'})
+  const server = await startServer({...SIGN_IN_ON, STATIC_DIR:'./public', ALLOWED_ORIGIN_PREFIX:'https://scan.example.test'})
   t.after(() => server.stop())
-  const marker = await server.get('/companion-activities.json')
-  assert.equal(marker.status, 200, marker.text)
-  assert.deepEqual(JSON.parse(marker.text), {app:'ci-web-xr-scan',version:1})
-  assert.equal(marker.headers.get('access-control-allow-origin'), '*')
-  assert.equal(marker.headers.has('access-control-allow-credentials'), false)
-  assert.equal(marker.headers.has('set-cookie'), false)
+  // No page, a page the server allows, and a page it does not know: each gets the same answer, with no credentials.
+  for (const origin of [null, 'https://scan.example.test', 'https://memory.example.test']) {
+    const marker = await server.get('/companion-activities.json', origin ? {headers: {Origin: origin}} : {})
+    assert.equal(marker.status, 200, marker.text)
+    assert.deepEqual(JSON.parse(marker.text), {app:'ci-web-xr-scan',version:1})
+    assert.equal(marker.headers.get('access-control-allow-origin'), '*', String(origin))
+    assert.equal(marker.headers.has('access-control-allow-credentials'), false, String(origin))
+    assert.equal(marker.headers.has('access-control-expose-headers'), false, String(origin))
+    assert.equal(marker.headers.has('set-cookie'), false)
+  }
 })

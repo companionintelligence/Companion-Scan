@@ -1150,17 +1150,6 @@ if (TRUSTED_PROXIES.ranges.length > 0) {
   console.log(`[server] Forwarded headers are believed from this machine and from ${TRUSTED_PROXIES_VARIABLE}: ${TRUSTED_PROXIES.ranges.join(', ')}`)
 }
 const FORWARDED = forwardedView({ proxies: TRUSTED_PROXIES, hosts: HOST_ALLOWLIST, warn: (line) => console.warn(`[server] ${line}`) })
-// This constant describes only the installed UI protocol. Never relay an app
-// response, credentials or account data to a cross-origin readiness check.
-app.get('/companion-activities.json', async c => {
-  c.header('Cache-Control', 'no-store')
-  c.header('Access-Control-Allow-Origin', '*')
-  const file = await fs.readFile(STATIC_DIR + '/companion-activities.json', 'utf8').catch(() => '')
-  const marker = { app:'ci-web-xr-scan', version:1 }
-  if (file.trim() !== JSON.stringify(marker)) return c.json({ error:'Unavailable.' }, 404)
-  return c.json(marker)
-})
-
 // A file of the bundle, as the static handler at the end of this file serves it, goes out without the headers the CORS
 // layer below adds to every answer (dropCorsHeaders in server/wp-a-static.ts says why). This runs ahead of the layer, so
 // it sees the answer after the layer has added them.
@@ -1207,6 +1196,19 @@ app.use(refuseCrossOriginCookieWrites((origin, c) => {
   const page = originOf(origin)
   return page !== null && (page === FORWARDED.read(c).origin || OWN_PAGE_ORIGINS.has(page) || isOwnHttpsPage(page, c.req.url))
 }))
+
+// This constant describes only the installed UI protocol. Never relay an app
+// response, credentials or account data to a cross-origin readiness check. What
+// the CORS layer above set for an allowed origin, credentials included, goes.
+app.get('/companion-activities.json', async c => {
+  dropCorsHeaders(c.res.headers)
+  c.header('Cache-Control', 'no-store')
+  c.header('Access-Control-Allow-Origin', '*')
+  const file = await fs.readFile(STATIC_DIR + '/companion-activities.json', 'utf8').catch(() => '')
+  const marker = { app:'ci-web-xr-scan', version:1 }
+  if (file.trim() !== JSON.stringify(marker)) return c.json({ error:'Unavailable.' }, 404)
+  return c.json(marker)
+})
 
 // Once sign-in is on, every data, write and compute route needs a Companion session, because the
 // Scan can be reached from the public web. /health, /authenticate/* and the app bundle stay open.
