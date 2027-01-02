@@ -36,3 +36,14 @@ class Checkpoint(unittest.TestCase):
             for name, kind, a in [('vertices.f32', '<f4', vertices), ('faces.u32', '<u4', triangles),
                                   ('colors.u32', '<u4', colors)]:
                 np.testing.assert_array_equal(np.fromfile(ready/name, dtype=kind), a.ravel())
+
+    def test_detail_stage_never_overwrites_base(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            tri = np.array([[0, 1, 2]])
+            colors = np.arange(3)
+            checkpoint_surface(folder, np.eye(3), tri, colors, .032)
+            checkpoint_surface(folder, np.eye(3)*2, tri, colors, .032, detailed=True)
+            for name, scale in [('checkpoint', 1), ('checkpoint-detail', 2)]:
+                data = np.fromfile(folder/name/'vertices.f32', dtype='<f4').reshape(3,3)
+                np.testing.assert_array_equal(data, np.eye(3)*scale)

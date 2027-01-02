@@ -160,7 +160,7 @@ export async function fuseSurface(python: string, session: string, records: Keyf
       }
     }
     await writeFile(join(dir, 'observed.f32'), new Uint8Array(cloud.positions.buffer))
-  }, async (dir, checkpoint = false) => {
+  }, async (dir, checkpoint) => {
     async function bytes(name: string, max: number) {
       const path = join(dir, name)
       const { size } = await stat(path)
@@ -188,7 +188,7 @@ export async function fuseSurface(python: string, session: string, records: Keyf
       || faces.some(i => i >= ids.length)) throw Error('Invalid geometry')
     if ((floorFrames || sweepFrames) ? !Number.isSafeInteger(uncolored) : uncolored !== undefined) throw Error('Invalid depth color metadata')
     const colors = surfaceColors(cloud.colors, ids, uncolored)
-    return { positions, colors, faces, frames: rows.length, ...(checkpoint ? { checkpoint: true } : {}), ...(followupFrames ? { followupFrames } : {}),
+    return { positions, colors, faces, frames: rows.length, ...(checkpoint ? { checkpoint } : {}), ...(followupFrames ? { followupFrames } : {}),
       ...(floorFrames ? { floorFrames } : {}), ...(sweepFrames ? { sweepFrames } : {}),
       ...(parallaxFrames ? { parallaxFrames } : {}),
       ...(floorFrames || sweepFrames ? { uncolored } : {}), voxelM, truncationM }

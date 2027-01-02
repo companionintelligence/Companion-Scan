@@ -44,6 +44,7 @@ export function roomBuiltNote(stats: Pick<RoomStats, 'cameras' | 'triangles' | '
 }
 
 type RoomOptions = {
+  background?: boolean
   scansDir: string
   filename: string
   sessionDir?: string
@@ -53,7 +54,7 @@ type RoomOptions = {
 }
 
 export async function reconstructRoom(options: RoomOptions): Promise<RoomStats> {
-  return queue.run(() => buildRoom(options), options.signal)
+  return queue.run(() => buildRoom(options), options.signal, options.background)
 }
 
 /** Both files are on the same volume. Link-if-absent avoids racing an

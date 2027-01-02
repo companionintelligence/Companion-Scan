@@ -1,11 +1,12 @@
 import { Matrix4, BufferGeometry, EdgesGeometry, LineSegments, LineBasicMaterial, DoubleSide, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, Points, PointsMaterial, RingGeometry, Vector3, type Camera, type Object3D, type Scene } from 'three'
-import type { FitReport, FitSample, FitStats, FitSurface } from '../shared/surface-fit.ts'
+import { recheckFit, type FitReport, type FitSample, type FitStats, type FitSurface } from '../shared/surface-fit.ts'
 import { h, iconEl } from '../ui/fp/dom.ts'
 import { fitSource, type FitScan } from './fit-source.ts'
 import { designNormal, designSurfaces, draftObj, offsetDesign, DESIGN_BYTE_LIMIT } from './fit-design.ts'
 import type { SceneReply } from '../agents/scene-companion.ts'
-import { moveRoom, roomDraft, roomSurfaces, type RoomDraft } from './room-draft.ts'
-import { compareDesign, designCommand } from './design-command.ts'
+import { roomDraft, roomSurfaces, type RoomDraft } from './room-draft.ts'
+import { DraftHistory } from './draft-history.ts'
+import { compareDesign, designCommand, designEvidence } from './design-command.ts'
 import './fit-panel.css'
 
 const colours = { within: '#56e5c0', deviation: '#ff796b', unsupported: '#c68bff' }
@@ -134,7 +135,13 @@ export function mountFitPanel(panel: HTMLDetailsElement, host: Host) {
     type: 'number', min: '-1000', max: '1000', step: '1', value: '0', 'aria-label': 'Offset in millimetres',
   })
   const preview = h(doc, 'button', 'ed-btn is-fill', { type: 'button' }, ['Preview'])
-  const undo = h(doc, 'button', 'ed-btn is-line', { type: 'button' }, ['Reset'])
+  const resetButton = h(doc, 'button', 'ed-btn is-line', { type: 'button' }, ['Reset'])
+  const undo = h(doc, 'button', 'ed-btn is-line', {type:'button'}, ['Undo'])
+  const redo = h(doc, 'button', 'ed-btn is-line', {type:'button'}, ['Redo'])
+  const discard = h(doc, 'button', 'ed-btn is-line', {type:'button'}, ['Discard offset'])
+  const historyBar = h(doc, 'div', 'fit-actions fit-history', {}, [undo, redo, discard])
+  const changes = h(doc, 'div', 'ed-say fit-changes', {role:'status'})
+  const help = h(doc, 'details', 'fit-design', {}, [h(doc, 'summary', '', {}, ['Ask about this draft'])])
   const save = h(doc, 'button', 'ed-btn is-line', { type: 'button' }, ['Save OBJ'])
   const info = h(doc, 'div', 'ed-say', { role: 'status' })
   const title = h(doc, 'strong')
@@ -144,8 +151,11 @@ export function mountFitPanel(panel: HTMLDetailsElement, host: Host) {
     title,
     h(doc, 'div', 'fit-controls', {}, [
       h(doc, 'label', '', {}, ['Group', group]), h(doc, 'label', '', {}, ['Offset (mm)', shift]),
-    ]), info, h(doc, 'div', 'fit-actions', {}, [preview, undo, save]), delta, hint,
+    ]), info, h(doc, 'div', 'fit-actions', {}, [preview, resetButton, save]), historyBar, changes, delta, help,
   ])
+  help.append(hint)
+  let history: DraftHistory | undefined
+  let revision = 0
   let shape: RoomDraft | undefined
   let baseline: FitReport | undefined
   // A draft action is one-use and tied to a particular visible check.
@@ -158,7 +168,8 @@ export function mountFitPanel(panel: HTMLDetailsElement, host: Host) {
   function clearDesign() {
     request++
     draft = original = undefined
-    baseline = shape = pending = undefined
+    baseline = shape = pending = history = undefined
+    help.open = false
     delta.textContent = ''
     applied = 0
     group.replaceChildren()
@@ -171,7 +182,8 @@ export function mountFitPanel(panel: HTMLDetailsElement, host: Host) {
   }
   function loadDraft(surfaces: FitSurface[], pose?: number[] | null) {
     request++
-    draft = original = surfaces
+    history = shape ? new DraftHistory(shape) : undefined
+    draft = original = history?.current.surfaces ?? surfaces
     applied = 0
     shift.value = '0'
     file.value = ''
@@ -179,7 +191,9 @@ export function mountFitPanel(panel: HTMLDetailsElement, host: Host) {
     draftPose = pose ? JSON.stringify(pose) : undefined
     baseline = undefined
     title.textContent = shape ? 'Adjust connected room' : 'Adjust one design plane'
-    hint.textContent = shape ? 'Ask Companion “Move wall 1 out by 5 cm” or “Verify my draft”.' :
+    historyBar.hidden = !history
+    hint.textContent = shape ? 'Try “Move wall 1 out by 5 cm”, “Undo draft change” or “Verify my draft”. ' +
+      'These stay local. “Ask Hub to review my draft” shares rounded fit percentages, tolerance, edit count and gap type with the Hub.' :
       'Ask Companion “Move design group 1 by 50 mm” or “Verify my draft”.'
     group.replaceChildren(...surfaces.map((surface, i) =>
       h(doc, 'option', '', { value: String(i + 1) }, [shape ? surface.label : String(i + 1)])))
@@ -192,22 +206,52 @@ export function mountFitPanel(panel: HTMLDetailsElement, host: Host) {
     if (!shape || draft || !report || !panel.open || root !== host.current()?.root) return
     loadDraft(roomSurfaces(shape), host.placeMatrix())
   }
+  const hasEdits = () => !!(history?.changed ?? applied)
+  function changeList() {
+    return history?.current.offsets.flatMap((v,i)=>v ?
+      [history!.current.surfaces[i]!.label + ' ' + (v>0?'+':'') + v + ' mm'] : []) ?? []
+  }
   function draftControls() {
+    revision++
     pending = undefined
-    const surface = original?.[group.selectedIndex]
+    const surface = draft?.[group.selectedIndex]
     const axis = surface && designNormal(surface)
     const valid = shift.value !== '' && shift.validity.valid
+    const staged = shift.valueAsNumber !== applied
     shift.disabled = !axis
-    preview.disabled = !axis || !valid || shift.valueAsNumber === applied
-    undo.disabled = !applied && shift.value === '0'
-    save.disabled = (!applied && !shape) || shift.valueAsNumber !== applied || !axis
+    preview.disabled = !axis || !valid || !staged
+    resetButton.disabled = !hasEdits() && !staged
+    discard.hidden = !history || !staged
+    undo.disabled = !history?.canUndo || staged
+    redo.disabled = !history?.canRedo || staged
+    save.disabled = (!applied && !history) || staged || !axis
+    const summary = changeList()
+    changes.textContent = summary.length ? summary.join(' · ') : ''
     if (!axis) info.textContent = 'Choose a flat group with consistent face directions.'
     else if (!valid) info.textContent = 'Enter whole millimetres from −1000 to 1000.'
-    else if (shape) info.textContent = 'Positive moves outward. Changing groups resets the preview. OBJ uses ' + (draftPose ? 'Place' : 'scan') + ' coordinates.'
+    else if (history) {
+      const direction = surface?.label === 'floor' ? 'down' : surface?.label === 'ceiling' ? 'up' : 'outward'
+      info.textContent = 'Total from original · positive moves ' + direction + '. OBJ uses ' +
+        (draftPose ? 'Place' : 'scan') + ' coordinates.'
+    }
     else info.textContent = 'Positive direction in scan XYZ · ' + axis.toArray().map(n => Number(n.toFixed(3))).join(', ') +
       '. Changing groups resets the preview. Edges can separate.'
   }
+  function displaySnapshot() {
+    if (!history) return
+    const state = history.current
+    draft = state.surfaces
+    group.selectedIndex = state.focus
+    applied = state.offsets[state.focus]!
+    shift.value = String(applied)
+    draftControls()
+    run()
+  }
   function resetOffset() {
+    if (history) {
+      history.reset()
+      return displaySnapshot()
+    }
     const rerun = applied !== 0
     applied = 0
     shift.value = '0'
@@ -216,13 +260,30 @@ export function mountFitPanel(panel: HTMLDetailsElement, host: Host) {
     if (rerun) run()
     else redraw()
   }
-  group.onchange = undo.onclick = resetOffset
+  group.onchange = () => {
+    if (!history) return resetOffset()
+    applied = history.current.offsets[group.selectedIndex]!
+    shift.value = String(applied)
+    draftControls()
+    redraw()
+  }
+  discard.onclick = () => {
+    shift.value = String(applied)
+    draftControls()
+    shift.focus()
+  }
+  resetButton.onclick = resetOffset
+  undo.onclick = () => { if (history && !undo.disabled) { history.undo(); displaySnapshot() } }
+  redo.onclick = () => { if (history && !redo.disabled) { history.redo(); displaySnapshot() } }
   shift.oninput = draftControls
   preview.onclick = () => {
     if (!original || preview.disabled) return
     try {
-      draft = shape ? roomSurfaces(moveRoom(shape, group.selectedIndex, shift.valueAsNumber)) :
-        offsetDesign(original, group.selectedIndex, shift.valueAsNumber)
+      if (history) {
+        history.preview(group.selectedIndex, shift.valueAsNumber)
+        return displaySnapshot()
+      }
+      draft = offsetDesign(original, group.selectedIndex, shift.valueAsNumber)
       applied = shift.valueAsNumber
       draftControls()
       run()
@@ -352,11 +413,12 @@ export function mountFitPanel(panel: HTMLDetailsElement, host: Host) {
         if (!panel.open || root !== host.current()?.root) return close()
         if (!data) return failed()
         report = data
-        if (draft && !applied) baseline = data
-        delta.textContent = applied && baseline ? compareDesign(baseline,data) : ''
-        status.textContent = shape && draft ? 'Draft · ' + shape.outline.length + ' walls · ' +
-          (shape.top - shape.bottom + (group.selectedIndex >= shape.outline.length ? applied / 1000 : 0)).toFixed(3) +
-          ' m high · ' + (applied ? draft[group.selectedIndex]!.label + ' ' + (applied > 0 ? '+' : '') + applied + ' mm' : 'Original') :
+        if (draft && !hasEdits()) baseline = data
+        else if (baseline && original) baseline = recheckFit(baseline,original,data.toleranceM)
+        delta.textContent = hasEdits() && baseline ? compareDesign(baseline,data) : ''
+        status.textContent = history ? 'Draft · ' + history.current.room.outline.length + ' walls · ' +
+          (history.current.room.top - history.current.room.bottom).toFixed(3) + ' m high · ' +
+          (history.changed ? history.changed + (history.changed===1 ? ' change' : ' changes') : 'Original') :
           draft ? 'Design · ' + draft.length + (draft.length === 1 ? ' surface' : ' surfaces') + ' · ' + input.source +
           (applied ? ' · Group ' + group.value + ' ' + (applied > 0 ? '+' : '') + applied + ' mm' : ' · Original') :
           input.source + ' · ' + input.surfaces.length + (input.surfaces.length === 1 ? ' plane' : ' planes') + ' · sampled in 3D'
@@ -405,6 +467,20 @@ export function mountFitPanel(panel: HTMLDetailsElement, host: Host) {
     if (layer) layer.ring.visible = false
     host.overview(root)
   }
+  // Bind an opt-in Hub review to the checked preview. Never apply remote text
+  // as an edit or choose a camera target supplied by a model.
+  function reviewContext() {
+    pending = undefined
+    const checked = report, checkedRoot = root, checkedDraft = draft
+    const epoch = revision
+    const current = () => epoch === revision && !!checked && checked === report &&
+      !!checkedRoot && root === checkedRoot && checkedRoot === host.current()?.root &&
+      draft === checkedDraft && panel.open && !panel.hidden && shift.valueAsNumber === applied &&
+      (!draftPose || draftPose === JSON.stringify(host.placeMatrix()))
+    if (!history || !baseline || !checked || !current()) return null
+    return {report: checked, baseline, edits: history.changed, current,
+      inspect: () => { if (current() && checked.next) { host.reveal(); focus.click() } }}
+  }
   function command(text:string): SceneReply | null {
     pending = undefined
     const intent = designCommand(text, !!draft)
@@ -427,42 +503,60 @@ export function mountFitPanel(panel: HTMLDetailsElement, host: Host) {
     const name = shape ? draft[group.selectedIndex]!.label : 'group ' + group.value
     const help = shape ? 'Try “Move wall 1 out by 5 cm” or “Move the ceiling up 10 mm”.' :
       'Try “Move design group 1 by 50 mm”. Positive follows the group normal.'
-    if (intent.kind === 'verify') {
-      if (shift.valueAsNumber !== applied) return respond('Your offset is still pending. Choose Preview or Reset before checking the change.')
-      if (!applied || !baseline) return respond('The original design is active. Preview an offset to compare the change. ' + help)
-      return respond('I compared the preview of ' + name + ' (' + applied + ' mm) with the original draft. ' +
-        compareDesign(baseline,report) + ' Occlusion and clutter can affect both estimates. Check real clearances separately.')
+    if (shift.valueAsNumber !== applied && ['undo','redo','verify','offset'].includes(intent.kind))
+      return respond('Your offset is still pending. Choose Preview or ' + (history ? 'Discard offset.' : 'Reset.'))
+    if (intent.kind === 'undo' || intent.kind === 'redo') {
+      if (!history) return respond('Undo and redo are available on a connected room draft. Use Reset for a single imported plane.')
+      const back = intent.kind === 'undo', button = back ? undo : redo
+      if (button.disabled) return respond('No draft change to ' + intent.kind + '.')
+      return offer((back ? 'Undo' : 'Redo') + ' one step in this local draft? The scan stays unchanged.',
+        (back ? 'Undo' : 'Redo') + ' draft change', ()=>button.click())
     }
-    if (intent.kind === 'reset') return undo.disabled ? respond('The original draft is active.') :
-      offer('Restore the original draft? This discards the pending offset and leaves the scan alone.', 'Reset draft', ()=>undo.click())
+    if (intent.kind === 'verify') {
+      if (!hasEdits() || !baseline) return respond('The original design is active. Preview an offset to compare the change. ' + help)
+      const summary = changeList()
+      const edits = history ? summary.slice(0,4).join(', ') + (summary.length > 4 ? ' and ' + (summary.length-4) + ' more' : '') :
+        name + ' (' + applied + ' mm)'
+      const answer = 'I compared the preview of ' + edits + ' with the original draft. ' +
+        compareDesign(baseline,report) + ' Occlusion and clutter can affect both estimates. Check real clearances separately.'
+      const next = report.next
+      const reply = next ? offer(answer, 'Inspect ' + next.label, ()=>focus.click()) : respond(answer)
+      return {...reply, evidence:designEvidence(baseline,report)}
+    }
+    if (intent.kind === 'reset') return resetButton.disabled ? respond('The original draft is active.') :
+      offer('Restore the original draft? This clears all offsets and leaves the scan alone.', 'Reset draft', ()=>resetButton.click())
     if (intent.kind === 'save' && save.disabled) return respond('Choose Preview in Surface check before saving an offset.')
     if (intent.kind === 'save') return respond('Review the shape in Surface check. Choose Save OBJ there to download the geometry to this device.')
     if (intent.kind === 'help') return respond('Choose a surface and a whole number of millimetres up to 1000. ' + help)
     if (intent.kind !== 'offset') return respond((shape ? 'The draft uses the recorded floor perimeter and a level ceiling. Moving a wall extends or shortens its two neighbours. Openings are filled in.' :
       'Each group moves independently in this OBJ. Neighbouring edges can separate.') + ' ' + help + ' Then ask “Verify my draft”.')
-    if (applied || shift.valueAsNumber !== 0) return respond('Reset the current draft offset before proposing another change.')
+    if (!history && applied) return respond('Reset the current design offset before proposing another change.')
     const index = shape ? draft.findIndex(s=>s.label === (intent.part === 'wall' ? 'wall ' + intent.number : intent.part)) :
       intent.part === 'group' ? intent.number - 1 : -1
     const part = draft[index]
     if (!part || !designNormal(part)) return respond('I need a flat surface listed in this draft. ' + help)
-    if (shape) {
-      try { roomSurfaces(moveRoom(shape,index,intent.mm)) }
+    const total = (history?.current.offsets[index] ?? 0) + intent.mm
+    if (history) {
+      try { history.propose(index,total) }
       catch (error) { return respond(error instanceof Error ? error.message : 'Choose a smaller offset.') }
     }
     const label = shape ? part.label : 'group ' + (index + 1)
     const movement = shape ? (intent.mm > 0 ? ' outward' : ' inward') : ' along the group normal'
+    const vertical = label === 'ceiling' || label === 'floor'
+    const arrow = vertical ? ((label === 'ceiling') === (intent.mm > 0) ? ' ↑ up' : ' ↓ down') : ''
     const amount = shape ? Math.abs(intent.mm) : intent.mm
-    return offer('Proposed change to ' + label + ' · ' + amount + ' mm' + movement +
-      (shape ? '. Walls, floor and ceiling stay joined.' : '. Check adjoining edges for gaps.') +
+    return offer('Proposed change to ' + label + ' · ' + amount + ' mm' + movement + arrow +
+      (shape ? ' (total ' + total + ' mm). Walls, floor and ceiling stay joined.' : '. Check adjoining edges for gaps.') +
       ' Review the offset and choose Preview to compare it with the scan.', 'Review offset', () => {
         group.selectedIndex = index
-        shift.value = String(intent.mm)
+        applied = history?.current.offsets[index] ?? 0
+        shift.value = String(total)
         draftControls()
         redraw()
       })
   }
   return {
-    close, command,
+    close, command, reviewContext,
     act(id:string) {
       const proposal = pending
       if (id !== proposal?.id) return false

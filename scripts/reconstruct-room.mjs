@@ -404,6 +404,7 @@ const summary = {
   pairedEstimateFraction: pairArea / (faces.reduce((sum, f) => sum + f.area, 0) || 1),
   points: (points?.cloud.length ?? 0) / 3,
   ...(depthFallback ? { depthFallback } : {}),
+  ...(fused?.checkpoint ? { checkpointStage: fused.checkpoint } : {}),
   ...(fused ? { fusedDepth: { frames: fused.frames, ...(fused.followupFrames ? { followupFrames: fused.followupFrames } : {}),
     ...(fused.floorFrames ? { floorFrames: fused.floorFrames } : {}),
     ...(fused.parallaxFrames ? { parallaxFrames: fused.parallaxFrames } : {}),
@@ -433,7 +434,9 @@ async function encodeRoom() {
   summary.fieldNote = baseFieldNote
   if (summary.depthFallback) {
     summary.fieldNote = (summary.depthFallback === 'checkpoint'
-      ? 'Depth refinement timed out. Showing the initial measured mesh. '
+      ? (summary.checkpointStage === 'detail'
+        ? 'Depth refinement timed out. Showing the last detailed preview. '
+        : 'Depth refinement timed out. Showing the initial measured mesh. ')
       : 'Depth fusion unavailable. Showing depth samples. ') + summary.fieldNote
   }
 
@@ -487,6 +490,7 @@ if (fused && bytes.byteLength > 96 * 1024 * 1024) {
   fused = null
   summary.depthFallback = 'samples'
   delete summary.fusedDepth
+  delete summary.checkpointStage
   bytes = await encodeRoom()
 }
 await writeFile(path('room.glb'), bytes)

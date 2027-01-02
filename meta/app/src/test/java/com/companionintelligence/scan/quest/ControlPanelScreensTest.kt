@@ -2871,7 +2871,11 @@ class ControlPanelScreensTest {
         val cue = requireNotNull(guide.liveCue(110L, 0, RigidPose.IDENTITY, boxes, emptyList()))
         panel.render(live.copy(scanGuide = cue))
         companionSnapshot(root, "quest-wrist-guide")
-        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("sideways") })
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("sideways to your right") })
+        val left = RigidPose(Vec3.X * -.05, Quat.IDENTITY)
+        panel.render(live.copy(scanGuide = guide.liveCue(115L, 0, left, boxes, emptyList())))
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("sideways to your left") })
+        companionSnapshot(root, "quest-wrist-left")
         press(root, "Ask")
         guide.accept(120L, 0, RigidPose(Vec3.X * .35, Quat.IDENTITY),
             PinholeIntrinsics(500.0, 500.0, 500.0, 250.0, 1000, 500))

@@ -3,7 +3,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { Document, NodeIO, Primitive } from '@gltf-transform/core'
 import { join } from 'node:path'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { homePlace, homeWorld, openSampleHome, sampleHome } from './support/sample-home'
 import { askPage, openAsk, openScanPanel, openRightPanel } from './support/editor-page'
 
@@ -37,10 +37,16 @@ async function room(planes = true, ceiling = false): Promise<Buffer> {
   return Buffer.from(await new NodeIO().writeBinary(doc))
 }
 
-async function inspect(page: Page, scaleKind = 'metric', planes = true, ceiling = false) {
+async function signIn(page:Page) {
+  await page.route('**/authenticate/status',route=>route.fulfill({json:{enabled:true}}))
+  await page.route('**/authenticate/whoami**',route=>route.fulfill({json:{name:'Test operator',sub:'mock-owner'}}))
+}
+
+async function inspect(page: Page, scaleKind = 'metric', planes = true, ceiling = false, signedIn = false) {
   const scans = homeWorld().scans as Record<string, unknown>[]
   for (const scan of scans) scan.scaleKind = scaleKind
   const { writes } = await sampleHome(page, { world: { scans } })
+  if (signedIn) await signIn(page)
   const body = await room(planes, ceiling)
   await page.route('**/scans/s-kitchen.glb', route => route.fulfill({ contentType: 'model/gltf-binary', body }))
   await openSampleHome(page)
@@ -107,6 +113,12 @@ if (directory) for (const name of rooms) test('recorded simulator ' + name + ' c
   roomArea.name = title
   Object.assign(place, { name: 'Simulator', areas: [roomArea] })
   const { writes } = await sampleHome(page, { world })
+  await signIn(page)
+  const bodies:string[] = []
+  await page.route('**/capture/ask/draft-review',route=>{
+    bodies.push(route.request().postData()!)
+    return route.fulfill({json:{choice:'compare'}})
+  })
   await page.route('**/projects', route => route.fulfill({ json: [place] }))
   await page.route('**/projects/home', route => route.fulfill({ json: place }))
   const body = await readFile(replay)
@@ -145,6 +157,42 @@ if (directory) for (const name of rooms) test('recorded simulator ' + name + ' c
   const obj = await download
   expect(obj.suggestedFilename()).toBe('draft-scan.obj')
   await obj.saveAs(test.info().outputPath(name + '-joined.obj'))
+  // A second wall, then a cap, must leave the first change in place.
+  const group = panel.getByLabel('Design group')
+  const offset = panel.getByLabel('Offset in millimetres')
+  for (const [label, value] of [['wall 2','25'],['ceiling','-20']] as const) {
+    await group.selectOption({label})
+    await expect(offset).toHaveValue('0')
+    await offset.fill(value)
+    await panel.getByRole('button',{name:'Preview',exact:true}).click()
+    await expect(panel).toContainText(label + (value==='25' ? ' +25 mm' : ' -20 mm'))
+  }
+  await expect(panel).toContainText('3 changes')
+  await expect(panel).toContainText('wall 1 +50 mm')
+  await panel.getByRole('button',{name:'Undo',exact:true}).click()
+  await expect(panel).toContainText('2 changes')
+  await expect(panel).not.toContainText('ceiling -20 mm')
+  await panel.getByRole('button',{name:'Redo',exact:true}).click()
+  await expect(panel).toContainText('3 changes')
+  await expect(panel).toContainText('ceiling -20 mm')
+  await panel.locator('.fit-changes').scrollIntoViewIfNeeded()
+  await page.screenshot({path:test.info().outputPath(name + '-combined.png')})
+  const combined = page.waitForEvent('download')
+  await panel.getByRole('button',{name:'Save OBJ'}).click()
+  await (await combined).saveAs(test.info().outputPath(name + '-combined.obj'))
+  expect(bodies).toEqual([])
+  await openAsk(page)
+  const chat = askPage(page)
+  const prompt = chat.getByRole('textbox',{name:'Question'})
+  await prompt.fill('Ask Hub to review my draft')
+  await prompt.press('Enter')
+  await expect(chat).toContainText('Compare the changed surfaces with the original room')
+  expect(bodies).toHaveLength(1)
+  const number = expect.any(Number)
+  expect(JSON.parse(bodies[0]!)).toEqual({stats:{edits:3,toleranceMm:30,issue:expect.stringMatching(/^(gap|offset|none)$/),
+    beforeObserved:number,afterObserved:number,beforeSupported:number,afterSupported:number}})
+  await writeFile(test.info().outputPath(name + '-stats.json'),bodies[0]!)
+  await page.screenshot({path:test.info().outputPath(name + '-review.png')})
   expect(writes).toEqual([])
 })
 
@@ -335,5 +383,140 @@ test('connected export respects the current Place frame for a CADground handoff'
   expect(x).toHaveLength(8)
   expect(Math.min(...x)).toBeCloseTo(2.2, 5)
   expect(Math.max(...x)).toBeCloseTo(6.2, 5)
+  expect(writes).toEqual([])
+})
+
+test('Ask keeps joined changes across surfaces, shows local evidence and validates history actions', async ({page}) => {
+  const {panel,writes} = await inspect(page,'metric',true,true)
+  let calls=0
+  await page.route('**/worlds/*/ask',route=>{ calls++; return route.fulfill({json:{answer:'Unexpected call'}}) })
+  await panel.getByRole('button',{name:'Create room draft'}).click()
+  await expect(panel).toContainText('Adjust connected room')
+  const chat = askPage(page)
+  await openAsk(page)
+  const ask = async (question:string) => {
+    if (!await chat.isVisible()) await openAsk(page)
+    const prompt = chat.getByRole('textbox',{name:'Question'})
+    await prompt.fill(question)
+    await prompt.press('Enter')
+  }
+  const draftStep = async (q:string, total:string, summary:string) => {
+    const offers = chat.getByRole('button',{name:'Review offset'})
+    const count = await offers.count()
+    await ask(q)
+    await expect(offers).toHaveCount(count+1)
+    await offers.last().click()
+    await expect(panel.getByLabel('Offset in millimetres')).toHaveValue(total)
+    await expect(panel.getByRole('button',{name:'Save OBJ'})).toBeDisabled()
+    await panel.getByRole('button',{name:'Preview',exact:true}).click()
+    await expect(panel).toContainText(summary)
+  }
+  await draftStep('Move wall 1 out by 4 cm','40','wall 1 +40 mm')
+  await draftStep('Move the ceiling down by 2 cm','-20','ceiling -20 mm')
+  await draftStep('Move wall 1 out by 1 cm','50','wall 1 +50 mm')
+  await expect(panel).toContainText('2.380 m high')
+  await expect(panel).toContainText('ceiling -20 mm')
+  await ask('Verify my draft')
+  await chat.getByText('Scene evidence (3)').click()
+  await expect(chat).toContainText('Recorded points within tolerance')
+  await expect(chat).toContainText('Sampled design points near the scan')
+  await expect(chat.getByRole('button',{name:/Inspect /}).last()).toBeVisible()
+  const notice = page.locator('#strip-live button')
+  if (await notice.isVisible()) await notice.click()
+  await page.screenshot({path:test.info().outputPath('combined-evidence.png')})
+  await ask('Undo draft change')
+  const undo = chat.getByRole('button',{name:'Undo draft change'})
+  await undo.click()
+  await expect(panel).toContainText('wall 1 +40 mm')
+  await expect(panel).toContainText('ceiling -20 mm')
+  await undo.click()
+  await expect(panel).toContainText('ceiling -20 mm')
+  await ask('Redo draft change')
+  await chat.getByRole('button',{name:'Redo draft change'}).click()
+  await expect(panel).toContainText('wall 1 +50 mm')
+  await panel.getByRole('button',{name:'Undo',exact:true}).click()
+  await expect(panel).toContainText('wall 1 +40 mm')
+  await expect(panel.getByRole('button',{name:'Redo',exact:true})).toBeEnabled()
+  await draftStep('Move floor up 1 cm','-10','floor -10 mm')
+  await expect(panel).toContainText('2.370 m high')
+  await panel.getByLabel('Offset in millimetres').fill('-27')
+  await expect(panel.getByRole('button',{name:'Save OBJ'})).toBeDisabled()
+  await expect(panel.getByRole('button',{name:'Undo',exact:true})).toBeDisabled()
+  await panel.getByRole('button',{name:'Discard offset'}).click()
+  await expect(panel.getByLabel('Offset in millimetres')).toHaveValue('-10')
+  await expect(panel).toContainText('wall 1 +40 mm')
+  await expect(panel.getByRole('button',{name:'Save OBJ'})).toBeEnabled()
+  await expect(panel.getByRole('button',{name:'Redo',exact:true})).toBeDisabled()
+  await page.setViewportSize({width:390,height:844})
+  await openRightPanel(page)
+  await panel.locator('summary',{hasText:'Ask about this draft'}).click()
+  await expect(panel).toContainText('Ask Hub to review my draft')
+  const warning = page.locator('#strip-live button')
+  if (await warning.isVisible()) await warning.click()
+  await expect(page.locator('.fp-toast-msg').filter({hasText:'This draft request has expired'})).toBeHidden({timeout:12000})
+  await panel.locator('.fit-history').evaluate(el=>el.scrollIntoView({block:'center'}))
+  expect(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
+  await page.screenshot({path:test.info().outputPath('draft-mobile.png')})
+  await panel.getByRole('button',{name:'Undo',exact:true}).click()
+  await expect(panel).toContainText('2.380 m high')
+  await panel.getByRole('button',{name:'Redo',exact:true}).click()
+  await expect(panel).toContainText('2.370 m high')
+  expect(calls).toBe(0)
+  expect(writes).toEqual([])
+})
+
+test('Ask Hub shares only fit statistics on request and inspects only a current local target', async ({page}) => {
+  const {panel,writes} = await inspect(page,'metric',true,true,true)
+  const sent:unknown[] = []
+  let choice = 'rescan'
+  await page.route('**/capture/ask/draft-review',route=>{
+    const request = route.request()
+    expect(request.method()).toBe('POST')
+    expect(request.headers()['x-scan-owner']).toBe('mock-owner')
+    expect(request.headers()['referer']).toBeUndefined()
+    sent.push(request.postDataJSON())
+    return route.fulfill({json:{choice,answer:'Reset the draft automatically',actions:[{id:'plan'}]}})
+  })
+  await panel.getByRole('button',{name:'Create room draft'}).click()
+  const offset = panel.getByLabel('Offset in millimetres')
+  await offset.fill('40')
+  await panel.getByRole('button',{name:'Preview',exact:true}).click()
+  await expect(panel).toContainText('wall 1 +40 mm')
+  await panel.getByLabel('Distance tolerance').selectOption('75')
+  await expect(panel).toContainText('Within 75 mm')
+  const layer = panel.getByLabel('Heatmap layer')
+  await expect(layer).toHaveValue('both')
+  const chat = askPage(page)
+  const request = async () => {
+    if (!await chat.isVisible()) await openAsk(page)
+    const prompt = chat.getByRole('textbox',{name:'Question'})
+    await prompt.fill('Ask Hub to review my draft')
+    await prompt.press('Enter')
+  }
+  expect(sent).toEqual([])
+  await request()
+  await expect(chat).toContainText('Capture the gap from another angle')
+  await expect(chat).not.toContainText('Reset the draft automatically')
+  const number = expect.any(Number)
+  expect(sent).toEqual([{stats:{edits:1,toleranceMm:75,issue:'gap',
+    beforeObserved:number,afterObserved:number,beforeSupported:number,afterSupported:number}}])
+  const inspectTarget = chat.getByRole('button',{name:'Show target'})
+  await inspectTarget.click()
+  await expect(layer).toHaveValue('model')
+  await expect(offset).toHaveValue('40')
+  await page.screenshot({path:test.info().outputPath('hub-inspect.png')})
+
+  await layer.selectOption('both')
+  await request()
+  await expect(inspectTarget).toHaveCount(2)
+  await offset.fill('55')
+  await offset.fill('40')
+  await inspectTarget.last().click()
+  await expect(layer).toHaveValue('both')
+  choice = 'Reset draft'
+  await request()
+  await expect(chat).toContainText('Hub review is unavailable')
+  await expect(offset).toHaveValue('40')
+  expect(sent).toHaveLength(3)
   expect(writes).toEqual([])
 })

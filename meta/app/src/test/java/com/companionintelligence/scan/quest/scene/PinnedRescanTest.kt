@@ -35,6 +35,38 @@ class PinnedRescanTest {
         assertTrue(ask("Did you get it?").contains("Photo saved"))
     }
 
+    @Test fun sideHintFollowsTheUserAndNeverConfirmsFromTheCueItself() {
+        ask("Rescan this cabinet")
+        fun cue(x: Double) = guide.liveCue(110, 4, RigidPose(Vec3.X * x, Quat.IDENTITY), boxes, listOf(wall))!!
+        assertTrue(cue(.0).contains("right"))
+        assertTrue(cue(-.04).contains("left"))
+        assertTrue(cue(-.35).contains("steady"))
+        assertFalse(ask("Did you get it?").contains("Photo saved"))
+        guide.accept(200L, 4, RigidPose(Vec3.X * -.35, Quat.IDENTITY), lens)
+        assertTrue(ask("Did you get it?").contains("unverified"))
+    }
+
+    @Test fun sideHintRespectsMappedObstructionsOnEitherSide() {
+        fun divider(id: Long, x: Double) = RoomPlane(id, "Wall", listOf(
+            Vec3(x, -1.0, -.5), Vec3(x, 1.0, -.5), Vec3(x, 1.0, .5), Vec3(x, -1.0, .5)))
+        val rightBlocked = listOf(wall, divider(-2, .09))
+        ask("Rescan this cabinet", planes = rightBlocked)
+        assertTrue(guide.liveCue(110, 4, start, boxes, rightBlocked)!!.contains("left"))
+        val both = rightBlocked + divider(-3, -.09)
+        ask("Rescan this cabinet", planes = both)
+        assertTrue(guide.liveCue(110, 4, start, boxes, both)!!.contains("No clear side"))
+        assertFalse(ask("Did you get it?", planes = both).contains("Photo saved"))
+    }
+
+    @Test fun distantBoxesDoNotReverseTheCueBeforeFiveDegrees() {
+        val far = listOf(box.copy(center = Vec3.Z * 8.0))
+        ask("Rescan this cabinet", items = far, planes = emptyList())
+        fun cue(x: Double) = guide.liveCue(110, 4, RigidPose(Vec3.X * x, Quat.IDENTITY), far, emptyList())!!
+        assertTrue(cue(.55).contains("right"))
+        assertTrue(cue(.75).contains("steady"))
+        assertFalse(ask("Did you get it?", items = far, planes = emptyList()).contains("Photo saved"))
+    }
+
     @Test fun wristDropsThePinIfTheMapOrTrackingSegmentChanges() {
         ask("Rescan this wall", -1)
         assertTrue(guide.liveCue(110, 4, side, boxes, emptyList())!!.contains("changed"))

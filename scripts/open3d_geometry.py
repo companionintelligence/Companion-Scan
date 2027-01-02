@@ -209,13 +209,16 @@ def optional_depth(folder, *, floor=False, sweep=False, parallax=False):
         return []
 
 
-def checkpoint_surface(folder, vertices, triangles, colors, voxel_m):
+def checkpoint_surface(folder, vertices, triangles, colors, voxel_m, *, detailed=False):
     """Publish only complete, supported geometry within this invocation.
     Keep a successful fine result if refinement retries at a coarser scale.
     Failure to cache must not prevent a normal solve.
     """
-    ready = folder/'checkpoint'
-    temp = folder/'checkpoint.tmp'
+    # Each stage is an atomic directory on the same filesystem. A killed
+    # refinement cannot damage the earlier lower-cost snapshot.
+    name = 'checkpoint-detail' if detailed else 'checkpoint'
+    ready = folder/name
+    temp = folder/(name + '.tmp')
     try:
         if ready.exists():
             return
@@ -266,6 +269,8 @@ def integrate(folder, frames, support, voxel_m):
     frames = CaptureViews(folder, frames)
     points, triangles, colors = recover_detail(
         folder, frames, support, v[used], inverse.reshape(-1, 3), voxel_m, ids[used], MAX_FACES)
+    if len(triangles) > len(faces):
+        checkpoint_surface(folder, points, triangles, colors, voxel_m, detailed=True)
     from open3d_completion import complete_detail
     accepted, guide, metadata = [], {}, dict(voxelM=voxel_m, truncationM=TRUNC_M)
     points, triangles, colors = complete_detail(

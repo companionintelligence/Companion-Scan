@@ -85,3 +85,37 @@ test('the result identifies a preview and counts fused triangles', () => {
   assert.match(roomBuiltNote({ depthFallback: 'checkpoint', cameras: 3, triangles: 0, points: 7,
     fieldNote: 'Retry.', fusedDepth: { triangles: 87 } }), /^Room preview from 3 camera views. 87 triangles/)
 })
+
+test('interactive rebuilds may pass automatic work once, without starving older scans', async () => {
+  const queue = new RoomQueue()
+  const order: number[] = []
+  const ac = new AbortController()
+  const job = (id: number, auto=false, signal?: AbortSignal) =>
+    queue.run(async () => order.push(id), signal, auto)
+  const tasks = [job(0), job(1,true), job(2,true), job(3), job(4,false,ac.signal), job(5), job(6)]
+  ac.abort()
+  const results = await Promise.allSettled(tasks)
+  assert.equal(results[4]?.status,'rejected')
+  assert.deepEqual(order,[0,3,1,5,2,6])
+})
+
+test('deadline selects the last validated mesh, with the first stage intact on bad detail', async t => {
+  const folder = await mkdtemp(join(tmpdir(),'checkpoint-detail-'))
+  t.after(() => rm(folder,{recursive:true,force:true}))
+  for (const state of ['valid','corrupt','aborted']) {
+    const ac = new AbortController()
+    let baseReads=0
+    const value = await withGeometry(process.execPath, 'fuse', ac.signal, async () => {}, async (path, stage) => {
+      if (stage === 'detail') {
+        assert.equal(path.endsWith('checkpoint-detail'),true)
+        if (state === 'aborted') ac.abort()
+        if (state !== 'valid') throw Error('invalid mesh')
+      } else baseReads++
+      return stage
+    }, folder, async () => ({code:137,signal:null,success:false,stdout:new Uint8Array(),
+      stderr:new Uint8Array(),timeoutReason:'timed out after 90 s'}))
+    assert.equal(value,state === 'valid' ? 'detail' : state === 'aborted' ? undefined : 'base')
+    assert.equal(baseReads,Number(state === 'corrupt'))
+    assert.deepEqual(await readdir(folder),[])
+  }
+})

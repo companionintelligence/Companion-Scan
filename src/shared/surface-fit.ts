@@ -142,6 +142,25 @@ export function evaluateFit({ surfaces, points, toleranceM }: {
     model.push({ point: p.toArray(), surfaceId: surface.id, direction: 'model', distanceM: distance,
       state: distance <= toleranceM ? 'within' : 'unsupported' })
   }
+  return summarise(observation, model, toleranceM, labels)
+}
+
+/** Reuse distances across tolerance changes. Rebuilding the baseline from
+ * a shifted mesh would erase the original reference. */
+export function recheckFit(report: FitReport, surfaces: FitSurface[], toleranceM: number): FitReport {
+  if (report.toleranceM === toleranceM) return report
+  if (!(toleranceM >= .005 && toleranceM <= .25)) throw new Error('Choose a tolerance from 5 to 250 mm.')
+  const observation: FitSample[] = [], model: FitSample[] = []
+  for (const sample of report.samples) {
+    const measured = sample.direction === 'observation'
+    const within = sample.distanceM !== null && sample.distanceM <= toleranceM
+    const bucket = measured ? observation : model
+    bucket.push({ ...sample, state: within ? 'within' : measured ? 'deviation' : 'unsupported' })
+  }
+  return summarise(observation, model, toleranceM, new Map(surfaces.map(s => [s.id, s.label])))
+}
+
+function summarise(observation: FitSample[], model: FitSample[], toleranceM: number, labels: Map<string, string>): FitReport {
   const samples = [...observation, ...model]
   const target = model.reduce<FitSample | undefined>((worst, s) => s.state === 'unsupported' &&
     (s.distanceM ?? 0) > (worst?.distanceM ?? 0) ? s : worst, undefined)

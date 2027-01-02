@@ -79,14 +79,26 @@ Larger clouds use 4 cm voxels directly. If the fine pass falls outside the
 geometry budget, it retries once at 4 cm within the same deadline. Check
 `fusedDepth.voxelM` in the room summary for the actual grid spacing.
 
+The [background checks](../../tests/unit/python/test_open3d_background.py)
+cover optional recovery behind a measured depth edge. A parallax sequence can
+supply a tiny patch near existing geometry if several camera positions agree.
+The worker checks visibility before accepting it. If the combined patch and
+edge adjustment fail the measured-ray checks, the previous edge-only proposal
+still has to pass those checks independently.
+
 [Queue and publication tests](../../tests/unit/server/room_queue.test.ts) exercise one active
-room build per server process and eight waiting jobs in arrival order. Cancelling a
-waiting job frees its slot. This queue neither coordinates multiple servers nor
+room build per server process and up to eight waiting jobs. A requested rebuild
+can move ahead of an automatic job once. After that, the oldest waiting job
+goes next. Requests within each group stay in order. Cancelling a waiting job
+frees its slot. This queue neither coordinates multiple servers nor
 changes the job pump's persistent state.
 
 The worker [checkpoints supported triangles](../../tests/unit/python/test_open3d_checkpoint.py)
-inside its private workspace before refinement. Only a fusion timeout can select
-this snapshot. A first build may publish a preview marked `depthFallback` as
+inside its private workspace before refinement. If detail recovery adds faces,
+the worker writes a second snapshot into a separate temporary directory and
+renames it into place. Only a fusion timeout can select a snapshot. The reader
+tries the detailed one first, then the base if the later one is missing or invalid.
+The preview records which stage survived in `checkpointStage`. A first build may publish a preview marked `depthFallback` as
 `checkpoint` or, without usable geometry, `samples`. A preview cannot replace
 an existing room model. Rebuild to request full detail. Cancellation skips
 publication and the [simulator guard](../../tests/unit/python/test_replay_fused_depth.py)

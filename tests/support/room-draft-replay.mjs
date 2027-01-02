@@ -8,7 +8,8 @@ import { pathToFileURL } from 'node:url'
 import { Vector3, Matrix4 } from 'three'
 import assert from 'node:assert/strict'
 import { roomDraft, roomSurfaces, moveRoom } from '../../src/viewer/room-draft.ts'
-import { draftObj, designSurfaces } from '../../src/viewer/fit-design.ts'
+import { DraftHistory } from '../../src/viewer/draft-history.ts'
+import { draftObj, designSurfaces, designNormal } from '../../src/viewer/fit-design.ts'
 
 const [, , fixtures, upstream, browser] = process.argv
 assert(fixtures && (!browser || upstream), 'Pass the fixture directory [CADground package [browser output directory]]')
@@ -61,24 +62,47 @@ for (const name of ['Bedroom','Corridor','Furniture-filledRoom','GameRoom','High
     return {id:String(i), label:node.getExtras().semanticLabel, triangles}
   })
   const room = roomDraft(surfaces)
+  async function verifyDownload(suffix,draft) {
+    const paths = exports.filter(path => path.endsWith('/' + name + '-' + suffix + '.obj'))
+    assert.equal(paths.length, 1, name + ' needs one browser export for ' + suffix)
+    const text = await readFile(resolve(browser, paths[0]), 'utf8')
+    // Three's GLB loader may round the scene transform to float precision.
+    const actual = designSurfaces(text, new Matrix4())
+    const vertices = planes => planes.flatMap(s => s.triangles.flat(2))
+    const expected = vertices(draft)
+    assert.equal(vertices(actual).length, expected.length)
+    assert(vertices(actual).every((v,j) => Math.abs(v - expected[j]) < .001))
+    await verify(text, actual)
+  }
   let adjustments = 0
   for (let i=0; i<room.outline.length+2; i++) for (const mm of [-50,50]) {
     const draft = roomSurfaces(moveRoom(room,i,mm))
     await verify(draftObj(draft, new Matrix4()), draft)
     adjustments++
-    if (browser && i === 0 && mm === 50) {
-      const paths = exports.filter(path => path.endsWith('/' + name + '-joined.obj'))
-      assert.equal(paths.length, 1, name + ' needs one browser export')
-      const text = await readFile(resolve(browser, paths[0]), 'utf8')
-      // Three's GLB loader may round the scene transform to float precision.
-      const actual = designSurfaces(text, new Matrix4())
-      const vertices = planes => planes.flatMap(s => s.triangles.flat(2))
-      const expected = vertices(draft)
-      assert.equal(vertices(actual).length, expected.length)
-      assert(vertices(actual).every((v,j) => Math.abs(v - expected[j]) < .001))
-      await verify(text, actual)
+    if (browser && i === 0 && mm === 50) await verifyDownload('joined',draft)
+  }
+  const history = new DraftHistory(room)
+  const wall = history.preview(0,50)
+  const corner = history.preview(1,25)
+  const combined = history.preview(room.outline.length+1,-20)
+  // Compare to the original supporting planes independently of the room
+  // updater. Every vertex must move by the intended signed normal distance.
+  for (const [i,source] of roomSurfaces(room).entries()) {
+    const normal = designNormal(source)
+    assert(normal)
+    const origin = new Vector3(...source.triangles[0][0])
+    const mm = i === 0 ? 50 : i === 1 ? 25 : source.label === 'ceiling' ? -20 : 0
+    for (const point of combined.surfaces[i].triangles.flat()) {
+      assert(Math.abs(new Vector3(...point).sub(origin).dot(normal)*1000 - mm) < .001)
     }
   }
-  results.push({ name, walls:room.outline.length, adjustments, cadground:!!upstream, browser:!!browser })
+  assert.equal(history.changed,3)
+  assert.equal(history.undo(),corner)
+  assert.equal(history.undo(),wall)
+  assert.equal(history.redo(),corner)
+  assert.equal(history.redo(),combined)
+  await verify(draftObj(combined.surfaces, new Matrix4()), combined.surfaces)
+  if (browser) await verifyDownload('combined',combined.surfaces)
+  results.push({ name, walls:room.outline.length, adjustments, joinedEdits:history.changed, cadground:!!upstream, browser:!!browser, downloads:browser ? 2 : 0 })
 }
 console.log(JSON.stringify(results, null, 2))

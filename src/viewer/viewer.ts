@@ -264,6 +264,7 @@ import { mountSceneCompanion } from '../agents/scene-companion.ts'
 import { honestReply } from './guide/honestReply.ts'
 import { urgentReply } from './guide/urgentReply.ts'
 import { resolveSighting } from '../agents/scene-evidence.ts'
+import { draftReviewer, requestDraftReview } from '../agents/draft-review.ts'
 import { askScene, SceneRequestError } from '../agents/scene-client.ts'
 import { companionEdits } from './companion-edits.ts'
 import { exclusion as cadExclusion, placePose as cadPose } from './cadground-mesh.ts'
@@ -1229,6 +1230,7 @@ async function ensureSplat4DLayer(scanId: string, scan: ScanManifest) {
 // Splat-detect object-box overlays attached per scan (splat-detect job output).
 const scanDetectLayers = new Map<string, ScanDetectLayer>()
 let scanDetectVisible = false
+const reviewFit = draftReviewer()
 const fitPanel = mountFitPanel(document.querySelector<HTMLDetailsElement>('#surface-fit')!, {
   reveal: () => panels.setRight(true),
   placeMatrix: () => {
@@ -14543,6 +14545,14 @@ if (solvedSplatId) {
       // The app's own words for somebody in danger, and for whether this is a person, come before any model's.
       const plain = urgentReply(question)?.response ?? honestReply(question)
       if (plain) return { answer: plain, local: true, source: 'On this device' }
+      reviewFit.clear()
+      if (requestDraftReview(question)) {
+        return reviewFit.ask(fitPanel.reviewContext(), () => {
+          const active = target()
+          if (!active || !placeWriteScope || busy()) return null
+          return {key:active.key,allowModels:active.allowModels,owner:placeWriteScope.owner}
+        }, modelId, signal)
+      }
       const command = fitPanel.command(question) ?? edits.command(question)
       if (command) return command
       const reply = await askScene({ ...scene, token: accessToken }, question, history, signal, undefined,
@@ -14573,6 +14583,10 @@ if (solvedSplatId) {
       return true
     },
     onAction: id => {
+      if (id.startsWith('review-fit:')) {
+        if (!reviewFit.inspect(id)) say({ kind:'info', message:'The draft changed. Review the current fit and ask again.' })
+        return
+      }
       if (id.startsWith('draft:') && (!target() || busy() || !fitPanel.act(id)))
         say({ kind:'info', message:'This draft request has expired. Check the selected scan and ask again.' })
       if (id.startsWith('editor:')) edits.act(id)

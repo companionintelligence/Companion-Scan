@@ -24,11 +24,15 @@ The [reader checks](../../tests/unit/node/surface_fit.test.ts) cover a 2 MiB lim
 
 With one metric scan selected, open **Surface check**. When the walk includes one level floor with a simple closed perimeter and one level ceiling, choose **Create room draft** or ask Companion “Create a room draft” and choose **Review room draft**. The editor derives upright walls from the perimeter and fills openings. This is a design assumption. It cannot confirm wall thickness, openings, hidden structure or real clearances.
 
-1. Select a wall, floor or ceiling, or ask “Move wall 1 out by 5 cm” or “Move the ceiling down by 10 mm”. **Review offset** fills the form. Read the signed distance and choose **Preview** to change the local draft. Positive means outward. Changing groups resets the previous preview.
-2. Ask “Verify my draft” or “Did that help?” to compare recorded points and sampled design area at the **same** tolerance. A worse fit can be intentional for a proposed design. Check **Show only issues** to inspect where the two disagree.
-3. Choose **Reset** or ask “Reset draft” and confirm. Choose **Save OBJ** to download the current draft. Use the frame shown beside the controls. A saved, eligible alignment enables Place coordinates for CADground. Otherwise, use the scan frame only. **Use room planes** discards the draft. Closing the check or changing walks also discards it.
+1. Select a wall, floor or ceiling. Enter the **total** distance from its original position in whole millimetres, up to 1,000 mm in either direction. Positive moves a wall out, lowers the floor or raises the ceiling. Choose **Preview** to adjust the joined surfaces. **Discard offset** cancels a pending number and keeps the earlier previews.
+2. In Ask Companion, enter “Move wall 1 out by 5 cm” and select **Review offset**. It fills the form and waits for **Preview**. Ask “Move wall 1 out by 1 cm” next and the form will show **60 mm**. You can then move another wall or lower the ceiling. The first change stays in place.
+3. Ask “Verify my draft” or “Did that help?” to compare recorded points and sampled design area at the same tolerance. Open **Scene evidence** to check sample counts. If a target is available, choose **Inspect** to find it in the room. A worse fit can be intentional. Occlusion or clutter may explain a gap.
+4. Use **Undo** and **Redo** one step at a time, or ask “Undo draft change” and confirm. Up to 32 steps are available in this tab. Previewing a new change after undo clears the redo list. **Reset** restores all original surfaces and can be undone.
+5. Choose **Save OBJ** to download the current draft. A saved, eligible alignment enables Place coordinates for CADground. Otherwise use the scan frame. **Use room planes**, closing the check or changing walks discards the local draft and its history.
 
-These are [local commands](../../tests/unit/node/design_command.test.ts). A [browser replay](../../tests/mock-editor-surface-fit.spec.ts) checks that they make no Ask request, cannot apply an old proposal after a manual change and leave the saved scan untouched. Ordinary questions still use the configured assistant. [Joint tests](../../tests/unit/node/room_draft.test.ts) check seams on oblique and concave rooms and refuse crossing walls. Imported OBJ groups stay independent even if the file was once a connected draft.
+These [local commands](../../tests/unit/node/design_command.test.ts) keep your geometry on this device. To [request a second opinion](draft-review.md), sign in and ask **“Ask Hub to review my draft”**. This shares rounded fit percentages, tolerance, the number of changed surfaces and the type of discrepancy with the Hub. The Hub can recommend a next check. **Show target** uses the current local comparison. Ordinary questions still use the configured assistant.
+
+The [browser replay](../../tests/mock-editor-surface-fit.spec.ts) checks confirmations, stale proposals, the Hub request and the unchanged saved scan. [History tests](../../tests/unit/node/draft_history.test.ts) cover undo, redo, branching, joined offsets and tolerance changes. [Joint tests](../../tests/unit/node/room_draft.test.ts) check seams on oblique and concave rooms and refuse crossing walls. Imported OBJ groups stay independent even if the file was once a connected draft.
 
 ## Guide a fresh view
 
@@ -62,3 +66,5 @@ Keep the camera path and registered depth files fixed across runs. Use the [per-
 ```sh
 "$SCAN_OPEN3D_PYTHON" tests/support/compare-fused-rays.py "$BEFORE" "$AFTER" "$RGBD" horizontal.json
 ```
+
+For an optional next-step suggestion, see [Review a room draft with Companion Hub](draft-review.md).

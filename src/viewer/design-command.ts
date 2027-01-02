@@ -1,7 +1,7 @@
 import type { FitReport } from '../shared/surface-fit.ts'
 
 type Request =
-  | { kind:'start' | 'explain' | 'verify' | 'reset' | 'save' | 'help' }
+  | { kind:'start' | 'explain' | 'verify' | 'reset' | 'undo' | 'redo' | 'save' | 'help' }
   | { kind:'offset', part:'wall' | 'floor' | 'ceiling' | 'group', number:number, mm:number }
 
 /** Narrow local grammar. No model text is parsed as a change. Signed offsets
@@ -12,7 +12,9 @@ export function designCommand(text:string, editing:boolean): Request | null {
   if (/^(?:verify|compare|check) (?:the |my )?(?:(?:room )?draft|design)(?: (?:against|with|to) (?:the )?scan)?$/.test(phrase) ||
       (editing && /^(?:did (?:that|it) (?:help|fit)|verify (?:that|it)|does it fit|what changed)$/.test(phrase))) return {kind:'verify'}
   if (/^(?:explain|describe) (?:the |my )?(?:design|(?:room )?draft)$/.test(phrase)) return {kind:'explain'}
-  if (/^(reset|undo) (?:the |my )?(?:design|draft)(?: (?:change|preview))?$/.test(phrase)) return {kind:'reset'}
+  if (/^reset (?:the |my )?(?:design|draft)(?: (?:change|preview))?$/.test(phrase)) return {kind:'reset'}
+  if (editing && /^(undo|redo)(?: (?:the |my )?(?:last )?(?:(?:design|draft) )?(?:change|preview|offset)| (?:the |my )?(?:design|draft))?$/.test(phrase))
+    return {kind:phrase.startsWith('undo') ? 'undo' : 'redo'}
   if (/^(?:save|export|download) (?:the |my )?(?:design|draft)(?: obj)?$/.test(phrase)) return {kind:'save'}
   const match = /^(?:move|offset|shift) (?:the )?(?:design |draft )?(wall [1-9]\d{0,2}|group [1-9]\d{0,3}|ceiling|floor)(?: (in|out|inward|outward|up|down))? (?:by )?([+-]?\d{1,4}(?:\.\d{1,3})?) ?(mm|cm|m|millimet(?:er|re)s?|centimet(?:er|re)s?|met(?:er|re)s?)(?: (in|out|inward|outward|up|down))?$/.exec(phrase)
   if (match) {
@@ -43,4 +45,18 @@ export function compareDesign(before:FitReport, after:FitReport) {
   return 'Within ' + Math.round(after.toleranceM*1000) + ' mm · recorded points ' +
     pct(before,'observation') + ' → ' + pct(after,'observation') + ' · supported design area ' +
     pct(before,'model') + ' → ' + pct(after,'model') + '.'
+}
+
+/** Counts come directly from the comparison, reclassified at one tolerance
+ * for both reports. Model samples follow area, so report both denominators. */
+export function designEvidence(original:FitReport, preview:FitReport):string[] {
+  const pair = (s:FitReport, direction:'observation'|'model') => {
+    const values = s.samples.filter(v=>v.direction===direction)
+    return values.filter(v=>v.distanceM!==null && v.distanceM<=preview.toleranceM).length + ' of ' + values.length
+  }
+  return [
+    'Recorded points within tolerance · ' + pair(original,'observation') + ' originally, ' + pair(preview,'observation') + ' now.',
+    'Sampled design points near the scan · ' + pair(original,'model') + ' originally, ' + pair(preview,'model') + ' now.',
+    'Both comparisons use ' + Math.round(preview.toleranceM*1000) + ' mm. Changing the surface area can change where the draft is sampled.',
+  ]
 }

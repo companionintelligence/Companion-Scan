@@ -17,7 +17,7 @@ export function rayThreadLimit(task: 'align' | 'fuse', capacity: number, limit?:
 }
 
 export async function withGeometry<T>(python: string, task: 'align' | 'fuse', signal: AbortSignal | undefined,
-  prepare: (dir: string) => Promise<void>, read: (dir: string, checkpoint?: boolean) => Promise<T>, workspace = tmpdir(),
+  prepare: (dir: string) => Promise<void>, read: (dir: string, checkpoint?: 'base' | 'detail') => Promise<T>, workspace = tmpdir(),
   run = runWithDeadline): Promise<T | undefined> {
   if (!isAbsolute(python) || signal?.aborted) return
   const dir = await mkdtemp(join(workspace, 'scan-geometry-'))
@@ -38,7 +38,18 @@ export async function withGeometry<T>(python: string, task: 'align' | 'fuse', si
     const checkpoint = task === 'fuse' && result.timeoutReason?.startsWith('timed out after ')
     if (!checkpoint && (!result.success || result.timeoutReason)) return
     // Partial files in the worker root are unsafe even when the kill races exit.
-    const value = checkpoint ? await read(join(dir, 'checkpoint'), true) : await read(dir)
+    if (checkpoint) {
+      // Both reads go through the same bounds, index and colour checks.
+      // Never use a partial folder, or a snapshot from a previous job.
+      try {
+        const detail = await read(join(dir, 'checkpoint-detail'), 'detail')
+        if (!signal?.aborted) return detail
+        return
+      } catch {
+        if (signal?.aborted) return
+      }
+    }
+    const value = checkpoint ? await read(join(dir, 'checkpoint'), 'base') : await read(dir)
     if (!signal?.aborted) return value
   } finally {
     await rm(dir, { force: true, recursive: true })

@@ -72,8 +72,11 @@ Once signed in, use **Settings → AI model → Choose** or **Ask → AI model**
 
 To check a second camera angle, select a box or mapped surface in **Scene**, open **Ask**,
 choose **Rescan** and tap **Ask locally**. **Wrist guide** clears chat and keeps the pin on the
-main panel. Follow the cue if the area is clear. After a side photo is saved, the normal sweep
-prompts return. **Ask → Check view → Ask locally** checks the original target. **Stop guide**
+main panel. If the area is clear, keep the target in view and shift the camera toward the
+suggested side. The [guide](app/src/main/java/com/companionintelligence/scan/quest/scene/PinnedRescan.kt)
+follows a shift to either side and checks for known obstructions. It cannot tell whether a path
+is safe. If neither side looks clear, stop the guide. Hold steady when prompted.
+After a side photo is saved, the normal sweep prompts return. **Ask → Check view → Ask locally** checks the original target. **Stop guide**
 clears the pin and leaves the scan running. A calibrated side photo confirms framing only.
 The native Quest client does not measure depth from that photo.
 
