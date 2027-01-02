@@ -12,20 +12,13 @@
  */
 import { assert, assertEquals, assertMatch, assertStringIncludes } from './assert.ts'
 import { bootOutcome, type RunningServer, SIGN_IN_ON, startServer } from './server_core_harness.ts'
-import { connect } from 'node:net'
+import { connect, createServer } from 'node:net'
+import type { AddressInfo } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { connect as connectTls } from 'node:tls'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 
 const WARNING = /WARNING: LISTEN_HOST is /g
-
-/** This machine's IPv4 addresses other than loopback: the LAN one, the tailnet one, any other. */
-function otherAddresses(): string[] {
-  return Object.values(networkInterfaces())
-    .flatMap((list) => list ?? [])
-    .filter((entry) => entry.family === 'IPv4' && !entry.internal)
-    .map((entry) => entry.address)
-}
 
 /** 'open' when a TCP connection to host:port opens, else the error code. */
 function tryConnect(host: string, port: number): Promise<string> {
@@ -45,6 +38,28 @@ function tryConnect(host: string, port: number): Promise<string> {
       resolve(error.code ?? error.message)
     })
   })
+}
+
+/**
+ * This machine's IPv4 addresses other than loopback: the LAN one, the tailnet one, any other. Only those on which a
+ * socket bound to 0.0.0.0 answers, tried with one of our own first: a full-tunnel VPN's own address drops every
+ * connection this machine makes to it, so it can show neither an answer nor a refusal. Those left out are named.
+ */
+async function otherAddresses(t: TestContext): Promise<string[]> {
+  const all = Object.values(networkInterfaces())
+    .flatMap((list) => list ?? [])
+    .filter((entry) => entry.family === 'IPv4' && !entry.internal)
+    .map((entry) => entry.address)
+  const control = createServer((socket) => socket.destroy())
+  await new Promise<void>((resolve) => control.listen(0, '0.0.0.0', resolve))
+  const { port } = control.address() as AddressInfo
+  try {
+    const answers = await Promise.all(all.map((address) => tryConnect(address, port)))
+    all.forEach((address, i) => answers[i] === 'open' || t.diagnostic(`${address} answers nobody on this machine (${answers[i]}): left out`))
+    return all.filter((_, i) => answers[i] === 'open')
+  } finally {
+    await new Promise((resolve) => control.close(resolve))
+  }
 }
 
 /**
@@ -92,8 +107,8 @@ test('LISTEN_HOST unset: 127.0.0.1 answers over plain HTTP only, this machine\'s
     const tls = await tryTls('127.0.0.1', server.port)
     assert(tls !== 'secure', 'the API port completed a TLS handshake')
     t.diagnostic(`a TLS handshake with the API port: ${tls}`)
-    const others = otherAddresses()
-    if (others.length === 0) t.diagnostic('this machine has no address but loopback: there is nothing to see refused')
+    const others = await otherAddresses(t)
+    if (others.length === 0) t.diagnostic('this machine has no address but loopback that answers: there is nothing to see refused')
     for (const address of others) assertEquals(await tryConnect(address, server.port), 'ECONNREFUSED', address)
     assertEquals((await logAfter(server, WARNING, 500)).match(WARNING), null, server.log())
   } finally {
@@ -108,8 +123,8 @@ test('LISTEN_HOST=0.0.0.0 with sign-in off: the other addresses answer, and the 
     const log = await logAfter(server, WARNING)
     assertEquals(log.match(WARNING)?.length, 1, log)
     assertStringIncludes(log, `[server] WARNING: LISTEN_HOST is 0.0.0.0 and sign-in is off, so anyone who can reach port ${server.port} on any address of this machine`)
-    const others = otherAddresses()
-    if (others.length === 0) t.diagnostic('this machine has no address but loopback: there is nothing to see answer')
+    const others = await otherAddresses(t)
+    if (others.length === 0) t.diagnostic('this machine has no address but loopback that answers: there is nothing to see answer')
     for (const address of others) {
       const reply = await fetch(`http://${address}:${server.port}/health`, { signal: AbortSignal.timeout(10_000) })
       assertEquals(reply.status, 200, address)
