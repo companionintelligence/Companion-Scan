@@ -15,7 +15,8 @@ const fit = {
 test('only comparable image scores veto a replacement, geometry failure always does', () => {
   const worse = {...fit,holdout:{...fit.holdout,psnr:30}}
   assert.match(regression(fit,worse)!,/detail/)
-  assert.match(regression(fit,{status:'ok'})!,/check photos/)
+  assert.equal(regression(fit,{status:'ok'}),undefined)
+  assert.equal(regression(fit,{...worse,evaluationSet:undefined}),undefined)
   assert.equal(regression(fit,{...worse,evaluationSet:'changed'}),undefined)
   assert.match(regression(fit,{...fit,quality:{degenerate:true}})!,/geometry/)
   assert.equal(regression(fit,fit),undefined)
@@ -41,12 +42,15 @@ test('failed, cancelled or incomplete candidates leave the prior pair intact', a
     if (mode === 'accepted') {
       await attempt
       assert.equal(await readFile(ply,'utf8'),'new')
+      assert.equal(await readFile(join(dir,'walk.splat-other.ply'),'utf8'),'old')
     } else {
-      await assert.rejects(attempt)
+      if (['worse','degenerate'].includes(mode)) assert.equal((await attempt).keptPrevious,true)
+      else await assert.rejects(attempt)
       assert.equal(await readFile(ply,'utf8'),'old')
       assert.deepEqual(JSON.parse(await readFile(manifest,'utf8')),fit)
     }
-    assert.equal((await readdir(dir)).length,2)
+    // A build that lost is kept beside the one that is shown. One that failed or came out misshapen is not.
+    assert.equal((await readdir(dir)).length,['worse','cleanup','accepted'].includes(mode) ? 4 : 2)
   }
 })
 

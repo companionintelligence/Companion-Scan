@@ -10,7 +10,7 @@ import * as fs from 'node:fs/promises'
 import { X509Certificate } from 'node:crypto'
 import { runColmapPoses } from '../colmap/colmap_poses.ts'
 import { brushEvaluation, SPLAT_HOLDOUT_EVERY } from '../splat/splat_holdout.ts'
-import { checkBrushDetail } from '../splat/splat_detail.ts'
+import { checkBrushViews } from '../splat/splat_detail.ts'
 import { buildBrushArgs } from '../splat/splat_train.ts'
 import { runWithDeadline, KILL_GRACE_MS } from '../run_with_deadline.ts'
 import { preparePacket, receivePacket, type Packet } from './transfer.ts'
@@ -102,8 +102,8 @@ async function compute(root: string, packet: Packet, signal: AbortSignal) {
   if (result.code !== 0 || result.timeoutReason) throw Error('Trainer failed')
   const name = 'splat_' + trainIters + '.ply'
   const scores = evalHoldout ? brushEvaluation(new TextDecoder().decode(result.stdout), trainIters) : null
-  const detail = scores ? await checkBrushDetail(root, out, trainIters, frames.length, maxResolution, signal) : undefined
-  return preparePacket('brush', 'outputs', scores ? { evaluation: { ...scores, detail } } : {}, [{ name, path: join(out, name) }])
+  const views = scores ? await checkBrushViews(root, out, trainIters, frames.length, maxResolution, signal) : undefined
+  return preparePacket('brush', 'outputs', scores ? { evaluation: { ...scores, ...views } } : {}, [{ name, path: join(out, name) }])
 }
 
 // A drain marker lets an operator retire a peer without cancelling an active fit.

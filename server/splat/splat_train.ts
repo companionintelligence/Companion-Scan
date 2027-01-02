@@ -22,9 +22,9 @@
  */
 
 import { resolve } from 'node:path'
-import { brushEvaluation, brushHoldout, SPLAT_HOLDOUT_EVERY } from './splat_holdout.ts'
-import { evaluationSet } from './splat_candidate.ts'
-import { canCheckDetail, checkBrushDetail } from './splat_detail.ts'
+import { brushEvaluation, brushHoldout, holdsOut, type PhotoCheck, SPLAT_HOLDOUT_EVERY } from './splat_holdout.ts'
+import { checkPhotoIds, evaluationSet, holdOutSamePhotos } from './splat_candidate.ts'
+import { canCheckDetail, checkBrushViews } from './splat_detail.ts'
 import { parsePlyHeader } from './splat_ply_stats.ts'
 import { locateTool, runnerToolLookup, toolSkip } from '../exec_probe.ts'
 import {
@@ -144,8 +144,10 @@ export interface SplatTrainRunOptions {
   maxSplats?: number
   /** Eval cadence in steps (default = trainIters, i.e. eval once at the end). */
   evalEvery?: number
-  /** Score independently rendered views at the last iteration. Off by default. */
-  evalHoldout?: boolean
+  /** Score independently rendered views at the last iteration. Off by default; 'auto' does once a walk is long enough. */
+  evalHoldout?: PhotoCheck
+  /** The check photos of the splat this run may replace: the ones to hold out again, so the two can be compared. */
+  checkPhotos?: readonly string[]
   /** For testing: skip the real spawn and treat these results as the Brush run. */
   _spawn?: (
     bin: string,
@@ -334,11 +336,16 @@ export async function runSplatTrain(opts: SplatTrainRunOptions): Promise<SplatTr
       remediation: `Remove ${exportDir} by hand, then re-run splat-train.`,
     }, 2, msg)
   }
-  const evaluating = opts.evalHoldout === true && dataset.frameCount >= SPLAT_HOLDOUT_EVERY
+  const evaluating = holdsOut(opts.evalHoldout, dataset.frameCount)
+  let photoIds: string[] = []
   const run = evaluating ? { ...params, evalHoldout: true, evalFrames: dataset.frameCount, evalEvery: params.trainIters } : params
   const args = buildBrushArgs(dataset.datasetDir, exportDir, run)
   if (evaluating) {
     baseManifest.params.evalEvery = run.evalEvery
+    // A set that cannot be read costs the comparison and never the training.
+    photoIds = await holdOutSamePhotos(dataset.datasetDir, opts.checkPhotos ?? [], params.maxResolution, SPLAT_HOLDOUT_EVERY, opts.signal)
+      .then(() => checkPhotoIds(dataset.datasetDir, params.maxResolution, SPLAT_HOLDOUT_EVERY, opts.signal)).catch(() => [])
+    opts.signal?.throwIfAborted()
     baseManifest.evaluationSet = await evaluationSet(dataset.datasetDir, dataset.frameCount, params.maxResolution,
       SPLAT_HOLDOUT_EVERY, opts.signal).catch(() => undefined)
     opts.signal?.throwIfAborted()
@@ -364,9 +371,9 @@ export async function runSplatTrain(opts: SplatTrainRunOptions): Promise<SplatTr
     }
     if (evaluating && !peer && spawnResult.code === 0 && !spawnResult.timeoutReason) {
       const scores = brushEvaluation(spawnResult.stdout ?? '', params.trainIters)
-      const detail = await checkBrushDetail(dataset.datasetDir, exportDir, params.trainIters,
+      const views = await checkBrushViews(dataset.datasetDir, exportDir, params.trainIters,
         dataset.frameCount, params.maxResolution, opts.signal)
-      spawnResult.evaluation = scores && { ...scores, detail }
+      spawnResult.evaluation = scores && { ...scores, ...views }
     }
   } catch (e) {
     opts.signal?.throwIfAborted()
@@ -511,10 +518,10 @@ export async function runSplatTrain(opts: SplatTrainRunOptions): Promise<SplatTr
     plyPath: opts.outputPlyPath.split(/[\\/]/).pop(),
     compressedPlyPath: compressedPlyPath?.split(/[\\/]/).pop(),
     gaussianCount,
-    ...(opts.evalHoldout === true ? brushHoldout(
+    ...(opts.evalHoldout === true || evaluating ? brushHoldout(
       evaluating && exported.iter === params.trainIters
         ? spawnResult.evaluation
-        : null, dataset.frameCount, params.trainIters,
+        : null, dataset.frameCount, params.trainIters, photoIds,
     ) : {}),
     ...(quality
       ? {

@@ -104,7 +104,8 @@ export function roomDownloads(primary: string, scanId: string, jobs: RoomJob[]):
     .filter((j) => j.scanId === scanId && j.status === 'completed' && j.outcome !== 'skipped')
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
   const room = completed.find((j) => j.type === 'room-reconstruct' && roomArtifact(j, primary + '/room.glb'))
-  const train = completed.find((j) => j.type === 'splat-train')
+  // A build that did worse than the one there was has no file of its own: the splat is still an earlier job's.
+  const train = completed.find((j) => j.type === 'splat-train' && j.artifacts?.some((file) => file.type === 'splat-ply'))
   const finish = completed.find((j) => j.type === 'splat-finish')
   const base = primary.slice(0, -4)
   const downloads: RoomDownload[] = []

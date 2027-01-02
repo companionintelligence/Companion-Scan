@@ -48,8 +48,9 @@ export type WorldJobType =
   | 'pose-refine'
   /**
    * Train a Gaussian splat for a scan's session. The request's payload may carry `useRefinedPoses` (false for the recorded
-   * poses, true for an earlier refinement only; absent, they are refined first) and `evalHoldout` (hold every 8th frame out and score the splat on them, on
-   * Brush and SplatKit). See docs/pipelines/splat-train.md.
+   * poses, true for an earlier refinement only; absent, they are refined first), `evalHoldout` (hold every 8th frame out
+   * and score the splat on them, on Brush and SplatKit; `false` for a run that must not) and `useOther` (show the build
+   * kept beside the splat; trains nothing). See docs/pipelines/splat-train.md.
    */
   | 'splat-train'
   /** Build a portable room from this scan's own measured surfaces and registered views. */

@@ -97,6 +97,14 @@ test('download requires the same completed room job and exact first-party URL', 
   assert.equal(offer({ artifacts: [model, { ...estimate, url: 'https://example.invalid' + url }] }), false)
 })
 
+test('the splat of an earlier job stays on offer when a later build was not good enough to replace it', () => {
+  const ply = { type: 'splat-ply', url: '/scans/1234_LivingRoom.splat.ply', label: 'Splat' }
+  const job = { type: 'splat-train', scanId: 's', status: 'completed' } as const
+  const good: RoomJob = { ...job, jobId: 'a', createdAt: '2026-01-01', artifacts: [ply] }
+  const worse: RoomJob = { ...job, jobId: 'b', createdAt: '2026-01-02', artifacts: [] }
+  assert.deepEqual(roomDownloads(primary, 's', [good, worse]).map(({ url }) => url), [ply.url])
+})
+
 const digest = (b: Buffer | string) => createHash('sha256').update(b).digest('hex')
 test('experimental points require an owner, current source bytes, reviewed model and matching room', async (t) => {
   const guest = 'other@test.invalid'

@@ -92,8 +92,11 @@ test('the train job removes the earlier run\'s outputs after writing the new spl
   const mainSource = await fs.readFile(fileURLToPath(new URL('../../../server/main.ts', import.meta.url)), 'utf8')
   const start = mainSource.indexOf('async function _runSplatTrainJob(')
   const commit = mainSource.indexOf('const chainedFinishJobId = await commitWorldJob(', start)
-  const call = mainSource.indexOf('removeSplatDerivativesOfPreviousRun(', start)
+  const call = mainSource.lastIndexOf('removeSplatDerivativesOfPreviousRun(', commit)
   assert.ok(start > 0 && commit > start, 'the train job is in main.ts')
   assert.ok(call > start && call < commit, 'the removal runs inside the train job, before its commit')
   assert.ok(mainSource.slice(call - 200, call).includes("if (result.status === 'ok')"), 'the removal is made only for a splat that trained')
+  // A swap started again finds its build shown already. Copies made from that build stay.
+  const again = mainSource.indexOf('removeSplatDerivativesOfPreviousRun(', start)
+  assert.ok(again < call && mainSource.slice(again - 100, again).includes('if (!await finishedSinceShown(SCANS_DIR, base))'))
 })

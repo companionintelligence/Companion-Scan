@@ -328,11 +328,11 @@ import { mapEnabled, stageMapEstimate, readMapEstimate } from './room/mapanythin
 import { reconstructRoom, roomBuiltNote, roomFile, ROOM_SUFFIX } from './room/reconstruct.ts'
 import { currentReconstructionSource, reconstructionGrants, verifyReconstructionInput } from './world/reconstruction_grants.ts'
 import { createHash } from 'node:crypto'
-import { stagedTrain } from './splat/splat_candidate.ts'
-import { runSplatTrain } from './splat/splat_train.ts'
+import { endSwap, finishedSinceShown, keptCheckPhotos, OTHER_MANIFEST, OTHER_PLY, shownAlready, stagedTrain, stageOther } from './splat/splat_candidate.ts'
+import { runSplatTrain, type SplatTrainResult } from './splat/splat_train.ts'
 import { runSpirulaTrain } from './splat/spirula_train.ts'
 import { runSplatKitTrain } from './splat/splatkit_train.ts'
-import { holdoutNote } from './splat/splat_holdout.ts'
+import { holdoutNote, photoCheckOf } from './splat/splat_holdout.ts'
 import { runSplatDetect } from './splat/splat_detect.ts'
 import { cleanNote } from './splat/splat_clean.ts'
 import { removeSplatDerivativesOfPreviousRun, runSplatFinish } from './splat/splat_finish.ts'
@@ -2509,6 +2509,8 @@ app.get('/jobs/:id', async (c) => {
 //   <base>.compressed.ply               SuperSplat compressed PLY (splat-finish)
 //   <base>.splat-train.manifest.json    train run index (status/gaussianCount/params)
 //   <base>.splat-train.log              the SplatKit solver's log of that run, kept beside its manifest (splatkit_train.ts)
+//   <base>.splat-other.ply              the build that is not shown, and its run index, kept so a person can have it back
+//   <base>.splat-other.manifest.json    (server/splat/splat_candidate.ts)
 //   <base>.splat-finish.manifest.json   finish run index (status/sizes/timing)
 //   <base>.interactions.json            splat-analyzer 3D object boxes + interactions
 //   <base>.splat-detect.manifest.json   detect run index (status/objectCount/prompt)
@@ -2529,6 +2531,8 @@ const SPLAT_ARTIFACT_MIME: Array<{ suffix: string; mime: string }> = [
   // Removed with the owning scan. Served only at the nested room.glb route.
   { suffix: ROOM_SUFFIX, mime: 'model/gltf-binary' },
   { suffix: '.splat-train.manifest.json', mime: 'application/json' },
+  { suffix: OTHER_MANIFEST, mime: 'application/json' },
+  { suffix: OTHER_PLY, mime: 'application/octet-stream' },
   // Text, served with the server paths in it cut to file names, as a manifest's are (the log names the folder it solved in).
   { suffix: '.splat-train.log', mime: 'text/plain; charset=utf-8' },
   { suffix: '.splat-detect.manifest.json', mime: 'application/json' },
@@ -2599,7 +2603,7 @@ const FLOOR_PLAN_SVG_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
 }
 
-app.get('/scans/:filename{.+\\.(splat\\.ply|compressed\\.ply|sog|splat-train\\.manifest\\.json|splat-train\\.log|splat-detect\\.manifest\\.json|splat-finish\\.manifest\\.json|splat-align\\.manifest\\.json|depth-reconstruct\\.manifest\\.json|4d-capture\\.manifest\\.json|interactions\\.json|panoptic-lift\\.manifest\\.json|panoptic\\.detections\\.json|floor-plan\\.json|floor-plan\\.svg|floor-plan\\.dxf|floor-plan\\.manifest\\.json|roomplan\\.json)}', (c) => servedScanArtifact(c, c.req.param('filename')))
+app.get('/scans/:filename{.+\\.(splat\\.ply|compressed\\.ply|sog|splat-train\\.manifest\\.json|splat-other\\.manifest\\.json|splat-train\\.log|splat-detect\\.manifest\\.json|splat-finish\\.manifest\\.json|splat-align\\.manifest\\.json|depth-reconstruct\\.manifest\\.json|4d-capture\\.manifest\\.json|interactions\\.json|panoptic-lift\\.manifest\\.json|panoptic\\.detections\\.json|floor-plan\\.json|floor-plan\\.svg|floor-plan\\.dxf|floor-plan\\.manifest\\.json|roomplan\\.json)}', (c) => servedScanArtifact(c, c.req.param('filename')))
 
 /**
  * One of the files beside a scan that SPLAT_ARTIFACT_MIME lists, as `GET /scans/:filename` serves it, and as
@@ -8821,16 +8825,35 @@ async function _runRoomReconstructJob(slug: string, jobId: string, signal?: Abor
   }
 }
 
+/** `useOther`: puts back the build kept beside the one that is shown. It trains nothing, so it needs no photos and no trainer. */
+const asksForOtherSplat = (payload: WorldJob['payload']): boolean => payload?.['useOther'] === true
+
 async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSignal): Promise<void> {
   try {
-    const start = await claimSessionJob(slug, jobId)
+    const waiting = (await findWorld(slug))?.jobs.find((job) => job.jobId === jobId)
+    const useOther = asksForOtherSplat(waiting?.payload)
+    const start = useOther ? await claimJobScan(slug, jobId) : await claimSessionJob(slug, jobId)
     if (!start) return
     await verifyQuotedJob(slug, start.scan, start.payload)
-    const { scan, sessionId, sessionPath, payload } = start
+    const { scan, payload } = start
+    const { sessionId = scan.sessionId ?? '', sessionPath = '' } = start as { sessionId?: string; sessionPath?: string }
+    const photoCheck = photoCheckOf(payload)
 
     const base = scan.filename.replace(/\.glb$/, '')
     if (!safeScanName(scan.filename) || !scan.filename.endsWith('.glb')) throw Error('Invalid scan filename.')
-    const result = await stagedTrain(SCANS_DIR, base, signal, async (stem) => {
+    const checkPhotos = useOther || photoCheck === false ? [] : await keptCheckPhotos(SCANS_DIR, base)
+    type Trained = SplatTrainResult | Awaited<ReturnType<typeof runSpirulaTrain | typeof runSplatKitTrain>>
+    const shown = useOther ? await shownAlready<SplatTrainResult['manifest']>(SCANS_DIR, base, payload?.['otherBuild']) : null
+    if (shown) {
+      await endSwap(SCANS_DIR, base)
+      if (!await finishedSinceShown(SCANS_DIR, base)) await removeSplatDerivativesOfPreviousRun({ scansDir: SCANS_DIR, base, trainWroteCompressed: false })
+    }
+    const result: Trained & { keptPrevious?: boolean; otherKept?: boolean; outcome?: string } = shown ? { status: 'ok', manifest: shown, gaussianCount: shown.gaussianCount, log: '', exitCode: 0 } : await stagedTrain<Trained>(SCANS_DIR, base, signal, async (stem) => {
+      if (useOther) {
+        const manifest = await stageOther<SplatTrainResult['manifest']>(SCANS_DIR, base, stem, payload?.['otherBuild'])
+        if (!manifest) throw Error('There is no other version of this splat to go back to.')
+        return { status: 'ok', manifest, gaussianCount: manifest.gaussianCount, log: '', exitCode: 0 }
+      }
       const outputPlyPath = `${stem}.splat.ply`
       const outputCompressedPlyPath = `${stem}.compressed.ply`
       const manifestPath = `${stem}.splat-train.manifest.json`
@@ -8843,9 +8866,9 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
         // The walk's positions corrected with COLMAP first, unless the request says (server/splat/auto_poses.ts): true for
         // an earlier pose-refine job's and no new one, false for the recorded ones.
         useRefinedPoses: typeof payload?.['useRefinedPoses'] === 'boolean' ? payload['useRefinedPoses'] : 'auto' as const,
-        // Opt-in, from the request: hold every 8th frame out and score the splat on them. Brush and SplatKit
-        // support this option (docs/pipelines/splat-train.md — Held-out scores).
-        evalHoldout: payload?.['evalHoldout'] === true,
+        // Hold every 8th frame out and score the splat on them (docs/pipelines/splat-train.md — Held-out scores). Brush
+        // does it for any walk long enough unless told not to; SplatKit only when asked, and Spirula not at all.
+        evalHoldout: photoCheck === true,
         outputPlyPath,
         outputCompressedPlyPath,
         manifestPath,
@@ -8856,23 +8879,28 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
         ? await runSpirulaTrain(trainOpts)
         : SPLAT_BACKEND === 'splatkit'
         ? await runSplatKitTrain(trainOpts)
-        : await runSplatTrain(trainOpts)
+        : await runSplatTrain({ ...trainOpts, evalHoldout: photoCheck, checkPhotos })
     }, publicationClaim(slug, jobId, payload, scan), async result => {
       // Do not discard our rollback links until derivative cleanup succeeds.
       if (result.status === 'ok') {
         await removeSplatDerivativesOfPreviousRun({ scansDir: SCANS_DIR, base, trainWroteCompressed: Boolean(result.compressedPlyPath) })
       }
-    })
+    }, useOther)
 
     const chainedFinishJobId = await commitWorldJob(slug, jobId, (currentJob, current) => {
       let chained: string | null = null
       if (signal?.aborted || currentJob.status !== 'processing') return null
       currentJob.progress = 1
-      if (result.status === 'ok') {
+      if (result.status === 'ok' && result.keptPrevious) {
+        // The scan shows what it showed: nothing on it changed, so nothing is finished or counted again.
+        currentJob.status = 'completed'
+        currentJob.result = `${result.outcome ?? 'Kept the photo-real 3D you had.'}${result.otherKept ? ' The new one is kept beside it.' : ''}`
+        currentJob.artifacts = []
+      } else if (result.status === 'ok') {
         currentJob.status = 'completed'
         const refined = result.manifest.refinedPoses
         const otherEpoch = result.manifest.otherEpochFrames ?? 0
-        currentJob.result = splatTrainResult(result.manifest.tool) + (otherEpoch > 0
+        currentJob.result = splatTrainResult(result.manifest.tool) + (result.outcome ? ` ${result.outcome}` : '') + (otherEpoch > 0
           ? ` ${otherEpoch} frame(s) from another stretch of tracking were left out: their positions do not line up with the rest.`
           : '') + (!refined
           ? ''
@@ -8881,6 +8909,7 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
           : payload?.['useRefinedPoses'] === true
           ? ` Refined poses were asked for and not used: ${refined.reason}.`
           : ` Trained on the recorded poses: ${(refined.reason ?? 'they could not be refined').replace(/\.$/, '')}.`) + holdoutNote(payload?.['evalHoldout'] === true, result.manifest)
+        if (useOther) currentJob.result = 'The other version of the photo-real 3D is shown now.' + (result.otherKept ? ' The one it replaced is kept.' : '')
         currentJob.artifacts = jobArtifactsFor(currentJob, current)
         const plyName = `${base}.splat.ply`
         currentJob.artifacts ??= []
@@ -9800,6 +9829,8 @@ function scanForJob(job: Pick<WorldJob, 'scanId'>, world: WorldProject): ScanMan
 
 /** The job types that cannot run without RGB keyframe observations. */
 const KEYFRAME_JOB_TYPES = ['depth-reconstruct', 'lingbot-map-reconstruct', 'colmap-poses', 'pose-refine', 'splat-train', 'splat-align']
+const readsKeyframes = (job: Pick<WorldJob, 'type' | 'payload'>): boolean =>
+  KEYFRAME_JOB_TYPES.includes(job.type) && !(job.type === 'splat-train' && asksForOtherSplat(job.payload))
 
 /**
  * Filesystem facts `jobFailureReason` needs but must not look up itself.
@@ -9833,7 +9864,7 @@ async function keyframePreflight(slug: string, jobId: string): Promise<JobPrefli
   try {
     const world = await loadWorld(slug)
     const job = world.jobs.find(j => j.jobId === jobId)
-    if (!job || !(KEYFRAME_JOB_TYPES.includes(job.type) || job.type === 'grounded-sam2' || job.type === 'object-mesh')) return {}
+    if (!job || !(readsKeyframes(job) || job.type === 'grounded-sam2' || job.type === 'object-mesh')) return {}
     const scan = scanForJob(job, world)
     if (!scan?.sessionId) return {}
     const sessionPath = await resolveSessionDirFor(scan.sessionId)
@@ -9872,10 +9903,10 @@ function jobFailureReason(job: WorldJob, world: WorldProject, preflight: JobPref
   // thing the user can actually do something about.
   // The scan is already a row of the world, so there is no export left to start streaming before: the advice is for the
   // next capture. "Camera frames" is the row of the scanner's panel that sends them (src/ui/keyframe-consent-ui.ts).
-  if ((KEYFRAME_JOB_TYPES.includes(job.type) || job.type === 'grounded-sam2' || job.type === 'object-mesh') && scan && (!scan.sessionId || preflight.keyframeDirExists === false)) {
+  if ((readsKeyframes(job) || job.type === 'grounded-sam2' || job.type === 'object-mesh') && scan && (!scan.sessionId || preflight.keyframeDirExists === false)) {
     return `${job.type} requires RGB keyframe observations, and the server has none for this scan. Scan it again with Camera frames turned on.`
   }
-  if (KEYFRAME_JOB_TYPES.includes(job.type) && preflight.stationCaptureBlock) {
+  if (readsKeyframes(job) && preflight.stationCaptureBlock) {
     return preflight.stationCaptureBlock
   }
   // align-scan's "needs two scans" is runAlignScanJob's own first check (server/register/align_scan.ts).

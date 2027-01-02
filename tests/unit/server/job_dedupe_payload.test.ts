@@ -37,6 +37,9 @@ test('a request that asks for other work is another job', () => {
     ['thing-interactive-asset', { keyframe: 'kf-00001.jpg', thingId: 'a' }, { keyframe: 'kf-00001.jpg', thingId: 'b' }],
     ['splat-train', { useRefinedPoses: true }, {}],
     ['splat-train', { evalHoldout: true }, {}],
+    ['splat-train', { evalHoldout: false }, {}],
+    ['splat-train', { evalHoldout: false }, { evalHoldout: true }],
+    ['splat-train', { useOther: true }, {}],
     ['export-world', { includeGeoPose: true }, {}],
     ['place-register', { method: 'sfm' }, {}],
     ['keyframe-purge', { days: 7 }, { days: 30 }],
@@ -56,6 +59,7 @@ test('the same request is one job, however it is spelled and wherever it came fr
   assertEquals(key('panoptic-scan', { maxFrames: 'many' }), key('panoptic-scan'), 'maxFrames is read as a number only')
   assertEquals(key('panoptic-scan', { model: 'small' }), key('panoptic-scan', { model: 'large' }), 'the runner takes no model from a request')
   assertEquals(key('export-world', { includeGeoPose: 'yes' }), key('export-world'), 'only true asks for a GeoPose')
+  assertEquals(key('splat-train', { evalHoldout: 'false' }), key('splat-train'), 'nor does the text "false" turn the photo check off')
   assertEquals(key('splat-train', { useRefinedPoses: 'true' }), key('splat-train'), 'nor does the text "true" ask for refined poses')
   // Where a job came from says nothing about its work: a click and a chain that ask for the same thing are one job.
   assertEquals(
