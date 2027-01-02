@@ -100,6 +100,15 @@ test('every lane waits for every test and in a dry run signs, uploads and publis
   assert.match(jobs.check ?? '', /node scripts\/release\/release-check\.mjs --version "\$VERSION" --format markdown/)
 })
 
+test('the lanes that sign receive the environment secrets, and no other job does', () => {
+  // A called workflow sees no secret at all, not even its own job's environment secrets, unless the caller says inherit.
+  // Without it the 0.2.10 run found no key: no build reached a store and the GitHub APK got a throwaway key.
+  for (const [id, job] of Object.entries(jobsOf(workflow('release')))) {
+    const signs = ['github-release', 'android', 'ios', 'quest'].includes(id)
+    assert.equal(/^ {4}secrets: inherit$/m.test(job), signs, signs ? `${id} passes the secrets on` : `${id} passes no secret on`)
+  }
+})
+
 test('a release leaves the Quest app out unless it is asked for, while its store is on hold', () => {
   assert.match(STORE_HOLDS.meta_horizon, /18\+/, 'once the hold is lifted, the default and this test go with it')
   const input = workflow('release').match(/\n {6}quest:\n((?: {8}[^\n]*\n)+)/)?.[1] ?? ''
