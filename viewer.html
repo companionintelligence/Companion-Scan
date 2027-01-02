@@ -324,6 +324,7 @@
                 <div class="ed-seg" role="group" aria-label="What the rooms are drawn as">
                   <button type="button" data-look="outlines" aria-pressed="true">Outlines</button>
                   <button type="button" data-look="dots" aria-pressed="false">3D dots</button>
+                  <button type="button" data-look="home" aria-pressed="false">Solid home</button>
                   <button type="button" data-look="model" aria-pressed="false">3D model</button>
                   <button type="button" data-look="photoReal" aria-pressed="false">Photo-real</button>
                 </div>
@@ -769,6 +770,11 @@
                   <div class="ed-wrap" id="scan-files">
                     <button class="ed-btn is-line is-small" id="scan-download-glb" type="button">The scan (GLB)</button>
                     <a class="ed-btn is-line is-small" id="scan-tagged-glb" download hidden>Download tagged GLB</a>
+                    <button id="scan-blender-download" type="button" class="ed-btn is-line is-small" data-edit hidden>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></svg>
+                      Editable Blender scene
+                    </button>
+                    <span id="scan-blender-status" role="status" class="ed-note"></span>
                     <a id="scan-layers-download" class="ed-btn is-line is-small" href="#" download hidden>Download layered GLB</a>
                     <a id="lingbot-map-download-las" class="ed-btn is-line is-small" download hidden>Download LAS</a>
                     <a id="live-cloud-download-las" class="ed-btn is-line is-small" download hidden>Download live-scan LAS</a>
@@ -776,6 +782,7 @@
                     <a id="floor-plan-download-json" class="ed-btn is-line is-small" href="#" download hidden>Download JSON</a>
                     <a id="floor-plan-download-ifc" class="ed-btn is-line is-small" download hidden>Download IFC4</a>
                     <a id="floor-plan-download-dxf" class="ed-btn is-line is-small" href="#" download hidden>Download DXF</a>
+                    <button type="button" id="solid-home-download" class="ed-btn is-line is-small" hidden>Download solid home (.glb)</button>
                     <a id="splat-download-link" class="ed-btn is-line is-small" href="#" download hidden>Download .ply</a>
                     <a id="splat-download-sog-link" class="ed-btn is-line is-small" href="#" download hidden>Download .sog</a>
                     <a id="splat-download-unsplat" class="ed-btn is-line is-small" download hidden title="Original splat, available object boxes and a Blender setup script">Download Unsplat for Blender (.zip)</a>
@@ -958,7 +965,7 @@
                     <div class="ed-pair" data-edit>
                       <button class="ed-btn is-line" id="btn-floor-plan" aria-describedby="job-target-plan">Generate floor plan</button>
                     </div>
-                    <button class="ed-btn is-line" id="btn-floor-plan-review" data-edit type="button" hidden>Check corners and openings</button>
+                    <button class="ed-btn is-line" id="btn-floor-plan-review" data-edit type="button" hidden>Edit floor plan · 2D / 3D</button>
                     <button class="ed-btn is-line" id="btn-floor-plan-map" type="button">Show on Plan</button>
                     </div>
                   </details>
@@ -1022,9 +1029,17 @@
                       <input type="checkbox" id="splat-check-views" autocomplete="off" aria-describedby="splat-check-help" />
                       <span>Check against photos</span>
                     </label>
-                    <p class="ed-say" id="splat-check-help" data-edit>Brush and SplatKit can reserve 1 in 8 photos for scoring. Training replaces the current splat. See Jobs for results.</p>
+                    <p class="ed-say" id="splat-check-help" data-edit>Keeps 1 in 8 photos back to score the result. Where the server trains with Brush, it checks walks of 24 photos or more until you choose, and a new splat that scores worse on the same photos does not replace this one. One that can't be compared does, and this one is kept to go back to.</p>
                     <div class="ed-pair" data-edit>
                       <button class="ed-btn is-line" id="btn-splat-train" aria-describedby="job-target-splat">Train splat</button>
+                    </div>
+
+                    <!-- The build that is not shown (server/splat/splat_candidate.ts). -->
+                    <div id="splat-other" hidden>
+                      <p class="ed-say" id="splat-other-say"></p>
+                      <div class="ed-pair" data-edit>
+                        <button type="button" class="ed-btn is-line" id="btn-splat-other">Use the other version</button>
+                      </div>
                     </div>
 
                     <label class="ed-check">

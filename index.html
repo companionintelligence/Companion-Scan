@@ -208,6 +208,15 @@
            status line is for a screen reader: Preparing, Starting AR, or why it can't start. -->
       <button id="start-ar-btn" class="fp-btn is-primary is-block" type="button" disabled aria-busy="true"><svg class="fp-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z"/><path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z"/><path d="M16 17h4"/><path d="M4 13h4"/></svg><span class="fp-btn-label">Scan a room</span><span class="start-path-status fp-sr-only" aria-live="polite">Preparing…</span></button>
 
+      <section id="scanner-stalled" aria-labelledby="scanner-wait" hidden>
+        <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" aria-hidden="true">
+          <path d="M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M6 9l6-3 6 3v6l-6 3-6-3zM6 9l6 3 6-3m-6 3v6"/>
+        </svg>
+        <h2 id="scanner-wait">Scan is still loading</h2>
+        <p>Wait a moment or check your connection and try again.</p>
+        <button id="retry-scanner-start" class="fp-btn is-primary is-block" type="button">Reload scanner</button>
+      </section>
+
       <!-- The LiDAR layer's switch (src/ar/lidar-layer.ts). Ships `hidden` and is unhidden by main.ts only in the iOS app on a
            phone or pad whose plugin says it has a LiDAR scanner, so it costs no words anywhere else (the startup budget counts
            what is not hidden, tests/support/startup-budget.ts). On until the person turns it off, and here, not in the scan,
@@ -296,7 +305,28 @@
         var button = document.getElementById('start-ar-btn')
         var line = button && button.querySelector('.start-path-status')
         var preparing = !!line && line.textContent.trim() === 'Preparing…'
-        if (button && button.disabled && preparing) line.textContent = 'Still loading. Reload to try again.'
+        if (!button || !button.disabled || !preparing) return
+        line.textContent = 'Still loading. Reload to try again.'
+        // This script must work even if the app module itself failed to load.
+        // Never reload automatically. A delayed boot may finish while someone
+        // is reaching for the button, so recheck on the click itself.
+        var retry = document.getElementById('retry-scanner-start')
+        var notice = document.getElementById('scanner-stalled')
+        if (!retry || !notice || button.getAttribute('aria-busy') !== 'true') return
+        function stalled() {
+          return button.isConnected && button.disabled && button.getAttribute('aria-busy') === 'true' &&
+            line.isConnected && line.textContent === 'Still loading. Reload to try again.'
+        }
+        var observer = new MutationObserver(function () {
+          if (stalled()) return
+          observer.disconnect()
+          notice.remove()
+        })
+        observer.observe(button, { attributes: true, childList: true, characterData: true, subtree: true })
+        notice.hidden = false
+        retry.onclick = function () {
+          if (stalled()) location.reload()
+        }
       }, 10000)
     </script>
     <script>

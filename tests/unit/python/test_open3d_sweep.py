@@ -294,6 +294,36 @@ class SweepTests(unittest.TestCase):
         np.testing.assert_array_equal(subset, full[mask])
         np.testing.assert_array_equal(ids, faces[mask])
 
+    def test_dense_repairs_keep_gaps_and_full_first_hit_records(self):
+        # More than 2048 faces, but thin enough to isolate at 2 cm.
+        col, row = np.meshgrid(np.arange(46), np.arange(24))
+        centres = np.column_stack((col.ravel() - 23, row.ravel() - 12, np.zeros(col.size))) * .025
+        front = self.tile * [.08, .08, 1.] + centres[:, None]
+        triangles = np.vstack((front, front - [0, 0, .004]))
+        bounds = sweep.patch_bounds(triangles)
+        self.assertEqual(len(bounds), len(centres))
+        mask = sweep._windows(bounds, np.eye(4), 500, 500, 320, 180, 640, 360)
+        self.assertLess(mask.sum(), mask.size // 2)
+        y, x = np.indices(mask.shape)
+        rays = np.stack([np.zeros_like(x)] * 3 + [(x + .5 - 320) / 500,
+                          (180 - y - .5) / 500, -np.ones_like(x)], axis=-1)
+        mesh = sweep.detail.scene(*sweep.fit(triangles))
+        full, ids = sweep.cast(mesh, rays)
+        self.assertGreater(np.isfinite(full).sum(), len(centres))
+        self.assertFalse(np.isfinite(full[~mask]).any())
+        crop, face = sweep.cast(mesh, rays[mask])
+        np.testing.assert_array_equal(crop, full[mask])
+        np.testing.assert_array_equal(face, ids[mask])
+
+    def test_overfull_dense_repair_grid_retries_coarser_cells(self):
+        col, row = np.meshgrid(np.arange(64), np.arange(50))
+        offsets = np.column_stack((col.ravel(), row.ravel(), np.zeros(col.size))) * .025
+        triangles = (self.tile + offsets[:, None]).astype('f4')
+        boxes = sweep.patch_bounds(triangles)
+        coarse = sweep._local_bounds(triangles, triangles.mean(1), .06, 1024)
+        self.assertIsNotNone(coarse)
+        np.testing.assert_array_equal(boxes, coarse)
+
     def test_large_odd_patch_partitions_include_every_triangle(self):
         rng = np.random.default_rng(701)
         triangles = rng.normal(size=(3999, 3, 3)).astype('f4') * .003

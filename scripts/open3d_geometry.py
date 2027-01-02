@@ -209,6 +209,30 @@ def optional_depth(folder, *, floor=False, sweep=False, parallax=False):
         return []
 
 
+def checkpoint_surface(folder, vertices, triangles, colors, voxel_m, *, detailed=False):
+    """Publish only complete, supported geometry within this invocation.
+    Keep a successful fine result if refinement retries at a coarser scale.
+    Failure to cache must not prevent a normal solve.
+    """
+    # Each stage is an atomic directory on the same filesystem. A killed
+    # refinement cannot damage the earlier lower-cost snapshot.
+    name = 'checkpoint-detail' if detailed else 'checkpoint'
+    ready = folder/name
+    temp = folder/(name + '.tmp')
+    try:
+        if ready.exists():
+            return
+        temp.mkdir(mode=0o700)
+        vertices.astype('<f4').tofile(temp/'vertices.f32')
+        triangles.astype('<u4').tofile(temp/'faces.u32')
+        colors.astype('<u4').tofile(temp/'colors.u32')
+        (temp/'fusion.json').write_text(json.dumps(dict(voxelM=voxel_m, truncationM=TRUNC_M)))
+        temp.rename(ready)
+    except OSError:
+        # The parent removes the entire private workspace, including partials.
+        pass
+
+
 def integrate(folder, frames, support, voxel_m):
     volume = o3d.pipelines.integration.ScalableTSDFVolume(
         voxel_length=voxel_m, sdf_trunc=TRUNC_M,
@@ -236,14 +260,17 @@ def integrate(folder, frames, support, voxel_m):
     faces = faces[(distance[faces] <= .055).all(axis=1)]
     if not 20 <= len(faces) <= MAX_FACES:
         raise SurfaceBudget("Supported surface outside face budget")
-    used, inverse = np.unique(faces.ravel(), return_inverse=True)
-    from open3d_detail import CaptureViews, recover_detail
+    from open3d_detail import CaptureViews, recover_detail, vertex_indices
+    used, inverse = vertex_indices(len(v), faces)
+    checkpoint_surface(folder, v[used], inverse, ids[used], voxel_m)
     # Only the primary and repeated overhead walks retain evidence.
     # Keep these local so a coarse retry, another room, or a different
     # account can never reuse measurements from an earlier attempt.
     frames = CaptureViews(folder, frames)
     points, triangles, colors = recover_detail(
-        folder, frames, support, v[used], inverse.reshape(-1, 3), voxel_m, ids[used], MAX_FACES)
+        folder, frames, support, v[used], inverse, voxel_m, ids[used], MAX_FACES)
+    if len(triangles) > len(faces):
+        checkpoint_surface(folder, points, triangles, colors, voxel_m, detailed=True)
     from open3d_completion import complete_detail
     accepted, guide, metadata = [], {}, dict(voxelM=voxel_m, truncationM=TRUNC_M)
     points, triangles, colors = complete_detail(

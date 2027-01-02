@@ -1,3 +1,4 @@
+import { replaySwing } from './designSwing.ts'
 import { footprint, type Proposal } from './design.ts'
 // Fallback for a browser with no WebGL2. Same data separation and same guide poses.
 import { GuideMouth, type GuideName, type GuideActor } from '../guide-actor.ts'
@@ -89,6 +90,37 @@ export function flatView(viewport: HTMLElement) {
           c.lineTo(left(d), top(e))
           c.stroke()
         }
+      }
+      for (const swing of proposal?.report.swings ?? []) {
+        const frame = replaySwing(swing, swing.door.travel)
+        if (!frame) continue
+        const {
+          pivot: [a, b],
+          heading,
+          sign,
+          door,
+        } = swing
+        c.beginPath()
+        c.moveTo(left(a), top(b))
+        c.arc(
+          left(a),
+          top(b),
+          door.width * scale,
+          heading,
+          heading + (sign * door.travel * Math.PI) / 180,
+          sign < 0,
+        )
+        c.closePath()
+        c.fillStyle = '#ffd59744'
+        c.fill()
+        c.lineWidth = 2
+        c.strokeStyle = '#ffdb9d'
+        c.stroke()
+        c.beginPath()
+        c.moveTo(left(a), top(b))
+        c.lineTo(left(frame.tip[0]), top(frame.tip[1]))
+        c.lineWidth = 6
+        c.stroke()
       }
       for (const item of proposal?.items ?? []) {
         const r = footprint(item)

@@ -26,8 +26,8 @@ test.use({
 })
 
 const PORTAL = 'https://hub.ci.computer'
-const ORIGIN = 'https://beta-red.capybara-ulmer.ts.net:18443'
-const HOST = 'beta-red.capybara-ulmer.ts.net:18443'
+const ORIGIN = 'https://beta-red.tail1234.ts.net:18443'
+const HOST = 'beta-red.tail1234.ts.net:18443'
 const DEVICE = 'urn:ci:device:made-up-hub'
 
 type Builds = 'yes' | 'no' | 'unknown'
@@ -122,7 +122,7 @@ async function portal(page: Page, outcome: 'approved' | 'declined' = 'approved')
     const slug = new URL(route.request().url()).searchParams.get('slug')
     const apps = slug === 'ci-web-xr-scan'
       ? [{ url: ORIGIN, deviceName: 'beta-red', reach: 'tailnet', resource: DEVICE }]
-      : [{ url: 'https://memory.capybara-ulmer.ts.net', deviceName: 'beta-red', reach: 'tailnet', resource: DEVICE }]
+      : [{ url: 'https://memory.tail1234.ts.net', deviceName: 'beta-red', reach: 'tailnet', resource: DEVICE }]
     return answer(route, 200, { apps })
   })
   return { decide: () => { decided = true } }
@@ -241,7 +241,7 @@ test.describe('the first run', () => {
     await expect(field).toHaveValue(HOST)
 
     // http: the prefix goes, so the field reads as typed and today's words say why.
-    await field.fill('http://beta-red.capybara-ulmer.ts.net')
+    await field.fill('http://beta-red.tail1234.ts.net')
     await expect(prefix).toBeHidden()
     await connect.click()
     await expect(sheet.getByText('Use an https:// address. The app does not send your sign-in over plain http.')).toBeVisible()

@@ -1,6 +1,6 @@
 # Scan for Quest
 
-[0.2.10 build 44](../docs/release/README.md) is a private Quest candidate. Public release remains on hold for the 18+ requirement. Compare the [package check](../scripts/native/check-quest-apk.mjs) with the [wrist and room tests](../docs/targets/meta-quest.md) before headset QA.
+[0.2.11 build 45](../docs/release/README.md) is a private Quest candidate. Public release remains on hold for the 18+ requirement. Compare the [package check](../scripts/native/check-quest-apk.mjs) with the [wrist and room tests](../docs/targets/meta-quest.md) before headset QA.
 
 Use this directory for the native Quest app. For the browser path, follow the [WebXR guide](../docs/targets/web-webxr.md). The [illustrated walkthrough](../docs/product/SCAN_A_ROOM.md#quest) shows the wrist panel, room preview and leftmost square for starting and saving.
 
@@ -69,6 +69,16 @@ Once signed in, use **Settings → AI model → Choose** or **Ask → AI model**
 4. After an answer, **Follow up** prepares an editable question. Check it before pressing **Send**. If **Read aloud** is available, tap it to hear the answer using an installed offline English voice. **Stop voice** interrupts playback. Starting a new question also stops it.
 5. **Cancel** stops waiting. A request already sent may have reached the server. Leave **Ask** with **Back** to clear the conversation. Use **Scene → Ask** for local questions about a selected tag. [Wrist controls and voice tests](app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt)
 6. After **Stop & save**, wait for confirmation and open **Ask** again. **Inventory** and **Summary** draft questions about the last saved walk. **Clear chat** clears your questions and answers. Live guidance requires a new walk. The headset keeps the counts at Stop in memory for the same signed-in walk, consent and tracking origin. Guest walks, recovered uploads and incomplete saves are excluded. [Saved walk checks](app/src/test/java/com/companionintelligence/scan/quest/upload/SavedAskTest.kt)
+
+To check a second camera angle, select a box or mapped surface in **Scene**, open **Ask**,
+choose **Rescan** and tap **Ask locally**. **Wrist guide** clears chat and keeps the pin on the
+main panel. If the area is clear, keep the target in view and shift the camera toward the
+suggested side. The [guide](app/src/main/java/com/companionintelligence/scan/quest/scene/PinnedRescan.kt)
+follows a shift to either side and checks for known obstructions. It cannot tell whether a path
+is safe. If neither side looks clear, stop the guide. Hold steady when prompted.
+After a side photo is saved, the normal sweep prompts return. **Ask → Check view → Ask locally** checks the original target. **Stop guide**
+clears the pin and leaves the scan running. A calibrated side photo confirms framing only.
+The native Quest client does not measure depth from that photo.
 
 **Send** shares your question, up to two completed question and answer pairs, and a summary of the current view or last saved walk with your signed-in Scan server for processing with Companion Hub. The app clears recent chat when you leave Ask, the account or walk changes, or the tracking origin resets. Check your draft for private information before sending it.
 

@@ -183,13 +183,10 @@ def extend(v, f, q):
     return np.vstack((v, p)), np.vstack((f, t + len(v)))
 
 
-def _local_bounds(xyz, centres):
+def _local_bounds(xyz, centres, size, limit):
     """Keep separated edge repairs in distinct boxes, even at low density."""
     # Only use the cells to group triangles. Always enclose their
     # original float32 vertices, even when corners extend outside a cell.
-    # Sparse cuts can span the room. Use smaller cells where the
-    # occupancy cap permits and fall back to partitions if too spread out.
-    size = .02 if len(xyz) < 2048 else .06
     grid = np.floor((centres - centres.min(0)) / size)
     if not np.all((grid >= 0) & (grid < 2048)):
         return None
@@ -197,7 +194,7 @@ def _local_bounds(xyz, centres):
     key = (x * 2048 + y) * 2048 + z
     order = np.argsort(key, kind='stable')
     starts = np.r_[0, np.flatnonzero(np.diff(key[order])) + 1]
-    if len(starts) > 1024:
+    if len(starts) > limit:
         return None
     low = np.minimum.reduceat(xyz.min(1)[order], starts, axis=0)
     high = np.maximum.reduceat(xyz.max(1)[order], starts, axis=0)
@@ -215,7 +212,12 @@ def patch_bounds(faces):
     parts = np.arange(len(xyz))[None, :]
     if len(xyz) >= 128:
         centres = xyz.mean(1)
-        boxes = _local_bounds(xyz, centres)
+        # Dense repairs often occupy thin strips. Bound the cost by the
+        # number of occupied cells, not the number of triangles per strip.
+        # Keep the previous coarse grid for widely scattered repairs.
+        boxes = _local_bounds(xyz, centres, .02, 3072)
+        if boxes is None and len(xyz) >= 2048:
+            boxes = _local_bounds(xyz, centres, .06, 1024)
         if boxes is not None:
             return boxes
         # Partition all boxes in each level together. For odd counts

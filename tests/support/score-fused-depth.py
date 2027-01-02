@@ -19,6 +19,11 @@ def layers(path, *, with_colors=False):
     data = path.read_bytes()
     size = int.from_bytes(data[12:16], 'little')
     doc = json.loads(data[20:20+size])
+    # Standalone scoring and compare-fused-rays.py both read the GLB here.
+    # A checkpoint has renderable triangles, but is not a completed solve.
+    if 'depthFallback' in doc.get('extras', {}).get('roomReconstruction', {}):
+        raise ValueError(f'{path}: incomplete depth refinement. Cannot score a preview.')
+
     def read(index):
         a = doc['accessors'][index]
         b = doc['bufferViews'][a['bufferView']]

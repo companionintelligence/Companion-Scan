@@ -509,7 +509,7 @@ function openLineUp(r: Rig, points: readonly Vec3[]): { turn(yawDeg: number): vo
     const canEdit = () => true, scanRendered = () => true, floorHandles = { show() {} }, moveMode = null
     const say = (said) => { throw new Error(said.message) }, PICKED_COPY = { notBuilt: 'Not built yet.' }
     const endMove = () => {}, goToRoom = () => {}, setPlan = () => {}, closeSheets = () => {}, drawPicked = () => {}, placeBox = () => null
-    const homePicked = null, picked = 'scan', planOn = false, lineUpName = () => 'Living room'
+    const homeOn = false, homePicked = null, picked = 'scan', planOn = false, lineUpName = () => 'Living room'
     const selectScan = (scanId) => { selectedTransformTarget = select(scanId) }
     ${viewerFunction('unsavedAt')}
     ${viewerFunction('startLineUp')}

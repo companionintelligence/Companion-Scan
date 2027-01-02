@@ -47,6 +47,9 @@ import { showScanResults } from './scan-results'
 import { mountSpaceViews, type SpaceSelection } from './space-views.ts'
 import { explorePath } from './space-media.ts'
 import { roomFloorOf, roomShapeOf, stoodSquare, type RoomFloor } from '../project/room-plan'
+import { saveFile } from '../shared/save-file'
+import { homeInput, solidHome, solidHomeText, type SolidHome } from './solid-home'
+import { releaseSolidHome, solidHomeFile, solidHomeGroup, thingsSeen } from './solid-home-view'
 import { convexHull, readFloorPlanFile, scanMapData, scanPlan, type PlanFileData } from './schematic-map'
 import { AddObjectTool, PHOTO_TAG_MAX_M, rayOnScanFloor, scanMeshAlong } from './add-object-tool'
 import { promptObjectLabel } from './object-prompt'
@@ -148,7 +151,7 @@ import { LivePoints, setLivePose } from './live-preview.ts'
 import { loadSemanticAsset, createMediumPolyAsset } from './assets'
 import { fetchLingBotMapArtifacts, type LingBotMapOverlay } from './lingbot-map'
 import { attachSparkRenderer, loadSplat, disposeSplat, type LoadedSplat, type SplatSource } from './splat-viewer'
-import { fetchScanSplatLayer, disposeScanSplatLayer, splatPlyUrl, splatManifestUrl, splatSogUrl, formatFinishStats, formatPhotoCheck, formatSplatReadyStatus, formatAlignmentStatus, isSplatRefused, formatSplatRefusal, describeSplatRefusal, SplatLoadError, type ScanSplatLayer, type SplatPlace } from './splat-layer'
+import { fetchScanSplatLayer, disposeScanSplatLayer, splatPlyUrl, splatManifestUrl, otherSplatManifestUrl, splatSogUrl, formatFinishStats, formatPhotoCheck, formatSplatReadyStatus, formatAlignmentStatus, isSplatRefused, formatSplatRefusal, describeSplatRefusal, SplatLoadError, type ScanSplatLayer, type SplatPlace } from './splat-layer'
 import { createSplatObjectReview, drawPhotoCheck } from './splat-object-review.ts'
 import { fetchScanDetectLayer, type ScanDetectLayer } from './splat-detect-layer'
 import {
@@ -161,7 +164,8 @@ import {
   type ScanPanopticLayer,
 } from './panoptic-layer'
 import { readArtifact, type ArtifactRead } from './artifact-read'
-import { buildTrainJobRequest, buildDetectJobRequest } from './splat-toolbox'
+import { buildTrainJobRequest, buildOtherSplatRequest, buildDetectJobRequest } from './splat-toolbox'
+import { buildOf, otherBuildText } from '../shared/splat-compare.ts'
 import {
   buildFloorPlanJobRequest,
   floorPlanDownloadName,
@@ -248,6 +252,7 @@ import { editorLiveRoom } from '../rtc/live-room.ts'
 import type {
   EditPatch,
   FloorPlanManifest,
+  SplatTrainManifest,
   FrameObservation,
   LayerType,
   PlaceArea,
@@ -264,6 +269,7 @@ import { mountSceneCompanion } from '../agents/scene-companion.ts'
 import { honestReply } from './guide/honestReply.ts'
 import { urgentReply } from './guide/urgentReply.ts'
 import { resolveSighting } from '../agents/scene-evidence.ts'
+import { draftReviewer, requestDraftReview } from '../agents/draft-review.ts'
 import { askScene, SceneRequestError } from '../agents/scene-client.ts'
 import { companionEdits } from './companion-edits.ts'
 import { exclusion as cadExclusion, placePose as cadPose } from './cadground-mesh.ts'
@@ -272,6 +278,7 @@ import { mountVisitMemory } from './visit-memory.ts'
 import './companion-edits.css'
 import './editor-chrome.css'
 import { beginShellSignIn } from '../shared/shell-sign-in.ts'
+import { showBlenderDownload } from './blender-download.ts'
 import { noQueueHeaders, readCreatedPlace } from '../project/frame-sync.ts'
 import { isProxyRefusal } from '../shared/offline-queue.ts'
 import { heldNoteId, NOT_SENT_YET, NotesNotSent, type NoteNotSent } from './notes-not-sent.ts'
@@ -1229,7 +1236,9 @@ async function ensureSplat4DLayer(scanId: string, scan: ScanManifest) {
 // Splat-detect object-box overlays attached per scan (splat-detect job output).
 const scanDetectLayers = new Map<string, ScanDetectLayer>()
 let scanDetectVisible = false
+const reviewFit = draftReviewer()
 const fitPanel = mountFitPanel(document.querySelector<HTMLDetailsElement>('#surface-fit')!, {
+  reveal: () => panels.setRight(true),
   placeMatrix: () => {
     const scan = world?.scans.find(s => s.scanId === selectedScanId)
     const loaded = scan && loadedScans.get(scan.scanId)
@@ -1358,10 +1367,13 @@ function initRenderer(): void {
   transformControls.addEventListener('dragging-changed', (event) => {
     isTransformDragging = !!(event as { value?: boolean }).value
     controls.enabled = !isTransformDragging
+    if (homeOn && !isTransformDragging) drawHomes()
   })
   transformControls.addEventListener('objectChange', () => {
     updateTransformReadout()
     updateWorldHud()
+    // A thing's stand-in in the solid home goes where the thing went, at the end of each step.
+    if (homeOn && !isTransformDragging) drawHomes()
   })
   // The editor moves things along the floor with arrows and a ring together (./floor-handles.ts).
   if (DESK_ON) {
@@ -1641,6 +1653,9 @@ function initWorldScene(): void {
   for (const label of homeLabels) label.el.remove()
   homeLabels = []
   if (DESK_ON && homePicked === null) document.getElementById('room-here')!.hidden = true
+  for (const { group } of solidHomes.values()) if (group) releaseSolidHome(group)
+  solidHomes.clear()
+  homeInstead = new Set()
   loadedScans.clear()
   scanItems.clear()
   // Loads queued for the Place being replaced must not run behind the new scene's loads.
@@ -4981,6 +4996,7 @@ function showLasDownloads(scan: ScanManifest | null, lingbotPoints: number): voi
       a.download = (scan.name || scan.scanId) + '.' + ext
     }
   }
+  showBlenderDownload(built && !accessToken && !scansRefused && canEdit() ? world?.shareSlug ?? null : null, scan?.scanId ?? null)
   const tagged = document.getElementById('scan-tagged-glb') as HTMLAnchorElement | null
   if (tagged) {
     tagged.hidden = !scan || !world || scansRefused || !built
@@ -5033,7 +5049,11 @@ async function loadModelDots(scan: ScanManifest): Promise<LingBotMapOverlay | nu
   overlay.pointsGroup.visible = lingbotShowPoints
   overlay.pathGroup.visible = lingbotShowPath
   standModelDots(scan.scanId)
-  applyLayerVisibility()
+  // Asked for over the solid home while they loaded, they take its place.
+  if (homeOn && lingbotShowPoints && overlay.manifest.status === 'ok') {
+    lookAsked = 'model'
+    drawLook('model')
+  } else applyLayerVisibility()
   return overlay
 }
 
@@ -5486,8 +5506,11 @@ function standSplat(scan: ScanManifest, layer: ScanSplatLayer | null): void {
   attachSparkRenderer(renderer, scene)
   root.add(layer!.loaded!.mesh)
   // What can be shown by itself changed with it. One asked for in the Splat tools while it loaded takes the outlines' place.
-  if (editor.mode === 'wireframe' && lookNow() === 'photoReal') drawLook('photoReal')
-  else applyLayerVisibility()
+  // So does one asked for over the solid home, which nothing else shows a splat with.
+  if ((editor.mode === 'wireframe' && lookNow() === 'photoReal') || (homeOn && trainedSplatShown(scan.scanId))) {
+    lookAsked = 'photoReal'
+    drawLook('photoReal')
+  } else applyLayerVisibility()
 }
 
 async function refreshSplatLayerPanel(scanId: string): Promise<void> {
@@ -5510,6 +5533,8 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
   stats.title = ''
   splatReadyLayer = null
   setSplatDownloadLink(null)
+  const otherBuild = document.getElementById('splat-other')
+  if (otherBuild) otherBuild.hidden = true
   const scan = world?.scans.find(s => s.scanId === scanId)
   if (!scan) {
     status.textContent = 'Select a scan to see its trained Gaussian splat.'
@@ -5610,6 +5635,12 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
     const poorLine = splatState(m) === 'poor' ? m.remediation ?? 'Do not rely on what it shows.' : photoAdvice(splatState(m))
     stats.textContent = [poorLine, trainedLine, finishLine, alignLine].filter(Boolean).join(' ')
     drawPhotoCheck(stats, formatPhotoCheck(m))
+    void readOtherBuild(scan).then((other) => {
+      if (!other || !otherBuild || stale()) return
+      setText('splat-other-say', otherBuildText(m, other))
+      otherBuild.dataset.build = buildOf(other)
+      otherBuild.hidden = false
+    })
     // Only an unmeasured splat needs the note; a measured one says its scale inside the panel as before.
     splatAlignmentNote = layer.alignment && layer.alignment.state !== 'aligned' && layer.alignment.state !== 'capture'
       ? alignLine
@@ -5631,6 +5662,16 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
   }
 
   void refreshSplatDetectPanel(scanId)
+}
+
+/** The run index of the build kept beside a scan's splat, when it has one. */
+async function readOtherBuild(scan: ScanManifest): Promise<SplatTrainManifest | null> {
+  try {
+    const response = await fetchScanFile(otherSplatManifestUrl(scan), { cache: 'no-cache' })
+    return response.ok && response.status !== 204 ? await response.json() as SplatTrainManifest : null
+  } catch {
+    return null
+  }
 }
 
 /** Reveal (or hide) the .ply, .sog and Unsplat downloads for a scan with a trained splat. */
@@ -6081,16 +6122,18 @@ function discardPanopticLayer(scanId: string): void {
   scanPanopticLayers.delete(scanId)
 }
 
-async function queueSplatToolboxJob(kind: 'train' | 'detect'): Promise<void> {
+async function queueSplatToolboxJob(kind: 'train' | 'other' | 'detect'): Promise<void> {
   if (!world) return
   if (!selectedScanId) {
-    const statusId = kind === 'train' ? 'splat-layer-status' : 'splat-detect-status'
+    const statusId = kind !== 'detect' ? 'splat-layer-status' : 'splat-detect-status'
     setText(statusId, 'Select a scan first, then run this job.')
     return
   }
   const prompt = (document.getElementById('splat-detect-prompt') as HTMLInputElement | null)?.value
+  const checkViews = document.querySelector<HTMLInputElement>('#splat-check-views')
   const request = kind === 'train'
-    ? buildTrainJobRequest(selectedScanId, document.querySelector<HTMLInputElement>('#splat-check-views')?.checked)
+    ? buildTrainJobRequest(selectedScanId, checkViews?.dataset.chosen ? checkViews.checked : undefined)
+    : kind === 'other' ? buildOtherSplatRequest(selectedScanId, document.getElementById('splat-other')?.dataset.build)
     : buildDetectJobRequest(selectedScanId, prompt)
   // Asked of the server itself, as queueJob asks: a job is queued now or not at all (JobRequestUnsent).
   const response = await reached(fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
@@ -6103,10 +6146,10 @@ async function queueSplatToolboxJob(kind: 'train' | 'detect'): Promise<void> {
   world.jobs.unshift(job)
   renderWorldPanel()
   if (selectedScanId) {
-    if (kind === 'train') redrawIfUnsent('splat-layer-status', refreshSplatLayerPanel, selectedScanId)
+    if (kind !== 'detect') redrawIfUnsent('splat-layer-status', refreshSplatLayerPanel, selectedScanId)
     else redrawIfUnsent('splat-detect-status', refreshSplatDetectPanel, selectedScanId)
   }
-  flashButton(kind === 'train' ? 'btn-splat-train' : 'btn-splat-detect', 'Queued')
+  flashButton(`btn-splat-${kind}`, 'Queued')
   setTimeout(() => { void refreshJobs() }, 1000)
 }
 
@@ -7068,7 +7111,10 @@ async function ensureFloorPlanFiles(scanIds: string[]): Promise<void> {
     }
     if (gen === worldGen) floorPlanFiles.set(scanId, { plan, loading: false })
   }))
-  if (gen === worldGen) drawPlan()
+  if (gen !== worldGen) return
+  drawPlan()
+  drawHomes()
+  drawShow()
 }
 
 /** Turns Add a thing on or off. Measuring is turned off while it is on: both take the next click. */
@@ -7312,11 +7358,17 @@ async function renderObjectPicture(obj: THREE.Object3D): Promise<Blob | null> {
     applyLayerVisibility()
   }
   drawAs('solid')
+  // A solid home is drawn from a plan. The shot is of what was scanned, which the home stands in for.
+  const instead = homeInstead
+  if (instead.size > 0) {
+    homeInstead = new Set()
+    applyLayerVisibility()
+  }
   // The gizmo is not part of the object, the street map is not of the room, and nothing the editor draws for the objects
   // and the room is scanned. They are hidden for the shot only: the canvas is read in the same task as the render, before
   // it is shown.
   const roots = [...loadedScans.values()].filter((loaded) => loaded.loaded).map((loaded) => loaded.root)
-  const aside = [transformControls?.getHelper(), scene.getObjectByName('Map plane')].filter((node) => node !== undefined)
+  const aside = [transformControls?.getHelper(), scene.getObjectByName('Map plane'), ...[...solidHomes.values()].map(({ group }) => group ?? undefined)].filter((node) => node !== undefined)
   const hidden = [...aside, ...pictureHiddenNodes(roots)]
   const wasVisible = hidden.map((node) => node.visible)
   for (const node of hidden) node.visible = false
@@ -7329,6 +7381,10 @@ async function renderObjectPicture(obj: THREE.Object3D): Promise<Blob | null> {
   } finally {
     hidden.forEach((node, index) => { node.visible = wasVisible[index]! })
     drawAs(look)
+    if (instead.size > 0) {
+      homeInstead = instead
+      applyLayerVisibility()
+    }
   }
   if (!dataUrl) return null
   try {
@@ -8275,16 +8331,23 @@ function applyLayerVisibility(): void {
     const splatInstead = trainedSplatShown(scanId) && Boolean(scanSplatLayers.get(scanId)?.loaded)
     // Dots hide the outlines behind them. A scan with nothing to outline keeps its dots.
     const dots = editor.mode !== 'wireframe' || !hasOutlines(loaded)
+    // A solid home stands in for what a scan draws of the room, and the walk through it would cross its walls.
+    // A scan being lined up is what the person moves, so it is drawn unless the home is drawn on it.
+    const moving = doing?.kind === 'lineup' && doing.scanId === scanId && !solidHomes.get(scanId)?.group
+    const homeHides = homeInstead.has(scanId) && !moving
     for (const [type, nodes] of loaded.layerNodes) {
       for (const node of nodes) {
         const visible = scanRendered(loaded) && globalLayerVisible[type]
           && ((type !== 'points' && type !== 'depth') || !splatInstead)
           && (type !== 'points' || dots)
+          && !(homeHides && (type === 'points' || type === 'mesh' || type === 'floor' || type === 'cameraPath'))
         // A node hidden by a patch stays hidden whatever its layer says (F-20).
         node.visible = visible && node.userData['hidden'] !== true
       }
     }
   }
+  // Things, in Show, is the furniture of a solid home too.
+  for (const { group } of solidHomes.values()) for (const part of group?.children ?? []) if (part.userData['part'] === 'thing') part.visible = globalLayerVisible.labels
   if (liveState.frustum) liveState.frustum.visible = globalLayerVisible.cameraFrustums
   for (const layer of scanSplat4DLayers.values()) applySplat4DVisibility(layer)
   // Each scan layer follows its own row: raw LiDAR somebody asked for is drawn over the outlines too.
@@ -9295,7 +9358,12 @@ document.querySelectorAll<HTMLButtonElement>('[data-workflow]').forEach((button)
 })
 
 document.getElementById('lingbot-map-points-toggle')?.addEventListener('change', (e) => {
-  setLingBotPointsVisible((e.target as HTMLInputElement).checked)
+  const on = (e.target as HTMLInputElement).checked
+  setLingBotPointsVisible(on)
+  // The model's dots take the solid home's place, as a look picked in Show does.
+  if (!on || !homeOn || !shownScans().some((scan) => lingbotOverlays.get(scan.scanId)?.manifest.status === 'ok')) return
+  lookAsked = 'model'
+  drawLook('model')
 })
 document.getElementById('lingbot-map-path-toggle')?.addEventListener('change', (e) => {
   setLingBotPathVisible((e.target as HTMLInputElement).checked)
@@ -9308,6 +9376,7 @@ document.getElementById('splat-layer-toggle')?.addEventListener('change', (e) =>
   setScanSplatVisible(on)
   if (!on) photoRealAlone = false
   if (on && before !== 'photoReal') lookBeforeSplat = before
+  if (on && shownScans().some((scan) => scanSplatLayers.get(scan.scanId)?.loaded)) homeOn = false
   // A splat that is drawn is Show's Photo-real: the outlines or dots give way to it, and come back once it is hidden. A
   // splat that isn't there leaves the look alone.
   if (lookNow() === before) {
@@ -9326,6 +9395,16 @@ document.getElementById('btn-splat-train')?.addEventListener('click', () => {
     if (error instanceof JobRequestUnsent) setText('splat-layer-status', unsentLine(roomServerName(), error))
     flashButton('btn-splat-train', 'Failed')
   })
+})
+document.getElementById('btn-splat-other')?.addEventListener('click', () => {
+  void queueSplatToolboxJob('other').catch(error => {
+    console.error('[viewer] splat switch failed:', error)
+    setText('splat-other-say', error instanceof JobRequestUnsent ? unsentLine(roomServerName(), error) : `Could not switch: ${errorMessage(error)}`)
+    flashButton('btn-splat-other', 'Failed', 'error')
+  })
+})
+document.getElementById('splat-check-views')?.addEventListener('change', (e) => {
+  (e.target as HTMLElement).dataset.chosen = '1'
 })
 document.getElementById('panoptic-objects-toggle')?.addEventListener('change', (e) => {
   setPanopticVisible((e.target as HTMLInputElement).checked)
@@ -9595,14 +9674,112 @@ function slideTo(point: THREE.Vector3): void {
   controls.update()
 }
 
-/** Each room once, on the scan it stands on that has walls to draw. A scan in no room is drawn as it is. */
-function plannedScans(): PlanScan[] {
-  const ids = deskRooms().flatMap(({ room, scanIds }) => {
-    if (room.id === NO_ROOM_ID) return scanIds
+/**
+ * Each room once: the scan it stands on that has walls to draw, the ones that show where it is and all it has. A scan in no
+ * room is drawn as it is.
+ */
+function plannedRooms(): Array<{ id: string; on: readonly string[]; scanIds: readonly string[] }> {
+  return deskRooms().flatMap(({ room, scanIds }) => {
+    if (room.id === NO_ROOM_ID) return scanIds.map((id) => ({ id, on: [id], scanIds: [id] }))
     const on = roomStandsOn(scanIds)
-    return [on.find((id) => planOf(id).plan.walls.length > 0) ?? on[0]!]
+    return [{ id: on.find((id) => planOf(id).plan.walls.length > 0) ?? on[0]!, on, scanIds }]
   })
-  return ids.map(planOf)
+}
+
+const plannedScans = (): PlanScan[] => plannedRooms().map(({ id }) => planOf(id))
+
+// ─── The solid home (./solid-home.ts) ────────────────────────────────────────
+
+/** Show has the rooms as a solid home. */
+let homeOn = false
+/** Each room's, by the scan it stands on. `of` is what it was worked out from and `group` is there while it is drawn. */
+const solidHomes = new Map<string, { of: string; plan: PlanFileData | null; home: SolidHome | null; nodes: Map<string, THREE.Object3D>; group: THREE.Group | null }>()
+/** The ground grid's depth under the floor of a solid home: clear of its slab. */
+const UNDER_HOME_M = 0.15
+/** The scans a solid home stands in for. */
+let homeInstead: ReadonlySet<string> = new Set()
+
+/** A scan's things, each at the node a pick names, without the hidden ones and what the second passes drew (inventoryItems). */
+function thingNodes(root: THREE.Object3D): THREE.Object3D[] {
+  const nodes = objectNodesOf(root)
+  const own = nodes.filter((node) => !inOverlay(node))
+  return (own.length > 0 ? own : nodes).filter((node) => !objectHidden(node))
+}
+
+/** The solid home of a room that stands on scan `id`, worked out again when its plan, its walls or its things changed. */
+function solidHomeOf(id: string, on: readonly string[]): SolidHome | null {
+  const { root } = loadedScans.get(id)!
+  const file = floorPlanFiles.get(id)
+  const found = on.flatMap((other) => thingsSeen(thingNodes(loadedScans.get(other)!.root), root))
+  // To a tenth of a millimetre: a room that is moved changes the last digits of where its things are in it.
+  const of = JSON.stringify([root.uuid, file?.loading ?? null, found.map(({ thing }) => thing)], (_, value) => (typeof value === 'number' ? Math.round(value * 1e4) / 1e4 : value))
+  const before = solidHomes.get(id)
+  // Each read of a plan file is another object, so a plan worked out again is told from the one before.
+  const plan = file?.plan ?? null
+  if (before?.of === of && before.plan === plan) return before.home
+  if (before?.group) releaseSolidHome(before.group)
+  const home = solidHome(homeInput(scanMapData(root), plan), found.map(({ thing }) => thing))
+  solidHomes.set(id, { of, plan, home, nodes: new Map(found.map(({ thing, node }) => [thing.key, node])), group: null })
+  return home
+}
+
+/** Draws the rooms' solid homes, or takes them away, and hides what they stand in for. Called when what is shown changed. */
+function drawHomes(): void {
+  const instead = new Set<string>()
+  const standing = new Set<string>()
+  let drawn = false
+  for (const { id, on, scanIds } of homeOn ? plannedRooms() : []) {
+    const home = solidHomeOf(id, on)
+    if (!home) continue
+    const entry = solidHomes.get(id)!
+    if (!entry.group) {
+      loadedScans.get(id)!.root.add(entry.group = solidHomeGroup(home, entry.nodes))
+      drawn = true
+    }
+    standing.add(id)
+    for (const scanId of scanIds) instead.add(scanId)
+  }
+  for (const [id, entry] of solidHomes) {
+    if (!entry.group || standing.has(id)) continue
+    releaseSolidHome(entry.group)
+    entry.group = null
+  }
+  // The ground is at the height of the phone as the walk began, which is halfway up the walls. It goes under the home.
+  const under = [...solidHomes].flatMap(([id, { home, group }]) => (home && group ? [loadedScans.get(id)!.root.localToWorld(new THREE.Vector3(0, home.floorY, 0)).y] : []))
+  if (groundGrid) groundGrid.position.y = under.length > 0 ? Math.min(...under) - UNDER_HOME_M : 0
+  const same = instead.size === homeInstead.size && [...instead].every((id) => homeInstead.has(id))
+  homeInstead = instead
+  // The tiles of where was walked lie on the floor the home has.
+  if (deskTileGroup) deskTileGroup.visible = !homeOn || instead.size === 0
+  if (!same || drawn) applyLayerVisibility()
+}
+
+/** What the rooms' solid homes are made of, for Show. Null when none of them has walls. */
+function homeWords(): string | null {
+  // A plan file says how high the ceiling is and which doorway has no door, and has the walls of a scan that came with none.
+  void ensureFloorPlanFiles(plannedRooms().flatMap(({ on }) => on))
+  // Reading a home that is out of date takes the old one down, so the new one is drawn first.
+  if (homeOn) drawHomes()
+  const homes = plannedRooms().flatMap(({ id, on }) => solidHomeOf(id, on) ?? [])
+  return homes.length > 0 ? solidHomeText(homes) : null
+}
+
+/** One scan's solid home as a file. It is worked out here, so the server isn't asked for anything. */
+async function downloadSolidHome(scanId: string): Promise<void> {
+  await ensureFloorPlanFiles([scanId])
+  // Worked out apart from the one drawn, which has the things of every scan of the room.
+  const root = loadedScans.get(scanId)?.root
+  const home = root ? solidHome(homeInput(scanMapData(root), floorPlanFiles.get(scanId)?.plan ?? null), thingsSeen(thingNodes(root), root).map(({ thing }) => thing)) : null
+  if (!home) {
+    say({ message: 'No walls were found in this scan, so there is no solid home.', kind: 'err' })
+    return
+  }
+  try {
+    await saveFile(document, 'solid-home.glb', new Blob([await solidHomeFile(home)], { type: 'model/gltf-binary' }))
+  } catch (error) {
+    console.error('[viewer] solid home file:', error)
+    say({ message: 'The solid home could not be saved. Try again.', kind: 'err' })
+  }
 }
 
 function planOf(scanId: string): PlanScan {
@@ -9623,6 +9800,11 @@ function drawPlan(): void {
 /** Draws the floor tiles and the plan's walls again when the rooms they are of changed, or where those stand. */
 function drawOverFloors(): void {
   if (!DESK_ON || !scene) return
+  drawFloorTiles()
+  drawHomes()
+}
+
+function drawFloorTiles(): void {
   const rooms = floorOn || planOn ? deskRooms().map(({ room, scanIds }) => ({ id: room.id, scanIds: room.id === NO_ROOM_ID ? scanIds : roomStandsOn(scanIds) })) : []
   const tiles = rooms.flatMap(({ id, scanIds }) => roomFloor(id, scanIds) ?? [])
   const of = JSON.stringify([planOn, rooms.map(({ id }) => [id, roomFloors.get(id)?.of])])
@@ -9632,7 +9814,7 @@ function drawOverFloors(): void {
   deskTileGroup = null
   if (tiles.length > 0) {
     deskTileGroup = new THREE.Group().add(...tiles.map(tileGroup))
-    scene.add(deskTileGroup)
+    scene!.add(deskTileGroup)
   }
   drawPlan()
 }
@@ -9732,6 +9914,7 @@ const shownScans = (): ScanManifest[] => (world?.scans ?? []).filter((scan) => s
 
 /** What the rooms are drawn as. */
 function lookNow(): Look {
+  if (homeOn) return 'home'
   if (photoRealAlone || (scanSplatVisible && shownScans().some((scan) => scanSplatLayers.get(scan.scanId)?.loaded))) return 'photoReal'
   if (lingbotShowPoints && shownScans().some((scan) => lingbotOverlays.get(scan.scanId)?.manifest.status === 'ok')) return 'model'
   return editor.mode === 'wireframe' ? 'outlines' : 'dots'
@@ -9745,6 +9928,7 @@ function drawShapes(): void {
 
 /** Draws the rooms as a look with what is here now. setLook() loads the rest. */
 function drawLook(look: Look): void {
+  homeOn = look === 'home'
   photoRealAlone = look === 'photoReal'
   setLingBotPointsVisible(look === 'model')
   ;(document.getElementById('lingbot-map-points-toggle') as HTMLInputElement).checked = look === 'model'
@@ -9752,6 +9936,7 @@ function drawLook(look: Look): void {
   const surfaces: ViewMode = look === 'outlines' ? 'wireframe' : look === 'dots' && dotColour === 'kind' ? 'semantic' : 'solid'
   if (editor.mode !== surfaces) editor.setMode(surfaces)
   drawShapes()
+  drawHomes()
   applyLayerVisibility()
 }
 
@@ -9768,7 +9953,7 @@ async function setLook(look: Look): Promise<void> {
   const gen = worldGen
   // One at a time: a splat can be a hundred megabytes.
   for (const scan of shownScans()) {
-    if (look === 'dots' || look === 'outlines') break
+    if (look !== 'model' && look !== 'photoReal') break
     if (madeAt(look, world?.jobs ?? [], scan.scanId) === null && !refusedSplatScans.has(scan.scanId)) continue
     try {
       if (look === 'model') await loadModelDots(scan)
@@ -9858,6 +10043,7 @@ const showHost: ShowHost = {
     openPlacePage()
     locationPanel?.open()
   },
+  home: homeWords,
   nothingOutlined: () => {
     const drawn = [...loadedScans.values()].filter((scan) => scan.loaded && scanRendered(scan))
     return drawn.length > 0 && !drawn.some(hasOutlines)
@@ -10428,6 +10614,7 @@ async function connectServerEvents(): Promise<void> {
         // Plan reads the new one the next time it draws that scan.
         if (t === 'floor-plan' && wj.status === 'completed' && wj.scanId) {
           floorPlanFiles.delete(wj.scanId)
+          if (homeOn) void ensureFloorPlanFiles([wj.scanId])
           drawPlan()
         }
         // A failed run writes its manifest too, and the panel says why it failed ("Splat train error: …"; a failed finish
@@ -10871,6 +11058,8 @@ function initStitchTools(): void {
     changed: () => {
       updateTransformReadout()
       updateWorldHud()
+      // Cancel, Discard and a step of Line up send the gizmo no event.
+      if (homeOn && !isTransformDragging) drawHomes()
     },
     styled: () => frameReference.apply(),
     matchWith: () => (doing?.kind === 'lineup' ? doing.neighbour : undefined),
@@ -11106,6 +11295,40 @@ const photoInventory = createPhotoInventory({
     dropPicked()
   },
   openThing: (node) => selectEditableObject(node),
+  canReview: () => !accessToken && !scansRefused && Boolean(world?.shareSlug),
+  async review(scanId, selected) {
+    const loaded = loadedScans.get(scanId)
+    const frames = inventoryFrames.get(scanId)
+    const slug = world?.shareSlug
+    if (!loaded?.loaded || !frames || !slug || accessToken || scansRefused || !canEdit()) return
+    const gen = worldGen
+    const revision = world?.patchRevision
+    const current = () => gen === worldGen && canEdit() && !scansRefused && !accessToken &&
+      world?.shareSlug === slug && world?.patchRevision === revision && loadedScans.get(scanId) === loaded &&
+      scanRendered(loaded) && inventoryFrames.get(scanId) === frames
+    const { reviewPhotos } = await import('./photo-review.ts')
+    if (!current()) return
+    reviewPhotos({
+      scanId, slug, root: loaded.root, frames, selected, current,
+      material: mesh => editor.captureMaterial(mesh),
+      meshes: [...(loaded.layerNodes.get('mesh') ?? [])].filter(node => !hiddenByPatch(node)),
+      objects: photoObjects(scanId),
+      title: shownScanName(loaded.manifest, scanNameAbout(loaded.manifest)),
+      stage: DESK_ON && floorHandles && transformControls ? ({ id, node }, position) => {
+        if (!current() || doing || !node.parent || stitch?.isUnsaved(node) || stitch?.isUnsaved(loaded.root) ||
+          !photoObjects(scanId).some(item => item.id === id && item.node === node)) {
+          throw Error('Finish any open move and reopen this photo before staging a correction.')
+        }
+        selectEditableObject(node)
+        if (pickedThing()?.node !== node) throw Error('Select this tag in the editor to move it.')
+        startMove()
+        if (!doing || selectedTransformTarget !== node) throw Error('Open this tag in the editor to move it.')
+        node.position.copy(node.parent.worldToLocal(position))
+        node.updateMatrixWorld(true)
+        transformControls?.dispatchEvent({ type: 'objectChange' })
+      } : undefined,
+    })
+  },
   compare(scanId, frame, stage) {
     const loaded = loadedScans.get(scanId)
     const pinhole = framePinhole(frame)
@@ -12709,11 +12932,13 @@ function drawPicked(sheet = false): void {
   if (page !== 'scan' && splatReviewPanel?.open) splatReviewPanel.open = false
   fitPanel.select(page === 'scan')
   const view = page ? pageView(page) : null
-  // Reserving photos changes a fit. Keep that choice local to this scan.
+  // Reserving photos changes a fit. Keep that choice local to this scan: another starts at the server's own default.
   const checkViews = document.querySelector<HTMLInputElement>('#splat-check-views')
   const target = page === 'scan' ? selectedScanId ?? '' : ''
   if (checkViews && checkViews.dataset.scan !== target) {
     checkViews.checked = false
+    checkViews.indeterminate = true
+    delete checkViews.dataset.chosen
     checkViews.dataset.scan = target
   }
   pickedPanel.show(view)
@@ -13016,6 +13241,7 @@ function startLineUp(scanId: string, visitReference?: string): void {
   if (visitReference) doing.visitReference = visitReference
   setPlan(true, false)
   stitch.setSeeThrough(scanId, true)
+  if (homeOn) applyLayerVisibility()
   floorHandles.show()
   moveMode?.enter('translate')
   closeSheets()
@@ -13073,6 +13299,7 @@ function endMove(how: 'back' | 'leave'): void {
   if (ended.kind === 'lineup') {
     stitch?.setSeeThrough(ended.scanId, ended.ghost)
     setPlan(ended.plan)
+    if (homeOn) applyLayerVisibility()
   }
   drawPicked()
 }
@@ -13147,6 +13374,7 @@ async function keepMove(): Promise<void> {
           matrixOf(target).some((n, i) => n !== saved[i])) return staleUndo()
       applyMatrix(target, undoTo)
       updateTransformReadout()
+      if (homeOn) drawHomes()
       void savingMove(saveMove(target))
     }))
   say({ message: thingMoved(ended.name), kind: 'ok', ...(undo ? { action: { label: VIEW_COPY.undo, run: undo } } : {}) })
@@ -13383,6 +13611,7 @@ function scanPage(): PickedView | null {
   document.getElementById('scan-line-up')!.hidden = !here
   // The scan's own file, which a splat, a 4D person or placed objects drawn with no GLB don't make (ensureScanRootInWorld).
   document.getElementById('scan-download-glb')!.hidden = loadedScans.get(scan.scanId)?.glb !== true
+  document.getElementById('solid-home-download')!.hidden = !loadedScans.get(scan.scanId)?.loaded || planOf(scan.scanId).plan.walls.length === 0
   return {
     page: 'scan',
     key: scan.scanId,
@@ -13666,6 +13895,9 @@ function mountPickedPanel(): void {
   on('scan-details', () => { if (selectedScanId) void openScanDetailsForm(document.getElementById('scan-details-form')!, selectedScanId) })
   on('scan-line-up', () => { if (selectedScanId) startLineUp(selectedScanId) })
   on('scan-on-map', () => { if (selectedScanId) void openScanPlacement(selectedScanId) })
+  on('solid-home-download', () => {
+    if (selectedScanId) void downloadSolidHome(selectedScanId)
+  })
   on('scan-download-glb', () => {
     const scan = world?.scans.find((one) => one.scanId === selectedScanId)
     if (scan) void downloadRoom(scan)
@@ -14253,6 +14485,7 @@ if (solvedSplatId) {
       canCompare: scanIds?.length === 2,
       // The model catalog requires an account, never a Place edit link.
       allowModels: accountState === 'signed-in' && !accessToken,
+      checkOwner: placeWriteScope.owner,
       key: JSON.stringify([server, worldGen, world.worldId, activeProjectId, room, scanIds, accountState]),
       label: homePanelHost.placeName() + ' · ' + label,
     }
@@ -14542,7 +14775,15 @@ if (solvedSplatId) {
       // The app's own words for somebody in danger, and for whether this is a person, come before any model's.
       const plain = urgentReply(question)?.response ?? honestReply(question)
       if (plain) return { answer: plain, local: true, source: 'On this device' }
-      const command = edits.command(question)
+      reviewFit.clear()
+      if (requestDraftReview(question)) {
+        return reviewFit.ask(fitPanel.reviewContext(), () => {
+          const active = target()
+          if (!active || !placeWriteScope || busy()) return null
+          return {key:active.key,allowModels:active.allowModels,owner:placeWriteScope.owner}
+        }, modelId, signal)
+      }
+      const command = fitPanel.command(question) ?? edits.command(question)
       if (command) return command
       const reply = await askScene({ ...scene, token: accessToken }, question, history, signal, undefined,
         scene.allowModels ? modelId : undefined).catch((error: unknown) => {
@@ -14572,6 +14813,12 @@ if (solvedSplatId) {
       return true
     },
     onAction: id => {
+      if (id.startsWith('review-fit:')) {
+        if (!reviewFit.inspect(id)) say({ kind:'info', message:'The draft changed. Review the current fit and ask again.' })
+        return
+      }
+      if (id.startsWith('draft:') && (!target() || busy() || !fitPanel.act(id)))
+        say({ kind:'info', message:'This draft request has expired. Check the selected scan and ask again.' })
       if (id.startsWith('editor:')) edits.act(id)
       if (id === 'plan') setPlan(true)
       if (id === 'things' || id === 'photos') switchSidebarTab(id)

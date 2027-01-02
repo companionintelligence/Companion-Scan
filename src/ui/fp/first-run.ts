@@ -145,7 +145,7 @@ const HEADSET_TIPS: typeof FIRST_ROOM_COPY.tips = [
 export interface FirstRoomInput {
   /** A presentation hint only. The session decides whether tracking and camera images are available. */
   headset?: boolean
-  /** The server's name (beta-red) and host (beta-red.capybara-ulmer.ts.net:18443). */
+  /** The server's name (beta-red) and host (beta-red.tail1234.ts.net:18443). */
   name: string
   host: string
   builds: Builds3d

@@ -14,7 +14,12 @@ export type RescanResponse = {
   actions?: Array<{ id: string; label: string }>
 }
 
-export type Pointing = { selectedKey?: string; centeredKey?: string }
+export type Pointing = {
+  selectedKey?: string
+  centeredKey?: string
+  /** The explicit pick outranks aim. A single Find match in selectedKey does not. */
+  picked?: { key: string; identity?: string }
+}
 
 function progress(view: GuideView) {
   const proof = view.evidence
@@ -69,13 +74,17 @@ export function prepareRescan(intent: RescanIntent, pointing: Pointing, read: ()
     : { answer: noGuide }
   if (intent.action !== 'pin' && !active) return { answer: noGuide }
   if (!valid(sample)) return { answer: stale }
+  const pointingAt = pointing.picked?.key ?? pointing.centeredKey ?? pointing.selectedKey
   if (intent.action !== 'pin') {
     const view = active?.update(sample)
     if (!active || !view) return { answer: noGuide }
+    // “It” still means the pin when aim drifts. After an explicit switch,
+    // don't read out or retry even a confirmed result for the old instance.
+    if (pointing.picked && view.target?.mode === 'check' && !view.target.keys.includes(pointing.picked.key))
+      return { answer: 'A different tag is pinned. Say “Rescan this one” to check your selection, or clear the selection to keep checking the pinned tag.' }
     if ((intent.action === 'skip' || intent.action === 'status') && intent.name && intent.name !== active.subject()) {
       return { answer: 'That isn’t the current target. Point at it and ask me to rescan it first.' }
     }
-    const pointingAt = pointing.centeredKey ?? pointing.selectedKey
     if ('pointed' in intent && intent.pointed && view.target?.mode === 'check' && (!pointingAt || !view.target.keys.includes(pointingAt))) {
       return { answer: 'That isn’t the pinned tag. Say “Did you get it?” for the pinned one, or “Rescan this one” to switch.' }
     }
@@ -129,14 +138,15 @@ export function prepareRescan(intent: RescanIntent, pointing: Pointing, read: ()
     })
   }
   const tags = sample.tags.filter(t => !name || name === t.kind)
-  const key = point === 'center' ? pointing.centeredKey : point === 'either'
-    ? pointing.centeredKey ?? pointing.selectedKey : pointing.selectedKey
+  const key = point === 'center' ? pointing.centeredKey : point === 'either' ? pointingAt : pointing.selectedKey
   const tag = tags.find(t => t.key === key) ?? (!point && name && tags.length === 1 ? tags[0] : undefined)
   if (!tag) {
     if (name && !tags.length) return { answer: 'I can’t match that target in this walk. ' + pick }
     return { answer: (name && tags.length > 1 ? 'I found ' + tags.length + ' matching tags. ' : '') + pick,
       ...(name && tags.length > 1 && { actions: [{ id: 'find:' + name, label: 'Show matches' }] }) }
   }
+  if (point !== 'center' && pointing.picked?.key === tag.key && tag.identity !== pointing.picked.identity)
+    return { answer: 'That tag changed. Select it again.' }
   if (tag.manual) return { answer: 'This tag was named by hand. I can show its location, but I can’t confirm its label automatically.',
     actions: [{ id:'find:' + tag.kind, label:'Show matches' }] }
   const pinned = RescanGuide.pin(sample, tag)

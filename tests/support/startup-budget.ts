@@ -742,7 +742,7 @@ export function bootHelpWords(device: DeviceCapture): number {
 // ── The first run (wave 29, docs/factory/29-footprint-redesign/0003) ─────────────────────────────────────────────
 
 /** The server the first run's counts name. A name and a host are one word each, whatever they are. */
-export const FIRST_RUN_SERVER = { name: 'beta-red', host: 'beta-red.capybara-ulmer.ts.net:18443' } as const
+export const FIRST_RUN_SERVER = { name: 'beta-red', host: 'beta-red.tail1234.ts.net:18443' } as const
 
 /** Everything Your first room says in one state, in reading order. */
 export function firstRoomText(view: FirstRoomView): string[] {

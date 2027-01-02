@@ -71,6 +71,7 @@ internal class PinnedRescan {
         val origin: Vec3, val map: List<RoomPlane>,
     ) {
         var saved = false
+        var firstShownNs: Long? = null
     }
 
     private var target: Target? = null
@@ -79,6 +80,67 @@ internal class PinnedRescan {
 
     private fun name(tag: SceneAnchor) = NanoDet.knownKind(tag.label)
         ?: if (tag.label.trim().equals("cabinet", ignoreCase = true)) "cabinet" else "box"
+
+    private fun matches(pin: Target, tags: List<SceneAnchor>) = pin.id < 0 ||
+        tags.singleOrNull { it.id == pin.id }?.let {
+            !it.uncertain && name(it) == pin.name && (it.center - pin.point).length() <= .10
+        } == true
+
+    // Camera-relative X is also the direction used by the lens projection below.
+    // Preserve a side the wearer has started toward. A map can veto a direction,
+    // but cannot establish that the wearer's path is clear.
+    private fun sideCue(pin: Target, camera: RigidPose): String {
+        val axis = camera.rotation.rotate(Vec3.X)
+        val source = pin.point - pin.origin
+        val right = axis - source * (source.dot(axis) / source.dot(source))
+        val length = right.length()
+        if (length < .6) return "Face the pin before changing angle."
+        val lateral = right * (1 / length)
+        val shift = (camera.position - pin.origin).dot(lateral)
+        val preferred = if (shift < -.025) -1 else 1
+        // Keep the turn beyond five degrees even for distant subjects or
+        // when the wearer has moved away. Test the full proposed sightline.
+        val baseline = maxOf(.15, .10 * (pin.point - camera.position).length())
+        for (attempt in 0..1) {
+            val offset = baseline * (if (attempt == 0) preferred else -preferred) - shift
+            val candidate = camera.position + lateral * offset
+            if (pin.map.blocks(camera.position, candidate) || pin.map.blocks(candidate, pin.point)) continue
+            return if (offset > 0) "If clear, shift sideways to your right."
+                else "If clear, shift sideways to your left."
+        }
+        return "No clear side in view. Stop the guide or reframe."
+    }
+
+    private fun direction(pin: Target, camera: RigidPose): String {
+        val ray = pin.point - camera.position
+        val local = camera.rotation.inverse().rotate(ray)
+        return when {
+            local.z <= 0 -> "Turn slowly until it comes back into view."
+            kotlin.math.abs(local.x) > .25 * local.z -> if (local.x > 0) "Turn right slowly." else "Turn left slowly."
+            kotlin.math.abs(local.y) > .2 * local.z -> if (local.y > 0) "Tilt up slowly." else "Tilt down slowly."
+            pin.map.blocks(camera.position, pin.point) -> "The room map blocks this view. Find a clear angle."
+            !changedBearing(pin, ray) -> sideCue(pin, camera)
+            else -> "Hold steady for a new photo."
+        }
+    }
+
+    /** Keep directing a local pin after leaving Ask. Never transmit a tag label, or substitute
+     * room geometry or the camera frustum for an actual depth observation. */
+    @Synchronized
+    fun liveCue(nowNs: Long, epoch: Int, camera: RigidPose?, tags: List<SceneAnchor>, planes: List<RoomPlane>): String? {
+        val pin = target ?: return null
+        if (pin.epoch != epoch || pin.map != planes) {
+            clear()
+            return "Room changed. Select the target again."
+        }
+        if (pin.firstShownNs?.let { nowNs - it > 4_000_000_000L } == true) return null
+        if (camera == null || !camera.isFinite() || camera.rotation.norm() !in .95..1.05)
+            return "Waiting for camera tracking."
+        if (!matches(pin, tags)) return "Bring the pinned box back into view."
+        if (!pin.saved) return "Rescan · " + direction(pin, camera)
+        if (pin.firstShownNs == null) pin.firstShownNs = nowNs
+        return "Side photo saved · Depth unverified"
+    }
 
     @Synchronized
     fun answer(command: RescanCommand, nowNs: Long, epoch: Int, camera: RigidPose?, selected: Long?,
@@ -108,27 +170,16 @@ internal class PinnedRescan {
                 ((command.pointed && selected != pin.id) || (command.subject != null && command.subject != pin.name)))
                 return say("That’s a different target. Select it and tap Rescan to switch, or ask “Did you get it?” for the pinned one.",
                     answered = false)
-            if (pin.id > 0 && tags.singleOrNull { it.id == pin.id }?.let {
-                    !it.uncertain && name(it) == pin.name && (it.center - pin.point).length() <= .10
-                } != true) return say("I can’t match the original box. Bring it back into view or select it again.")
+            if (!matches(pin, tags)) return say("I can’t match the original box. Bring it back into view or select it again.")
             if (command == RescanCommand.Retry) {
                 // A retry must never be satisfied by an upload already in flight.
                 target = Target(pin.id, pin.name, pin.point, pin.epoch, maxOf(pin.after, nowNs), pin.origin, pin.map)
-                return say("Checking the same ${pin.name} again. Keep it in view for a new photo.")
+                return say("Checking the same ${pin.name} again. ${direction(pin, camera)}")
             }
             if (pin.saved) return say("Photo saved from another angle toward the pinned ${pin.name}. " +
-                "The outline and dimensions are still unverified.")
-            val ray = pin.point - camera.position
-            val local = camera.rotation.inverse().rotate(ray)
-            val cue = when {
-                local.z <= 0 -> "Turn slowly until it comes back into view."
-                kotlin.math.abs(local.x) > .25 * local.z -> if (local.x > 0) "Turn right slowly." else "Turn left slowly."
-                kotlin.math.abs(local.y) > .2 * local.z -> if (local.y > 0) "Tilt up slowly." else "Tilt down slowly."
-                pin.map.blocks(camera.position, pin.point) -> "The room map blocks this view. Find a clear angle."
-                !changedBearing(pin, ray) -> "If clear, move the camera sideways for another angle."
-                else -> "Hold this angle steady."
-            }
-            return say("Keep the pinned ${pin.name} in view. $cue Pause for a photo.")
+                "Depth, outline and dimensions are still unverified.")
+            val cue = direction(pin, camera)
+            return say("Aim at the pinned ${pin.name} from another angle. $cue Pause for a photo.")
         }
         val pick = say("Select one visible box or mapped wall, then ask me to rescan it.", answered = false)
         val id = selected ?: return pick

@@ -150,6 +150,7 @@ export class XrWalkTags {
   update(eye: Vec3 | null, time: number, snapshot: () => SceneGraphSummary | null, lookup: Geometry): void {
     this.root.visible = !!eye
     if (!eye) {
+      this.selected = null
       // A guide can end or tracking can reset while the tabs are hidden.
       // Re-read them before the very first visible frame after recovery.
       this.lastRead = -Infinity
@@ -182,6 +183,8 @@ export class XrWalkTags {
       for (const { tag } of candidates.slice(0, LABELS)) {
         keep.add(tag.key)
         const t = this.tabs.get(tag.key) ?? this.create(tag)
+        if (this.selected === tag.key && (tag.identity !== t.tag.identity || tag.name !== t.tag.name))
+          this.selected = null
         this.tabs.set(tag.key, t)
         t.tag = tag
         const box = uprightTagBox(tag.box, room?.floorY)
@@ -224,6 +227,13 @@ export class XrWalkTags {
     for (const t of this.tabs.values()) this.paint(t, keys.has(t.tag.key))
   }
   select(tag: WalkTag): string {
+    // Tabs refresh at a lower rate than controller events. A deleted tag's
+    // bucket can already hold an entirely different object on finger-up.
+    if (!this.root.visible || !readWalkTags(this.doc).some(t =>
+      t.key === tag.key && t.identity === tag.identity && t.name === tag.name)) {
+      this.selected = null
+      return 'Tag changed. Select it again.'
+    }
     this.selected = tag.key === this.selected ? null : tag.key
     if (!this.selected) return 'Selection cleared'
     const distance = this.eye.distanceTo(position(tag.point)).toFixed(1)

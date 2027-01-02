@@ -358,7 +358,7 @@ export interface PointSource {
   scale: PointScale
   /** The scan the geometry belongs to, or null. */
   scanId: string | null
-  /** The point is on a stand-in model drawn for a detected object, not on the captured surface. */
+  /** The point is on a model drawn in place of what was scanned (a detected object, a solid home), not on the captured surface. */
   standIn: boolean
   /** The point is a dot of a point cloud, not on a mesh. */
   onDots?: true
@@ -422,7 +422,7 @@ export function sourceNotes(sources: readonly PointSource[]): string[] {
     notes.push('The points are on more than one scan: the result is only as good as the scans\' alignment to each other.')
   }
   if (sources.some((s) => s.standIn)) {
-    notes.push('A point is on a stand-in model drawn for a detected object, not on the captured surface.')
+    notes.push('A point is on a model drawn in place of the scan, not on the captured surface.')
   }
   return notes
 }

@@ -152,6 +152,9 @@ test('Quest: the app sends no depth, and its consent screen says so', () => {
       .replace(' * furniture depth, or computing floor area from a rectangular bound. Selection follows the plane list.', '')
       .replace('"2D outlines · no depth"', '""')
       .replace('/** Image coordinates only. A box is not a depth measurement or a persistent 3D landmark. */', '')
+      .replace('* room geometry or the camera frustum for an actual depth observation. */', '')
+      .replace('"Side photo saved · Depth unverified"', '""')
+      .replace('"Depth, outline and dimensions are still unverified."', '""')
     return /depth/i.test(source)
   })
   assert.deepEqual(

@@ -67,6 +67,15 @@ class PanelStatusTest {
     }
 
     @Test
+    fun activePinsReplaceTheSweepOnlyWhileRecording() {
+        val pin = "Rescan · Hold this angle steady."
+        val active = PanelFixtures.recording().copy(pinnedCue = pin)
+        assertEquals(pin, PanelStatus.snapshot(active).scanGuide)
+        assertNull(PanelStatus.snapshot(active.copy(capture = active.capture.copy(cameraError = true))).scanGuide)
+        assertNull(PanelStatus.snapshot(PanelFixtures.saving().copy(pinnedCue = pin)).scanGuide)
+    }
+
+    @Test
     fun capturePromptsForEachMissingAngleAndLeavesStopAndWarningsAvailable() {
         val i = PanelFixtures.recording()
         fun recording(down: Boolean = false, up: Boolean = false) = PanelStatus.snapshot(

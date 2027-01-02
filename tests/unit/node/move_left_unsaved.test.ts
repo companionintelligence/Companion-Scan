@@ -39,6 +39,7 @@ function endWith(how: 'back' | 'leave', kind: 'move' | 'lineup', start: number[]
   const end = new Function(
     'selectedTransformTarget', 'floorHandles', 'moveMode', 'stitch', 'setPlan', 'drawPicked', 'applyMatrix', 'transformControls', 'calls',
     `let doing = ${JSON.stringify({ kind, scanId: 'scan-a', ghost: false, plan: false, start })}
+    const homeOn = false
     ${viewerFunction('endMove')}
     return endMove`,
   )(

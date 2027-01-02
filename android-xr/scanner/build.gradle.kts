@@ -14,8 +14,8 @@ android {
         applicationId = "com.companionintelligence.scan.aura"
         minSdk = 34
         targetSdk = 36
-        versionCode = 44
-        versionName = "0.2.10"
+        versionCode = 45
+        versionName = "0.2.11"
         ndk { abiFilters += "arm64-v8a" }
     }
     compileOptions {

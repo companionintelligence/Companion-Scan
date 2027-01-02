@@ -104,8 +104,8 @@ async function expectPhotoReal(page: Page, refused: boolean): Promise<void> {
   await expect(page.locator('[data-look="model"]')).toBeDisabled()
   await expect(page.locator('[data-look="photoReal"]')).toBeDisabled()
   await expect(page.locator('#show-look-say')).toHaveText(refused
-    ? 'Not built yet: 3D model. A scan\'s own panel makes them. Too big to show here: Photo-real.'
-    : 'Not built yet: 3D model and Photo-real. A scan\'s own panel makes them.')
+    ? 'No walls were found here, so there is no solid home. Not built yet: 3D model. A scan\'s own panel makes them. Too big to show here: Photo-real.'
+    : 'No walls were found here, so there is no solid home. Not built yet: 3D model and Photo-real. A scan\'s own panel makes them.')
   await expect(page.locator('[data-look="outlines"]')).toHaveAttribute('aria-pressed', 'true')
   await closeShow(page)
 }

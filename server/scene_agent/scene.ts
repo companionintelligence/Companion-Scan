@@ -26,10 +26,15 @@ export const liveQuestion = question.extend({
   live: z.object({
     observations, tracking: z.boolean(), photos: count, truncated: z.boolean(),
     capture: liveCaptureSchema.optional(),
+    // A correlation nonce for this selection only. Never a saved ID or a locator.
+    focus: z.strictObject({ kind: z.string().max(60), token: z.string().regex(/^[a-f0-9]{16,64}$/), ordinal: count.min(1) }).optional(),
     spatial: z.strictObject({ lookingAt: observedKind, selected: observedKind, held: observedKind }).optional(),
     planes: z.object({ floors: count, walls: count, ceilings: count }).strict().nullable(),
   }).strict().refine(v => v.tracking || !v.planes)
     .refine(v => v.tracking || !['angles', 'support'].includes(v.capture?.state ?? ''))
+    .refine(v => !v.focus || (v.tracking && v.capture?.state !== 'changed' &&
+      v.focus.kind === v.spatial?.selected &&
+      v.focus.ordinal <= (v.observations.find(row => row.kind === v.focus?.kind)?.count ?? 0)))
     .refine(v => !v.spatial || (v.tracking && Object.values(v.spatial).every(kind =>
       kind !== 'object' && v.observations.some(o => o.kind === kind)))),
 })
@@ -129,14 +134,38 @@ const liveGuidance: Record<SceneTask, string> = {
   party: 'Separate movable furnishings from fixed features. Doorways are paths to keep clear. Ask for missing guest count, paths and distances. Do not infer clearance or capacity.',
   recipes: 'Check ingredients and allergies with the person. After confirmation, suggest a short recipe using only the ingredients they confirmed. Do not infer edibility or freshness from a label.',
 }
+function selectionLabel(live: Live) {
+  if (!live.tracking || !live.focus) return
+  const { kind, ordinal } = live.focus
+  const row = live.observations.find(o => o.kind === kind)
+  if (row) return kind + ' tag ' + ordinal + ' of ' + row.count
+}
+
+/** This index identifies a listed sighting during this question, never a physical identity. */
+export function focusAnswer(live: Live, question: string) {
+  const q = question.trim().toLowerCase().replace(/[?.!]+$/, '').trim()
+  if (!/^(?:(?:which one|what) did i (?:select|pick|choose)|what (?:is selected|have i selected)|which (?:one|tag) is selected)$/.test(q)) return null
+  const label = selectionLabel(live)
+  if (!label) return null
+  const repeated = live.observations.some(o => o.kind === live.focus?.kind && o.count > 1)
+  return { mode: 'evidence' as const, toolsUsed: [],
+    answer: 'You selected ' + label + '. ' + (repeated
+      ? 'Tags can repeat the same item. Check a distinctive detail before counting them separately.'
+      : 'Check the label against the item in view.') }
+}
+
 export function liveFacts(live: Live, task: SceneTask, question = '') {
-  const { observations: all, truncated, spatial: focus, capture, ...coverage } = live
+  // Whitelist coverage fields. In particular, do not forward selection tokens
+  // via either the Hub context or the capture_gaps tool.
+  const { observations: all, truncated, spatial: focus, capture, tracking, photos, planes } = live
+  const coverage = { tracking, photos, planes }
   const diagnostic = liveDiagnostic(live.tracking, capture)
   // A small model can repeat tentative names even when explicitly told to omit
   // them. For verse, remove them from every read path, including find_kind.
   const verse = task === 'garden' && /\b(poem|poetry|haiku|verse|sonnet|limerick)\b/i.test(question)
   const observations = verse ? all.filter(row => !row.uncertain && row.kind !== 'object') : all
   const spatial = verse ? undefined : focus
+  const selection = !verse && selectionLabel(live)
   const inventory = { observations, truncated }
   const review = observations.filter(row => row.uncertain)
     .map(row => row.kind + ' (' + row.uncertain + ' of ' + row.count + ')')
@@ -147,7 +176,7 @@ export function liveFacts(live: Live, task: SceneTask, question = '') {
   const evidence = [
     live.tracking ? 'Tracking active' : 'Tracking unavailable',
     ...(spatial?.lookingAt ? ['Center of view · ' + spatial.lookingAt] : []),
-    ...(spatial?.selected ? ['Selected · ' + spatial.selected] : []),
+    ...(spatial?.selected ? ['Selected · ' + (selection || spatial.selected)] : []),
     ...(spatial?.held ? ['Marked held by the user · ' + spatial.held] : []),
     ...(live.planes ? [live.planes.floors + ' floor · ' + live.planes.walls + ' wall · ' + live.planes.ceilings + ' ceiling planes'] : []),
     ...all.slice(0, 4).map(row => row.kind + ' × ' + row.count + (row.uncertain ? ' · check' : '')),
@@ -157,6 +186,7 @@ export function liveFacts(live: Live, task: SceneTask, question = '') {
   return {
     source: 'Live walk', evidence, diagnostic, available: ['things', 'more', 'guide'] as View[], index: observations,
     context: { source: 'live', task, inventory, coverage: gaps, guidance: liveGuidance[task],
+      ...(selection ? { selectedTag: selection, selectionBasis: 'Current list only. Its index is not a location, unique physical identity or evidence of action.' } : {}),
       ...(spatial ? { spatial, spatialBasis: 'Current turn only. lookingAt is a centered tag, not eye tracking. selected is a selection. held is a user declaration. Never infer a grip from a label.' } : {}),
       ...(review.length ? { needsVerification: 'Uncertain subset of the totals above. Check the labels before use: ' + review.join(', '),
         totalSightings: observations.filter(row => row.uncertain).map(row => row.kind + ' = ' + row.count +

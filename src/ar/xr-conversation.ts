@@ -18,6 +18,8 @@ interface Options {
   stop(): void
   clear(): void
   onGap?(): void
+  selectionChanged?(): void
+  showSelected?(): void
   guide(): void
   guiding?(): boolean
   labels(): string[]
@@ -106,6 +108,11 @@ export function connectConversation(host: HTMLElement, opts: Options) {
     if (!opts.available()) return
     active = true
     camera = id => {
+      if (id === 'show-selected') {
+        if (!opts.focus.snapshot().focus || !opts.showSelected) return
+        opts.showSelected()
+        return onCamera('show-guide')
+      }
       if (id === 'guide') opts.guide()
       onCamera(id)
     }
@@ -195,7 +202,10 @@ export function connectConversation(host: HTMLElement, opts: Options) {
       case 'chat-hold': if (selectedKey) opts.focus.hold(selectedKey); return
       case 'chat-release': opts.focus.release(); return
       case 'chat-read': if (reply) opts.reader.read(reply.answer); return
-      case 'chat-find': if (find && opts.labels().includes(find)) camera?.('find:' + find); return
+      case 'chat-find':
+        if (reply?.actions?.some(a => a.id === 'show-selected')) camera?.('show-selected')
+        else if (find && opts.labels().includes(find)) camera?.('find:' + find)
+        return
       case 'chat-guide': return camera?.('guide')
       case 'chat-rescan': return void send('Rescan this one')
       case 'chat-check': return void send('Did you get it?')
@@ -258,7 +268,7 @@ export function connectConversation(host: HTMLElement, opts: Options) {
       const { selected, held, lookingAt } = state.spatial
       title = 'My view · On this device'
       text = 'Near center: ' + (lookingAt || 'no clear tag') + '. ' +
-        (selected ? 'Selected: ' + selected + '. ' : state.suggestedName
+        (selected ? 'Selected: ' + selected + (state.focus ? ' tag ' + state.focus.ordinal : '') + '. ' : state.suggestedName
           ? 'Near your pinch: ' + state.suggestedName + '. ' : 'Pinch a room tag to select it. ') +
         (held ? 'You marked ' + held + ' as held.' : 'Only mark what you are holding.')
       choices.push({ action: 'chat-look', label: 'In front' })
@@ -275,7 +285,8 @@ export function connectConversation(host: HTMLElement, opts: Options) {
       const target = label && opts.labels().includes(label) ? label : undefined
       if (target !== find) revision++
       find = target
-      if (target) choices.push({ action: 'chat-find', label: 'Find ' + target })
+      if (reply.actions?.some(a => a.id === 'show-selected')) choices.push({ action: 'chat-find', label: 'Show selected' })
+      else if (target) choices.push({ action: 'chat-find', label: 'Find ' + target })
       else if (reply.actions?.some(a => a.id === 'guide')) choices.push({ action: 'chat-guide', label: 'Guide rescan' })
       if (!reply.local) choices.push({ action: 'chat-follow', label: 'More detail' })
       else if (reply.guidePrompt && opts.guiding?.()) choices.push(reply.guidePrompt === 'retry'
@@ -311,8 +322,20 @@ export function connectConversation(host: HTMLElement, opts: Options) {
   }
   const binding = {
     open, close, reset, press, read, show, available: opts.available,
-    select: opts.focus.select, observeHands: opts.focus.observeHands,
-    trackingLost() { opts.focus.trackingLost(); opts.onGap?.() },
+    select(key?: string) { opts.focus.select(key); opts.selectionChanged?.() },
+    observeHands: opts.focus.observeHands,
+    trackingLost() {
+      if (opts.focus.trackingLost()) opts.selectionChanged?.()
+      opts.onGap?.()
+    },
+    retireAnswer() {
+      stop()
+      reply = undefined
+      find = undefined
+      notice = ''
+      if (mode === 'reply') mode = 'menu'
+      revision++
+    },
     waiting() { if (active && pending) { waiting = true; revision++ } },
     timeout(message: string) {
       if (!active || !pending) return

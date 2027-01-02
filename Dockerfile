@@ -45,9 +45,10 @@ WORKDIR /app
 # ffmpeg powers the /ingest-video and /ingest-photos routes (server/main.ts
 # spawns `node scripts/ingest-*.mjs`, which shell out to ffmpeg/ffprobe).
 # openssl makes the self-signed certificate of the HTTPS port (server/https_listen.ts).
+# The private photo-review worker uses CPU OpenCV and NumPy.
 # tini is the container's first process, so the server is not (ENTRYPOINT below).
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ffmpeg openssl tini \
+  && apt-get install -y --no-install-recommends ffmpeg openssl tini python3-opencv python3-numpy \
   && rm -rf /var/lib/apt/lists/*
 
 # The server's packages, from the lockfile, before the source: a source change
@@ -77,6 +78,7 @@ COPY src/world/ ./src/world/
 COPY src/shared/ ./src/shared/
 # The scoped surface-fit tools use the same geometry filters as the web editor.
 COPY src/viewer/fit-source.ts src/viewer/measure-area.ts src/viewer/scene-nodes.ts ./src/viewer/
+COPY src/viewer/twin/types.ts ./src/viewer/twin/types.ts
 # server/nanodet.ts loads the same offline preview detector as the Quest client.
 COPY meta/app/src/main/assets/nanodet.onnx ./meta/app/src/main/assets/nanodet.onnx
 COPY meta/app/src/main/assets/NANODET-LICENSE.txt ./meta/app/src/main/assets/NANODET-LICENSE.txt
@@ -133,6 +135,8 @@ COPY scripts/reconstruct-room.mjs ./scripts/reconstruct-room.mjs
 COPY scripts/room-field.py ./scripts/room-field.py
 COPY scripts/wildtrack3d.py ./scripts/wildtrack3d.py
 COPY scripts/room-export.py ./scripts/room-export.py
+COPY scripts/photo_review/review.py scripts/photo_review/recover.py scripts/photo_review/compare.py ./scripts/photo_review/
+COPY scripts/scan-blender.py scripts/scan-blender.mjs ./scripts/
 COPY scripts/simulator-nerf/field.py ./scripts/simulator-nerf/field.py
 COPY scripts/lib/simulator-surface.mjs ./scripts/lib/simulator-surface.mjs
 COPY scripts/lib/simulator-gltf.mjs ./scripts/lib/simulator-gltf.mjs

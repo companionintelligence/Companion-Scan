@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { replaySwing, tip } from './designSwing.ts'
 import { furniture, releaseFurniture } from './furniture.ts'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Proposal } from './design.ts'
@@ -16,6 +17,30 @@ export function proposalLayer(scene: THREE.Scene, view: 'editor' | 'passthrough'
     releaseFurniture(proposals)
     proposals.clear()
     if (!snapshot) return
+    for (const swing of snapshot.report.swings ?? []) {
+      const frame = replaySwing(swing, swing.door.travel)
+      if (!frame) continue
+      const points: number[] = []
+      const add = ([x, z]: number[]) => points.push(x, 0.045, z)
+      const steps = Math.ceil(swing.door.travel / 3)
+      for (let i = 0; i < steps; i++) {
+        add(tip(swing, (swing.door.travel * i) / steps))
+        add(tip(swing, (swing.door.travel * (i + 1)) / steps))
+      }
+      add(swing.pivot)
+      add(frame.tip)
+      const path = new THREE.BufferGeometry()
+      path.setAttribute('position', new THREE.Float32BufferAttribute(points, 3))
+      proposals.add(new THREE.LineSegments(path, new THREE.LineBasicMaterial({ color: 0xffdb9d })))
+      if (frame.contact) {
+        const dot = new THREE.Mesh(
+          new THREE.SphereGeometry(0.04, 10, 8),
+          new THREE.MeshBasicMaterial({ color: 0xff7547 }),
+        )
+        dot.position.set(frame.contact.at[0], 0.08, frame.contact.at[1])
+        proposals.add(dot)
+      }
+    }
     for (const [i, item] of snapshot.items.entries()) {
       const group = new THREE.Group()
       group.position.set(item.x, 0, item.z)

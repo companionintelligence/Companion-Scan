@@ -250,6 +250,7 @@ const native =
       ? asFaces(mesh)
       : []
 let fused = null
+let depthFallback
 let depth = null
 if (session && tracking.rows.length) {
   const { cloud } = await fuseRegisteredDepth({ sessionDir: session }, tracking.rows, {
@@ -263,6 +264,8 @@ if (session && tracking.rows.length) {
     const python = process.env.SCAN_TSDF_PYTHON
     if (python && tracking.scale === 'metric') {
       fused = await fuseSurface(python, session, tracking.rows, cloud, dir).catch(() => undefined)
+      if (fused?.checkpoint) depthFallback = 'checkpoint'
+      else if (!fused) depthFallback = 'samples'
       if (!fused) console.warn('[room] No fused surface. Retaining the original depth samples.')
     }
     const step = Math.ceil(cloud.positions.length / (3 * 120000))
@@ -400,6 +403,8 @@ const summary = {
   planePatchAreaM2: patches.reduce((sum, f) => sum + f.area, 0),
   pairedEstimateFraction: pairArea / (faces.reduce((sum, f) => sum + f.area, 0) || 1),
   points: (points?.cloud.length ?? 0) / 3,
+  ...(depthFallback ? { depthFallback } : {}),
+  ...(fused?.checkpoint ? { checkpointStage: fused.checkpoint } : {}),
   ...(fused ? { fusedDepth: { frames: fused.frames, ...(fused.followupFrames ? { followupFrames: fused.followupFrames } : {}),
     ...(fused.floorFrames ? { floorFrames: fused.floorFrames } : {}),
     ...(fused.parallaxFrames ? { parallaxFrames: fused.parallaxFrames } : {}),
@@ -424,7 +429,17 @@ const summary = {
 let appearance = process.env.SCAN_TSDF_PHOTOS === '1' && fused && !solved.length
   ? await phoneAtlas(fused, session, tracking.rows, cameras, readPhoto).catch(() => undefined)
   : null
+const baseFieldNote = summary.fieldNote
 async function encodeRoom() {
+  summary.fieldNote = baseFieldNote
+  if (summary.depthFallback) {
+    summary.fieldNote = (summary.depthFallback === 'checkpoint'
+      ? (summary.checkpointStage === 'detail'
+        ? 'Depth refinement timed out. Showing the last detailed preview. '
+        : 'Depth refinement timed out. Showing the initial measured mesh. ')
+      : 'Depth fusion unavailable. Showing depth samples. ') + summary.fieldNote
+  }
+
   const doc = new Document(),
     buffer = doc.createBuffer()
   const attr = (type, a) => doc.createAccessor().setBuffer(buffer).setType(type).setArray(Float32Array.from(a))
@@ -473,7 +488,9 @@ if (appearance && bytes.byteLength > 96 * 1024 * 1024) {
 }
 if (fused && bytes.byteLength > 96 * 1024 * 1024) {
   fused = null
+  summary.depthFallback = 'samples'
   delete summary.fusedDepth
+  delete summary.checkpointStage
   bytes = await encodeRoom()
 }
 await writeFile(path('room.glb'), bytes)

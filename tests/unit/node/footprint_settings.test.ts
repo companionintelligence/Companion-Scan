@@ -137,7 +137,7 @@ function pageWithHistory() {
 
 const SERVER: SettingsServer = {
   name: 'beta-red',
-  host: 'beta-red.capybara-ulmer.ts.net:18443',
+  host: 'beta-red.tail1234.ts.net:18443',
   state: 'connected',
   naming: 'ready',
   makes: 'Makes things with photos, rough plans, 3D models and floor plans. Not on beta-red: photo-real 3D and deeper analysis.',
@@ -383,7 +383,7 @@ test('Your server: host, state, naming, what it makes, Change server in an app a
   const page = top(doc)
   assert.equal(text(page.querySelector('.fp-topbar')), 'Settings')
   assert.equal(text(page.querySelector('h1')), 'beta-red')
-  assert.equal(text(page.querySelector('.fp-set-host')), 'beta-red.capybara-ulmer.ts.net:18443')
+  assert.equal(text(page.querySelector('.fp-set-host')), 'beta-red.tail1234.ts.net:18443')
   assert.equal(text(page.querySelector('.fp-set-status')), 'Connected')
   assert.match(text(page), /Naming things: Ready/)
   assert.match(text(page), /Makes things with photos, rough plans, 3D models and floor plans\. Not on beta-red: photo-real 3D and deeper analysis\./)

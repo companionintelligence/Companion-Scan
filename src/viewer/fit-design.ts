@@ -90,17 +90,23 @@ export function offsetDesign(original: FitSurface[], index: number, mm: number):
  * names, material references or user-entered text into the local draft. */
 export function draftObj(surfaces: FitSurface[], fromScan: Matrix4): string {
   const lines: string[] = []
-  let index = 1
+  // Reuse actual shared corners on the generated room. Never weld distinct
+  // vertices of an imported CAD model merely because their positions match.
+  const indices = new Map<FitPoint, number>()
   for (const [i, surface] of surfaces.entries()) {
     lines.push('g group_' + (i + 1))
     for (const triangle of surface.triangles) {
-      for (const vertex of triangle) {
+      const face = triangle.map(vertex => {
+        const existing = indices.get(vertex)
+        if (existing) return existing
         const v = new Vector3(...vertex).applyMatrix4(fromScan)
         if (!Number.isFinite(v.lengthSq())) throw Error('Check the design frame before saving.')
         lines.push('v ' + v.toArray().join(' '))
-      }
-      lines.push('f ' + index + ' ' + (index + 1) + ' ' + (index + 2))
-      index += 3
+        const index = indices.size + 1
+        indices.set(vertex, index)
+        return index
+      })
+      lines.push('f ' + face.join(' '))
     }
   }
   return lines.join('\n') + '\n'

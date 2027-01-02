@@ -10,10 +10,10 @@ declare global {
 }
 test.use({ serviceWorkers: 'block', permissions: [] })
 
-for (const profile of ['desktop', 'phone', 'xr']) {
+for (const profile of ['desktop', 'phone', 'xr', 'door-phone', 'door-desktop']) {
   test(
     'What if stays on the selected private plan · ' + profile,
-    async ({ page: memory, baseURL, browserName }) => {
+    async ({ page: memory, baseURL, browserName }, info) => {
       test.skip(profile === 'xr' && browserName !== 'chromium', 'IWER requires Chromium')
       test.setTimeout(90000)
       const source = 'http://127.0.0.1:52681'
@@ -21,107 +21,111 @@ for (const profile of ['desktop', 'phone', 'xr']) {
         route.fulfill({ contentType: 'text/html', body: '<button>Open</button>' }),
       )
       await memory.goto(source)
-      await memory.evaluate((scan) => {
-        const id = (n: number) => String(n).repeat(32)
-        const pair = {
-          schema: 'companion.visits.v1',
-          visits: [1, 2].map((n) => ({
-            visitId: id(n),
-            placeId: id(3),
-            roomId: id(4),
-            frameId: id(5),
-            aligned: true,
-            revision: 1,
-            placeName: 'QA',
-            roomName: 'Kitchen · upload times',
-            observedAt: '2026-01-0' + n + 'T11:00:00.000Z',
-            objects: [
-              {
-                objectId: id(6),
-                label: 'Shelf',
-                confirmed: true,
-                positionM: [n, 1, 0],
-                accuracyM: 0.05,
-                earth: null,
-                evidenceId: null,
-              },
+      await memory.evaluate(
+        ({ scan, registered }) => {
+          const id = (n: number) => String(n).repeat(32)
+          const pair = {
+            schema: 'companion.visits.v1',
+            visits: [1, 2].map((n) => ({
+              visitId: id(n),
+              placeId: id(3),
+              roomId: id(4),
+              frameId: id(5),
+              aligned: true,
+              revision: 1,
+              placeName: 'QA',
+              roomName: 'Kitchen · upload times',
+              observedAt: '2026-01-0' + n + 'T11:00:00.000Z',
+              objects: [
+                {
+                  objectId: id(6),
+                  label: 'Shelf',
+                  confirmed: true,
+                  positionM: [n, 1, 0],
+                  accuracyM: 0.05,
+                  earth: null,
+                  evidenceId: null,
+                },
+              ],
+            })),
+          }
+          const plan = {
+            ...(registered ? { frameId: id(5) } : {}),
+            outlines: [
+              [
+                [0, 0],
+                [4, 0],
+                [4, 4],
+                [0, 4],
+              ],
             ],
-          })),
-        }
-        const plan = {
-          outlines: [
-            [
-              [0, 0],
-              [4, 0],
-              [4, 4],
-              [0, 4],
-            ],
-          ],
-          walls: [[0, 0, 4, 0]],
-          openings: [],
-        }
-        const state = { version: 1, turns: [], plans: [plan, plan] }
-        const fresh = (): DesignState => ({
-          scope: crypto.randomUUID(),
-          version: 0,
-          design: null,
-          history: [],
-        })
-        const records = { a: fresh(), b: fresh() }
-        let editor: Window | null = null
-        let port: MessagePort
-        window.designTest = { actions: [], revoke: () => port.postMessage('companion.review.close.v1') }
-        document.querySelector('button')!.onclick = () => {
-          editor = window.open(
-            scan +
-              '/editor?voiceReview=1&designReview=1&mockscene=room#spatial-review?from=' +
-              encodeURIComponent(location.origin),
-          )
-        }
-        window.onmessage = (e) => {
-          if (e.origin !== scan || e.source !== editor || e.data !== 'companion.review.ready.v1' || port)
-            return
-          port = e.ports[0]
-          port.onmessage = ({ data: q }) => {
-            if (q.type !== 'companion.dialogue.request.v1') return
-            window.designTest.actions.push(q.action)
-            const row = records[q.record as 'a' | 'b']
-            if (q.action === 'design-save' && q.version === row.version && q.scope === row.scope) {
-              row.version++
-              row.design = q.design
-              row.history = row.design
-                ? [
-                    ...row.history,
-                    {
-                      version: row.version,
-                      name: row.design.layouts[row.design.selected].name,
-                      decision: row.design.decision,
-                      note: row.design.note,
-                    },
-                  ]
-                : []
+            walls: [[0, 0, 4, 0]],
+            openings: [[1.55, 0, 2.45, 0]],
+          }
+          const state = { version: 1, turns: [], plans: [plan, plan] }
+          const fresh = (): DesignState => ({
+            scope: crypto.randomUUID(),
+            version: 0,
+            design: null,
+            history: [],
+          })
+          const records = { a: fresh(), b: fresh() }
+          let editor: Window | null = null
+          let port: MessagePort
+          window.designTest = { actions: [], revoke: () => port.postMessage('companion.review.close.v1') }
+          document.querySelector('button')!.onclick = () => {
+            editor = window.open(
+              scan +
+                '/editor?voiceReview=1&designReview=1&mockscene=room#spatial-review?from=' +
+                encodeURIComponent(location.origin),
+            )
+          }
+          window.onmessage = (e) => {
+            if (e.origin !== scan || e.source !== editor || e.data !== 'companion.review.ready.v1' || port)
+              return
+            port = e.ports[0]
+            port.onmessage = ({ data: q }) => {
+              if (q.type !== 'companion.dialogue.request.v1') return
+              window.designTest.actions.push(q.action)
+              const row = records[q.record as 'a' | 'b']
+              if (q.action === 'design-save' && q.version === row.version && q.scope === row.scope) {
+                row.version++
+                row.design = q.design
+                row.history = row.design
+                  ? [
+                      ...row.history,
+                      {
+                        version: row.version,
+                        name: row.design.layouts[row.design.selected].name,
+                        decision: row.design.decision,
+                        note: row.design.note,
+                      },
+                    ]
+                  : []
+              }
+              port.postMessage({
+                type: 'companion.dialogue.response.v1',
+                id: q.id,
+                state: q.action === 'read' ? state : row,
+              })
             }
             port.postMessage({
-              type: 'companion.dialogue.response.v1',
-              id: q.id,
-              state: q.action === 'read' ? state : row,
+              type: 'companion.review.open.v1',
+              pair,
+              dialogue: { guide: 'oscar', design: true },
             })
+            setInterval(() => port.postMessage('companion.review.renew.v1'), 10000)
           }
-          port.postMessage({
-            type: 'companion.review.open.v1',
-            pair,
-            dialogue: { guide: 'oscar', design: true },
-          })
-          setInterval(() => port.postMessage('companion.review.renew.v1'), 10000)
-        }
-      }, new URL(baseURL!).origin)
+        },
+        { scan: new URL(baseURL!).origin, registered: profile.startsWith('door-') },
+      )
       const popup = memory.waitForEvent('popup')
       await memory.getByRole('button').click()
       const editor = await popup,
         errors: string[] = []
       editor.on('pageerror', (e) => errors.push(e.message))
       editor.setDefaultTimeout(11500)
-      if (profile === 'phone') await editor.setViewportSize({ width: 390, height: 844 })
+      if (profile.endsWith('phone')) await editor.setViewportSize({ width: 390, height: 844 })
       const btn = (name: string) => editor.getByRole('button', { name, exact: true })
       await expect(btn('Open in Scan')).toBeVisible()
       if (profile === 'xr') {
@@ -173,6 +177,54 @@ for (const profile of ['desktop', 'phone', 'xr']) {
       }
       await btn('Open in Scan').click()
       await btn('What if').click()
+      if (!profile.startsWith('door-')) {
+        await expect(editor.locator('.sg-design')).toContainText('Independent floor plan')
+        await expect(btn('Use reviewed position')).toHaveCount(0)
+      }
+      if (profile.startsWith('door-')) {
+        const panel = editor.locator('.sg-design')
+        await panel.getByLabel('Furniture or appliance').selectOption('chair')
+        await panel.getByText('Start from a reviewed object').click()
+        await btn('Use reviewed position').click()
+        await expect(panel).toContainText('0 cm from reviewed position')
+        for (const [name, value] of [
+          ['Center X', '179'],
+          ['Center Z', '58'],
+          ['Width', '32'],
+          ['Depth', '32'],
+        ]) {
+          await editor.getByLabel(name + ' (cm)', { exact: true }).fill(value)
+        }
+        await btn('Apply dimensions and note').click()
+        await panel.getByText('Door swing · 0 reviewed').click()
+        const door = panel.locator('details').filter({ hasText: 'Door swing' })
+        await door.getByLabel('Opens toward').selectOption('right')
+        await door.getByLabel('Hinge end').selectOption('start')
+        await expect(door).toContainText('measure the clear height')
+        await expect(door).not.toContainText('within dimensions')
+        await door.getByLabel('Door height (cm)', { exact: true }).fill('200')
+        await btn('Confirm doorway').click()
+        await expect(panel.locator('.sg-design-alert')).toContainText('Door 1 meets chair 1 at 46.4°')
+        await door.scrollIntoViewIfNeeded()
+        await editor.screenshot({ path: info.outputPath(profile + '.png') })
+        await btn('Replay').click()
+        await expect(door).toContainText('Contact with chair 1')
+        await btn('Save design').click()
+        await expect(panel).toContainText('Saved in Memory · v1')
+        await btn('Reload').click()
+        await expect(panel).toContainText('Door swing · 1 reviewed')
+        await btn('Find another position').click()
+        await btn('Try this position').click()
+        await expect(panel.locator('.sg-design-alert')).not.toContainText('meets chair')
+        await panel.getByText('Material estimate').click()
+        await panel.getByLabel('Pack (m²)').fill('2.4')
+        await panel.getByLabel('I verified the scale and measurements').check()
+        await btn('Estimate quantity').click()
+        await expect(panel).toContainText('8 packs')
+        expect(await panel.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBeTruthy()
+        expect(errors).toEqual([])
+        return
+      }
       await btn('Add item').click()
       await btn('Open panel').click()
       await editor.getByLabel('Aisle (cm)', { exact: true }).fill('100')

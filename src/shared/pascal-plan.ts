@@ -52,7 +52,10 @@ export function readPlanRevision(input: unknown, revision: string, source: Revie
   // Never forward unknown file fields (e.g. annotations) with an export request.
   const edits: PlanEdit[] = v.edits.map(e => {
     switch (e.kind) {
-      case 'opening': return { kind:e.kind, index:e.index, wall:e.wall, offset:e.offset }
+      case 'opening': return { kind:e.kind, index:e.index, wall:e.wall, offset:e.offset, ...(e.width === undefined ? {} : {width:e.width}) }
+      case 'insert': return { kind:e.kind, feature:e.feature, wall:e.wall, offset:e.offset, width:e.width }
+      case 'remove': return { kind:e.kind, index:e.index }
+      case 'wall': return { kind:e.kind, wall:e.wall, length:e.length, shift:e.shift }
       case 'corner': return { kind:e.kind, room:e.room, vertex:e.vertex, x:e.x, y:e.y }
       case 'height': return { kind:e.kind, wall:e.wall, height:e.height }
       default: throw Error('Unknown change in plan revision.')

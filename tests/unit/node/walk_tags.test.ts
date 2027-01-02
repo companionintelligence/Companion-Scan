@@ -185,6 +185,29 @@ test('a tab persists when selected, is hidden by a measured wall, and is release
   assert.equal(scene.children.length, 0)
 })
 
+test('a WebXR tap cannot migrate onto a replacement camera between two tag redraws', () => {
+  const doc = { createElement: () => ({}) } as unknown as Document
+  const camera = { key: 'one', identity: 'A', name: 'camera', point, pinned: true, unsure: false }
+  let current = camera
+  connectWalkTags(doc, () => [current])
+  const tabs = new XrWalkTags(new THREE.Scene(), doc)
+  const update = (time: number) => tabs.update(eye, time, () => null, () => null)
+  update(0)
+  tabs.select(camera)
+  assert.equal(tabs.selectedKey(), 'one')
+  current = { ...camera, identity: 'B' }
+  update(200)
+  assert.equal(tabs.selectedKey(), undefined)
+  assert.match(tabs.select(camera), /changed/)
+  assert.equal(tabs.selectedKey(), undefined)
+  tabs.select(current)
+  assert.equal(tabs.selectedKey(), 'one')
+  tabs.update(null, 240, () => null, () => null)
+  update(260)
+  assert.equal(tabs.selectedKey(), undefined)
+  tabs.dispose()
+})
+
 test('a cached gold tag cannot stand in for a different target or a lost pose', () => {
   const doc = { createElement: () => ({}) } as unknown as Document
   connectWalkTags(doc, () => [{ key: 'chair', name: 'Chair', point, pinned: true, unsure: false, highlighted: true }])

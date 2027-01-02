@@ -5,6 +5,8 @@ import { isFiniteVec3, scale, uprightBoxAround } from './scene-geometry.ts'
 /** Only the live scan owns these coordinates. No persisted data or photo references. */
 export interface WalkTag {
   key: string
+  /** The bucket key alone may be reused after removal. Never send either to Ask. */
+  identity?: string
   name: string
   point: Vec3
   pinned: boolean
@@ -52,6 +54,7 @@ export function walkTag(key: string, d: StoredDetection, unsure: boolean): WalkT
   if (!isFiniteVec3(d.worldPos) || d.placement === 'fallback') return null
   return {
     key,
+    identity: d.detectionId,
     name: d.label.slice(0, 60),
     point: { ...d.worldPos },
     pinned: pinnedTag(d),

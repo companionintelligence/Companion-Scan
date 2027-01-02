@@ -8,6 +8,8 @@
 
 To check a separate draft, [compare the design](surface-fit.md#compare-a-draft) locally and preview a plane offset. Use the original Place frame and Y-up metre coordinates.
 
+For a closed room envelope, [make a connected draft](surface-fit.md#make-a-connected-room-draft) instead. Use **draft-place.obj** with the aligned Place export. **draft-scan.obj** is local to one walk. The [optional importer replay](../../tests/support/room-draft-replay.mjs) checks shared OBJ corners, opposing edges, part counts and dimensions after adjusting each wall, floor and ceiling by ±50 mm. The [editor replay](../../tests/mock-editor-surface-fit.spec.ts) downloads two versions from each recorded simulator room. The first moves wall 1 out by 50 mm. The second also moves wall 2 out by 25 mm and lowers the ceiling by 20 mm, then undoes and redoes the last step. The importer replay checks both downloads against those edits. This measures file compatibility. Check physical accuracy separately.
+
 ## What leaves the editor
 
 The [editor replay](../../tests/mock-editor-cadground.spec.ts) checks explicit selection, edit access, local file creation and exclusion of names. The files reveal the room layout. Review them before sharing with anyone, including a hosted agent. Copies include room meshes and triangulated planes even when their layers are off. They omit photos, GPS, scan names, labels and point clouds. An individual captured mesh can still include a person or private object as geometry.

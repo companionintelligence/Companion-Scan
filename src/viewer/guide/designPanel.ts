@@ -1,8 +1,11 @@
 import { button, el } from './dom.ts'
+import { doorControls, materialControls } from './designChecks.ts'
+import type { Visit } from './spatialVisits.ts'
 import { placementTools, type PlacementHost } from './designPlacement.ts'
 import {
   tally,
   auditLayout,
+  alternativePosition,
   defaults,
   designStore,
   designReply,
@@ -20,6 +23,7 @@ import { honestReply } from './honestReply.ts'
 interface Host {
   webgl: boolean
   placement?: PlacementHost
+  visit(): Visit
   api: DesignAPI
   current(): boolean
   plan(): Plan | undefined
@@ -40,6 +44,8 @@ export function designPanel(host: Host) {
     placing = false,
     active = false
   let pending = false
+  let doorway = 0,
+    showDoors = false
   let furnished = false
   let adding: DesignItem['kind'] = 'dishwasher'
   const anchor =
@@ -65,6 +71,8 @@ export function designPanel(host: Host) {
   const selected = (d: Design) => d.layouts[d.selected]
   const start = () => {
     anchor?.clear()
+    doorway = 0
+    showDoors = false
     box.inert = false
     pending = false
     active = true
@@ -75,6 +83,8 @@ export function designPanel(host: Host) {
   }
   function close() {
     anchor?.clear()
+    doorway = 0
+    showDoors = false
     box.inert = false
     pending = false
     active = false
@@ -125,6 +135,14 @@ export function designPanel(host: Host) {
     field.append(control)
     return { field, control }
   }
+  function lock(form: HTMLFormElement) {
+    pending = true
+    for (const other of box.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>(
+      'button,select,input',
+    ))
+      if (!form.contains(other)) other.disabled = true
+    state.textContent = 'Apply or cancel these field changes before saving.'
+  }
   function fields(d: Design, item: DesignItem | undefined) {
     const form = el('form', 'sg-design-grid')
     const layout = selected(d)
@@ -169,11 +187,8 @@ export function designPanel(host: Host) {
     reset.className = 'sg-wide'
     form.append(note.field, commit, reset)
     form.oninput = () => {
-      pending = true
       reset.hidden = false
-      for (const other of box.querySelectorAll('button,select'))
-        if (!form.contains(other)) (other as HTMLButtonElement).disabled = true
-      state.textContent = 'Apply or cancel these field changes before saving.'
+      lock(form)
     }
 
     form.onsubmit = (e) => {
@@ -342,6 +357,64 @@ export function designPanel(host: Host) {
     add.disabled = layout.items.length >= 24
     addRow.append(kind, add)
     body.append(options, all, addRow)
+    const visit = host.visit()
+    // Visit-to-visit alignment alone says nothing about an independent floor drawing.
+    const registered = () => {
+      const current = host.visit()
+      return (
+        host.current() &&
+        current.visitId === visit.visitId &&
+        current.revision === visit.revision &&
+        current.aligned &&
+        !!current.frameId &&
+        current.frameId === plan.frameId &&
+        host.plan()?.frameId === current.frameId
+      )
+    }
+    const matched = registered()
+    if (!matched && visit.objects.some((o) => o.confirmed && o.positionM)) {
+      body.append(
+        el(
+          'p',
+          'sg-helper',
+          'Independent floor plan. Confirm the visit coordinates when attaching plans to use reviewed positions.',
+        ),
+      )
+    }
+    const observations = visit.objects.filter(
+      (o) =>
+        matched &&
+        o.confirmed &&
+        o.positionM &&
+        Math.abs(o.positionM[0]) <= 500 &&
+        Math.abs(o.positionM[2]) <= 500 &&
+        !layout.items.some((other) => other.observedId === o.objectId),
+    )
+    if (observations.length && layout.items.length < 24) {
+      const pick = el('select')
+      pick.setAttribute('aria-label', 'Reviewed object')
+      observations.forEach((o, i) => pick.add(new Option(o.label, String(i))))
+      const source = el('details', 'sg-check')
+      source.append(
+        el('summary', '', 'Start from a reviewed object'),
+        pick,
+        el(
+          'p',
+          'sg-helper',
+          'Uses the reviewed position and the furniture type above. Verify the example dimensions and rotation.',
+        ),
+        button('Use reviewed position', () => {
+          const o = observations[Number(pick.value)]
+          if (!o?.positionM || !registered()) return
+          const [x, , z] = o.positionM
+          placing = false
+          apply((next) => {
+            index = selected(next).items.push({ ...newItem(adding, [x, z]), observedId: o.objectId }) - 1
+          })
+        }),
+      )
+      body.append(source)
+    }
     if (item) {
       const select = el('select')
       select.setAttribute('aria-label', 'Selected design item')
@@ -392,6 +465,54 @@ export function designPanel(host: Host) {
         }),
       )
       body.append(select, edits)
+      if (item.observedId) {
+        const original = visit.objects.find((o) => o.confirmed && o.objectId === item.observedId)
+        if (original?.positionM && matched) {
+          const [x, , z] = original.positionM
+          const offset = centimetres(Math.hypot(item.x - x, item.z - z))
+          body.append(el('p', 'sg-helper', original.label + ' · ' + offset + ' cm from reviewed position'))
+          if (x !== item.x || z !== item.z)
+            body.append(
+              button('Return to observed position', () => {
+                if (registered()) patch({ x, z })
+              }),
+            )
+        }
+      }
+      if (report.conflicts.includes(item.id)) {
+        const alternative = button('Find another position', () => {
+          const candidate = alternativePosition(d, plan, index)
+          if (!candidate) {
+            state.textContent = 'No clear position found nearby. Try another room or rotate the item.'
+            return
+          }
+          const [x, z] = candidate
+          const offer = el('div', 'sg-check')
+          const position = centimetres(Math.hypot(item.x - x, item.z - z))
+          offer.append(
+            el(
+              'p',
+              'sg-helper',
+              'Move ' +
+                item.kind +
+                ' by ' +
+                position +
+                ' cm to X ' +
+                centimetres(x) +
+                ', Z ' +
+                centimetres(z) +
+                ' cm. Check the route separately.',
+            ),
+            button('Try this position', () => {
+              placing = false
+              patch({ x, z })
+            }),
+            button('Keep current position', () => render()),
+          )
+          alternative.replaceWith(offer)
+        })
+        body.append(alternative)
+      }
     }
     const alert = el('div', 'sg-design-alert')
     alert.setAttribute('aria-live', 'polite')
@@ -414,6 +535,37 @@ export function designPanel(host: Host) {
         'Sizes start as examples. Aisle and uncertainty apply to every option. Verify the partial outline and doors on site.',
       ),
     )
+    if (doorway >= plan.openings.length) doorway = 0
+    const controls = doorControls(
+      d,
+      plan,
+      doorway,
+      item,
+      report,
+      (i) => {
+        doorway = i
+        showDoors = true
+        render()
+      },
+      (door) => {
+        placing = false
+        showDoors = true
+        apply((next) => {
+          const target = selected(next)
+          const doors = (target.doors ?? []).filter((value) => value.opening !== doorway)
+          if (door) doors.push(door)
+          if (doors.length) target.doors = doors
+          else delete target.doors
+        })
+      },
+      lock,
+      render,
+    )
+    controls.open = showDoors
+    controls.ontoggle = () => {
+      if (controls.isConnected) showDoors = controls.open
+    }
+    body.append(controls)
     const form = fields(d, item)
     const decisions = row()
     const prefer = button(d.decision === 'preferred' ? 'Preferred · undo' : 'Mark preferred', () =>
@@ -456,7 +608,7 @@ export function designPanel(host: Host) {
           }
         }),
       )
-    body.append(form, decisions, history)
+    body.append(form, materialControls(plan), decisions, history)
     box.append(body)
     host.update()
   }

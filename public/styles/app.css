@@ -2505,6 +2505,19 @@ html:has(> body.page-scan) .fp-stage {
       }
 /* The status line is read out only while Scan a room waits: once it can be pressed its name is Scan a room alone. */
 .page-scan #start-ar-btn:not(:disabled) .start-path-status { display: none; }
+/* Keep manual recovery usable even when the scanner module cannot load. */
+.page-scan #start-ar-btn:has(+ #scanner-stalled:not([hidden])) { display: none; }
+.page-scan #scanner-stalled:not([hidden]) {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  width: min(320px, calc(100% - 40px));
+  margin: clamp(48px, 22vh, 220px) auto 24px;
+  text-align: center;
+}
+.page-scan #scanner-stalled svg { color: var(--primary); }
+.page-scan #scanner-stalled h2 { margin: 0; font: 700 22px/28px var(--font-sans); }
+.page-scan #scanner-stalled p { margin: 0 0 8px; font: 500 16px/24px var(--font-sans); color: var(--muted-foreground); }
 /* Scan a room shows it is still being readied: dimmed and pulsing, so the wait reads as not yet rather than broken. */
 .page-scan #start-ar-btn[aria-busy="true"]:disabled { cursor: progress; animation: fp-preparing 1.7s ease-in-out infinite; }
 @keyframes fp-preparing { 0%, 100% { opacity: 0.55; } 50% { opacity: 0.85; } }
@@ -4918,6 +4931,33 @@ body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #
 #sim-environment option { background: var(--studio-bg); color: var(--studio-ink); font-size: 16px; }
 #sim-actions:not(:empty) { flex-wrap: wrap; gap: 9px; margin-bottom: 20px; }
 #sim-root #sim-actions button { min-height: 45px; padding: 0 14px; font-weight: 730; border-radius: 9px; border: 1px solid var(--studio-rule); flex: 1; white-space: nowrap; }
+#sim-root #sim-actions #sim-repair {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 54px;
+  padding: 6px 2px;
+  text-align: left;
+  white-space: normal;
+  border: 0;
+}
+#sim-repair small { display: block; color: var(--studio-muted); font-size: 12px; font-weight: 550; }
+#sim-repair::after {
+  content: "";
+  flex: 0 0 42px;
+  height: 24px;
+  border-radius: 18px;
+  background: radial-gradient(circle at 12px center, var(--studio-bg) 8px, transparent 9px), var(--studio-muted);
+}
+#sim-repair[aria-checked=true]::after {
+  background: radial-gradient(circle at 30px center, var(--studio-bg) 8px, transparent 9px), var(--studio-sage);
+}
+@media (forced-colors: active) {
+  #sim-repair::after { content: "Off"; text-align: center; }
+  #sim-repair[aria-checked=true]::after { content: "On"; }
+}
 #sim-actions [role=status] { flex-basis: 100%; font-size: 14px; }
 #sim-actions [role=status]:empty { display: none; }
 #sim-inventory button { display: flex; width: 100%; align-items: center; gap: 11px; padding: 0 12px; min-height: 51px; text-align: left; border-top: 1px solid var(--studio-rule); font-weight: 700; }

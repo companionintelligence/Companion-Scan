@@ -1,0 +1,52 @@
+.scene-companion .sc-checks > strong { font: var(--scan-type-chip); color: var(--foreground); }
+.scene-companion .sc-check {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0;
+  padding: 12px;
+  border: 1px solid var(--scan-sheet-edge);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+  background: var(--card);
+}
+.scene-companion .sc-check > span { color: var(--primary); font: var(--scan-type-chip); }
+.scene-companion .sc-check p, .scene-companion .sc-checks > p {
+  color: var(--muted-foreground);
+  font: var(--scan-type-secondary);
+  margin: 0;
+}
+.scene-companion .sc-check .sc-sighting-actions > button:first-child {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.scene-companion .sc-check-agent button, .scene-companion .sc-follow button, .scene-companion .sc-checks > button {
+  min-height: 44px;
+  width: 100%;
+  border-radius: 8px;
+  margin-top: 6px;
+  background: var(--accent);
+  white-space: normal;
+}
+.scene-companion .sc-check-agent summary, .scene-companion .sc-follow summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  color: var(--primary);
+  font: var(--scan-type-chip);
+}
+.scene-companion :is(.sc-check-agent, .sc-follow) summary::after { content: '+'; margin-left: auto; }
+.scene-companion :is(.sc-check-agent, .sc-follow)[open] summary::after { content: '−'; }
+.scene-companion .sc-check > .sc-sightings > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  min-height: 44px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--foreground);
+  cursor: pointer;
+}
+.scene-companion .sc-check > .sc-sightings > summary::after { content: '+'; }
+.scene-companion .sc-check > .sc-sightings[open] > summary::after { content: '−'; }

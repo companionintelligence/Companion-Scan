@@ -1,4 +1,5 @@
 import './room-package.css'
+import type { DoorReview } from './room-door.ts'
 import { buildPackage, packageSource, cameraMap, cameraDiagram, type PackageSplat } from './room-package.ts'
 import { supportedBox, type BodyReview } from './room-collision.ts'
 import type { Frame } from './walk-model.ts'
@@ -45,8 +46,20 @@ export function roomPackagePanel(options: Options) {
       <label><input type="checkbox" name="simulation"> Prepare a USD physics scene</label>
       <fieldset hidden disabled>
         <legend>Review collisions</legend>
-        <p>The outline above encloses a flat floor. All doors stay closed. The room alone is static. Only checked objects get movable boxes. Each object mesh shares the entire room texture.</p>
+        <p>The outline above encloses a flat floor. Doors stay closed unless you review one opening below. The room alone is static. Only checked objects get movable boxes. Each object mesh shares the entire room texture.</p>
         <div class="wr-bodies"></div>
+        <label><input type="checkbox" name="leaf"> Replay one inward door in USD</label>
+        <small class="wr-door-note"></small>
+        <fieldset class="wr-door" hidden disabled>
+          <legend>Measured opening</legend>
+          <p>Measure from A toward B on the highlighted wall. The simulation stops at the first modeled contact. Only reviewed boxes and walls are tested. The scan remains unchanged.</p>
+          <label>Wall<select name="segment"></select></label>
+          <label>Distance from A (m)<input name="start" type="number" step=".001" min=".01" required></label>
+          <label>Leaf width (m)<input name="leafWidth" type="number" step=".001" min=".1" max="6" required></label>
+          <label>Height (m)<input name="leafHeight" type="number" step=".001" min=".1" max="6" required></label>
+          <label>Hinge<select name="hinge"><option value="start">Near A</option><option value="end">Near B</option></select></label>
+          <label>Travel (°)<input name="travel" type="number" min="1" max="180" value="90" required></label>
+        </fieldset>
         <label><input type="checkbox" name="reviewed" required>I checked the boundary, scale and physical properties</label>
       </fieldset>
       <div role="status" aria-live="polite"></div>
@@ -57,8 +70,54 @@ export function roomPackagePanel(options: Options) {
   const input = (name: string) => el<HTMLInputElement>('[name="' + name + '"]')
   const status = el('[role=status]')
   const submit = el<HTMLButtonElement>('[type=submit]')
-  const diagram = URL.createObjectURL(new Blob([cameraDiagram(shell, cameras)], { type: 'image/svg+xml' }))
-  el<HTMLImageElement>('img').src = diagram
+  let diagram = ''
+  const segment = el<HTMLSelectElement>('[name="segment"]')
+  const doorPanel = el<HTMLFieldSetElement>('.wr-door')
+  for (const [i, start] of shell.polygon.entries()) {
+    segment.add(
+      new Option(
+        'Wall ' +
+          (i + 1) +
+          ' · ' +
+          start.distanceTo(shell.polygon[(i + 1) % shell.polygon.length]).toFixed(2) +
+          ' m',
+        String(i),
+      ),
+    )
+  }
+  function drawDiagram() {
+    if (diagram) URL.revokeObjectURL(diagram)
+    const selected = input('simulation').checked && input('leaf').checked
+    diagram = URL.createObjectURL(
+      new Blob([cameraDiagram(shell, cameras, selected ? segment.selectedIndex : undefined)], {
+        type: 'image/svg+xml',
+      }),
+    )
+    el<HTMLImageElement>('img').src = diagram
+  }
+  drawDiagram()
+  segment.onchange = drawDiagram
+  input('leaf').disabled = model.scale !== 'metric'
+  el('.wr-door-note').textContent =
+    model.scale !== 'metric'
+      ? 'A measured room scale is required for a moving door.'
+      : 'Uses your measured dimensions and hinge side.'
+  input('leaf').onchange = () => {
+    doorPanel.disabled = doorPanel.hidden = !input('leaf').checked
+    drawDiagram()
+  }
+  const reviewedDoor = (): DoorReview | undefined =>
+    input('leaf').checked
+      ? {
+          reviewed: true,
+          edge: segment.selectedIndex,
+          offset: input('start').valueAsNumber,
+          width: input('leafWidth').valueAsNumber,
+          height: input('leafHeight').valueAsNumber,
+          travel: input('travel').valueAsNumber,
+          hinge: el<HTMLSelectElement>('[name="hinge"]').value === 'start' ? 'start' : 'end',
+        }
+      : undefined
   const scale = model.scale === 'metric' ? 'metric' : 'estimated'
   el('strong').textContent = cameras.length + ' cameras · ' + height.toFixed(2) + ' m high (' + scale + ')'
   input('height').max = String(height - 0.001)
@@ -70,6 +129,7 @@ export function roomPackagePanel(options: Options) {
   const field = el<HTMLFieldSetElement>('fieldset')
   input('simulation').onchange = () => {
     field.disabled = field.hidden = !input('simulation').checked
+    drawDiagram()
     input('reviewed').checked = false
   }
   const reviews: (() => BodyReview | undefined)[] = []
@@ -142,10 +202,12 @@ export function roomPackagePanel(options: Options) {
     const include = input('splat').checked
     if (input('simulation').checked && !input('reviewed').checked) return
     const simulation = input('simulation').checked
-      ? { reviewed: true as const, bodies: reviews.flatMap((read) => read() ?? []) }
+      ? { reviewed: true as const, bodies: reviews.flatMap((read) => read() ?? []), door: reviewedDoor() }
       : undefined
     const cutHeightM = input('height').valueAsNumber
-    const previous = Array.from(form.querySelectorAll<HTMLInputElement>('input:enabled'))
+    const previous = Array.from(
+      form.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input:enabled,select:enabled'),
+    )
     previous.forEach((i) => (i.disabled = true))
     submit.disabled = true
     try {
@@ -170,7 +232,12 @@ export function roomPackagePanel(options: Options) {
       if (!active()) return
       status.textContent = 'Preparing your download…'
       const maxBytes = (detectSplatDeviceClass() === 'phone' ? 60 : 160) * 1024 ** 2
-      const { bytes } = await buildPackage(source, options.frames, { cutHeightM, simulation, splat, maxBytes })
+      const { bytes } = await buildPackage(source, options.frames, {
+        cutHeightM,
+        simulation,
+        splat,
+        maxBytes,
+      })
       if (!active()) return
       options.setHeight(cutHeightM)
       const link = document.createElement('a')

@@ -30,6 +30,9 @@ name: Release
 # CI-Marketplace, so the check job prints what to change), Google Play production, App Store review, the Meta Horizon
 # Store upload and the public site (docs/operations/DEPLOY.md).
 #
+# The four jobs that sign pass `secrets: inherit`: without it a called workflow reads every secret as empty, its own
+# environment's included.
+#
 # While a release runs, merge nothing into main that changes .github/workflows: the workflow token cannot make a tag
 # on a commit whose workflow files differ from main's.
 on:
@@ -208,6 +211,7 @@ jobs:
     name: GitHub Release
     needs: [plan, verify, server-ci, subsystem-tests, desktop-build, mobile-build]
     uses: ./.github/workflows/native-release.yml
+    secrets: inherit
     permissions:
       contents: write
     with:
@@ -220,6 +224,7 @@ jobs:
     needs: [plan, verify, server-ci, subsystem-tests, desktop-build, mobile-build]
     if: needs.plan.outputs.android == 'true'
     uses: ./.github/workflows/android-release.yml
+    secrets: inherit
     with:
       sign: ${{ !inputs.dry_run }}
       upload: ${{ !inputs.dry_run }}
@@ -232,6 +237,7 @@ jobs:
     needs: [plan, verify, server-ci, subsystem-tests, desktop-build, mobile-build]
     if: needs.plan.outputs.ios == 'true'
     uses: ./.github/workflows/ios-release.yml
+    secrets: inherit
     with:
       sign: ${{ !inputs.dry_run }}
       upload: ${{ !inputs.dry_run }}
@@ -242,6 +248,7 @@ jobs:
     needs: [plan, verify, server-ci, subsystem-tests, desktop-build, mobile-build]
     if: inputs.quest
     uses: ./.github/workflows/quest-release.yml
+    secrets: inherit
     with:
       sign: ${{ !inputs.dry_run }}
       strict: ${{ !inputs.dry_run }}

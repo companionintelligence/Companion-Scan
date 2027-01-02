@@ -23,6 +23,8 @@
  * module reads no file and writes nothing: every tool is annotated read-only, and none can queue a job.
  */
 import { registerCompareVisits } from './compare_visits.ts'
+import { savedSightings } from '../scene_agent/saved_sightings.ts'
+import { agentRevisit, revisitIndex, walkKey } from '../scene_agent/revisit.ts'
 import { practiceForBrief } from './scene_practice.ts'
 import { sceneBrief, sceneBriefInput, sceneBriefOutput, tourForBrief } from './scene_brief.ts'
 import { registerFitTools } from './surface_fit.ts'
@@ -390,6 +392,30 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
 
   if (!factsOnly && options.scoped && source.hasSpatialGrant && source.observationsCurrent) {
     registerFitTools(server, source, { answer, refusal, resolvePlace, READ_ONLY })
+
+    // A pasted checkpoint is just a search term. Its holder still needs a live
+    // spatial grant for this exact Place. It never resolves a private task list.
+    server.registerTool('resume_check', {
+      title: 'Review a saved object across visits',
+      description: 'Use a checkpoint explicitly copied from Scan and the exact Place key. Pass the supplied walks unchanged when present. Compare its dated sighting with a later aligned walk. Never infer a completed task or current whereabouts.',
+      inputSchema: z.strictObject({
+        place: z.string().min(1).max(160), checkpoint: z.string().regex(/^[a-f0-9]{32}$/),
+        walks: z.array(z.string().regex(/^[a-f0-9]{32}$/)).min(1).max(64).optional(),
+      }),
+      annotations: { title: 'Review a saved object across visits', ...READ_ONLY },
+    }, async ({ place, checkpoint, walks }) => {
+      const world = (await source.places()).find(w => w.shareSlug === place)
+      const unavailable = () => refusal('Reopen this sighting and check the spatial grant for the exact Place.')
+      if (!world || !source.hasSpatialGrant?.(world)) return unavailable()
+      const filter = walks && new Set(walks)
+      if (filter && filter.size !== walks!.length) return unavailable()
+      const inputs = await source.scans(filter ? { ...world, scans: world.scans.filter(s => filter.has(walkKey(world, s.scanId))) } : world)
+      if (filter && (inputs.length !== filter.size || inputs.some(r => !filter.has(walkKey(world, r.scan.scanId))) ||
+        new Set(inputs.map(r => r.scan.scanId)).size !== filter.size)) return unavailable()
+      const review = revisitIndex(world, savedSightings(world, inputs, await source.areas(world)))(checkpoint)
+      if (!review) return unavailable()
+      return observedAnswer(world, inputs, agentRevisit(review), true)
+    })
   }
 
   server.registerTool('scene_brief', {

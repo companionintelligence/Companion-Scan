@@ -122,6 +122,25 @@ class CeilingSeamTests(unittest.TestCase):
         self.origins[1] = self.origins[0]
         self.assertFalse(self.seams().size)
 
+    def test_tiled_faces_keep_lexicographic_order_across_worker_counts(self):
+        # Eight separated tiles with the same local tetrahedron. Feed the
+        # faces in reverse order and twice to check both sort and dedup.
+        block = np.tile(np.array([[.01, .01, .01], [.01, .01, .04],
+                                  [.01, .04, .01], [.04, .01, .01]]), (256, 1))
+        offsets = np.arange(8) * len(block)
+        cloud = np.vstack([block + [.36 * i, 0, 0] for i in range(8)])
+        local = np.array([[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]])
+        expected = np.vstack([local + i for i in offsets])
+        with patch.object(ceiling, 'Delaunay') as build:
+            build.return_value.simplices = np.array([[3, 2, 1, 0], [0, 1, 2, 3]])
+            for workers in (1, 4):
+                with patch.object(ceiling.detail, 'RAY_THREADS', workers):
+                    np.testing.assert_array_equal(ceiling.candidates(cloud), expected)
+            # A duplicate-heavy proposal must still exhaust the original
+            # pre-deduplication face budget even with parallel tiles.
+            build.return_value.simplices = np.tile([0, 1, 2, 3], (10241, 1))
+            self.assertFalse(ceiling.candidates(cloud).size)
+
     def test_center_visibility_alone_cannot_override_a_conflicting_edge(self):
         # Give the camera enough magnification to distinguish a midpoint
         # from the centre of a small measured triangle.

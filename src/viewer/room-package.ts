@@ -1,5 +1,6 @@
 /** Local-only export from a saved walk. Rebuild the files from a whitelist,
  * never copy sidecars, image URLs, model paths, GPS or unreviewed detections. */
+import { cutDoor, type DoorReview } from './room-door.ts'
 import { Document, WebIO } from '@gltf-transform/core'
 import { KHRMaterialsUnlit } from '@gltf-transform/extensions'
 import { strToU8, zipSync } from 'fflate'
@@ -69,7 +70,7 @@ export function cameraMap(frames: Camera[], epoch: number) {
 }
 
 type Views = ReturnType<typeof cameraMap>
-export function cameraDiagram(shell: Shell, cameras: Views) {
+export function cameraDiagram(shell: Shell, cameras: Views, edge?: number) {
   const line = shell.polygon.map((p) => [p.x, p.y])
   const path = cameras.map(({ cameraToRoom: m }) => [m[12], m[14]])
   const bounds = [...path, ...line]
@@ -79,12 +80,23 @@ export function cameraDiagram(shell: Shell, cameras: Views) {
     z = Math.min(...zs)
   const s = 700 / Math.max(Math.max(...xs) - x, Math.max(...zs) - z)
   const xy = ([u, v]: number[]) => [(u - x) * s + 50, (v - z) * s + 50].map(Math.round).join(',')
+  const selected = edge === undefined ? [] : [line[edge], line[(edge + 1) % line.length]]
+  const highlight = selected.length
+    ? `<polyline points="${selected.map(xy).join(' ')}" fill="none" stroke="#ffb75b" stroke-width="10"/>` +
+      selected
+        .map(
+          (p, i) =>
+            `<g transform="translate(${xy(p)})"><circle r="31" fill="#ffb75b"/><text y="14" text-anchor="middle" font-family="sans-serif" font-size="40">${i ? 'B' : 'A'}</text></g>`,
+        )
+        .join('')
+    : ''
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" role="img">
 <title>Tracked views from above. X right, Z down. Green marks the first camera.</title>
 <rect width="800" height="800" fill="#061820"/>
 <polygon points="${line.map(xy).join(' ')}" fill="#103240" stroke="#7dabb4" stroke-width="3"/>
 <polyline points="${path.map(xy).join(' ')}" fill="none" stroke="#89d6ff" stroke-width="3"/>
 ${cameras.map(({ cameraToRoom: m, index }, i) => `<g transform="translate(${xy(path[i])})"><title>Photo ${index + 1}</title><path d="M0 0l${-m[8] * 20} ${-m[10] * 20}" stroke="#fff" stroke-width="2"/><circle r="${i ? 3 : 7}" fill="${i ? '#89d6ff' : '#91f0d5'}"/></g>`).join('')}
+${highlight}
 </svg>`
 }
 
@@ -328,10 +340,16 @@ async function glb(name: string, xyz: Float32Array, texture?: Geometry) {
     buffer = doc.createBuffer()
   const prim = doc
     .createPrimitive()
-    .setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(exportArray(xyz)).setBuffer(buffer))
+    .setAttribute(
+      'POSITION',
+      doc.createAccessor().setType('VEC3').setArray(exportArray(xyz)).setBuffer(buffer),
+    )
   const mat = doc.createMaterial().setDoubleSided(true).setMetallicFactor(0)
   if (texture) {
-    prim.setAttribute('TEXCOORD_0', doc.createAccessor().setType('VEC2').setArray(exportArray(texture.uv)).setBuffer(buffer))
+    prim.setAttribute(
+      'TEXCOORD_0',
+      doc.createAccessor().setType('VEC2').setArray(exportArray(texture.uv)).setBuffer(buffer),
+    )
     const image = doc.createTexture().setImage(texture.image).setMimeType('image/jpeg')
     mat
       .setBaseColorTexture(image)
@@ -350,7 +368,7 @@ export async function buildPackage(
   options: {
     cutHeightM: number
     splat?: PackageSplat
-    simulation?: { reviewed: true; bodies: BodyReview[] }
+    simulation?: { reviewed: true; bodies: BodyReview[]; door?: DoorReview }
     maxBytes?: number
   },
 ) {
@@ -361,6 +379,10 @@ export async function buildPackage(
     throw Error('Choose a cut below the ceiling.')
   if (simulation && simulation.reviewed !== true) throw Error('Confirm the collision proxy before exporting.')
   const bodies = checkBodies(shell, model.anchors, simulation?.bodies ?? [])
+  if (simulation?.door && model.scale !== 'metric')
+    throw Error('A measured scale is required to open a doorway.')
+  const opening = simulation?.door ? cutDoor(shell, bodies, simulation.door) : undefined
+  const collision = opening?.shell ?? shell
   const files: Record<string, Uint8Array> = {}
   const maxBytes = Math.min(options.maxBytes ?? 160 * 1024 ** 2, 160 * 1024 ** 2)
   let total = 0
@@ -382,7 +404,7 @@ export async function buildPackage(
   add('room.glb', await glb('Room', mesh.xyz, mesh))
   const cut = cutMesh(mesh, shell.floor + cutHeightM)
   add('cutaway.glb', await glb('Cutaway', cut.xyz, cut))
-  add('collision.glb', await glb('Collision', shell.xyz))
+  add('collision.glb', await glb('Collision', collision.xyz))
   const objects = []
   for (const [i, b] of bodies.entries()) {
     const crop = cropMesh(mesh, b)
@@ -400,7 +422,7 @@ export async function buildPackage(
       triangles: crop.xyz.length / 9,
     })
   }
-  if (simulation) add('simulation.usda', strToU8(stageUsd(shell, bodies)))
+  if (simulation) add('simulation.usda', strToU8(stageUsd(collision, bodies, opening?.replay)))
   const manifest = {
     version: 1,
     frame: 'capture',
@@ -415,13 +437,17 @@ export async function buildPackage(
     coverage: { photographed: model.texture, estimated: model.estimated, missing: model.missing },
     gaussianCount: splat?.info.gaussianCount ?? 0,
     objects,
-    collision:
-      'Single enclosed shell from the floor contour and ceiling. Doors are closed. No stairs or furniture inferred.',
-    simulation: simulation
-      ? bodies.length
-        ? 'Reviewed box proxies and static shell. Object GLBs are visible crops in room coordinates and share the full room atlas.'
-        : 'Reviewed static shell only.'
-      : 'Omitted',
+    ...(opening ? { doorReplay: opening.replay } : {}),
+    collision: opening
+      ? 'One reviewed doorway in the static shell. Inward kinematic leaf in the USD scene only. The textured scan stays unchanged.'
+      : 'Single enclosed shell from the floor contour and ceiling. Doors are closed. No stairs or furniture inferred.',
+    simulation: opening
+      ? 'Reviewed proposal. The inward leaf stops at predicted contact with wall segments or selected body bounds. Actual dynamics may differ.'
+      : simulation
+        ? bodies.length
+          ? 'Reviewed box proxies and static shell. Object GLBs are visible crops in room coordinates and share the full room atlas.'
+          : 'Reviewed static shell only.'
+        : 'Omitted',
     files: Object.fromEntries(Object.entries(files).map(([k, v]) => [k, v.length])),
   }
   add('manifest.json', json(manifest))

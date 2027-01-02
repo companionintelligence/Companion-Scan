@@ -94,6 +94,7 @@ function editor(held: Record<string, ScanSplatLayer>, ask: () => Promise<ScanSpl
     formatFinishStats,
     formatPhotoCheck,
     drawPhotoCheck,
+    readOtherBuild: async () => null,
     formatSplatReadyStatus,
     formatSplatRefusal,
     isSplatRefused,

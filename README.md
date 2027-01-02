@@ -23,6 +23,12 @@ Open a **Place**, scan a room and check the things the scanner found. Ask Compan
 
 <p align="center"><a href="docs/images/screens/current/README.md"><img src="docs/images/screens/current/evidence.png" width="840" alt="Companion Scan Editor with the Living room selected, tagged furniture in the 3D view and a desk and lamp cited in Ask Companion"></a></p>
 
+### What one walk gives you
+
+1. **A map of your home.** Each saved room is drawn as a floor plan with its walls, doors, windows and larger furniture, where the phone measured them. On an iPhone or iPad with LiDAR, Apple's RoomPlan adds them as the [last step](docs/targets/ios.md).
+2. **A 3D model, then a photo-real one.** After a walk with eight or more photos for 3D, a server with the [tools installed](#splat-training-backends) builds both by itself, once nobody has scanned for five minutes. It first [corrects where each photo was taken](docs/pipelines/pose-refine.md). [What runs, and how to turn it off](docs/operations/SCAN_COMPUTE.md)
+3. **Something your AI can read.** After the first saved scan, one yes sends the Place's scans and floor plan to [Companion Memory](docs/operations/PRIVACY.md), so you can ask about your home. Nothing goes there unless you ask for it.
+
 | To get started | Open |
 | --- | --- |
 | Try it without a headset | [Local setup](#quick-setup) · [Simulation](docs/SIMULATION.md) · [Screens by device](docs/product/DEVICE_PARITY.md) · [Editor tour](docs/images/screens/editor/README.md) |
@@ -33,7 +39,7 @@ Open a **Place**, scan a room and check the things the scanner found. Ask Compan
 | Ask about saved visits | [Connect ChatGPT to Companion Scan Library](docs/operations/SCAN_LIBRARY.md) · [Compare a kitchen, office, garden or café](docs/operations/SCAN_LIBRARY.md#try-a-real-question) · [Check the answer](docs/testing/SCAN_LIBRARY.md) |
 | Limit what an assistant can read | [One Place for Claude Code, Hermes, OpenClaw or OpenCode](docs/operations/AGENT_MCP.md#connect-a-private-place) · [Object types only in ChatGPT](docs/operations/CHATGPT_BRIDGE.md) · [Selected walks and photos](docs/operations/SCAN_EVIDENCE.md) |
 | Test a device | [Capture and recovery checklist](docs/testing/SCAN_CONTROLS.md) · [Ask and camera evidence](docs/testing/ASK_SPATIAL_REHEARSAL.md) · [Record a result](docs/change-evidence.md) |
-| Test the next release | [0.2.10 build 44](docs/release/README.md) · [Location during a walk](docs/release/location-behavior.md) · [Load tests](docs/release/device-load.md) · [Campaign and short films](docs/release/marketing.md) |
+| Test the next release | [0.2.11 build 45](docs/release/README.md) · [Location during a walk](docs/release/location-behavior.md) · [Load tests](docs/release/device-load.md) · [Campaign and short films](docs/release/marketing.md) |
 | Plan a change | [Product model](docs/product/PLACE_SCAN_DESIGN.md) · [Architecture](docs/architecture.md) · [Release gates](docs/roadmap.md#release-gates) |
 
 
@@ -41,7 +47,7 @@ Open a **Place**, scan a room and check the things the scanner found. Ask Compan
 
 ## Builds
 
-**Candidate 0.2.10** uses build 44 for iPhone, Android, WebXR and Quest. The [release guide](docs/release/README.md) separates store packages from compatibility builds and lists the checks needed for each. For a quick checkout check, run `node scripts/release/rehearse.mjs --check` using [.node-version](.node-version). [Version tests](tests/unit/node/native_release.test.ts) · [Release checks](tests/unit/node/release_rehearsal.test.ts)
+**Candidate 0.2.11** uses build 45 for iPhone, Android, WebXR and Quest. [0.2.10](https://github.com/companionintelligence/Companion-Scan/releases/tag/v0.2.10) is out as a GitHub pre-release for desktop and Android. The [release guide](docs/release/README.md) separates store packages from compatibility builds and lists the checks needed for each. For a quick checkout check, run `node scripts/release/rehearse.mjs --check` using [.node-version](.node-version). [Version tests](tests/unit/node/native_release.test.ts) · [Release checks](tests/unit/node/release_rehearsal.test.ts)
 
 The iPhone app and the Android ARCore app are named **Companion Scan**, as the app's own help says. Every other
 build is named **Scan** plus what sets it apart from the other builds on the same device, and the desktop app is

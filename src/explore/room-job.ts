@@ -85,6 +85,12 @@ export function roomStatus(job: RoomJob | undefined, model: string) {
   const file = roomArtifact(job, model)
   if (!file) return 'Could not verify the room file. Check processing in the editor.'
   const note = file.metadata?.fieldNote
+  if (file.metadata?.depthFallback === 'checkpoint')
+    return file.metadata.checkpointStage === 'detail'
+      ? 'Detailed preview. Refinement timed out. Rebuild to finish the remaining surfaces.'
+      : 'Preview only. Depth refinement timed out. Rebuild for the full mesh.'
+  if (file.metadata?.depthFallback === 'samples')
+    return 'Preview only. Depth fusion was unavailable. Review depth coverage and worker availability before rebuilding.'
   if (file.metadata?.mapAnything === 'unavailable')
     return 'Room saved. No photo estimate. Check the worker and capture three overlapping, calibrated views.'
   return typeof note === 'string' ? note : ''
@@ -104,7 +110,8 @@ export function roomDownloads(primary: string, scanId: string, jobs: RoomJob[]):
     .filter((j) => j.scanId === scanId && j.status === 'completed' && j.outcome !== 'skipped')
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
   const room = completed.find((j) => j.type === 'room-reconstruct' && roomArtifact(j, primary + '/room.glb'))
-  const train = completed.find((j) => j.type === 'splat-train')
+  // A build that did worse than the one there was has no file of its own: the splat is still an earlier job's.
+  const train = completed.find((j) => j.type === 'splat-train' && j.artifacts?.some((file) => file.type === 'splat-ply'))
   const finish = completed.find((j) => j.type === 'splat-finish')
   const base = primary.slice(0, -4)
   const downloads: RoomDownload[] = []

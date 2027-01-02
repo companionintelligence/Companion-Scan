@@ -41,6 +41,8 @@ def first_pass(room):
 
 def verify(out, count):
     summary = json.loads((out / 'summary.json').read_bytes())
+    if summary.get('depthFallback'):
+        raise ValueError(f'{out.name}: incomplete depth refinement. Retained a preview, not a finished room')
     fused = summary.get('fusedDepth')
     if (not fused or fused['frames'] != count or not 20 <= fused['triangles'] <= 500000
             or fused.get('voxelM') not in (.032, .04) or fused.get('truncationM') != .14):
