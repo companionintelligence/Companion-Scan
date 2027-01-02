@@ -527,3 +527,42 @@ class ClearanceTests(unittest.TestCase):
                 result = clearance._inset_edges([(None, [])], surface, 0, mask, None, [], origins)
                 self.assertIs(result, surface)
                 backed.assert_not_called()
+
+    def test_subpixel_fallback_needs_midpoint_direction_and_joint_capture_guard(self):
+        # The short strip covers ambiguous foreground samples. Only one
+        # wider strip is clear at its centre and on the occupied side of
+        # the new rim. Check all guards again on that exact geometry.
+        vertices = np.vstack([self.face * d for d in (1, 2, 3, 4)])
+        indices = np.arange(len(vertices), dtype='u4').reshape(-1, 3)
+        original = vertices, indices
+        mask = np.array([[True, False, False]] * 3)
+        origins = np.array([[x, 0., 0.] for x in (0., .02, .04)])
+        observations = [self.view(1., p[0]) for p in origins]
+        # For each parent, select the edge from vertex 2 to vertex 0.
+        tip, ends = vertices[indices[:3, 1]], vertices[indices[:3, [2, 0]]]
+        small = ends + (tip[:, None] - ends) / 8
+        large = ends + (tip[:, None] - ends) / 4
+
+        for veto in (False, True):
+            evidence = [
+                np.array([True, False] * 3),
+                np.ones(12, bool),
+                np.array([True, False, False]),
+                np.array([True, True]),
+                np.array([True, False]),
+            ]
+            with patch.object(clearance, '_rim_evidence', side_effect=evidence) as rim, \
+                    patch.object(clearance, '_backed_corners', return_value=np.ones(2, bool)), \
+                    patch.object(parallax, 'supported_faces', return_value=np.ones(2, bool)), \
+                    patch.object(clearance, 'required_by_capture', return_value=np.array([False, veto])) as check:
+                v, f = clearance._inset_edges([(None, [])], original, 0, mask, None, observations, origins)
+            np.testing.assert_allclose(rim.call_args_list[3].args[0], small[1:].mean(1))
+            np.testing.assert_allclose(rim.call_args.args[0], large[1:].mean(1))
+            self.assertTrue(rim.call_args.kwargs['directional'])
+            check.assert_called_once()
+            trial = check.call_args.args[3]
+            np.testing.assert_allclose(trial[:, 1:], [small[0], large[1]])
+            np.testing.assert_array_equal(check.call_args.args[2], indices[2:])
+            np.testing.assert_allclose(v[f[0, 1:]], small[0])
+            np.testing.assert_allclose(v[f[1, 1:]], vertices[indices[1, 1:]] if veto else large[1])
+            np.testing.assert_array_equal(f[2:], indices[2:])

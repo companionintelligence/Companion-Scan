@@ -42,3 +42,12 @@
 .page-viewer #surface-fit .fit-design input::file-selector-button { height: 44px; padding-inline: 12px; }
 .page-viewer #surface-fit .fit-guide .ci-input { min-height: 44px; min-width: 0; width: 100%; }
 .page-viewer #surface-fit .fit-guide + .fit-guide { border-top: 0; padding-top: 0; }
+.page-viewer #surface-fit .fit-guide .ed-say:empty { display: none; }
+.page-viewer #surface-fit .fit-history[hidden],
+.page-viewer #surface-fit .fit-history button[hidden] { display: none; }
+.page-viewer #surface-fit .fit-changes {
+  color: var(--primary);
+  font-variant-numeric: tabular-nums;
+  max-height: 5em;
+  overflow-y: auto;
+}

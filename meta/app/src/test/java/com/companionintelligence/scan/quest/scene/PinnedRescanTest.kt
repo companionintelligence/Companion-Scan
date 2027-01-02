@@ -20,6 +20,62 @@ class PinnedRescanTest {
                     items: List<SceneAnchor> = boxes, planes: List<RoomPlane> = listOf(wall)) =
         guide.answer(requireNotNull(rescanCommand(text)), 100L, epoch, head, id, items, planes).text
 
+    @Test fun wristGuidanceRequiresThePinnedBoxAndResumesTheSweepAfterTheReceipt() {
+        fun cue(now: Long, pose: RigidPose?, items: List<SceneAnchor> = boxes) =
+            guide.liveCue(now, 4, pose, items, listOf(wall))
+        assertNull(cue(105, start))
+        ask("Rescan this cabinet")
+        assertTrue(cue(110, start)!!.contains("sideways"))
+        assertTrue(cue(120, null)!!.contains("tracking"))
+        assertTrue(cue(130, side, boxes.drop(1))!!.contains("back into view"))
+        assertTrue(cue(140, side)!!.contains("steady"))
+        guide.accept(160, 4, side, lens)
+        assertTrue(cue(170, side)!!.contains("Depth unverified"))
+        assertNull(cue(5_000_000_000L, side))
+        assertTrue(ask("Did you get it?").contains("Photo saved"))
+    }
+
+    @Test fun sideHintFollowsTheUserAndNeverConfirmsFromTheCueItself() {
+        ask("Rescan this cabinet")
+        fun cue(x: Double) = guide.liveCue(110, 4, RigidPose(Vec3.X * x, Quat.IDENTITY), boxes, listOf(wall))!!
+        assertTrue(cue(.0).contains("right"))
+        assertTrue(cue(-.04).contains("left"))
+        assertTrue(cue(-.35).contains("steady"))
+        assertFalse(ask("Did you get it?").contains("Photo saved"))
+        guide.accept(200L, 4, RigidPose(Vec3.X * -.35, Quat.IDENTITY), lens)
+        assertTrue(ask("Did you get it?").contains("unverified"))
+    }
+
+    @Test fun sideHintRespectsMappedObstructionsOnEitherSide() {
+        fun divider(id: Long, x: Double) = RoomPlane(id, "Wall", listOf(
+            Vec3(x, -1.0, -.5), Vec3(x, 1.0, -.5), Vec3(x, 1.0, .5), Vec3(x, -1.0, .5)))
+        val rightBlocked = listOf(wall, divider(-2, .09))
+        ask("Rescan this cabinet", planes = rightBlocked)
+        assertTrue(guide.liveCue(110, 4, start, boxes, rightBlocked)!!.contains("left"))
+        val both = rightBlocked + divider(-3, -.09)
+        ask("Rescan this cabinet", planes = both)
+        assertTrue(guide.liveCue(110, 4, start, boxes, both)!!.contains("No clear side"))
+        assertFalse(ask("Did you get it?", planes = both).contains("Photo saved"))
+    }
+
+    @Test fun distantBoxesDoNotReverseTheCueBeforeFiveDegrees() {
+        val far = listOf(box.copy(center = Vec3.Z * 8.0))
+        ask("Rescan this cabinet", items = far, planes = emptyList())
+        fun cue(x: Double) = guide.liveCue(110, 4, RigidPose(Vec3.X * x, Quat.IDENTITY), far, emptyList())!!
+        assertTrue(cue(.55).contains("right"))
+        assertTrue(cue(.75).contains("steady"))
+        assertFalse(ask("Did you get it?", items = far, planes = emptyList()).contains("Photo saved"))
+    }
+
+    @Test fun wristDropsThePinIfTheMapOrTrackingSegmentChanges() {
+        ask("Rescan this wall", -1)
+        assertTrue(guide.liveCue(110, 4, side, boxes, emptyList())!!.contains("changed"))
+        assertFalse(guide.active)
+        ask("Rescan this cabinet")
+        assertTrue(guide.liveCue(120, 5, side, boxes, listOf(wall))!!.contains("changed"))
+        assertFalse(guide.active)
+    }
+
     @Test fun onlyExplicitRescanTurnsStayLocal() {
         for (text in listOf("Rescan selected", "Rescan this one", "Did you get it?", "Stop guiding!",
                             "Rescan status", "Cancel rescan", "Rescan this wall")) assertNotNull(rescanCommand(text))

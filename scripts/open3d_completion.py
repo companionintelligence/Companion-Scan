@@ -210,10 +210,16 @@ def _finish_edges(groups, trimmed, alternate, stitched, checks, start, max_faces
     if refined is stitched or not _valid_groups(
             groups, stitched, refined, preserve_samples=True, saved_before=checks, save_after=accepted):
         return stitched
-    candidate = trim_corners(groups, refined, start, witnessed, max_faces, support, observations)
+    fallback = []
+    candidate = trim_corners(groups, refined, start, witnessed, max_faces, support, observations,
+                             fallback=fallback)
     if candidate is not refined and _valid_groups(
             groups, refined, candidate, preserve_samples=True, saved_before=accepted):
         return candidate
+    if fallback:
+        original = fallback[0]()
+        if _valid_groups(groups, refined, original, preserve_samples=True, saved_before=accepted):
+            return original
     return refined
 
 

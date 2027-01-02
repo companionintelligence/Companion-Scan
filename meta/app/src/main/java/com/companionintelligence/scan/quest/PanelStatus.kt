@@ -67,6 +67,7 @@ internal data class PanelInputs(
     /** One protected guest walk. Signed-in grants keep the existing disclosure and version. */
     val guestRecovery: Boolean = false,
     val mode: WalkMode = WalkMode.SERVER,
+    val pinnedCue: String? = null,
 )
 
 /**
@@ -150,7 +151,7 @@ internal object PanelStatus {
             warning = c.warnings.firstOrNull(),
             scanGuide = when {
                 !c.capturing || c.cameraError || withdrawing -> null
-                else -> c.sweep.nextView(c.angles)
+                else -> i.pinnedCue ?: c.sweep.nextView(c.angles)
             },
             scanning = c.capturing,
             saving = saving,

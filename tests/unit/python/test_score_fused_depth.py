@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import runpy
+import tempfile
 import unittest
 
 try:
@@ -77,6 +78,21 @@ class HorizontalCoverageTests(unittest.TestCase):
     def setUp(self):
         self.compare = runpy.run_path(str(Path(__file__).resolve().parents[2] /
                                         'support/compare-fused-rays.py'))['compare']
+
+    def test_glb_only_scoring_rejects_previews_before_using_any_triangles(self):
+        compare = runpy.run_path(str(Path(__file__).resolve().parents[2] /
+                                     'support/compare-fused-rays.py'))
+        with tempfile.TemporaryDirectory() as root:
+            model = Path(root) / 'room.glb'
+            for kind in ('checkpoint', 'samples'):
+                chunk = json.dumps({'extras': {'roomReconstruction': {'depthFallback': kind}}}).encode()
+                chunk += b' ' * (-len(chunk) % 4)
+                model.write_bytes(b'glTF' + (2).to_bytes(4, 'little') + (20+len(chunk)).to_bytes(4, 'little') +
+                                  len(chunk).to_bytes(4, 'little') + b'JSON' + chunk)
+                with self.assertRaisesRegex(ValueError, 'Cannot score a preview'):
+                    scorer['layers'](model)
+                with self.assertRaisesRegex(ValueError, 'Cannot score a preview'):
+                    compare['scene'](Path(root))
 
     def test_equal_totals_cannot_hide_lost_hits_or_error_swaps(self):
         old = np.array([1., np.inf, 1.5, 1.])

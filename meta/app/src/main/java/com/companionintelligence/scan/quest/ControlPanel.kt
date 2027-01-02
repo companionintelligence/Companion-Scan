@@ -122,6 +122,7 @@ class ControlPanel(
         fun hasPinnedRescan() = false
         fun onCancelCompanion() {}
         fun onClearCompanion() {}
+        fun onClearChatForWristGuide() = onClearCompanion()
         fun onPrepareReadback() {}
         fun onReadCompanion(answer: String, started: () -> Unit, done: (Boolean) -> Unit) = done(false)
         fun onStopReading() {}
@@ -649,7 +650,7 @@ class ControlPanel(
 
     fun render(s: Snapshot) {
         val previous = last?.scene
-        if (onAskPath() && (s.scene.sessionId != previous?.sessionId ||
+        if ((onAskPath() || actions.hasPinnedRescan()) && (s.scene.sessionId != previous?.sessionId ||
                 s.models.accountEpoch != last?.models?.accountEpoch ||
                 s.scene.askEpoch != previous.askEpoch ||
                 last?.scanning == true && !s.scanning || previous?.canAsk == true && !s.scene.canAsk)) {
@@ -914,7 +915,7 @@ class ControlPanel(
     }
 
     /** Shows page [p]. Another page puts an armed Withdraw back. */
-    internal fun show(p: Page) {
+    internal fun show(p: Page, wristGuide: Boolean = false) {
         if (p != page) {
             shortcutPrompt = null
             if (p == Page.CONTROLS) controlsReturn = if (page == Page.MAIN) Page.MAIN else Page.SETTINGS
@@ -922,7 +923,8 @@ class ControlPanel(
         }
         contact.reset()
         disarm()
-        if (onAskPath() && p != Page.COMPANION && p != Page.MODELS) companionPage?.reset()
+        if (onAskPath() && p != Page.COMPANION && p != Page.MODELS)
+            companionPage?.reset(keepPin = wristGuide && page == Page.COMPANION && p == Page.MAIN && actions.hasPinnedRescan())
         if (page == Page.SCENE && p != page) scenePage?.reset()
         if (page == Page.EDIT && p != page) editPage?.reset()
         if (page == Page.GUEST && p != page) guestPage?.erase()
@@ -1256,7 +1258,9 @@ class ControlPanel(
         private val voice = ui.button("Dictate", PanelIcon.RECORD) { speak() }
         private val send = ui.button("Send", PanelIcon.UPLOAD, ButtonFill.PRIMARY) { submit() }
         private val count = ui.button("Count tag", PanelIcon.KEYFRAMES) { countTag() }
-        private val inspect = ui.button("Scene", PanelIcon.SHOW) { inspectLive() }
+        private val inspect = ui.button("Scene", PanelIcon.SHOW) {
+            if (actions.hasPinnedRescan() && find == null) show(Page.MAIN, wristGuide = true) else inspectLive()
+        }
         private val guide = ui.button("Guide", PanelIcon.CAMERA) {
             stopReading()
             if (actions.hasPinnedRescan()) result(actions.onLocalRescan("Stop guiding").text, localRescan = true)
@@ -1338,11 +1342,11 @@ class ControlPanel(
             localFind = kind != null
         }
 
-        fun reset() {
+        fun reset(keepPin: Boolean = false) {
             revision++
             if (listening) actions.onCancelVoice()
             if (waiting) actions.onCancelCompanion()
-            actions.onClearCompanion()
+            if (keepPin) actions.onClearChatForWristGuide() else actions.onClearCompanion()
             listening = false
             waiting = false
             result("")
@@ -1531,9 +1535,10 @@ class ControlPanel(
             val uncertain = matches.count { it.uncertain }
             val needsView = uncertain > 0 || (matches.isEmpty() && (find != null || suggestedGuide)) ||
                 (!scene.canAsk && !hasTags)
-            inspect.isEnabled = find == null || (s.scanning && (!guiding || matches.isNotEmpty()))
-            inspect.set(find?.let { "Find $it" } ?: "Scene", PanelIcon.SHOW,
-                if (matches.isNotEmpty() && (!needsView || guiding)) ButtonFill.PRIMARY else ButtonFill.NORMAL)
+            val offerWrist = pinned && find == null
+            inspect.isEnabled = if (offerWrist) free && s.scanning else find == null || (s.scanning && (!guiding || matches.isNotEmpty()))
+            inspect.set(if (offerWrist) "Wrist guide" else find?.let { "Find $it" } ?: "Scene", PanelIcon.SHOW,
+                if (offerWrist || matches.isNotEmpty() && (!needsView || guiding)) ButtonFill.PRIMARY else ButtonFill.NORMAL)
             guide.isEnabled = free && s.scanning
             guide.set(when {
                 pinned -> "Stop guide"
@@ -1541,12 +1546,12 @@ class ControlPanel(
                 suggestedGuide -> "Guide rescan"
                 else -> "Guide"
             }, if (guiding) PanelIcon.BACK else PanelIcon.CAMERA,
-                if (needsView && !guiding) ButtonFill.PRIMARY else ButtonFill.NORMAL)
+                if (!pinned && needsView && !guiding) ButtonFill.PRIMARY else ButtonFill.NORMAL)
             set(hint, when {
                 listening && !micReady -> "Preparing offline dictation… Tap Cancel mic to stop."
                 listening -> "Listening on this headset… Tap Cancel mic to stop."
                 local -> "Ask locally keeps this request on the headset."
-                pinned && draft.text.isBlank() && !reading -> "Check view gives directions. Retry pin asks for another photo of the same target."
+                offerWrist && draft.text.isBlank() && !reading -> "Wrist guide keeps the pin while you scan. Back clears it."
                 localRescanReply && !reading -> "This request stayed on the headset."
                 !scene.canAsk && s.scanning && !hasTags -> "Send unavailable. Guide works on this headset."
                 !scene.canAsk && s.scanning -> "Send unavailable. Count tag and Guide work on this headset."

@@ -20,6 +20,20 @@ The [input checks](../../tests/unit/node/fit_source.test.ts) require metric scal
 
 The [reader checks](../../tests/unit/node/surface_fit.test.ts) cover a 2 MiB limit, up to 4,096 triangles and geometry-only import. [Draft tests](../../tests/unit/node/fit_design_offset.test.ts) cover the single-group offset and export. The [browser replay](../../tests/mock-editor-surface-fit.spec.ts) checks that comparison stays local and the exported draft contains numeric geometry.
 
+## Make a connected room draft
+
+With one metric scan selected, open **Surface check**. When the walk includes one level floor with a simple closed perimeter and one level ceiling, choose **Create room draft** or ask Companion “Create a room draft” and choose **Review room draft**. The editor derives upright walls from the perimeter and fills openings. This is a design assumption. It cannot confirm wall thickness, openings, hidden structure or real clearances.
+
+1. Select a wall, floor or ceiling. Enter the **total** distance from its original position in whole millimetres, up to 1,000 mm in either direction. Positive moves a wall out, lowers the floor or raises the ceiling. Choose **Preview** to adjust the joined surfaces. **Discard offset** cancels a pending number and keeps the earlier previews.
+2. In Ask Companion, enter “Move wall 1 out by 5 cm” and select **Review offset**. It fills the form and waits for **Preview**. Ask “Move wall 1 out by 1 cm” next and the form will show **60 mm**. You can then move another wall or lower the ceiling. The first change stays in place.
+3. Ask “Verify my draft” or “Did that help?” to compare recorded points and sampled design area at the same tolerance. Open **Scene evidence** to check sample counts. If a target is available, choose **Inspect** to find it in the room. A worse fit can be intentional. Occlusion or clutter may explain a gap.
+4. Use **Undo** and **Redo** one step at a time, or ask “Undo draft change” and confirm. Up to 32 steps are available in this tab. Previewing a new change after undo clears the redo list. **Reset** restores all original surfaces and can be undone.
+5. Choose **Save OBJ** to download the current draft. A saved, eligible alignment enables Place coordinates for CADground. Otherwise use the scan frame. **Use room planes**, closing the check or changing walks discards the local draft and its history.
+
+These [local commands](../../tests/unit/node/design_command.test.ts) keep your geometry on this device. To [request a second opinion](draft-review.md), sign in and ask **“Ask Hub to review my draft”**. This shares rounded fit percentages, tolerance, the number of changed surfaces and the type of discrepancy with the Hub. The Hub can recommend a next check. **Show target** uses the current local comparison. Ordinary questions still use the configured assistant.
+
+The [browser replay](../../tests/mock-editor-surface-fit.spec.ts) checks confirmations, stale proposals, the Hub request and the unchanged saved scan. [History tests](../../tests/unit/node/draft_history.test.ts) cover undo, redo, branching, joined offsets and tolerance changes. [Joint tests](../../tests/unit/node/room_draft.test.ts) check seams on oblique and concave rooms and refuse crossing walls. Imported OBJ groups stay independent even if the file was once a connected draft.
+
 ## Guide a fresh view
 
 In a metric web camera or WebXR walk with registered depth, start the guide. The [patch tests](../../tests/unit/node/rescan_patches.test.ts) cover a coherent near-frontal discrepancy across nine cells, pending uploads and out-of-order acknowledgements. Follow the reticle to the same patch from a different angle when there is room to move. A fresh, focused 5 × 5 depth window must agree with the plane within 30 mm to verify that discrepancy. The [camera and XR replay](../../tests/mock-rescan-patches.spec.ts) keeps the issue open for a repeated angle or a second inconsistent observation. A saved editor target is historical. Start a new live check after relocalizing.
@@ -35,7 +49,11 @@ do
   node tests/support/simulator-fit-glb.mjs "$ROOMS" "$RGBD" "$FUSED" "$SCAN_FIT_ROOMS_DIR" "$room" || exit 1
 done
 node tests/support/simulator-fit-mcp.mjs "$SCAN_FIT_ROOMS_DIR"
-node_modules/.bin/playwright test --project=chromium-mock tests/mock-editor-surface-fit.spec.ts
+UI_OUTPUT="$(mktemp -d)"
+node_modules/.bin/playwright test --project=chromium-mock tests/mock-editor-surface-fit.spec.ts --output "$UI_OUTPUT"
+node tests/support/room-draft-replay.mjs "$SCAN_FIT_ROOMS_DIR"
+# Optional, using a trusted local build of CADground 0.5.0
+node tests/support/room-draft-replay.mjs "$SCAN_FIT_ROOMS_DIR" "$CADGROUND_PACKAGE" "$UI_OUTPUT"
 node_modules/.bin/playwright test --project=chromium-mock --project=webkit-rescan tests/mock-rescan-patches.spec.ts
 ```
 
@@ -48,3 +66,5 @@ Keep the camera path and registered depth files fixed across runs. Use the [per-
 ```sh
 "$SCAN_OPEN3D_PYTHON" tests/support/compare-fused-rays.py "$BEFORE" "$AFTER" "$RGBD" horizontal.json
 ```
+
+For an optional next-step suggestion, see [Review a room draft with Companion Hub](draft-review.md).
