@@ -137,7 +137,7 @@ The editor route is `/editor`, branded **Companion Scan Editor**.
 One row over the foot of the view: **Plan**, **Measure**, **Add a thing**, **Show** and **Recenter**. A strip over the
 row says what to click next while one is on.
 
-**Show** is the one place that decides what is drawn: 3D dots, the 3D model or photo-real, a switch for each thing over
+**Show** is the one place that decides what is drawn: outlines, 3D dots, a solid home, the 3D model or photo-real, a switch for each thing over
 them, which scans and the rarer layers under **More layers**. A switch that can't do anything here is disabled and says why.
 
 ### Left Panel

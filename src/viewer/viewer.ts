@@ -47,6 +47,9 @@ import { showScanResults } from './scan-results'
 import { mountSpaceViews, type SpaceSelection } from './space-views.ts'
 import { explorePath } from './space-media.ts'
 import { roomFloorOf, roomShapeOf, stoodSquare, type RoomFloor } from '../project/room-plan'
+import { saveFile } from '../shared/save-file'
+import { homeInput, solidHome, solidHomeText, type SolidHome } from './solid-home'
+import { releaseSolidHome, solidHomeFile, solidHomeGroup, thingsSeen } from './solid-home-view'
 import { convexHull, readFloorPlanFile, scanMapData, scanPlan, type PlanFileData } from './schematic-map'
 import { AddObjectTool, PHOTO_TAG_MAX_M, rayOnScanFloor, scanMeshAlong } from './add-object-tool'
 import { promptObjectLabel } from './object-prompt'
@@ -1360,10 +1363,13 @@ function initRenderer(): void {
   transformControls.addEventListener('dragging-changed', (event) => {
     isTransformDragging = !!(event as { value?: boolean }).value
     controls.enabled = !isTransformDragging
+    if (homeOn && !isTransformDragging) drawHomes()
   })
   transformControls.addEventListener('objectChange', () => {
     updateTransformReadout()
     updateWorldHud()
+    // A thing's stand-in in the solid home goes where the thing went, at the end of each step.
+    if (homeOn && !isTransformDragging) drawHomes()
   })
   // The editor moves things along the floor with arrows and a ring together (./floor-handles.ts).
   if (DESK_ON) {
@@ -1643,6 +1649,9 @@ function initWorldScene(): void {
   for (const label of homeLabels) label.el.remove()
   homeLabels = []
   if (DESK_ON && homePicked === null) document.getElementById('room-here')!.hidden = true
+  for (const { group } of solidHomes.values()) if (group) releaseSolidHome(group)
+  solidHomes.clear()
+  homeInstead = new Set()
   loadedScans.clear()
   scanItems.clear()
   // Loads queued for the Place being replaced must not run behind the new scene's loads.
@@ -5035,7 +5044,11 @@ async function loadModelDots(scan: ScanManifest): Promise<LingBotMapOverlay | nu
   overlay.pointsGroup.visible = lingbotShowPoints
   overlay.pathGroup.visible = lingbotShowPath
   standModelDots(scan.scanId)
-  applyLayerVisibility()
+  // Asked for over the solid home while they loaded, they take its place.
+  if (homeOn && lingbotShowPoints && overlay.manifest.status === 'ok') {
+    lookAsked = 'model'
+    drawLook('model')
+  } else applyLayerVisibility()
   return overlay
 }
 
@@ -5488,8 +5501,11 @@ function standSplat(scan: ScanManifest, layer: ScanSplatLayer | null): void {
   attachSparkRenderer(renderer, scene)
   root.add(layer!.loaded!.mesh)
   // What can be shown by itself changed with it. One asked for in the Splat tools while it loaded takes the outlines' place.
-  if (editor.mode === 'wireframe' && lookNow() === 'photoReal') drawLook('photoReal')
-  else applyLayerVisibility()
+  // So does one asked for over the solid home, which nothing else shows a splat with.
+  if ((editor.mode === 'wireframe' && lookNow() === 'photoReal') || (homeOn && trainedSplatShown(scan.scanId))) {
+    lookAsked = 'photoReal'
+    drawLook('photoReal')
+  } else applyLayerVisibility()
 }
 
 async function refreshSplatLayerPanel(scanId: string): Promise<void> {
@@ -7090,7 +7106,10 @@ async function ensureFloorPlanFiles(scanIds: string[]): Promise<void> {
     }
     if (gen === worldGen) floorPlanFiles.set(scanId, { plan, loading: false })
   }))
-  if (gen === worldGen) drawPlan()
+  if (gen !== worldGen) return
+  drawPlan()
+  drawHomes()
+  drawShow()
 }
 
 /** Turns Add a thing on or off. Measuring is turned off while it is on: both take the next click. */
@@ -7334,11 +7353,17 @@ async function renderObjectPicture(obj: THREE.Object3D): Promise<Blob | null> {
     applyLayerVisibility()
   }
   drawAs('solid')
+  // A solid home is drawn from a plan. The shot is of what was scanned, which the home stands in for.
+  const instead = homeInstead
+  if (instead.size > 0) {
+    homeInstead = new Set()
+    applyLayerVisibility()
+  }
   // The gizmo is not part of the object, the street map is not of the room, and nothing the editor draws for the objects
   // and the room is scanned. They are hidden for the shot only: the canvas is read in the same task as the render, before
   // it is shown.
   const roots = [...loadedScans.values()].filter((loaded) => loaded.loaded).map((loaded) => loaded.root)
-  const aside = [transformControls?.getHelper(), scene.getObjectByName('Map plane')].filter((node) => node !== undefined)
+  const aside = [transformControls?.getHelper(), scene.getObjectByName('Map plane'), ...[...solidHomes.values()].map(({ group }) => group ?? undefined)].filter((node) => node !== undefined)
   const hidden = [...aside, ...pictureHiddenNodes(roots)]
   const wasVisible = hidden.map((node) => node.visible)
   for (const node of hidden) node.visible = false
@@ -7351,6 +7376,10 @@ async function renderObjectPicture(obj: THREE.Object3D): Promise<Blob | null> {
   } finally {
     hidden.forEach((node, index) => { node.visible = wasVisible[index]! })
     drawAs(look)
+    if (instead.size > 0) {
+      homeInstead = instead
+      applyLayerVisibility()
+    }
   }
   if (!dataUrl) return null
   try {
@@ -8297,16 +8326,23 @@ function applyLayerVisibility(): void {
     const splatInstead = trainedSplatShown(scanId) && Boolean(scanSplatLayers.get(scanId)?.loaded)
     // Dots hide the outlines behind them. A scan with nothing to outline keeps its dots.
     const dots = editor.mode !== 'wireframe' || !hasOutlines(loaded)
+    // A solid home stands in for what a scan draws of the room, and the walk through it would cross its walls.
+    // A scan being lined up is what the person moves, so it is drawn unless the home is drawn on it.
+    const moving = doing?.kind === 'lineup' && doing.scanId === scanId && !solidHomes.get(scanId)?.group
+    const homeHides = homeInstead.has(scanId) && !moving
     for (const [type, nodes] of loaded.layerNodes) {
       for (const node of nodes) {
         const visible = scanRendered(loaded) && globalLayerVisible[type]
           && ((type !== 'points' && type !== 'depth') || !splatInstead)
           && (type !== 'points' || dots)
+          && !(homeHides && (type === 'points' || type === 'mesh' || type === 'floor' || type === 'cameraPath'))
         // A node hidden by a patch stays hidden whatever its layer says (F-20).
         node.visible = visible && node.userData['hidden'] !== true
       }
     }
   }
+  // Things, in Show, is the furniture of a solid home too.
+  for (const { group } of solidHomes.values()) for (const part of group?.children ?? []) if (part.userData['part'] === 'thing') part.visible = globalLayerVisible.labels
   if (liveState.frustum) liveState.frustum.visible = globalLayerVisible.cameraFrustums
   for (const layer of scanSplat4DLayers.values()) applySplat4DVisibility(layer)
   // Each scan layer follows its own row: raw LiDAR somebody asked for is drawn over the outlines too.
@@ -9317,7 +9353,12 @@ document.querySelectorAll<HTMLButtonElement>('[data-workflow]').forEach((button)
 })
 
 document.getElementById('lingbot-map-points-toggle')?.addEventListener('change', (e) => {
-  setLingBotPointsVisible((e.target as HTMLInputElement).checked)
+  const on = (e.target as HTMLInputElement).checked
+  setLingBotPointsVisible(on)
+  // The model's dots take the solid home's place, as a look picked in Show does.
+  if (!on || !homeOn || !shownScans().some((scan) => lingbotOverlays.get(scan.scanId)?.manifest.status === 'ok')) return
+  lookAsked = 'model'
+  drawLook('model')
 })
 document.getElementById('lingbot-map-path-toggle')?.addEventListener('change', (e) => {
   setLingBotPathVisible((e.target as HTMLInputElement).checked)
@@ -9330,6 +9371,7 @@ document.getElementById('splat-layer-toggle')?.addEventListener('change', (e) =>
   setScanSplatVisible(on)
   if (!on) photoRealAlone = false
   if (on && before !== 'photoReal') lookBeforeSplat = before
+  if (on && shownScans().some((scan) => scanSplatLayers.get(scan.scanId)?.loaded)) homeOn = false
   // A splat that is drawn is Show's Photo-real: the outlines or dots give way to it, and come back once it is hidden. A
   // splat that isn't there leaves the look alone.
   if (lookNow() === before) {
@@ -9627,14 +9669,112 @@ function slideTo(point: THREE.Vector3): void {
   controls.update()
 }
 
-/** Each room once, on the scan it stands on that has walls to draw. A scan in no room is drawn as it is. */
-function plannedScans(): PlanScan[] {
-  const ids = deskRooms().flatMap(({ room, scanIds }) => {
-    if (room.id === NO_ROOM_ID) return scanIds
+/**
+ * Each room once: the scan it stands on that has walls to draw, the ones that show where it is and all it has. A scan in no
+ * room is drawn as it is.
+ */
+function plannedRooms(): Array<{ id: string; on: readonly string[]; scanIds: readonly string[] }> {
+  return deskRooms().flatMap(({ room, scanIds }) => {
+    if (room.id === NO_ROOM_ID) return scanIds.map((id) => ({ id, on: [id], scanIds: [id] }))
     const on = roomStandsOn(scanIds)
-    return [on.find((id) => planOf(id).plan.walls.length > 0) ?? on[0]!]
+    return [{ id: on.find((id) => planOf(id).plan.walls.length > 0) ?? on[0]!, on, scanIds }]
   })
-  return ids.map(planOf)
+}
+
+const plannedScans = (): PlanScan[] => plannedRooms().map(({ id }) => planOf(id))
+
+// ─── The solid home (./solid-home.ts) ────────────────────────────────────────
+
+/** Show has the rooms as a solid home. */
+let homeOn = false
+/** Each room's, by the scan it stands on. `of` is what it was worked out from and `group` is there while it is drawn. */
+const solidHomes = new Map<string, { of: string; plan: PlanFileData | null; home: SolidHome | null; nodes: Map<string, THREE.Object3D>; group: THREE.Group | null }>()
+/** The ground grid's depth under the floor of a solid home: clear of its slab. */
+const UNDER_HOME_M = 0.15
+/** The scans a solid home stands in for. */
+let homeInstead: ReadonlySet<string> = new Set()
+
+/** A scan's things, each at the node a pick names, without the hidden ones and what the second passes drew (inventoryItems). */
+function thingNodes(root: THREE.Object3D): THREE.Object3D[] {
+  const nodes = objectNodesOf(root)
+  const own = nodes.filter((node) => !inOverlay(node))
+  return (own.length > 0 ? own : nodes).filter((node) => !objectHidden(node))
+}
+
+/** The solid home of a room that stands on scan `id`, worked out again when its plan, its walls or its things changed. */
+function solidHomeOf(id: string, on: readonly string[]): SolidHome | null {
+  const { root } = loadedScans.get(id)!
+  const file = floorPlanFiles.get(id)
+  const found = on.flatMap((other) => thingsSeen(thingNodes(loadedScans.get(other)!.root), root))
+  // To a tenth of a millimetre: a room that is moved changes the last digits of where its things are in it.
+  const of = JSON.stringify([root.uuid, file?.loading ?? null, found.map(({ thing }) => thing)], (_, value) => (typeof value === 'number' ? Math.round(value * 1e4) / 1e4 : value))
+  const before = solidHomes.get(id)
+  // Each read of a plan file is another object, so a plan worked out again is told from the one before.
+  const plan = file?.plan ?? null
+  if (before?.of === of && before.plan === plan) return before.home
+  if (before?.group) releaseSolidHome(before.group)
+  const home = solidHome(homeInput(scanMapData(root), plan), found.map(({ thing }) => thing))
+  solidHomes.set(id, { of, plan, home, nodes: new Map(found.map(({ thing, node }) => [thing.key, node])), group: null })
+  return home
+}
+
+/** Draws the rooms' solid homes, or takes them away, and hides what they stand in for. Called when what is shown changed. */
+function drawHomes(): void {
+  const instead = new Set<string>()
+  const standing = new Set<string>()
+  let drawn = false
+  for (const { id, on, scanIds } of homeOn ? plannedRooms() : []) {
+    const home = solidHomeOf(id, on)
+    if (!home) continue
+    const entry = solidHomes.get(id)!
+    if (!entry.group) {
+      loadedScans.get(id)!.root.add(entry.group = solidHomeGroup(home, entry.nodes))
+      drawn = true
+    }
+    standing.add(id)
+    for (const scanId of scanIds) instead.add(scanId)
+  }
+  for (const [id, entry] of solidHomes) {
+    if (!entry.group || standing.has(id)) continue
+    releaseSolidHome(entry.group)
+    entry.group = null
+  }
+  // The ground is at the height of the phone as the walk began, which is halfway up the walls. It goes under the home.
+  const under = [...solidHomes].flatMap(([id, { home, group }]) => (home && group ? [loadedScans.get(id)!.root.localToWorld(new THREE.Vector3(0, home.floorY, 0)).y] : []))
+  if (groundGrid) groundGrid.position.y = under.length > 0 ? Math.min(...under) - UNDER_HOME_M : 0
+  const same = instead.size === homeInstead.size && [...instead].every((id) => homeInstead.has(id))
+  homeInstead = instead
+  // The tiles of where was walked lie on the floor the home has.
+  if (deskTileGroup) deskTileGroup.visible = !homeOn || instead.size === 0
+  if (!same || drawn) applyLayerVisibility()
+}
+
+/** What the rooms' solid homes are made of, for Show. Null when none of them has walls. */
+function homeWords(): string | null {
+  // A plan file says how high the ceiling is and which doorway has no door, and has the walls of a scan that came with none.
+  void ensureFloorPlanFiles(plannedRooms().flatMap(({ on }) => on))
+  // Reading a home that is out of date takes the old one down, so the new one is drawn first.
+  if (homeOn) drawHomes()
+  const homes = plannedRooms().flatMap(({ id, on }) => solidHomeOf(id, on) ?? [])
+  return homes.length > 0 ? solidHomeText(homes) : null
+}
+
+/** One scan's solid home as a file. It is worked out here, so the server isn't asked for anything. */
+async function downloadSolidHome(scanId: string): Promise<void> {
+  await ensureFloorPlanFiles([scanId])
+  // Worked out apart from the one drawn, which has the things of every scan of the room.
+  const root = loadedScans.get(scanId)?.root
+  const home = root ? solidHome(homeInput(scanMapData(root), floorPlanFiles.get(scanId)?.plan ?? null), thingsSeen(thingNodes(root), root).map(({ thing }) => thing)) : null
+  if (!home) {
+    say({ message: 'No walls were found in this scan, so there is no solid home.', kind: 'err' })
+    return
+  }
+  try {
+    await saveFile(document, 'solid-home.glb', new Blob([await solidHomeFile(home)], { type: 'model/gltf-binary' }))
+  } catch (error) {
+    console.error('[viewer] solid home file:', error)
+    say({ message: 'The solid home could not be saved. Try again.', kind: 'err' })
+  }
 }
 
 function planOf(scanId: string): PlanScan {
@@ -9655,6 +9795,11 @@ function drawPlan(): void {
 /** Draws the floor tiles and the plan's walls again when the rooms they are of changed, or where those stand. */
 function drawOverFloors(): void {
   if (!DESK_ON || !scene) return
+  drawFloorTiles()
+  drawHomes()
+}
+
+function drawFloorTiles(): void {
   const rooms = floorOn || planOn ? deskRooms().map(({ room, scanIds }) => ({ id: room.id, scanIds: room.id === NO_ROOM_ID ? scanIds : roomStandsOn(scanIds) })) : []
   const tiles = rooms.flatMap(({ id, scanIds }) => roomFloor(id, scanIds) ?? [])
   const of = JSON.stringify([planOn, rooms.map(({ id }) => [id, roomFloors.get(id)?.of])])
@@ -9664,7 +9809,7 @@ function drawOverFloors(): void {
   deskTileGroup = null
   if (tiles.length > 0) {
     deskTileGroup = new THREE.Group().add(...tiles.map(tileGroup))
-    scene.add(deskTileGroup)
+    scene!.add(deskTileGroup)
   }
   drawPlan()
 }
@@ -9764,6 +9909,7 @@ const shownScans = (): ScanManifest[] => (world?.scans ?? []).filter((scan) => s
 
 /** What the rooms are drawn as. */
 function lookNow(): Look {
+  if (homeOn) return 'home'
   if (photoRealAlone || (scanSplatVisible && shownScans().some((scan) => scanSplatLayers.get(scan.scanId)?.loaded))) return 'photoReal'
   if (lingbotShowPoints && shownScans().some((scan) => lingbotOverlays.get(scan.scanId)?.manifest.status === 'ok')) return 'model'
   return editor.mode === 'wireframe' ? 'outlines' : 'dots'
@@ -9777,6 +9923,7 @@ function drawShapes(): void {
 
 /** Draws the rooms as a look with what is here now. setLook() loads the rest. */
 function drawLook(look: Look): void {
+  homeOn = look === 'home'
   photoRealAlone = look === 'photoReal'
   setLingBotPointsVisible(look === 'model')
   ;(document.getElementById('lingbot-map-points-toggle') as HTMLInputElement).checked = look === 'model'
@@ -9784,6 +9931,7 @@ function drawLook(look: Look): void {
   const surfaces: ViewMode = look === 'outlines' ? 'wireframe' : look === 'dots' && dotColour === 'kind' ? 'semantic' : 'solid'
   if (editor.mode !== surfaces) editor.setMode(surfaces)
   drawShapes()
+  drawHomes()
   applyLayerVisibility()
 }
 
@@ -9800,7 +9948,7 @@ async function setLook(look: Look): Promise<void> {
   const gen = worldGen
   // One at a time: a splat can be a hundred megabytes.
   for (const scan of shownScans()) {
-    if (look === 'dots' || look === 'outlines') break
+    if (look !== 'model' && look !== 'photoReal') break
     if (madeAt(look, world?.jobs ?? [], scan.scanId) === null && !refusedSplatScans.has(scan.scanId)) continue
     try {
       if (look === 'model') await loadModelDots(scan)
@@ -9890,6 +10038,7 @@ const showHost: ShowHost = {
     openPlacePage()
     locationPanel?.open()
   },
+  home: homeWords,
   nothingOutlined: () => {
     const drawn = [...loadedScans.values()].filter((scan) => scan.loaded && scanRendered(scan))
     return drawn.length > 0 && !drawn.some(hasOutlines)
@@ -10460,6 +10609,7 @@ async function connectServerEvents(): Promise<void> {
         // Plan reads the new one the next time it draws that scan.
         if (t === 'floor-plan' && wj.status === 'completed' && wj.scanId) {
           floorPlanFiles.delete(wj.scanId)
+          if (homeOn) void ensureFloorPlanFiles([wj.scanId])
           drawPlan()
         }
         // A failed run writes its manifest too, and the panel says why it failed ("Splat train error: …"; a failed finish
@@ -10903,6 +11053,8 @@ function initStitchTools(): void {
     changed: () => {
       updateTransformReadout()
       updateWorldHud()
+      // Cancel, Discard and a step of Line up send the gizmo no event.
+      if (homeOn && !isTransformDragging) drawHomes()
     },
     styled: () => frameReference.apply(),
     matchWith: () => (doing?.kind === 'lineup' ? doing.neighbour : undefined),
@@ -13050,6 +13202,7 @@ function startLineUp(scanId: string, visitReference?: string): void {
   if (visitReference) doing.visitReference = visitReference
   setPlan(true, false)
   stitch.setSeeThrough(scanId, true)
+  if (homeOn) applyLayerVisibility()
   floorHandles.show()
   moveMode?.enter('translate')
   closeSheets()
@@ -13107,6 +13260,7 @@ function endMove(how: 'back' | 'leave'): void {
   if (ended.kind === 'lineup') {
     stitch?.setSeeThrough(ended.scanId, ended.ghost)
     setPlan(ended.plan)
+    if (homeOn) applyLayerVisibility()
   }
   drawPicked()
 }
@@ -13181,6 +13335,7 @@ async function keepMove(): Promise<void> {
           matrixOf(target).some((n, i) => n !== saved[i])) return staleUndo()
       applyMatrix(target, undoTo)
       updateTransformReadout()
+      if (homeOn) drawHomes()
       void savingMove(saveMove(target))
     }))
   say({ message: thingMoved(ended.name), kind: 'ok', ...(undo ? { action: { label: VIEW_COPY.undo, run: undo } } : {}) })
@@ -13417,6 +13572,7 @@ function scanPage(): PickedView | null {
   document.getElementById('scan-line-up')!.hidden = !here
   // The scan's own file, which a splat, a 4D person or placed objects drawn with no GLB don't make (ensureScanRootInWorld).
   document.getElementById('scan-download-glb')!.hidden = loadedScans.get(scan.scanId)?.glb !== true
+  document.getElementById('solid-home-download')!.hidden = !loadedScans.get(scan.scanId)?.loaded || planOf(scan.scanId).plan.walls.length === 0
   return {
     page: 'scan',
     key: scan.scanId,
@@ -13700,6 +13856,9 @@ function mountPickedPanel(): void {
   on('scan-details', () => { if (selectedScanId) void openScanDetailsForm(document.getElementById('scan-details-form')!, selectedScanId) })
   on('scan-line-up', () => { if (selectedScanId) startLineUp(selectedScanId) })
   on('scan-on-map', () => { if (selectedScanId) void openScanPlacement(selectedScanId) })
+  on('solid-home-download', () => {
+    if (selectedScanId) void downloadSolidHome(selectedScanId)
+  })
   on('scan-download-glb', () => {
     const scan = world?.scans.find((one) => one.scanId === selectedScanId)
     if (scan) void downloadRoom(scan)

@@ -137,8 +137,10 @@
 /* Keep the measured length of the scale bar even if its caption wraps. */
 .page-viewer #scale-widget { min-height: 32px; height: auto; max-width: 100%; white-space: normal; box-sizing: border-box; }
 .page-viewer #scale-bar { flex: none; }
-.page-viewer #show-panel .ed-seg button { flex: 1 1 auto; padding-inline: 4px; }
-@media (max-width: 359px) { .page-viewer #show-panel .ed-seg { display: grid; grid-template-columns: 1fr 1fr; } }
+/* Five looks don't fit in one line: three, then two. */
+.page-viewer #show-panel .ed-seg { display: grid; grid-template-columns: repeat(6, 1fr); }
+.page-viewer #show-panel .ed-seg button { grid-column: span 2; padding-inline: 4px; }
+.page-viewer #show-panel .ed-seg button:nth-child(n + 4) { grid-column: span 3; }
 .page-viewer #show-locate { margin: 0 10px 8px 37px; }
 
 /* Keep the text columns aligned, even when a layer has an explanation. */

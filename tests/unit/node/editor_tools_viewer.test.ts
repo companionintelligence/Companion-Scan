@@ -106,8 +106,8 @@ test('Photo-real that none of the rooms can draw leaves Show on the look that is
   const said: string[] = []
   const { setLook, alone, look } = new Function('setLingBotPointsVisible', 'document', 'setScanSplatVisible', 'applyLayerVisibility', 'worldGen', 'shownScans',
     'madeAt', 'world', 'refusedSplatScans', 'loadTrainedSplat', 'standSplat', 'say', 'tooBigToShow', 'roomOrScan', 'scanSplatLayers', 'refreshPanel', 'editor',
-    `let lookAsked = 'outlines', photoRealAlone = false, scanSplatVisible = false, dotColour = 'own', lingbotShowPoints = false, lookBeforeSplat = 'outlines'
-    const drawShapes = () => {}
+    `let lookAsked = 'outlines', photoRealAlone = false, scanSplatVisible = false, dotColour = 'own', lingbotShowPoints = false, lookBeforeSplat = 'outlines', homeOn = false
+    const drawShapes = () => {}, drawHomes = () => {}
     ${viewerFunction('lookNow')}
     ${viewerFunction('drawLook')}
     ${viewerFunction('setLook')}return { setLook, alone: () => photoRealAlone, look: lookNow }`,
@@ -134,6 +134,7 @@ test('a place that opens on its trained splat hides the dots under it, and shows
     'scanSplat4DLayers', 'applySplat4DVisibility', 'scanLayers', 'syncTrainedSplats', 'syncSplatReview', 'worldGroup', 'EXPECTED_PINS_NAME', 'labels',
     'stitch', 'frameReference', 'drawShow',
     `let marksStale = false
+    const doing = null, solidHomes = new Map(), homeInstead = new Set()
     ${viewerFunction('applyLayerVisibility')}return applyLayerVisibility`,
   )(
     { unwind() {}, sync() {} }, { mode: 'shaded' },
@@ -162,10 +163,10 @@ function splatSwitch(splat: { loaded: object } | null) {
   const root = { add() {} }
   const layers = new Map<string, unknown>(splat ? [['kitchen', splat]] : [])
   const page = new Function('document', 'editor', 'scanSplatLayers', 'root', 'madeAt',
-    `let lookAsked = 'outlines', lookBeforeSplat = 'outlines', photoRealAlone = false, scanSplatVisible = false, dotColour = 'own', lingbotShowPoints = false, drawn = 0
+    `let lookAsked = 'outlines', lookBeforeSplat = 'outlines', photoRealAlone = false, scanSplatVisible = false, dotColour = 'own', lingbotShowPoints = false, drawn = 0, homeOn = false
     const selectedScanId = 'kitchen', scanLayers = { hideSplats() {} }, world = { jobs: [] }, worldGen = 1, refusedSplatScans = new Set(), lingbotOverlays = new Map()
     const scene = {}, renderer = {}, attachSparkRenderer = () => {}, ensureScanRootInWorld = () => root
-    const shownScans = () => [{ scanId: 'kitchen' }], drawShapes = () => {}, refreshPanel = () => {}, applyLayerVisibility = () => { drawn += 1 }
+    const shownScans = () => [{ scanId: 'kitchen' }], drawShapes = () => {}, drawHomes = () => {}, trainedSplatShown = () => scanSplatVisible, refreshPanel = () => {}, applyLayerVisibility = () => { drawn += 1 }
     const setLingBotPointsVisible = (on) => { lingbotShowPoints = on }, setScanSplatVisible = (on) => { scanSplatVisible = on }
     ${viewerFunction('lookNow')}
     ${viewerFunction('drawLook')}
@@ -208,6 +209,34 @@ test('Show trained splat with no splat to draw leaves the look, until one that w
   assert.deepEqual(page.now().slice(0, 2), ['photoReal', 'solid'])
   page.tick(false)
   assert.deepEqual(page.now(), ['outlines', 'wireframe', 'outlines'])
+})
+
+test('Show trained splat takes the solid home\'s place, at once or when the splat has loaded, and gives it back', async () => {
+  const loaded = splatSwitch({ loaded: {} })
+  await loaded.setLook('home')
+  assert.equal(loaded.now()[0], 'home')
+  loaded.tick(true)
+  assert.equal(loaded.now()[0], 'photoReal')
+  loaded.tick(false)
+  assert.equal(loaded.now()[0], 'home')
+
+  const layer = { loaded: { mesh: { parent: null } } }
+  const loading = splatSwitch(null)
+  await loading.setLook('home')
+  // One that arrives by itself doesn't take the home away.
+  loading.layers.set('kitchen', layer)
+  loading.standSplat({ scanId: 'kitchen' }, layer)
+  assert.equal(loading.now()[0], 'home')
+
+  const asked = splatSwitch(null)
+  await asked.setLook('home')
+  asked.tick(true)
+  assert.equal(asked.now()[0], 'home', 'nothing to draw yet')
+  asked.layers.set('kitchen', layer)
+  asked.standSplat({ scanId: 'kitchen' }, layer)
+  assert.equal(asked.now()[0], 'photoReal')
+  asked.tick(false)
+  assert.equal(asked.now()[0], 'home')
 })
 
 test('another scan\'s load leaves the picked thing picked, and drawn so', () => {
@@ -253,21 +282,24 @@ test('Fill with AI pictures the scan itself in the outlines look, and puts the l
   camera.updateMatrixWorld(true)
   let shot: unknown[] | null = null
   const seen = () => [cloud.visible, hiddenCloud.visible, sofa.visible, map.visible, rug.material === rugOwn]
+  let homeInShot: boolean | null = null
   const renderer = {
     domElement: { width: 300, height: 200, toDataURL: () => 'data:image/jpeg;base64,AAAA' },
-    render: () => { shot = seen() },
+    render: () => { shot = seen(); homeInShot = home.visible },
   }
   const loadedScans = new Map([['kitchen', { loaded: true, root, layerNodes: new Map([['points', new Set([cloud, hiddenCloud])], ['mesh', new Set([sofa, rug])]]) }]])
-  const { picture, draw } = new Function('THREE', 'scene', 'renderer', 'camera', 'editor', 'loadedScans', 'pictureHiddenNodes', 'scannedInView',
-    `let marksStale = false
+  const home = new THREE.Group()
+  const { picture, draw, stand } = new Function('THREE', 'scene', 'renderer', 'camera', 'editor', 'loadedScans', 'pictureHiddenNodes', 'scannedInView',
+    `let marksStale = false, homeInstead = new Set()
+    const doing = null, solidHomes = new Map()
     const transformControls = null, splatsAround = () => [], spaceViews = { unwind() {}, sync() {} }, scanRendered = () => true, trainedSplatShown = () => false
     const scanSplatLayers = new Map(), globalLayerVisible = { points: true, mesh: true }, liveState = {}, scanSplat4DLayers = new Map(), scanLayers = { applyVisibility() {} }
     const syncTrainedSplats = () => {}, syncSplatReview = () => {}, worldGroup = null, labels = [], stitch = null, frameReference = { apply() {} }, drawShow = () => {}
     ${viewerFunction('hasOutlines')}
     ${viewerFunction('applyLayerVisibility')}
     ${viewerFunction('renderObjectPicture')}
-    return { picture: renderObjectPicture, draw: applyLayerVisibility }`,
-  )(THREE, scene, renderer, camera, editor, loadedScans, pictureHiddenNodes, scannedInView) as { picture(obj: THREE.Object3D): Promise<Blob | null>, draw(): void }
+    return { picture: renderObjectPicture, draw: applyLayerVisibility, stand: (group) => { solidHomes.set('kitchen', { group }); homeInstead = new Set(['kitchen']) } }`,
+  )(THREE, scene, renderer, camera, editor, loadedScans, pictureHiddenNodes, scannedInView) as { picture(obj: THREE.Object3D): Promise<Blob | null>, draw(): void, stand(group: THREE.Object3D): void }
   draw()
   const [before, fill] = [seen(), (sofa.material as THREE.Material).opacity]
   assert.deepEqual(before, [false, false, true, true, false], 'the outlines look')
@@ -275,6 +307,17 @@ test('Fill with AI pictures the scan itself in the outlines look, and puts the l
   assert.ok(await picture(sofa), 'there is a picture')
   assert.deepEqual(shot, [true, false, false, false, true], 'the dots and the capture\'s own colours, with no box and no street map')
   assert.deepEqual([editor.mode, seen(), (sofa.material as THREE.Material).opacity], ['wireframe', before, fill], 'the look is back, with the sofa picked')
+
+  // A solid home stands in for the dots: the shot is of the dots again, without the home, and then the home is back.
+  root.add(home)
+  stand(home)
+  editor.setMode('solid')
+  draw()
+  assert.deepEqual([cloud.visible, home.visible], [false, true])
+  assert.ok(await picture(sofa))
+  assert.deepEqual([shot![0], homeInShot], [true, false])
+  assert.deepEqual([cloud.visible, home.visible], [false, true])
+  root.remove(home)
 
   // Only the street map is in the shot: nothing was scanned there.
   root.remove(cloud, rug)

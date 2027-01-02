@@ -300,7 +300,7 @@ test('the panel text carries the unit through every number, and notes mixed scan
 
   const mixed = areaView(SQUARE, [source('metric'), source('metric', 'scan-b'), source('metric', 'scan-a', true), source('metric')], true)
   assert.ok(mixed.notes.some((n) => /more than one scan/.test(n)))
-  assert.ok(mixed.notes.some((n) => /stand-in/.test(n)))
+  assert.ok(mixed.notes.some((n) => /a model drawn in place of the scan/.test(n)))
 })
 
 test('an open outline shows only the path so far', () => {

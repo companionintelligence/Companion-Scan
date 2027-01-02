@@ -1,6 +1,6 @@
 /**
  * Show, beside the tools: what the view draws (wave 30, docs/factory/30-editor-redesign/0006). The rooms as outlines, 3D dots,
- * the 3D model or photo-real, a switch for each thing drawn over them and, under More layers, what is rarely needed: the raw
+ * a solid home drawn from the measured plan, the 3D model or photo-real, a switch for each thing drawn over them and, under More layers, what is rarely needed: the raw
  * LiDAR, the dots' colour and which scans.
  *
  * Why a switch can't be used here is worked out by `whyNotShown`, with no page. The rest is the menu's DOM (viewer.html,
@@ -13,7 +13,7 @@ import { JOB_PROBLEM_COPY } from '../ui/fp/problem-copy.ts'
 import { LAYER_LABELS } from '../world/layers.ts'
 import type { LayerType } from '../world/types.ts'
 
-export type Look = 'outlines' | 'dots' | 'model' | 'photoReal'
+export type Look = 'outlines' | 'dots' | 'home' | 'model' | 'photoReal'
 /** The looks a scan has only once a job made them. */
 export type MadeLook = 'model' | 'photoReal'
 export type DotColour = 'own' | 'height' | 'kind'
@@ -110,6 +110,8 @@ export interface ShowHost {
   setLook(look: Look): void
   /** Where each look stands in the rooms shown. */
   built(): Record<MadeLook, LookState>
+  /** What the solid home of the rooms shown is made of, or null when they have no walls to draw one from. */
+  home(): string | null
   /** True when nothing in the rooms shown has an outline, so their dots stand in. */
   nothingOutlined(): boolean
   facts(): LayerFacts
@@ -161,20 +163,22 @@ export function mountShowMenu(host: ShowHost, doc: Document = document): () => v
     if (!menu.open) return
     const built = host.built()
     const look = host.look()
+    const home = host.home()
     for (const button of looks) {
       const of = button.dataset['look'] as Look
       button.setAttribute('aria-pressed', String(of === look))
-      button.disabled = (of === 'model' || of === 'photoReal') && built[of] !== 'ready'
+      button.disabled = of === 'home' ? home === null : (of === 'model' || of === 'photoReal') && built[of] !== 'ready'
     }
     const say = at('show-look-say')
-    say.textContent = [look === 'outlines' && host.nothingOutlined() ? 'Nothing here has an outline yet, so you see the dots.' : null, notBuilt(built)].filter(Boolean).join(' ')
+    say.textContent = [look === 'outlines' && host.nothingOutlined() ? 'Nothing here has an outline yet, so you see the dots.' : null,
+      look === 'home' ? home : home === null ? 'No walls were found here, so there is no solid home.' : null, notBuilt(built)].filter(Boolean).join(' ')
     say.hidden = !say.textContent
     const facts = host.facts()
     for (const item of all) {
       const { line, box, why } = boxes.get(item.key)!
       const noMap = item.key === 'streetMap' ? host.noMap() : null
       if (item.key === 'streetMap') locate.hidden = !noMap?.locate
-      const reason = noMap?.why ?? whyNotShown(item, facts)
+      const reason = noMap?.why ?? (item.key === 'path' && look === 'home' ? 'Not drawn on the solid home.' : whyNotShown(item, facts))
       box.disabled = reason !== null
       box.checked = reason === null && host.on(item.key)
       why.textContent = reason
