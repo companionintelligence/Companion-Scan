@@ -1,7 +1,8 @@
 """Independent CPU checks of a frozen Brush export against ten unseen cameras.
 
 Render the exported parameters, not the sparse seed or the trainer's previews.
-All metrics use uncorrected RGB on a black background, including holes. Cameras
+All metrics use uncorrected RGB, including holes. Optional directional scenery
+contributes colour behind the room but never opacity or geometry. Cameras
 are OpenCV world-to-camera transforms with integer pixel centres. Coordinates,
 private filenames and photos do not go into the result.
 """
@@ -13,6 +14,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 from scipy.spatial.transform import Rotation
+
+from . import scenery
 
 
 MAX_SPLATS = 500_000
@@ -228,7 +231,7 @@ def _camera(K, R, t):
     return K, R, t
 
 
-def render(model, K, R, t, width, height):
+def render(model, K, R, t, width, height, *, background=None):
     """Return RGB uint8 and accumulated opacity, in OpenCV pixel coordinates."""
     _require(0 < width <= MAX_EDGE and 0 < height <= MAX_EDGE)
     K, R, t = _camera(K, R, t)
@@ -244,8 +247,12 @@ def render(model, K, R, t, width, height):
         valid = (a >= 1/255) & (sigma >= 0)
         pixels = (y[valid]*width + x[valid]).astype(np.int32)
         _blend(rgb, transmission, pixels, a[valid], colours[i[valid]])
-    image = np.rint(255*np.clip(rgb.reshape(height, width, 3), 0, 1)).astype('uint8')
-    return image, 1-transmission.reshape(height, width)
+    colour = rgb.reshape(height, width, 3)
+    trans = transmission.reshape(height, width)
+    if background is not None:
+        colour += trans[:, :, None]*scenery.sample(background, K, R, width, height)
+    image = np.rint(255*np.clip(colour, 0, 1)).astype('uint8')
+    return image, 1-trans
 
 
 def _geometry(model, seed):
@@ -313,7 +320,7 @@ def _view(view):
     return observed, K, R, t
 
 
-def score(ply: Path, views, seed=None):
+def score(ply: Path, views, seed=None, *, background=None):
     """Score a fixed ten-view holdout. Missing/failed samples always fail the gate.
 
     Every successfully scored photo must pass the pilot thresholds. Averages are
@@ -341,7 +348,7 @@ def score(ply: Path, views, seed=None):
                 continue
             seen.add(digest)
             poses.append(pose)
-            rendered, alpha = render(model, K, R, t, *observed.shape[1::-1])
+            rendered, alpha = render(model, K, R, t, *observed.shape[1::-1], background=background)
             row = _metrics(sample, observed, rendered, alpha)
         except (ValueError, TypeError, cv2.error, FloatingPointError, OverflowError):
             reasons.add('render')
