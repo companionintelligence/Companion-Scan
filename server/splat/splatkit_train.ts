@@ -17,6 +17,7 @@
  * `skipped` run like a missing command, since nothing is wrong with the capture; the others are errors.
  */
 
+import type { RefinedPosesChoice } from './auto_poses.ts'
 import * as fs from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { locateTool, runnerToolLookup, toolSkip } from '../exec_probe.ts'
@@ -64,7 +65,7 @@ export interface SplatKitTrainRunOptions {
   /** `--quality`. Falls back to env SPLATKIT_QUALITY, then 'high'. */
   quality?: 'standard' | 'high'
   /** Accepted for signature parity; the trainer uses the recorded poses, and the manifest says the refined ones were not used. */
-  useRefinedPoses?: boolean
+  useRefinedPoses?: RefinedPosesChoice
   /**
    * Hold every SPLAT_HOLDOUT_EVERY-th frame out of training and score the splat on them (`--holdout`). Off unless asked:
    * the splat then trains on 7 frames in 8. The scores go on the manifest as `holdout`, or `holdoutError` if it gave none.
@@ -128,7 +129,7 @@ export async function runSplatKitTrain(opts: SplatKitTrainRunOptions): Promise<S
     scanId: opts.provenance?.scanId,
     // The command solves from the poses the phone recorded and refines them itself, so the ones a pose-refine job
     // accepted are not used. server/main.ts prints this on the job instead of letting the request pass unremarked.
-    ...(opts.useRefinedPoses
+    ...(opts.useRefinedPoses === true
       ? { refinedPoses: { used: false, frames: 0, reason: 'scan-splat-solve trains on the poses recorded at capture and refines them itself' } }
       : {}),
   }

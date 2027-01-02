@@ -42,6 +42,8 @@ export async function roomArchive(
   const add = (path: string, bytes: Uint8Array) => {
     if (!current() || failed) throw Error('Walk unavailable')
     const file = new ZipPassThrough(path)
+    // Stable across retries. Keep the device clock out of the archive header.
+    file.mtime = new Date(2000, 0, 1)
     zip.add(file)
     file.push(bytes, true)
   }

@@ -11,7 +11,7 @@
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-0a6358?style=flat-square)](LICENSE)
 [![Discord](https://img.shields.io/badge/chat-Discord-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.com/invite/yQp9hwpzAa)
 
-<p align="center"><a href="docs/product/SCAN_A_ROOM.md">Scan a room</a> · <a href="docs/pipelines/trained-phone-room.md">Train a room from a phone walk</a> · <a href="docs/README.md">Documentation</a> · <a href="docs/SIMULATION.md">Simulation</a> · <a href="#builds">Builds</a> · <a href="#device-targets">Device targets</a> · <a href="#screens">Screens</a> · <a href="#quick-setup">Get started</a> · <a href="#license">License</a> · <a href="https://docs.ci.computer/docs/reference/open-source-systems">Systems map</a></p>
+<p align="center"><a href="docs/product/SCAN_A_ROOM.md">Scan a room</a> · <a href="docs/pipelines/phone-gpu.md">Pair a GPU computer</a> · <a href="docs/pipelines/trained-phone-room.md">Train from photos</a> · <a href="docs/README.md">Documentation</a> · <a href="docs/SIMULATION.md">Simulation</a> · <a href="#builds">Builds</a> · <a href="#device-targets">Device targets</a> · <a href="#screens">Screens</a> · <a href="#quick-setup">Get started</a> · <a href="#license">License</a> · <a href="https://docs.ci.computer/docs/reference/open-source-systems">Systems map</a></p>
 
 <p align="center">
   <a href="https://docs.ci.computer/docs/spatial-scan"><img src="https://img.shields.io/badge/Companion%20Scan%20docs-Companion%20Scan%20docs-0a6358?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Companion Scan docs" height="30"></a>
@@ -33,7 +33,7 @@ Open a **Place**, scan a room and check the things the scanner found. Ask Compan
 | Ask about saved visits | [Connect ChatGPT to Companion Scan Library](docs/operations/SCAN_LIBRARY.md) · [Compare a kitchen, office, garden or café](docs/operations/SCAN_LIBRARY.md#try-a-real-question) · [Check the answer](docs/testing/SCAN_LIBRARY.md) |
 | Limit what an assistant can read | [One Place for Claude Code, Hermes, OpenClaw or OpenCode](docs/operations/AGENT_MCP.md#connect-a-private-place) · [Object types only in ChatGPT](docs/operations/CHATGPT_BRIDGE.md) · [Selected walks and photos](docs/operations/SCAN_EVIDENCE.md) |
 | Test a device | [Capture and recovery checklist](docs/testing/SCAN_CONTROLS.md) · [Ask and camera evidence](docs/testing/ASK_SPATIAL_REHEARSAL.md) · [Record a result](docs/change-evidence.md) |
-| Test the next release | [0.2.9 build 43](docs/release/README.md) · [Location during a walk](docs/release/location-behavior.md) · [Load tests](docs/release/device-load.md) · [Campaign and short films](docs/release/marketing.md) |
+| Test the next release | [0.2.10 build 44](docs/release/README.md) · [Location during a walk](docs/release/location-behavior.md) · [Load tests](docs/release/device-load.md) · [Campaign and short films](docs/release/marketing.md) |
 | Plan a change | [Product model](docs/product/PLACE_SCAN_DESIGN.md) · [Architecture](docs/architecture.md) · [Release gates](docs/roadmap.md#release-gates) |
 
 
@@ -41,7 +41,7 @@ Open a **Place**, scan a room and check the things the scanner found. Ask Compan
 
 ## Builds
 
-**Candidate 0.2.9** uses build 43 for iPhone, Android, WebXR and Quest. The [release guide](docs/release/README.md) separates store packages from compatibility builds and lists the checks needed for each. For a quick checkout check, run `node scripts/release/rehearse.mjs --check` using [.node-version](.node-version). [Version tests](tests/unit/node/native_release.test.ts) · [Release checks](tests/unit/node/release_rehearsal.test.ts)
+**Candidate 0.2.10** uses build 44 for iPhone, Android, WebXR and Quest. The [release guide](docs/release/README.md) separates store packages from compatibility builds and lists the checks needed for each. For a quick checkout check, run `node scripts/release/rehearse.mjs --check` using [.node-version](.node-version). [Version tests](tests/unit/node/native_release.test.ts) · [Release checks](tests/unit/node/release_rehearsal.test.ts)
 
 The iPhone app and the Android ARCore app are named **Companion Scan**, as the app's own help says. Every other
 build is named **Scan** plus what sets it apart from the other builds on the same device, and the desktop app is

@@ -28,8 +28,8 @@ name: iOS Release
 # Only the sign job sees the secrets, and it runs no npm command. It builds from its own checkout: from the build job it
 # takes only what the web build and `cap sync` made, and it gets the Capacitor plugins from the registry, at the SHA-512
 # mobile/package-lock.json records (scripts/native/ios-sign-inputs.sh). Create the environment (Settings, Environments)
-# with a required reviewer and main as its only deployment branch before adding secrets: GitHub creates a missing
-# environment on first use, with no protection.
+# with main as its only deployment branch before adding secrets: GitHub creates a missing environment on first use,
+# with no protection. It has no required reviewer, so a run of main signs and uploads without waiting for anyone.
 #
 # No VITE_API_BASE: the app asks for the person's own Scan server, and no address, key or secret is built in.
 on:
@@ -96,7 +96,7 @@ env:
   VITE_SENTRY_DSN: ${{ vars.SENTRY_DSN }}
   ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
-# A newer run cancels an older one, but never a signing run, which may be waiting for its environment's approval.
+# A newer run cancels an older one, but never a signing run, which may be part-way through signing or uploading.
 # github.workflow is the caller's name in a run release.yml started, so a dispatch here never cancels a release's run.
 concurrency:
   group: ios-release-${{ github.workflow }}-${{ github.ref }}-${{ inputs.sign }}

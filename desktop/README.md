@@ -330,14 +330,14 @@ scheme.
   (`signingIdentity "-"`), so on Apple silicon macOS offers **Open** from the right-click
   menu, or **Open Anyway** in Privacy & Security, instead of calling the download damaged.
   Windows SmartScreen warns on first run.
-- The [candidate version](../tests/unit/node/native_release.test.ts) is 0.2.9, written in `tauri.conf.json`, `src-tauri/Cargo.toml`
+- The [candidate version](../tests/unit/node/native_release.test.ts) is 0.2.10, written in `tauri.conf.json`, `src-tauri/Cargo.toml`
   (and `Cargo.lock`) and `package.json`, in step with the Android and iOS apps.
   `node scripts/native/check-versions.mjs` checks all of them.
 
 ### Signing
 
-**Desktop Build** with `sign` on signs from the GitHub environment `desktop-signing`, in isolated signing jobs. Create that environment first, with a required reviewer and `main`
-as its only deployment branch: GitHub creates a missing one on first use, with no protection.
+**Desktop Build** with `sign` on signs from the GitHub environment `desktop-signing`, in isolated signing jobs. Create that environment first, with `main`
+as its only deployment branch and no required reviewer: GitHub creates a missing one on first use, with no protection.
 Missing required credentials fail the requested signing job.
 
 - **macOS**: `APPLE_CERTIFICATE` (base64 of a "Developer ID Application" `.p12`) and

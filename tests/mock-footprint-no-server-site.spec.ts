@@ -178,6 +178,17 @@ for (const status of [404, 405]) test.describe('a site without a server · ' + s
   test('the first run says so, asks for no photos and the scan is kept on the phone', async ({ page }) => {
     const asked = await staticSite(page, status)
     await recordToasts(page)
+    // Exercise the drop path with real clipping. Ordinary high contrast is valid texture.
+    await page.route('**/xr8-mock.js', async (route) => {
+      const response = await route.fetch()
+      const body = (await response.text()).replace(
+        'var imageData = feedCtx.getImageData',
+        `feedCtx.fillStyle = '#fff'
+         feedCtx.fillRect(0, 0, FEED_W * 0.75, FEED_H)
+         var imageData = feedCtx.getImageData`,
+      )
+      return route.fulfill({ response, body })
+    })
     await page.goto('/?mock=xr8&firstrun=1')
     const room = page.locator('.fp-page.fp-first-room')
     await expect(room.getByRole('status')).toHaveText('Local only · No server', { timeout: 20_000 })
@@ -195,7 +206,7 @@ for (const status of [404, 405]) test.describe('a site without a server · ' + s
       (JSON.parse(localStorage.getItem(consent!) ?? 'null') as { state?: string } | null)?.state, localStorage.getItem(onboarded!),
     ], [KEYFRAME_CONSENT_KEY, ONBOARDING_KEY])
     expect(kept, 'photos for 3D are a no, so the walk does not ask either').toEqual(['withdrawn', '1'])
-    // The test camera's room reads as a reflective surface, so the phone drops each photo's image and keeps its record.
+    // Glare covers three quarters of the test camera's frame, so the phone drops each photo's image and keeps its record.
     // The first such photo of the walk says why in a toast. The ones after it say nothing more, so the walk isn't
     // covered in toasts. None says the photo was kept. Under load the test camera can hand over a frame the check
     // passes. Only such a photo says it is kept. There is nothing to try again either.

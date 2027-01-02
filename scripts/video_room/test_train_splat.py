@@ -13,6 +13,72 @@ import zipfile
 from . import train_splat as app
 
 
+class AngleTest(unittest.TestCase):
+    @staticmethod
+    def frame(**kwargs):
+        return dict(dict(transform_matrix=[[1, 0, 0, 0], [0, 1, 0, 0],
+                                           [0, 0, 1, 0], [0, 0, 0, 1]],
+                         w=200, h=100, cx=100, cy=50, fl_x=100, fl_y=50), **kwargs)
+
+    def test_narrow_photos_can_miss_the_headset_edges(self):
+        narrow = self.frame(fl_x=200, fl_y=100)
+        angles = app.angle_check([narrow]*8)
+        self.assertEqual(angles['supported'], angles['samples']//4)
+        self.assertEqual(angles['thinBands'], ['top', 'bottom', 'left', 'right'])
+        full = app.angle_check([self.frame()]*8)
+        self.assertEqual(full['supported'], full['samples'])
+        self.assertEqual(full['thinBands'], [])
+
+    def test_forward_support_needs_a_second_photo(self):
+        behind = self.frame()
+        behind['transform_matrix'][0][0] = behind['transform_matrix'][2][2] = -1
+        frames = [behind]*9
+        frames[4] = self.frame()
+        self.assertEqual(app.angle_check(frames)['supported'], 0)
+        frames[0] = self.frame()
+        frames[0]['transform_matrix'][0][3] = 500
+        self.assertEqual(app.angle_check(frames)['supported'], 96*96)
+
+    def test_orientation_and_principal_point(self):
+        shifted = self.frame(cy=25, fl_y=75)
+        self.assertEqual(app.angle_check([shifted]*8)['thinBands'], ['top', 'left', 'right'])
+        turned = self.frame(cy=25, fl_y=75)
+        turned['transform_matrix'][:2] = [[0, -1, 0, 3], [1, 0, 0, -2]]
+        # A common world rotation leaves the estimate unchanged.
+        self.assertEqual(app.angle_check([shifted]*8), app.angle_check([turned]*8))
+        # A relative quarter turn covers more of the top, leaving one corner.
+        self.assertEqual(app.angle_check([turned]*4 + [shifted]*5)['supported'], 96*96 - 32*32)
+
+    def test_side_pass_in_the_middle_does_not_aim_the_viewer_at_an_uncovered_edge(self):
+        # A long pass across a window can put an atypical heading in the middle.
+        frames = [self.frame() for _ in range(9)]
+        frames[4]['transform_matrix'][:3] = [[.8, 0, .6, 0], [0, 1, 0, 0], [-.6, 0, .8, 0]]
+        self.assertIn('left', app.angle_check(frames)['thinBands'])
+        index, angles = app.opening_view(frames)
+        self.assertNotEqual(index, 4)
+        self.assertEqual(angles['supported'], 96**2)
+        self.assertEqual(angles, app.angle_check(frames, index))
+
+    def test_unchanged_if_no_improvement_or_middle_already_covered(self):
+        frames = [self.frame(fl_x=250) for _ in range(8)]
+        self.assertEqual(app.opening_view(frames), (4, app.angle_check(frames)))
+        frames = [self.frame() for _ in range(8)]
+        self.assertEqual(app.opening_view(frames), (4, app.angle_check(frames)))
+
+    def test_preserve_extra_phone_angles_but_respect_requested_budgets(self):
+        for args, limit in [([], 64), (['--frames'], 96), (['--archive'], 96),
+                            (['--frames', '--max-frames', '48'], 48)]:
+            with self.subTest(args=args), patch.object(app, 'run', return_value=0) as run, \
+                 patch.object(app.os, 'umask'), patch('sys.argv', ['train', 'in', 'out', *args]):
+                self.assertEqual(app.main(), 0)
+                self.assertEqual(run.call_args.args[0].max_frames, limit)
+
+    def test_corrupt_calibration(self):
+        for bad in [self.frame(fl_x=0), self.frame(cy=float('nan')), self.frame(transform_matrix=[[1]])]:
+            with self.assertRaises(ValueError):
+                app.angle_check([bad]*8)
+
+
 class TrainingTest(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
@@ -82,7 +148,7 @@ class TrainingTest(unittest.TestCase):
         train = scratch/'train'
         train.mkdir()
         frames = [dict(transform_matrix=[[1, 0, 0, i], [0, 1, 0, 1], [0, 0, 1, 0], [0, 0, 0, 1]],
-                       h=240, fl_y=120) for i in range(18)]
+                       w=320, h=240, fl_x=120, fl_y=120, cx=160, cy=120) for i in range(18)]
         (train/'transforms.json').write_text(json.dumps(dict(frames=frames)))
         return train, [None]*10, dict(trainingFrames=18, registeredChecks=0,
                                      failures=[dict(sample=i+1, reason='pose') for i in range(10)])
@@ -125,8 +191,10 @@ class TrainingTest(unittest.TestCase):
         self.assertEqual(report['iterations'], 30000)
         self.assertFalse(report['measured'])
         self.assertAlmostEqual(report['camera']['fovY'], 90)
+        self.assertAlmostEqual(report['camera']['fovX'], 106.26020470831196)
         self.assertEqual(report['camera']['height'], 240)
         self.assertEqual(report['camera']['transform'][0][3], 9)
+        self.assertEqual(report['wideView']['supported'], 96*96)
         self.assertFalse(report['quality']['passed'])
         self.assertNotIn(str(self.root), json.dumps(report))
 

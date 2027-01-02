@@ -135,7 +135,7 @@ test('the scanner says each warning where it is seen as well as in the status li
   const mounted = main.indexOf('history.mount()')
   const ready = main.indexOf('pastScansMounted(() =>')
   assert.ok(mounted >= 0 && ready > mounted)
-  assert.match(main.slice(mounted, ready), /addEventListener\(PLACE_ACCESS_ENDED, \(\) => \{\s*history\.close\(\)\s*document\.getElementById\('history-body'\)\?\.replaceChildren\(\)\s*\}\)/)
+  assert.match(main.slice(mounted, ready), /addEventListener\(PLACE_ACCESS_ENDED, \(\) => \{\s*history\.close\(\)\s*roomPass\.reset\(\)\s*passInMap\?\.show\(\)\s*document\.getElementById\('history-body'\)\?\.replaceChildren\(\)\s*\}\)/)
   assert.match(main.slice(ready), /^pastScansMounted\(\(\) => \{\n\s*void initDrawerGeoMap\(geoTracker\.snapshot\(\)\)\n\s*void history\.open\(\)\n\s*\}\)/)
   assert.ok(main.indexOf('const pastScans = new Promise') < main.indexOf('sayWhereSeen(keptWalkNotice('), 'declared before the card can be tapped')
   // The scan outbox: the status line first, then where the person is. Only the page queue's notices stay in the line.

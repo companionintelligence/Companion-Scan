@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test'
 
 test.use({ serviceWorkers: 'block', viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true })
 
-test('camera and XR card agree on which patch needs another view and when it was photographed', async ({page}, info) => {
+test('camera and XR card agree on which patch needs another view and when it was photographed @rescan-replay', async ({page}, info) => {
   // Keep this in-memory camera session alive if Vite reloads clients as
   // another test imports a new dependency. The fixture has no server events.
   await page.routeWebSocket('**/*', () => {})
@@ -66,6 +66,27 @@ test('camera and XR card agree on which patch needs another view and when it was
       if (action==='side') photo(.45)
       if (action==='depth') photo(.45,true)
       if (action==='reset') epoch++
+      if (action.startsWith('fit-')) {
+        const initial = action === 'fit-start'
+        if (initial) {
+          guide.close()
+          wall.epoch = epoch
+          views.reset()
+        }
+        const x = initial || action==='fit-same' ? 0 : .45
+        const z = initial || action==='fit-still' ? 4.05 : 4.01
+        const pin = overlay.patch
+        const focus = !initial && pin ? {key:pin.key,u:lens.cx+(pin.point.x-x)*lens.fx/4,
+          v:lens.cy-pin.point.y*lens.fy/4,depthM:4} : undefined
+        const grid = coverageDepth({width:128,height:96,meters:new Float32Array(128*96).fill(z),
+          registration:'color-frame',intrinsics:lens},lens,focus)
+        views.accept({pose:pose(x),scaleMode:'webxr-metric',index:requested,requested:++requested,
+          epoch,coverageDepth:grid,arRunId:'run',intrinsics:{...lens,fovYDeg:60}},epoch,'run')
+        if (initial) {
+          requested++ // A later shutter is still waiting for upload acknowledgement.
+          guide.start()
+        }
+      }
       guide.update()
       overlay.frame()
       return readWalk(cam.element,'walk',[],0)
@@ -105,4 +126,14 @@ test('camera and XR card agree on which patch needs another view and when it was
   await guide.getByRole('button',{name:'Next'}).tap()
   expect((await step('reset')).coach).toBe('Tracking changed')
   await expect(reticle).toBeHidden()
+  expect((await step('fit-start')).context).toContain('Check depth from the side')
+  await expect(reticle).toBeVisible()
+  await page.screenshot({path:info.outputPath('fit-start.png')})
+  expect((await step('fit-same')).guide).not.toBe('done')
+  expect((await step('fit-still')).context).toContain('Depth still differs')
+  await expect(guide).toContainText('Depth still differs')
+  expect((await step('fit-confirm')).guide).toBe('done')
+  await expect(guide.locator('.fp-guide-proof')).toHaveText('Depth verified')
+  await expect(reticle).toBeHidden()
+  await page.screenshot({path:info.outputPath('fit-confirm.png')})
 })

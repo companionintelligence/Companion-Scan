@@ -35,7 +35,7 @@
         <p id="trained-help" class="fine">Choose <strong>room.ply</strong> and <strong>quality.json</strong> together from the same training run. For a new model, choose Trained splats under Surface.</p>
         <p id="trained-error" class="warning" role="alert"></p>
         <a href="/room-compare.html" referrerpolicy="no-referrer">Compare aligned visits</a>
-        <p class="fine">The file stays on this device. Nothing is added to a Place, Memory or your account.</p>
+        <p class="fine">Local files stay here. Pairing reads from your computer. Nothing is added to a Place, Memory or your account.</p>
       </section>
       <details open>
         <summary>Generate a room on your computer</summary>
@@ -46,6 +46,15 @@
         <select id="finish" disabled><option value="fast">Quick reconstruction</option><option value="photo">Dense mesh with photo detail</option><option value="trained">Trained splats · Brush</option></select>
         <p class="fine" id="trained-tip" hidden>On your phone, scan in Whole home. Take at least 18 sharp, overlapping photos per room in one uninterrupted pass. Keep an edge in view as you move sideways. Finish each pass with ten distinct views of the same surfaces. Export private room photos from the map or history and keep the ZIP intact. Run this command on a computer with Brush and the Scan reconstruction dependencies.</p>
         <p class="fine" id="mesh-tip">Photo detail takes longer. Use sharp, overlapping views. Check the withheld images in review.json before relying on details. Scale still needs a reference.</p>
+        <div id="glass-options" hidden>
+          <label for="glass">Window scenery</label>
+          <select id="glass" aria-describedby="glass-tip">
+            <option value="standard">Standard training</option>
+            <option value="pick">1 · Mark panes in two photos</option>
+            <option value="train">2 · Train with separate scenery</option>
+          </select>
+          <p class="fine" id="glass-tip">For distant scenery through clear windows, start with step 1. Use a single continuous room.</p>
+        </div>
         <code id="command">python3 scripts/video-room.py VIDEO OUTPUTDIR</code>
         <button type="button" id="copy" disabled>Copy command</button>
         <p class="fine" id="trained-output" hidden>Use a new private folder. Each completed segment has its own pair of files. Choose both to see the model and check how it matched photos excluded from training. Training targets up to 300,000 splats. The viewer accepts up to 500,000 splats and 128 MiB per model.</p>

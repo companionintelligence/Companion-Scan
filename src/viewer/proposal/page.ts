@@ -1,3 +1,5 @@
+import { gpuButton } from '../../ui/gpu-room.ts'
+import '../../ui/gpu-room.css'
 import { installTrainedReview } from './trained.ts'
 import type { Appearance } from './surface-splats.ts'
 import { registerPWA } from '../../pwa.ts'
@@ -325,9 +327,14 @@ if (standalone) {
   })
 } else {
   installTrainedReview()
+  const gpu = gpuButton(document)
+  if (gpu) button('trained-open').after(gpu)
   const source = el<HTMLSelectElement>('source')
   const command = el('command')
   const finish = el<HTMLSelectElement>('finish')
+  const glass = el<HTMLSelectElement>('glass')
+  const glassTip = el('glass-tip')
+  const defaultTip = glassTip.textContent
   finish.disabled = source.disabled = button('open').disabled = button('copy').disabled = false
   const updateCommand = (event?: Event) => {
     if (source.value === 'archive') {
@@ -335,19 +342,31 @@ if (standalone) {
       else finish.value = 'trained'
     }
     const trained = finish.value === 'trained'
+    el('glass-options').hidden = !trained
+    if (!trained || event?.target === source) glass.value = 'standard'
     el('trained-tip').hidden = el('trained-output').hidden = !trained
     el('mesh-tip').hidden = el('mesh-output').hidden = trained
     if (trained) {
       const input = source.value === 'archive' ? 'walk.zip OUTPUTDIR --archive'
         : source.value === 'photos' ? 'DIRECTORY OUTPUTDIR --frames' : 'VIDEO OUTPUTDIR'
-      command.textContent = 'python -m scripts.video_room.train_splat ' + input
+      const pick = glass.value === 'pick'
+      const layered = glass.value === 'train'
+      glassTip.textContent = pick
+        ? 'Open windows.html locally. Mark the same four inside corners in two photos for each pane. Download panes.json before closing. The HTML contains private photos.'
+        : layered
+          ? 'Use the original input and its panes.json. Keep both output files private. The background stores distant color without depth.'
+          : defaultTip
+      el('trained-output').hidden = pick
+      command.textContent = 'python -m scripts.video_room.train_splat ' +
+        (pick ? input.replace('OUTPUTDIR', 'windows.html') + ' --pick-panes'
+          : layered ? input + ' --panes panes.json' : input)
       return
     }
     const mode = finish.value === 'photo' ? ' --dense --photo-detail' : ''
     const input = source.value === 'photos' ? ' --frames DIRECTORY' : ' VIDEO'
     command.textContent = 'python3 scripts/video-room.py' + mode + input + ' OUTPUTDIR'
   }
-  source.onchange = finish.onchange = updateCommand
+  glass.onchange = source.onchange = finish.onchange = updateCommand
   updateCommand()
   button('copy').onclick = async () => {
     try {

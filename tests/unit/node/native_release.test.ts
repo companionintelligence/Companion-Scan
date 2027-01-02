@@ -19,8 +19,8 @@ import { runStep, stepScript } from './support/workflow-steps.ts'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
 
-const releaseVersion = '0.2.9'
-const releaseBuild = 43
+const releaseVersion = '0.2.10'
+const releaseBuild = 44
 const releaseTag = 'v' + releaseVersion
 const badging = (suffix = '') => `package: name='com.companionintelligence.scan${suffix}' versionCode='${releaseBuild}' versionName='${releaseVersion}' compileSdkVersion='36'`
 
@@ -322,8 +322,8 @@ test('the release key reaches the step that runs Gradle only in a run that signs
     assert.match(partly.log, /::error::android_signing is auto, but only 3 of the four release-key secrets are set \(missing: ANDROID_KEY_ALIAS\)/)
     assert.equal(partly.gradle, '')
   }
-  // The release key signs only builds of main, as in android-release.yml: the environment's reviewer is one click away
-  // from handing it to another branch's Gradle build.
+  // The release key signs only builds of main, as in android-release.yml: an environment that let another branch in
+  // would otherwise hand it to that branch's Gradle build, with no reviewer to stop it.
   for (const [signing, publish] of [['auto', true], ['keystore', false], ['keystore', true]] as const) {
     const what = `${signing}, publish ${publish}, from a branch`
     const branch = run(signing, publish, key, 'refs/heads/feature')

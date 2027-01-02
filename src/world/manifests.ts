@@ -767,8 +767,10 @@ export interface PoseRefineMetrics {
 export interface PoseRefineThresholds {
   /** A solved camera farther than this from its recorded position is not an inlier, session units (metres when metric). */
   inlierGateM: number
-  /** Least share of the offered frames that must be inliers. */
+  /** Least share of the observed frames that must be inliers. */
   minInlierShare: number
+  /** Least share of the offered frames that must be inliers. */
+  minOfferedShare: number
   minFrames: number
   minFrameObservations: number
   minPoints3D: number

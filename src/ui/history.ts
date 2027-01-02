@@ -10,6 +10,7 @@ import { homeHistory } from '../capture/home-history.ts'
 import { homeStitchSketch } from '../capture/home-stitch.ts'
 import type { DetectionStore, StoredDetection } from '../scene/store'
 import type { BackStack, LayerHandle } from './fp/back-stack.ts'
+import { gpuButton } from './gpu-room.ts'
 import { photoDownload } from './fp/photo-checkpoint.ts'
 import { icon, iconLabel } from './icons'
 import { PREVIOUS_RUN_LABEL } from './previous-run'
@@ -302,7 +303,11 @@ export class SessionHistory {
 
     const photos = !this.readOnly && photoDownload(document, this.store, s.sessionId)
     wrap.append(header)
-    if (photos) wrap.append(photos)
+    if (photos) {
+      wrap.append(photos)
+      const train = gpuButton(document, { store: this.store, id: s.sessionId })
+      if (train) wrap.append(train)
+    }
     if (photos && this.continueHome && this.standaloneHome?.()) {
       const id = s.sessionId
       void this.store.standaloneRoom(id).then(ok => {

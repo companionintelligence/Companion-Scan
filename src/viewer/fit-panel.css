@@ -1,0 +1,44 @@
+.page-viewer #surface-fit :is(.fit-results, .fit-guide, .fit-row, .fit-controls label) {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+.page-viewer #surface-fit :is(.fit-key, .fit-title, .fit-filter, .fit-actions) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.page-viewer #surface-fit .fit-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  font: var(--ed-label);
+  gap: 8px;
+}
+.page-viewer #surface-fit :is(.ci-select, .ed-btn, .fit-filter) { min-height: 44px; }
+.page-viewer #surface-fit .ci-select { width: 100%; min-width: 0; }
+.page-viewer #surface-fit :is(.fit-key, .fit-title) { justify-content: space-between; font: var(--ed-second); }
+.page-viewer #surface-fit .fit-key span::before {
+  display: inline-block;
+  width: .65em;
+  height: .65em;
+  margin-right: .4em;
+  border-radius: 50%;
+  background-color: var(--swatch);
+  content: "";
+}
+.page-viewer #surface-fit .fit-bar {
+  height: 5px;
+  border-radius: 5px;
+  background: linear-gradient(to right, #56e5c0 var(--pass), var(--issue) var(--pass));
+}
+.page-viewer #surface-fit .fit-results { gap: 14px; font-variant-numeric: tabular-nums; }
+.page-viewer #surface-fit .fit-guide { padding-block: 12px; border-block: 1px solid var(--ed-line); }
+.page-viewer #surface-fit .fit-filter { cursor: pointer; font: var(--ed-row); }
+.page-viewer #surface-fit .fit-filter input { width: 18px; height: 18px; accent-color: var(--primary); }
+.page-viewer #surface-fit .fit-actions button { flex: 1 0 auto; padding-inline: 6px; }
+.page-viewer #surface-fit .fit-design summary { cursor: pointer; font: var(--ed-row); padding-block: 12px; }
+.page-viewer #surface-fit .fit-design input { display: block; width: 100%; min-width: 0; margin-block: 10px; }
+.page-viewer #surface-fit .fit-design input::file-selector-button { height: 44px; padding-inline: 12px; }
+.page-viewer #surface-fit .fit-guide .ci-input { min-height: 44px; min-width: 0; width: 100%; }
+.page-viewer #surface-fit .fit-guide + .fit-guide { border-top: 0; padding-top: 0; }

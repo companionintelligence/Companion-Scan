@@ -22,12 +22,16 @@ import { buildForcedRuntime, chooseNativeRuntime, pageForcedRuntime, settleNativ
 import { FallbackARProvider } from './ar/fallback-provider'
 import { createWebXRProvider, WebXRProvider, isImmersiveARSupported } from './ar/webxr'
 import { pressedByXrPanel } from './ar/xr-session-panel'
+import { gpuButton } from './ui/gpu-room.ts'
+import './ui/gpu-room.css'
 import { RoomPhotoViews, type AcceptedView } from './capture/room-photo-views'
 import { RoomCheckpoints } from './capture/room-checkpoint.ts'
 import { createHomeStitch, homeStitchSketch } from './capture/home-stitch.ts'
 import { readDetail, photoDetail, type DetailSample, type DetailMap } from './capture/photo-detail.ts'
 import { detailPanel, photoDownload } from './ui/fp/photo-checkpoint.ts'
 import './ui/fp/photo-checkpoint.css'
+import { RoomPass, passLabel } from './capture/room-pass.ts'
+import { roomPassPanel } from './ui/fp/room-pass.ts'
 import { RoomSweep } from './capture/room-sweep'
 import { ReturnPass } from './capture/return-pass'
 import { roomCoverage, type RoomCoverage } from './capture/room-coverage'
@@ -1079,6 +1083,8 @@ async function main() {
   const returnPass = new ReturnPass()
   const roomPhotoViews = new RoomPhotoViews()
   const localAngles = new RoomPhotoViews()
+  const roomPass = new RoomPass()
+  let passInMap: ReturnType<typeof roomPassPanel> | undefined
   const checkpoints = new RoomCheckpoints()
   const homeStitch = createHomeStitch()
   let separateTrack = false
@@ -1697,6 +1703,8 @@ async function main() {
     roomSweep.reset()
     roomPhotoViews.reset()
     resetPhotoDetail()
+    roomPass.reset()
+    passInMap?.show()
     separateTrack = false
     checkpoints.reset()
     homeStitch.reset()
@@ -1742,6 +1750,8 @@ async function main() {
   }
   globalThis.addEventListener(PLACE_ACCESS_ENDED, () => {
     history.close()
+    roomPass.reset()
+    passInMap?.show()
     document.getElementById('history-body')?.replaceChildren()
   })
   pastScansMounted(() => {
@@ -2067,9 +2077,12 @@ async function main() {
   // Recheck each capture and start. An existing stream must still be stoppable.
   const cameraTimedOut = () => activeWebXR(provider)?.cameraTimedOut === true
   const cameraRetry = 'Camera timed out. Restart the scan to retry.'
+  // A private Whole home walk has no streaming destination. A saved
+  // consent must not turn its local room photos into server keyframes.
+  const localHomeWalk = () => walkKind === 'whole-home' && staticScanSite()
   keyframes = new KeyframeStreamer(provider, {
     objectWalk: () => walkKind === 'object',
-    hold: () => appHasNoServer() || reanchor.recordingHeld || photosPaused || endingScan || finishSheet !== null || discardAsks !== null ||
+    hold: () => appHasNoServer() || localHomeWalk() || reanchor.recordingHeld || photosPaused || endingScan || finishSheet !== null || discardAsks !== null ||
       cameraTimedOut(),
     runId: () => store.arRunId,
   })
@@ -3140,7 +3153,7 @@ async function main() {
       poseCount: poseHistory.length,
       qualitySummary: currentQualitySummary(),
     }),
-    canStreamNow: () => !appHasNoServer() && !document.getElementById('start-screen') && !cameraTimedOut() &&
+    canStreamNow: () => !appHasNoServer() && !localHomeWalk() && !document.getElementById('start-screen') && !cameraTimedOut() &&
       !headsetPreview(provider) && activeXR8(provider)?.hasCameraStream !== false,
     dropScans: (sessionIds) => {
       // The walk goes on, and what it saves from here on is not one of them.
@@ -3175,11 +3188,13 @@ async function main() {
     void readDetail(jpeg, view)
       .then((sample) => {
         if (!sample || generation !== photoGeneration || !allowed()) return
-        lastDetail = photoDetail(sample, lastSample)
-        if (!kept) lastDetail = { ...lastDetail, advice: 'Retake in soft, even light.' }
+        const detail = photoDetail(sample, lastSample)
+        lastDetail = !kept && detail.useful ? { ...detail, advice: 'Retake in soft, even light.' } : detail
         detailHud?.show(lastDetail)
         detailsInMap?.show(lastDetail)
-        if (!kept || lastDetail.tiles.filter((t) => t === 'detail' || t === 'overlap').length < 3) return
+        if (!kept || !detail.useful) return
+        if (walkKind === 'whole-home' && !kfStreamer.active)
+          roomPass.note(jpeg, sample, lastDetail, lastSample)
         lastSample = sample
         if (!kfStreamer.active) localAngles.accept(view, view.epoch, store.arRunId)
         if (walkKind === 'whole-home') void homeStitch.photo(view, jpeg)
@@ -3203,6 +3218,13 @@ async function main() {
     if (!keyframeCountClosed && (!roomSinceRequest || (view.requested ?? 0) > roomSinceRequest)) {
       roomPhotoViews.accept(view, scanFrameEpochs.currentEpoch, store.arRunId)
     }
+  }
+  function currentRoomPass() {
+    const run = store.arRunId
+    if (walkKind !== 'whole-home' || !run || readOnlyScanner || helperProjectId || isGuestLink(document) ||
+        !(appHasNoServer() || staticScanSite()) || !homeAccess() || captureSession().signed ||
+        kfStreamer.active || cameraTimedOut() || headsetPreview(provider) || endingScan || arStopped) return
+    return roomPass.plan(store.localRoomPhotos(store.sessionId), run, checkpoints.room, scanFrameEpochs.currentEpoch)
   }
   function photoGuide(planes?: readonly ScenePlane[]) {
     if (cameraHeld?.verdict || !kfStreamer.active || headsetPreview(provider) || cameraTimedOut()) return null
@@ -3271,12 +3293,13 @@ async function main() {
   }
   /** Whether this walk has somewhere to send photos for 3D and a camera to take them with. */
   function photosCouldGo(): boolean {
-    return !appHasNoServer() && !readOnlyScanner && androidMode() !== 'local' && !captureOffReason && !kfStreamer.isTransitioning &&
+    return !appHasNoServer() && !localHomeWalk() && !readOnlyScanner && androidMode() !== 'local' && !captureOffReason && !kfStreamer.isTransitioning &&
       !cameraTimedOut() && !headsetPreview(provider) && activeXR8(provider)?.hasCameraStream !== false
   }
   /** Photos for 3D (More's switch, `#stream-btn`, which the headset panel presses too): starts or stops sending. */
   function toggleStream(): void {
     if (streamToggleBusy || kfStreamer.isTransitioning || (appHasNoServer() && !kfStreamer.active)) return
+    if (!kfStreamer.active && localHomeWalk()) return
     if (!kfStreamer.active && cameraTimedOut()) {
       overlay.setStatus(cameraRetry, 'sticky')
       return
@@ -4516,6 +4539,8 @@ async function main() {
     roomSinceRequest = kfStreamer.requestsStarted
     roomPhotoViews.reset()
     resetPhotoDetail()
+    roomPass.reset()
+    passInMap?.show(currentRoomPass())
     rescanGuide?.close()
     const room = checkpoints.room
     if (store.captureCounts('run').total) void store.saveSnapshot().catch(() => {})
@@ -4536,6 +4561,8 @@ async function main() {
         next.type = 'button'
         next.className = 'fp-btn is-secondary'
         next.textContent = 'Start next room'
+        passInMap = roomPassPanel(document)
+        passInMap.show(currentRoomPass())
         updateRoomPanel = () => {
           const report = homeStitch.report()
           if (box.isConnected || !map.firstChild) map.replaceChildren(homeStitchSketch(document, report))
@@ -4563,7 +4590,7 @@ async function main() {
           )
             roomBoundary()
         }
-        box.append(status, next, map)
+        box.append(status, passInMap.panel, next, map)
       }
       detailsInMap = detailPanel(document)
       detailsInMap.show(lastDetail)
@@ -4572,7 +4599,11 @@ async function main() {
       key.hidden = !lastDetail
       box.append(detailsInMap.panel, key)
       const download = photoDownload(document, store, store.sessionId)
-      if (download) box.append(download)
+      if (download) {
+        box.append(download)
+        const train = gpuButton(document, { store, id: store.sessionId })
+        if (train) box.append(train)
+      }
       return box
     }
   }
@@ -5208,7 +5239,7 @@ async function main() {
   const asksForPhotos = !headset && (!searchParams.has('mock') || searchParams.has('askphotos'))
   const startPhotos = () => {
     if (endingScan || arStopped || finishSheet?.open) return
-    if (!appHasNoServer() && !cameraFrames.autoStart() && asksForPhotos) void cameraFrames.askAtStart()
+    if (!appHasNoServer() && !localHomeWalk() && !cameraFrames.autoStart() && asksForPhotos) void cameraFrames.askAtStart()
     // Photos are taken as the person walks unless they have turned that off.
     if (!readOnlyScanner && photosByThemselves) autoCapture.enable()
   }
@@ -5345,8 +5376,13 @@ async function main() {
     // An unfinished pass can lower a ready verdict. Never promote a tracking
     // hold or a rescan warning, even if every direction has been covered.
     const guidedVerdict = verdict === 'ready' && (photos?.next || sweep) ? 'needs-review' : verdict
+    const pass = currentRoomPass()
+    if (passInMap?.panel.isConnected) passInMap.show(pass)
+    const livePass = !photosPaused && !reanchor.recordingHeld && !finishSheet?.open && !rescanGuide?.guiding() &&
+      provider.isTracking() && trackingIsUsable(provider.trackingStatus()) ? pass : undefined
     const line = coach.update({
       object: walkKind === 'object',
+      roomPass: livePass?.advice,
       headset,
       trackingOnly,
       cameraTimedOut: timeoutAtLastFrame,
@@ -5388,7 +5424,8 @@ async function main() {
       coach: line,
       hint: heldHint,
       frameNotice: !previewHint && selectedProject && pendingAlignments.has(selectedProject) ? FRAME_NOT_SYNCED_TEXT : null,
-      context: previewHint?.text ?? (walkKind === 'whole-home' ? 'Room '+checkpoints.room+' · Map for next room'
+      context: previewHint?.text ?? (livePass ? 'Room ' + checkpoints.room + ' · ' + passLabel(livePass) + ' · Map'
+        : walkKind === 'whole-home' ? 'Room '+checkpoints.room+' · Map for next room'
         : contextText(selectedProject?.name ?? null, helperProjectId !== null, walkKind === 'object')),
       things: walkDetections().size,
       verdict: verdictShown,

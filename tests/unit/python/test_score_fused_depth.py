@@ -70,3 +70,26 @@ class SupplementalSupportTests(unittest.TestCase):
             self.check(*arrays, ({**floor, **sweep}, 1))
         with self.assertRaisesRegex(ValueError, 'upward'):
             self.check(*arrays, ({'sweep': floor['floor']}, 2))
+
+
+@unittest.skipIf(scorer is None, "Requires the Open3D geometry worker")
+class HorizontalCoverageTests(unittest.TestCase):
+    def setUp(self):
+        self.compare = runpy.run_path(str(Path(__file__).resolve().parents[2] /
+                                        'support/compare-fused-rays.py'))['compare']
+
+    def test_equal_totals_cannot_hide_lost_hits_or_error_swaps(self):
+        old = np.array([1., np.inf, 1.5, 1.])
+        new = np.array([np.inf, 1., 1., 1.5])
+        result = self.compare(old, new, np.ones(4))
+        self.assertEqual(result['beforeHits'], result['afterHits'])
+        self.assertEqual(result['beforeOver10cm'], result['afterOver10cm'])
+        self.assertEqual((result['lost'], result['gained'], result['fixed'], result['newErrors']), (1, 1, 1, 1))
+        self.assertEqual(result['lostClose'], 2)
+
+    def test_hiding_a_large_error_never_counts_as_repair(self):
+        result = self.compare(np.array([1.5]), np.array([np.inf]), np.ones(1))
+        self.assertEqual(result['lost'], 1)
+        self.assertEqual(result['fixed'], 0)
+        with self.assertRaises(ValueError):
+            self.compare(np.ones(1), np.ones(2), np.ones(1))

@@ -182,9 +182,18 @@ pictures had a capture pose and others a solved one
 A session that has capture poses trains on them. It takes no solver's cloud as its seed, because
 that is in the solver's own frame and scale; it can start from the phone's own depth
 (Seeded init, below). Its splat does not inherit COLMAP's verdict. It does use the lens of a COLMAP solve, unless that
-solve judged itself unusable. To train on poses a `pose-refine`
-job accepted instead, queue `splat-train` with `payload.useRefinedPoses: true`.
-It is off by default. See [`pose-refine.md`](pose-refine.md).
+solve judged itself unusable.
+
+The capture poses are corrected first. When the session has no accepted
+refinement, `splat-train` runs [`pose-refine`](pose-refine.md) in-process before
+it builds the dataset, and trains on the result. A refusal is kept and not asked
+for again until the photos change. Without COLMAP, or when the refinement is
+refused or fails, it trains on the recorded poses, and the manifest's
+`refinedPoses.reason` and the job's result say why. `SPLAT_TRAIN_AUTO_POSES=0`
+turns this off with the solver above; `payload.useRefinedPoses: false` trains one
+job on the recorded poses, and `true` uses an earlier refinement without making a
+new one (`tests/unit/server/pose_refine.test.ts`, "a training corrects the
+positions first, once"; `tests/unit/server/pose_refine_server.test.ts`).
 
 **A live scanner session needs no solver at all.** All 17 keyframes of
 `sess-a7e2f642` carry a capture-time `pose`, so `buildBrushDataset` never
@@ -723,7 +732,7 @@ same box (RTX 4080 Laptop, 12 GB), 15000 iterations, SH degree 2.
 | Wall time | 166 s | **142 s** |
 | Gaussians | 246,838 | 997,855 |
 | `.ply` size | 37.5 MB | 163.6 MB |
-| Training resolution | ≤ 1280 long edge (`BRUSH_MAX_RES`) | native |
+| Training resolution | ≤ 1280 long edge (`BRUSH_MAX_RES`, 1280 for this run) | native |
 
 Read with care — this is not "Spirula is 4× better". Spirula reached its
 `--cap-max` splat budget of 1,000,000 (997,855 of it) while Brush densified to a

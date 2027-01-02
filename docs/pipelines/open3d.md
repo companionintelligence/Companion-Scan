@@ -466,9 +466,58 @@ rays that graze the edge. It exports only measured faces at their original
 size. A blocked probe can reveal another blocker behind it, so both
 the probe and actual face checks repeat after deletions.
 
+A valid depth measurement can also land just outside the visible mesh.
+The [gap tests](../../tests/unit/python/test_open3d_occlusion.py) cover
+this case. A missing mesh hit cannot start a surface. Once both foreground
+fits succeed, the worker can extend them with measurements within 7 mm
+of both the layer and a foreground discrepancy. Four distinct camera
+positions must support a new sample and six must support each proposed
+face centre. Edges must be shorter than 10 mm. The worker spends only
+the remaining face budget, then checks the new faces and their expanded
+margins against the captured rays.
+
+After a foreground or edge repair passes validation, the worker casts
+the original unresolved pixels again. Only a measured surface more than
+55 mm in front of a finite hit can seed this pass. It reconstructs a
+one-pixel neighbourhood, rejects edges of 12 mm or longer and requires
+four independent camera positions to support each face centre. Three
+or fewer positions may disagree. Existing faces are excluded regardless
+of winding. Camera vetoes remove individual faces. Insufficient support or a failed [per-camera
+coverage check](../../tests/unit/python/test_open3d_completion.py) keeps
+the last verified surface. An overflow discards the residual pass rather
+than selecting the first cameras in the walk.
+
+A source pixel can already have the right depth while a neighbouring
+view sees through a narrow gap. After a successful revisit, the worker
+looks for a measured step over 55 mm between neighbouring pixels. It
+uses only the near side, within 14 mm of the provisional layer. Zero
+depth cannot establish a step. At least three camera positions must
+support a corner, and four must support a face centre. Centres within
+0.2 mm of the mesh are discarded. In at least one direction from a
+recorded camera, the mesh behind the proposed centre must be over 5.5%
+farther away. At most one in sixteen directions may lack a backdrop.
+The worker tests both the actual facets and a 15% wider margin against
+capture rays. It adds at most 16,384 faces and respects the remaining
+mesh budget. If any validation pixel loses coverage, the worker keeps
+the previous mesh. The [silhouette tests](../../tests/unit/python/test_open3d_occlusion.py)
+exercise the two distance thresholds, missing depths and camera order.
+
+Validation batches the bounded set of rays for a camera group and splits
+the results back into individual masks. Large point sets can triangulate
+independent slabs concurrently within the ray thread limit. Results are
+combined in their original order. Large nearest-colour queries share that
+thread limit. The worker sorts each triangle’s three vertex indices into
+one 63-bit key for duplicate checks and preserves the first occurrence’s
+winding. It falls back to a row comparison outside that index range.
+See the [mask tests](../../tests/unit/python/test_open3d_detail.py)
+and the [camera coverage tests](../../tests/unit/python/test_open3d_completion.py).
+
 The [edge pass](../../scripts/open3d_clearance.py) checks the opposite
 case. If two camera positions see through a provisional sweep face, the
-worker tests smaller pieces against nearby measurements. It keeps the
+worker tests smaller pieces against nearby measurements. A free ray
+closer to a piece’s centre than 40% of the nearest surface distance can
+propose a cut. More distant rays need directional evidence that the
+piece lies outside the edge. Both cases require a verified backdrop. It keeps the
 original triangle when a new corner lacks support. It also checks the
 surface behind a proposed cut and restores pieces that protect measured
 depth. The [edge tests](../../tests/unit/python/test_open3d_clearance.py)
@@ -477,9 +526,41 @@ passes use the [bounded ray checks](../../tests/unit/python/test_open3d_sweep.py
 to skip pixels outside a projected patch. After deleting a triangle, the
 worker retests rays that hit it, including rays that previously agreed.
 After subdivision it retests the entire batch. The [backdrop check](../../tests/unit/python/test_open3d_parallax.py)
-reuses results at identical witness points across neighbouring triangles. For evaluation,
+reuses results at identical witness points across neighbouring triangles.
+It batches at most 524,288 rays at a time. Large vote counts split the
+points across the worker's thread budget and keep all observations of a
+point together. Temporary depth checks can use separate triangle corners.
+The exported mesh still shares vertices.
+
+The strict cut retains the 5 mm border around any unsupported piece.
+This version determines which foreground edges to add. A second cut
+can remove a piece only when at least six distinct 1 cm camera cells
+measured depth more than 55 mm beyond it. The worker checks seven points
+per piece from recorded origins, interior positions and their mean.
+The alternative needs at least 65 clear viewpoints, including the mean.
+It permits a partial miss from at most one in 32 viewpoints, excluding
+the mean from the count used to set the limit, capped at four. A view
+that misses all seven points always vetoes the cut. Both variants keep a
+5 mm border around their respective unsupported pieces.
+
+The worker validates each cut separately against capture rays. Only
+after accepting the strict mesh and stitching measured edges can it
+transfer those additions onto the alternative. An edited prefix, shared
+indices, an exhausted mesh budget or failed per-camera checks keep the
+accepted stitched mesh. This preserves measured details that changing
+the triangulation order could otherwise drop. For evaluation,
 compare the same camera poses, count lost rays and distinguish newly
 filled gaps with incorrect depths from errors on existing hits.
+
+For scattered repairs, the [ray tests](../../tests/unit/python/test_open3d_sweep.py)
+compare the union of projected patch boxes with full-frame casts. Each
+box encloses every corner of its triangles. If a box crosses the near
+plane, the worker checks the full image. The [completion tests](../../tests/unit/python/test_open3d_completion.py)
+check that reusing visibility masks for the same surface cannot hide a
+lost sample. The masks expire at the end of the refinement. The
+[ceiling tests](../../tests/unit/python/test_open3d_ceiling.py) cover
+reuse of the triangulation across the two ceiling passes. Each pass
+still checks visibility against its own geometry.
 
 In the simulator, keep the original room meshes in `ROOMS`, the 48-frame
 fixture sets in `RGBD` and the registration clouds in `CLOUDS`. Set
@@ -531,3 +612,13 @@ The [phone atlas tests](../../tests/unit/server/room_photo_atlas.test.ts) cover 
 This pass preserves the original depth scene and adds a separately textured copy of its triangles. The lighting is baked in. A missing or oversized texture leaves the original depth layer available within the existing file budget. Keep the GLB private because photographs may reveal identifiable details. Unset the switch and restart to disable the pass for future builds.
 
 To exercise the optional build test with Open3D installed, run `SCAN_TSDF_PYTHON="$WORK/o3d/bin/python" node tests/unit/server/room_photo_atlas.test.ts`.
+
+### CPU limits for reconstruction
+
+The [server worker](../../server/register/open3d.ts) uses up to four
+threads for fusion ray queries when Node reports eight or more available
+logical CPUs. Smaller hosts use two, or one on a single CPU. On a shared
+host set `SCAN_OPEN3D_RAY_THREADS` to `1` or `2` in the server environment
+to lower the cap. A setting of `4` still respects the host limit. This
+does not change the alignment budget or the 90-second fusion deadline.
+See the [worker limit tests](../../tests/unit/server/open3d.test.ts).

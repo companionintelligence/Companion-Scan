@@ -29,7 +29,7 @@ def clip_return_patches(triangles, rays, observed, *, limit=65536, margin=0.055,
         distance = cKDTree(observed).query(triangles.mean(axis=1))[0]
         can_split = (lengths.max(axis=1) > 0.01) & (distance < 0.0025)
         remaining = np.where(can_split, 2, 0)
-    pending = None
+    pending = packed = None
     # Recast because removing a foreground triangle may expose a second
     # contradiction. Fail closed on deep or degenerate stacks.
     for _ in range(40):
@@ -37,46 +37,52 @@ def clip_return_patches(triangles, rays, observed, *, limit=65536, margin=0.055,
             return triangles
         geometry = triangles if probes is None else probes
         mesh = detail.scene(geometry.reshape(-1, 3), np.arange(geometry.size // 3).reshape(-1, 3))
-        if pending is None:
-            index = np.arange(len(triangles))
-            nearest = np.full(len(rays), -1, dtype=int)
-            active = rays
-        else:
-            active = rays[pending]
+        active = rays if pending is None else rays[pending]
         z, ids = cast(mesh, active[:, :6])
         bad = (z < active[:, 7]) & (np.abs(z - active[:, 6]) > margin)
+        if not bad.any() and packed is not None and len(active) < len(rays):
+            # Verify convergence on the complete scene. A ray exactly on a
+            # rounded edge may resolve differently in the child-only tree.
+            pending = None
+            z, ids = cast(mesh, rays[:, :6])
+            bad = (z < rays[:, 7]) & (np.abs(z - rays[:, 6]) > margin)
         if not bad.any():
             return triangles
         remove = np.unique(ids[bad])
         keep = np.ones(len(triangles), bool)
         keep[remove] = False
         split = remove[remaining[remove] > 0][: (limit - keep.sum()) // 4]
+        # Save the nearest face in its current numbering for every ray,
+        # even if it was idle on the last iteration. Recast any ray that
+        # hit a retired face and remap unaffected ids for the next round.
+        hits = np.where(ids < len(keep), ids.astype(int), -1)
+        if pending is None:
+            nearest = hits
+        else:
+            nearest[pending] = hits
+        dropped = np.r_[~keep, False]
+        recast = dropped[nearest]
+        remap = np.r_[np.cumsum(keep) - 1, -1]
+        nearest = remap[nearest]
         if not len(split):
-            # On deletion only rays that hit a deleted face can see a
-            # different nearest surface. Keep the last face for EVERY ray.
-            # A previously agreeing ray can wake up several rounds later.
-            hit = ids < len(index)
-            if pending is None:
-                nearest[hit] = index[ids[hit]]
-            else:
-                nearest[pending] = -1
-                nearest[pending[hit]] = index[ids[hit]]
-            dropped = np.zeros(index[-1] + 2, dtype=bool)
-            dropped[index[remove]] = True
-            pending = np.flatnonzero(dropped[nearest])
-            index = index[keep]
+            pending = np.flatnonzero(recast)
             if probes is not None:
                 probes = probes[keep]
             triangles = triangles[keep]
             remaining = remaining[keep]
             continue
-        # Subdivision can move an edge across a neighbouring sightline
-        # due to float32 rounding. Recast the entire sample set.
-        pending = None
         corners = triangles[split]
         midpoints = (corners + np.roll(corners, -1, axis=1)) * 0.5
         outer = np.stack([corners, midpoints, np.roll(midpoints, 1, axis=1)], axis=2)
         pieces = np.concatenate([outer, midpoints[:, None]], axis=1)
+        # A rounded half-edge can affect a neighbouring sightline.
+        # Check the children by themselves against all incoming rays,
+        # then recast their hits against the full remaining geometry.
+        child = detail.scene(pieces.reshape(-1, 3), np.arange(pieces.size // 3).reshape(-1, 3))
+        if packed is None:
+            packed = o3d.core.Tensor.from_numpy(np.ascontiguousarray(rays[:, :6], dtype="f4"))
+        recast |= child.test_occlusions(packed, nthreads=detail.RAY_THREADS).numpy()
+        pending = np.flatnonzero(recast)
         triangles = np.vstack([triangles[keep], pieces.reshape(-1, 3, 3)])
         remaining = np.concatenate([remaining[keep], np.repeat(remaining[split] - 1, 4)])
     return triangles[:0]
@@ -154,8 +160,22 @@ def triangles(q):
 
 
 def fit(q):
-    pts, idx = np.unique(q.reshape(-1, 3).astype("f4"), axis=0, return_inverse=True)
-    return pts, idx.reshape(-1, 3).astype("u4")
+    # np.unique(axis=0) sorts records one at a time. Sort numeric columns
+    # directly in the same XYZ order, then scatter the shared vertex ids.
+    points = q.reshape(-1, 3).astype("f4", copy=False)
+    if not len(points) or np.any((points == 0) & np.signbit(points)):
+        # Preserve the original representative when +0 and -0 coincide.
+        pts, idx = np.unique(points, axis=0, return_inverse=True)
+    else:
+        order = np.lexsort(points.T[::-1])
+        ordered = points[order]
+        first = np.empty(len(points), dtype=bool)
+        first[0] = True
+        first[1:] = np.any(ordered[1:] != ordered[:-1], axis=1)
+        pts = ordered[first]
+        idx = np.empty(len(points), dtype='u4')
+        idx[order] = np.cumsum(first, dtype='u4') - 1
+    return pts, idx.reshape(-1, 3).astype("u4", copy=False)
 
 
 def extend(v, f, q):
@@ -163,79 +183,163 @@ def extend(v, f, q):
     return np.vstack((v, p)), np.vstack((f, t + len(v)))
 
 
-def patch_bounds(faces):
-    """Eight corners enclosing the exact float32 vertices sent to Open3D."""
-    points = faces.reshape(-1, 3).astype("f4", copy=False)
+def _local_bounds(xyz, centres):
+    """Keep separated edge repairs in distinct boxes, even at low density."""
+    # Only use the cells to group triangles. Always enclose their
+    # original float32 vertices, even when corners extend outside a cell.
+    # Sparse cuts can span the room. Use smaller cells where the
+    # occupancy cap permits and fall back to partitions if too spread out.
+    size = .02 if len(xyz) < 2048 else .06
+    grid = np.floor((centres - centres.min(0)) / size)
+    if not np.all((grid >= 0) & (grid < 2048)):
+        return None
+    x, y, z = grid.astype(np.int64).T
+    key = (x * 2048 + y) * 2048 + z
+    order = np.argsort(key, kind='stable')
+    starts = np.r_[0, np.flatnonzero(np.diff(key[order])) + 1]
+    if len(starts) > 1024:
+        return None
+    low = np.minimum.reduceat(xyz.min(1)[order], starts, axis=0)
+    high = np.maximum.reduceat(xyz.max(1)[order], starts, axis=0)
     corners = np.indices((2, 2, 2)).reshape(3, -1).T
-    return np.where(corners, points.max(0), points.min(0))
+    return np.where(corners, high[:, None], low[:, None])
+
+
+def patch_bounds(faces):
+    """Enclose every float32 vertex, including corners of long triangles.
+
+    A single box around scattered edge repairs can cover an entire view.
+    Split by centroid, but bound the full triangles in each partition.
+    """
+    xyz = np.asarray(faces, dtype='f4')
+    parts = np.arange(len(xyz))[None, :]
+    if len(xyz) >= 128:
+        centres = xyz.mean(1)
+        boxes = _local_bounds(xyz, centres)
+        if boxes is not None:
+            return boxes
+        # Partition all boxes in each level together. For odd counts
+        # repeat one triangle in its own box so no vertex is dropped.
+        while len(parts) < 32 or (parts.shape[1] > 48 and len(parts) < 1024):
+            points = centres[parts]
+            axis = np.ptp(points, axis=1).argmax(1)
+            along = points[np.arange(len(parts)), :, axis]
+            size = (parts.shape[1] + 1) // 2
+            order = np.argpartition(along, size, axis=1)
+            parts = np.take_along_axis(parts, order, axis=1)
+            if parts.shape[1] % 2:
+                parts = np.hstack((parts, parts[:, -1:]))
+            parts = parts.reshape(-1, size)
+    corners = np.indices((2, 2, 2)).reshape(3, -1).T
+    points = xyz[parts].reshape(len(parts), -1, 3)
+    return np.where(corners, points.max(1)[:, None], points.min(1)[:, None])
 
 
 def _windows(bounds, pose, fx, fy, cx, cy, w, h):
-    """Project a patch volume conservatively. A near-plane crossing or an
-    extreme lens falls back to the original full frame.
-    """
+    """Project boxes, keeping a full image for any ambiguous near-plane crossing."""
     origin = pose[:3, 3].astype('f4')
     local = (bounds - origin.astype(float)) @ np.linalg.inv(pose[:3, :3]).T
-    d = -local[:, 2]
-    if d.min() < .1 or max(fx, fy, w, h) > 4096:
-        return slice(0, h), slice(0, w)
+    d = -local[:, :, 2]
+    if max(fx, fy, w, h) > 4096:
+        return None
+    near = d.min(1) < .1
+    if near.any():
+        # Clip only if every corner is outside the same side of the
+        # padded view. These linear inequalities also hold behind the
+        # eye, where dividing by axial depth would reverse their sign.
+        z = d[near]
+        x = fx * local[near, :, 0]
+        y = -fy * local[near, :, 1]
+        outside = ((z.max(1) < -.01)
+                   | ((x + (cx + 2) * z).max(1) < -1)
+                   | ((x + (cx - w - 2) * z).min(1) > 1)
+                   | ((y + (cy + 2) * z).max(1) < -1)
+                   | ((y + (cy - h - 2) * z).min(1) > 1))
+        if not outside.all():
+            return None
+        local, d = local[~near], d[~near]
 
     def span(coord, limit):
         # Pad by two pixels to include float32 direction rounding.
-        first = np.clip(int(np.floor(coord.min())) - 2, 0, limit)
-        last = np.clip(int(np.floor(coord.max())) + 3, 0, limit)
-        return slice(first, last)
+        first = np.clip(np.floor(coord.min(1)) - 2, 0, limit).astype(int)
+        last = np.clip(np.floor(coord.max(1)) + 3, 0, limit).astype(int)
+        return first, last
 
-    return span(cy - fy * local[:, 1] / d, h), span(cx + fx * local[:, 0] / d, w)
+    top, bottom = span(cy - fy * local[:, :, 1] / d, h)
+    left, right = span(cx + fx * local[:, :, 0] / d, w)
+    # Union before sampling to avoid duplicate rays, preserving raster order.
+    mask = np.zeros((h, w), bool)
+    used = (top < bottom) & (left < right)
+    for y0, y1, x0, x1 in zip(top[used], bottom[used], left[used], right[used]):
+        mask[y0:y1, x0:x1] = True
+    return mask
 
 
-def rays(folder, frames, stride=1, *, bounds=None):
+def rays(folder, frames, stride=1, *, bounds=None, all_views=False):
     for i, (w, h, fx, fy, cx, cy, m) in enumerate(frames):
         m = np.array(m)
-        if m[1, 2] > -0.35:
+        if not all_views and m[1, 2] > -0.35:
             continue
-        z = np.fromfile(folder / f"{i}.u16", "<u2").reshape(h, w)[::stride, ::stride] * 0.001
+        # Reject invalid integer depths before converting and project
+        # only the selected samples in row-major order.
+        z = np.fromfile(folder / f"{i}.u16", "<u2").reshape(h, w)[::stride, ::stride]
+        valid = (z > 100) & (z <= 6000)
         if bounds is not None and stride == 1:
-            rows, cols = _windows(bounds, m, fx, fy, cx, cy, w, h)
-            crop = z[rows, cols]
-            y, x = np.where((crop > .10) & (crop < 6.001))
-            y += rows.start
-            x += cols.start
-        else:
-            y, x = np.where((z > 0.10) & (z < 6.001))
-        if not len(y):
+            mask = _windows(bounds, m, fx, fy, cx, cy, w, h)
+            if mask is not None:
+                valid &= mask
+        ids = np.flatnonzero(valid)
+        if not len(ids):
             continue
-        depth = z[y, x]
-        direction = (
-            np.column_stack(((x * stride + 0.5 - cx) / fx, (cy - y * stride - 0.5) / fy, -np.ones(len(x))))
-            @ m[:3, :3].T
-        )
-        packed = np.empty((len(direction), 6), dtype="f4")
+        y, x = np.divmod(ids, z.shape[1])
+        depth = z.ravel()[ids] * .001
+        local = np.column_stack(((x * stride + 0.5 - cx) / fx, (cy - y * stride - 0.5) / fy, -np.ones(len(x))))
+        packed = np.empty((len(ids), 6), dtype="f4")
         packed[:, :3] = m[:3, 3]
-        packed[:, 3:] = direction
+        np.matmul(local, m[:3, :3].T, out=packed[:, 3:])
         yield packed, depth
 
 
 def cast(mesh, rays):
     packed = o3d.core.Tensor.from_numpy(np.ascontiguousarray(rays, dtype="f4"))
-    result = mesh.cast_rays(packed, nthreads=2)
+    result = mesh.cast_rays(packed, nthreads=detail.RAY_THREADS)
     return result["t_hit"].numpy(), result["primitive_ids"].numpy()
+
+
+def pinhole_grid(h, w, fx, fy, cx, cy):
+    """Local directions at pixel centres before applying the camera pose."""
+    camera = np.empty((h, w, 3))
+    camera[:, :, 0] = (np.arange(w) + .5 - cx) / fx
+    camera[:, :, 1] = ((cy - np.arange(h) - .5) / fy)[:, None]
+    camera[:, :, 2] = -1.
+    return camera
 
 
 def candidates(mesh, path, sweep, start):
     """Localize additions to occlusion conflicts with the recent detail layer."""
     seeds, observed, cells, edges = [], [], [], []
     count = 0
+    previous = None
     for i, (w, h, fx, fy, cx, cy, transform) in enumerate(sweep):
         pose = np.asarray(transform)
-        y, x = np.mgrid[:h, :w]
-        dirs = (
-            np.stack(((x + 0.5 - cx) / fx, (cy - y - 0.5) / fy, -np.ones_like(x)), axis=-1) @ pose[:3, :3].T
-        )
+        lens = h, w, fx, fy, cx, cy
+        if lens != previous:
+            grid = pinhole_grid(*lens)
+            previous = lens
         pos = pose[:3, 3]
-        rays = np.concatenate((np.broadcast_to(pos, dirs.shape), dirs), axis=2)
-        pred, idx = cast(mesh, rays)
-        z = np.fromfile(path / f"{i}.u16", "<u2").reshape(h, w) * 0.001
+        dirs = grid @ pose[:3, :3].T
+        z = np.fromfile(path / f"{i}.u16", "<u2").reshape(h, w) * .001
+        # A depth outside the candidate interval cannot seed either
+        # mask. Keep the complete point grid for neighbouring corners.
+        selected = np.flatnonzero((z > .1) & (z < 1.9))
+        if not len(selected):
+            continue
+        rays = np.empty((len(selected), 6), dtype='f4')
+        rays[:, :3] = pos
+        rays[:, 3:] = dirs.reshape(-1, 3)[selected]
+        pred = np.zeros(z.shape, dtype='f4')
+        idx = np.zeros(z.shape, dtype='u4')
+        pred.ravel()[selected], idx.ravel()[selected] = cast(mesh, rays)
         xyz = pos + dirs * z[:, :, None]
         bias = (z > 0.10) & (z < 1.9) & (pred - z > 0.055)
         overlap = bias & np.isfinite(pred)
@@ -249,6 +353,8 @@ def candidates(mesh, path, sweep, start):
         count += len(cells[-1]) + len(edges[-1]) + len(observed[-1])
         if count > 250000:
             return None
+    if not seeds:
+        return None
     focus = np.vstack(seeds)
     if not len(focus):
         return None
@@ -281,8 +387,20 @@ def affected_rays(mesh, proposed, groups):
     return np.vstack(gathered) if gathered else None
 
 
+def _shared_probes(points):
+    """Evaluate each repeated 3-D probe once without quantizing coordinates."""
+    if len(points) < 1024:
+        return points, slice(None)
+    # Use entire rows as binary keys so even signed zero is preserved. Do
+    # not use fit(): subpixel probes can be double precision.
+    keys = np.ascontiguousarray(points).view(np.dtype((np.void, points.itemsize * 3))).ravel()
+    _, first, inverse = np.unique(keys, return_index=True, return_inverse=True)
+    return points[first], inverse.reshape(-1)
+
+
 def _measurement_clearance(points, roots):
     """Subpixel separation from contradictory free space, plus local witness count."""
+    points, inverse = _shared_probes(points)
     clearance = np.full(len(points), np.inf)
     witnesses = np.zeros(len(points), int)
     for folder, frames in roots:
@@ -295,16 +413,25 @@ def _measurement_clearance(points, roots):
             inside = (depth > 0.1) & (u >= 0) & (v >= 0) & (u < w - 1) & (v < h - 1)
             if not inside.any():
                 continue
-            measured = np.fromfile(folder / f"{i}.u16", dtype="<u2").reshape(h, w) * 0.001
-            x, y = u[inside, None], v[inside, None]
-            col = x.astype(int) + [0, 1, 0, 1]
-            row = y.astype(int) + [0, 0, 1, 1]
-            delta = measured[row, col] - depth[inside, None]
-            distance = np.maximum(abs(x - col), abs(y - row))
-            nearest = np.where(delta > 0.055, distance, np.inf).min(axis=1)
-            clearance[inside] = np.minimum(clearance[inside], nearest)
-            witnesses[inside] += (np.abs(delta) < 0.015).all(axis=1)
-    return clearance, witnesses
+            measured = np.fromfile(folder / f"{i}.u16", dtype="<u2").reshape(h * w)
+            # The four samples around each centre share the same integer
+            # pixel address. Gather directly, avoiding N-by-4 coordinate
+            # arrays and processing only depths used by this projection.
+            ids = np.flatnonzero(inside)
+            x, y = u[ids], v[ids]
+            col, row = x.astype(int), y.astype(int)
+            index = row * w + col
+            z = depth[ids]
+            nearest = clearance[ids]
+            agree = np.ones(len(ids), bool)
+            for offset, dx, dy in ((0, 0, 0), (1, 1, 0), (w, 0, 1), (w + 1, 1, 1)):
+                delta = measured[index + offset] * .001 - z
+                agree &= np.abs(delta) < .015
+                distance = np.maximum(np.abs(x - (col + dx)), np.abs(y - (row + dy)))
+                nearest = np.minimum(nearest, np.where(delta > .055, distance, np.inf))
+            clearance[ids] = nearest
+            witnesses[ids] += agree
+    return clearance[inverse], witnesses[inverse]
 
 
 def supported_return_patches(patches, roots, conflicts):

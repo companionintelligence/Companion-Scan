@@ -15,7 +15,7 @@ import zipfile
 import cv2
 import numpy as np
 
-from . import worker
+from . import distant, outliers, panes, scenery, worker
 from .splat_input import prepare_splat, read_seed
 from .splat_score import score
 
@@ -72,12 +72,12 @@ def brush_binary():
     return str(path)
 
 
-def fit(binary, train, work, count):
+def fit(binary, train, work, count, *, layered=False):
     """A fresh output directory prevents a trainer failure from reusing a previous model."""
     exports = work/'export'
     exports.mkdir(mode=0o700)
     command = [binary, str(train), '--total-steps', str(STEPS), '--max-splats', str(MAX_SPLATS),
-               '--sh-degree', str(DEGREE), '--seed', '42', '--match-alpha-weight', '0.01',
+               '--sh-degree', str(DEGREE), '--seed', '42', '--match-alpha-weight', '0.05' if layered else '0.01',
                '--export-every', str(STEPS),
                '--export-path', str(exports), '--export-name', 'room_{iter}.ply']
     # Keep the trainer's paths and progress output out of the public report.
@@ -98,41 +98,151 @@ def fit(binary, train, work, count):
     return model
 
 
+def angle_check(frames, opening=None):
+    """Count training frusta covering each direction in a 90 degree square.
+
+    Only rotation matters for directions at infinity. This diagnoses limited
+    angular capture, never depth, visibility, parallax or headset readiness.
+    """
+    n = 96
+    axis = (np.arange(n)+.5)*2/n-1
+    x, y = np.meshgrid(axis, -axis)
+    # OpenGL camera-to-world, +Y up and -Z ahead. Rows hold unit-plane rays.
+    matrices = np.asarray([frame['transform_matrix'] for frame in frames], dtype=float)
+    check(matrices.shape == (len(frames), 4, 4) and np.isfinite(matrices).all(),
+          'Invalid training poses.')
+    rotations = matrices[:, :3, :3]
+    check(np.allclose(rotations.transpose(0, 2, 1) @ rotations, np.eye(3), atol=1.e-5)
+          and np.all(np.linalg.det(rotations) > 0), 'Invalid training rotations.')
+    index = len(frames)//2 if opening is None else opening
+    world = np.stack((x, y, -np.ones_like(x)), axis=-1) @ rotations[index].T
+    support = np.zeros(x.shape, dtype=int)
+    for frame, rotation in zip(frames, rotations, strict=True):
+        lens = [frame[k] for k in ('w', 'h', 'fl_x', 'fl_y', 'cx', 'cy')]
+        check(np.isfinite(lens).all() and min(lens[:4]) > 0, 'Invalid training lens.')
+        u, v, z = np.moveaxis(world @ rotation, -1, 0)
+        depth = -z
+        # Use pixel edges in the corrected images and avoid dividing by zero.
+        col = frame['fl_x']*u + frame['cx']*depth
+        row = -frame['fl_y']*v + frame['cy']*depth
+        support += ((depth > 0) & (col >= 0) & (col < frame['w']*depth) &
+                    (row >= 0) & (row < frame['h']*depth))
+    covered = support >= 2
+    third = n//3
+    bands = dict(top=covered[:third], bottom=covered[-third:],
+                 left=covered[:, :third], right=covered[:, -third:])
+    return dict(fieldDegrees=90, samples=covered.size, minimumPhotos=2,
+                supported=int(covered.sum()),
+                thinBands=[name for name, band in bands.items() if band.mean() < .9])
+
+
+def opening_view(frames):
+    """Try a recorded central heading when a long side pass biases capture order."""
+    middle = len(frames)//2
+    current = angle_check(frames)
+    if not current['thinBands']:
+        return middle, current
+    # Find the real training camera whose forward direction best spans the
+    # extremes of the walk. The worst angle matters first, then typical overlap.
+    axes = np.asarray([frame['transform_matrix'] for frame in frames])[:, :3, 2]
+    similarity = axes @ axes.T
+    worst = similarity.min(axis=1)
+    median = np.median(similarity, axis=1)
+    index = max(range(len(frames)), key=lambda i: (worst[i], median[i], -abs(i-middle)))
+    if index != middle and worst[index] > 0:
+        alternative = angle_check(frames, index)
+        if (alternative['supported'] > current['supported'] and
+                len(alternative['thinBands']) < len(current['thinBands'])):
+            return index, alternative
+    return middle, current
+
+
 def camera(train, count):
     document = json.loads(worker.read(train/'transforms.json', worker.MB))
     frames = document['frames']
     check(8 <= count == len(frames) <= 96, 'Inconsistent training set.')
-    frame = frames[count//2]
-    return dict(transform=frame['transform_matrix'], height=frame['h'],
-                fovY=math.degrees(2*math.atan(frame['h']/(2*frame['fl_y']))))
+    index, angles = opening_view(frames)
+    frame = frames[index]
+    initial = dict(transform=frame['transform_matrix'], height=frame['h'],
+                   fovX=math.degrees(2*math.atan(frame['w']/(2*frame['fl_x']))),
+                   fovY=math.degrees(2*math.atan(frame['h']/(2*frame['fl_y']))))
+    return initial, angles
 
 
-def build(source, folder, target, binary, limit):
+def _extract_scenery(train, pane_file):
+    from . import pane_picker
+    try:
+        document = json.loads(worker.read(worker.root(pane_file), 64*1024), object_pairs_hook=worker.unique)
+    except (UnicodeError, ValueError, RecursionError) as error:
+        raise ValueError('Invalid window selection file.') from error
+    check(isinstance(document, dict) and document.get('calibration') == pane_picker.calibration(train),
+          'Window selections do not match the current training photos and cameras.')
+    frames = json.loads(worker.read(train/'transforms.json', worker.MB))['frames']
+    polygons = panes.triangulate(frames, document)
+    return distant.separate(train, frames, polygons, panes.masks)
+
+
+def _pair(model, layer):
+    """Mark layered PLYs before hashing, so a plain report cannot open one by mistake."""
+    data = worker.read(model, 128*worker.MB)
+    if layer is None:
+        return worker.digest(data), None, None
+    header = b'ply\nformat binary_little_endian 1.0\n'
+    marker = b'comment companion.directional-rgb.v1\n'
+    check(data.startswith(header) and len(data)+len(marker) <= 128*worker.MB and
+          marker not in data[:8192], 'Unexpected training export.')
+    data = header + marker + data[len(header):]
+    model.write_bytes(data)
+    digest = worker.digest(data)
+    metadata = scenery.encode(digest, **layer)
+    return digest, metadata, scenery.decode(digest, metadata)
+
+
+def build(source, folder, target, binary, limit, *, pane_file=None, pick=False):
     """Expose the paired model and report together only after an independent render."""
     with TemporaryDirectory(prefix='.scan-train-', dir=target.parent) as tmp:
         work = Path(tmp)
         print('Solving cameras with ten views set aside…', flush=True)
         train, views, metrics = prepare_splat(source, folder, work, count=limit)
+        if pick:
+            from .pane_picker import write_picker
+            write_picker(train, target)
+            print('Private training preview saved. Open it locally to mark the glass.')
+            return 0
         count = metrics['trainingFrames']
-        initial = camera(train, count)
+        initial, angles = camera(train, count)
+        print(f'At least two training photos face {angles["supported"]} of {angles["samples"]} '
+              'sampled directions in a 90-degree view. Visibility is unverified.', flush=True)
+        if angles['thinBands']:
+            print('VR may show gaps or streaks. Before the final ten photos, add overlapping '
+                  'passes toward these edges (' + ', '.join(angles['thinBands']) + ').', flush=True)
         seed = read_seed(train)
         check(len(views) == 10 and len(seed) <= MAX_SPLATS, 'Invalid split or seed.')
         print(f'Training {STEPS} steps on {count} cameras. {metrics["registeredChecks"]}/10 checks placed.',
               flush=True)
-        model = fit(binary, train, work, count)
+        layer = _extract_scenery(train, pane_file) if pane_file else None
+        model = fit(binary, train, work, count, layered=layer is not None)
+        removed = outliers.filter_unsupported(model, train, seed) if layer is not None else 0
+        if removed:
+            print(f"Removed {removed} oversized splats without visible training support.", flush=True)
+        digest, metadata, background = _pair(model, layer)
         print('Rendering the saved model at the withheld cameras…', flush=True)
-        result = score(model, views, seed=seed)
-        check(result['degree'] == DEGREE and result['count'] <= MAX_SPLATS and
+        result = score(model, views, seed=seed, background=background)
+        check(result['degree'] == DEGREE and result['count'] + removed <= MAX_SPLATS and
               result['attempted'] == 10 and result['registered'] == metrics['registeredChecks'],
               'The model or its checks were inconsistent.')
         report = dict(schema='companion.trained-room.v1', bytes=model.stat().st_size,
-                      sha256=worker.digest(worker.read(model, 128*worker.MB)), trainingFrames=count,
-                      iterations=STEPS, camera=initial, quality=result, trainer=VERSION,
+                      sha256=digest, trainingFrames=count,
+                      iterations=STEPS, camera=initial, quality=result, trainer=VERSION, wideView=angles,
                       split='tail-10', measured=False, missingViews=metrics['failures'])
+        if metadata is not None:
+            report.update(schema='companion.trained-room.v2', scenery=metadata)
+        encoded = worker.encode(report)
+        check(len(encoded) <= 256*1024, 'The paired report exceeds the viewer limit.')
         output = work/'result'
         output.mkdir(mode=0o700)
         model.rename(output/'room.ply')
-        worker.write(output/'quality.json', worker.encode(report))
+        worker.write(output/'quality.json', encoded)
         check(not target.exists() and worker.direct(target), 'Choose a new output folder.')
         output.rename(target)
     if result['passed']:
@@ -154,12 +264,20 @@ def run(args):
         source.is_dir() if args.frames else source.is_file())
     check(valid,
           'Select a local clip, a folder with --frames or a Scan export with --archive.')
-    binary = brush_binary()
+    pick = getattr(args, 'pick_panes', False)
+    pane_file = getattr(args, 'panes', None)
+    check(not pick or (not pane_file and target.suffix.lower() == '.html'),
+          'Choose a new HTML file for the private pane picker.')
+    options = dict(pick=pick, pane_file=pane_file) if pick or pane_file else {}
+    binary = None if pick else brush_binary()
     if not args.archive:
-        return build(source, args.frames, target, binary, args.max_frames)
+        return build(source, args.frames, target, binary, args.max_frames, **options)
     with TemporaryDirectory(prefix='.scan-archive-', dir=target.parent) as tmp:
         stage = Path(tmp)
         jobs, _ = worker.inventory(unpack(source, stage), stage)
+        if options:
+            check(len(jobs) == 1, 'Window selections require one continuous room part.')
+            return build(stage/next(iter(jobs)), True, target, binary, args.max_frames, **options)
         target.mkdir(mode=0o700)
         status = 0
         for index, job in enumerate(jobs, 1):
@@ -190,8 +308,16 @@ def main():
     kind = parser.add_mutually_exclusive_group()
     kind.add_argument('--archive', action='store_true', help='An original Whole home ZIP or its extracted folder')
     kind.add_argument('--frames', action='store_true', help='A single continuous sequence of JPEG or PNG images')
-    parser.add_argument('--max-frames', type=int, default=64, help='Training image limit from 8 to 96')
+    glass = parser.add_mutually_exclusive_group()
+    glass.add_argument('--pick-panes', action='store_true', help='Write a private HTML picker instead of training')
+    glass.add_argument('--panes', type=Path, help='Use reviewed panes from the picker for this exact training set')
+    parser.add_argument('--max-frames', type=int,
+                        help='8 to 96 training views (default 96 for photos, 64 for video)')
     args = parser.parse_args()
+    # Preserve extra side passes in phone walks. Leave the video sample
+    # cadence unchanged and split off the return images before selection.
+    if args.max_frames is None:
+        args.max_frames = 96 if args.archive or args.frames else 64
     if not 8 <= args.max_frames <= 96:
         parser.error('Use 8 to 96 training views.')
     if os.name == 'posix':
