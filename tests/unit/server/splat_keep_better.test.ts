@@ -157,6 +157,23 @@ test('a build nobody could compare is shown, and the scored one is kept beside i
   assert.equal(made.keptPrevious, undefined)
   assert.match(made.outcome!, /could not be compared/)
   assert.deepEqual([await read('.splat.ply'), await read('.splat-other.ply')], ['second', 'first'])
+  assert.equal(made.otherKept, true)
+})
+
+test('the result says a build is kept only when it is', async (t) => {
+  const { dir, build, read } = await folder(t)
+  await build('first', fit(26))
+  // Nothing can be renamed onto a folder that holds something: the way back cannot be made.
+  await mkdir(join(dir, 'walk.splat-other.ply', 'in the way'), { recursive: true })
+  const lost = await build('second', fit(20))
+  assert.deepEqual([lost.keptPrevious, lost.otherKept, await read('.splat.ply')], [true, false, 'first'])
+  const { holdout: _, evaluationSet: __, ...unscored } = fit(0)
+  const made = await build('third', unscored as ReturnType<typeof fit>)
+  assert.deepEqual([made.otherKept, made.outcome, await read('.splat.ply')], [false, 'It could not be compared with the one before.', 'third'])
+
+  // No readable record of the build before: nothing is said of its checks.
+  await rm(join(dir, 'walk.splat-train.manifest.json'))
+  assert.equal((await build('fourth', fit(25))).outcome, 'It could not be compared with the one before.')
 })
 
 test('the photos last held out are held out again when the walk has grown or lost some', async (t) => {

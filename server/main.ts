@@ -8848,7 +8848,7 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
       await endSwap(SCANS_DIR, base)
       if (!await finishedSinceShown(SCANS_DIR, base)) await removeSplatDerivativesOfPreviousRun({ scansDir: SCANS_DIR, base, trainWroteCompressed: false })
     }
-    const result: Trained & { keptPrevious?: boolean; outcome?: string } = shown ? { status: 'ok', manifest: shown, gaussianCount: shown.gaussianCount, log: '', exitCode: 0 } : await stagedTrain<Trained>(SCANS_DIR, base, signal, async (stem) => {
+    const result: Trained & { keptPrevious?: boolean; otherKept?: boolean; outcome?: string } = shown ? { status: 'ok', manifest: shown, gaussianCount: shown.gaussianCount, log: '', exitCode: 0 } : await stagedTrain<Trained>(SCANS_DIR, base, signal, async (stem) => {
       if (useOther) {
         const manifest = await stageOther<SplatTrainResult['manifest']>(SCANS_DIR, base, stem, payload?.['otherBuild'])
         if (!manifest) throw Error('There is no other version of this splat to go back to.')
@@ -8894,7 +8894,7 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
       if (result.status === 'ok' && result.keptPrevious) {
         // The scan shows what it showed: nothing on it changed, so nothing is finished or counted again.
         currentJob.status = 'completed'
-        currentJob.result = `${result.outcome ?? 'Kept the photo-real 3D you had.'}${(result.manifest as SplatTrainResult['manifest']).quality?.degenerate ? '' : ' The new one is kept beside it.'}`
+        currentJob.result = `${result.outcome ?? 'Kept the photo-real 3D you had.'}${result.otherKept ? ' The new one is kept beside it.' : ''}`
         currentJob.artifacts = []
       } else if (result.status === 'ok') {
         currentJob.status = 'completed'
@@ -8909,7 +8909,7 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
           : payload?.['useRefinedPoses'] === true
           ? ` Refined poses were asked for and not used: ${refined.reason}.`
           : ` Trained on the recorded poses: ${(refined.reason ?? 'they could not be refined').replace(/\.$/, '')}.`) + holdoutNote(payload?.['evalHoldout'] === true, result.manifest)
-        if (useOther) currentJob.result = 'The other version of the photo-real 3D is shown now.' + (shown ? '' : ' The one it replaced is kept.')
+        if (useOther) currentJob.result = 'The other version of the photo-real 3D is shown now.' + (result.otherKept ? ' The one it replaced is kept.' : '')
         currentJob.artifacts = jobArtifactsFor(currentJob, current)
         const plyName = `${base}.splat.ply`
         currentJob.artifacts ??= []

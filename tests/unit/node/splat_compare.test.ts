@@ -49,6 +49,12 @@ test('the sentences give both numbers, the shown build second in the editor', ()
     'It matches the same 4 photos better than the one before (25.0 dB, against 24.0 dB).')
   assert.match(buildOutcomeText({ status: 'ok' }, fit(25, .7), 'made'), /could not be compared/)
   assert.match(buildOutcomeText(fit(25, .7), { status: 'ok' }, 'made'), /could not be compared/)
+  // Nothing is said to be kept that is not, and nothing to have failed that was not checked.
+  assert.equal(buildOutcomeText(null, fit(25, .7), 'made', { otherKept: false }), 'It could not be compared with the one before.')
+  assert.equal(buildOutcomeText(null, fit(25, .7, undefined, { quality: { degenerate: true } }), 'previous'),
+    'Kept the photo-real 3D you had: the new one failed its size and shape check.')
+  assert.equal(buildOutcomeText(fit(25, .7), { status: 'ok' }, 'previous', { unfinished: true }),
+    'Kept the photo-real 3D you had: the new one did not finish its photo check.')
   assert.equal(otherBuildText(fit(26, .8), fit(24, .7)),
     'Another version is kept. It matches the same 4 photos less well (70.0%, this one 80.0%).')
   assert.match(otherBuildText(fit(26, .8), { status: 'ok' }), /could not be compared/)

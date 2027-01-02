@@ -17,6 +17,8 @@ type Candidate = { status: string; manifest: Fit; compressedPlyPath?: string }
 const PLY = '.splat.ply', MANIFEST = '.splat-train.manifest.json'
 export const OTHER_PLY = '.splat-other.ply', OTHER_MANIFEST = '.splat-other.manifest.json'
 
+const UNFINISHED = 'The new fit did not finish the same photo checks.'
+
 /**
  * Why the new model must not replace the old one, or nothing when it may. Photos both were checked against decide, by what
  * is in them, so corrected poses can be compared with the phone's own. Without those, only the same lenses, views, image
@@ -33,7 +35,7 @@ export function regression(old: Fit, fresh: Fit): string | undefined {
   const a = old.holdout, b = fresh.holdout
   if (!a || !b || !old.evaluationSet || old.evaluationSet !== fresh.evaluationSet) return
   if ((a.psnr != null && b.psnr == null) || (a.ssim != null && b.ssim == null) ||
-      (a.detail && !b.detail)) return 'The new fit did not finish the same photo checks.'
+      (a.detail && !b.detail)) return UNFINISHED
   if ((a.psnr != null && b.psnr != null && b.psnr < a.psnr - .25) ||
       (a.ssim != null && b.ssim != null && b.ssim < a.ssim - .005) ||
       (a.detail && b.detail && b.detail.patchErrorPct > a.detail.patchErrorPct + 1))
@@ -143,7 +145,7 @@ export async function stagedTrain<T extends Candidate>(dir: string, base: string
   signal: AbortSignal | undefined, train: (stem: string) => Promise<T>,
   beginPublish?: () => Promise<void>, onPublish?: (result:T) => Promise<void>,
   /** A person asked for this very build, so it is not judged against the one they turned down. */
-  chosen = false): Promise<T & { keptPrevious?: boolean; outcome?: string }> {
+  chosen = false): Promise<T & { keptPrevious?: boolean; otherKept?: boolean; outcome?: string }> {
   if (!base || /[/\\\0]/.test(base) || base === '.' || base === '..') throw Error('Invalid splat name')
   const folder = await mkdtemp(join(dir, '.fit-'))
   const stem = join(folder, base)
@@ -154,7 +156,6 @@ export async function stagedTrain<T extends Candidate>(dir: string, base: string
     signal?.throwIfAborted()
     const previous = await regular(live+PLY)
     let old: Fit | null = null
-    let outcome: string | undefined
     if (previous) {
       // A skip (no trainer on this server, say) says why as a first training's does and leaves the live files as they are.
       // The manifest beside the scan is then still the previous fit's, which the caller must not offer as this run's.
@@ -162,13 +163,12 @@ export async function stagedTrain<T extends Candidate>(dir: string, base: string
       if (result.status !== 'ok') throw Error('Retraining did not produce a model. Kept the previous splat.')
       old = await fitAt(live+manifest)
       if (!chosen) {
-        const kept = regression(old ?? {status:'unknown'}, result.manifest) !== undefined
-        outcome = buildOutcomeText(old ?? {status:'unknown'}, result.manifest, kept ? 'previous' : 'made')
-        if (kept) {
+        const reason = regression(old ?? {status:'unknown'}, result.manifest)
+        if (reason !== undefined) {
           if (!await regular(stem+PLY) || !await regular(stem+manifest)) throw Error('Incomplete splat outputs')
           // One that came out misshapen is no use to go back to, and does not push out one that is.
-          if (!result.manifest.quality?.degenerate) await keepOther(dir, base, stem+PLY, stem+manifest)
-          return { ...result, keptPrevious: true, outcome }
+          const otherKept = !result.manifest.quality?.degenerate && await keepOther(dir, base, stem+PLY, stem+manifest)
+          return { ...result, keptPrevious: true, otherKept, outcome: buildOutcomeText(old, result.manifest, 'previous', { unfinished: reason === UNFINISHED }) }
         }
       }
     }
@@ -202,11 +202,10 @@ export async function stagedTrain<T extends Candidate>(dir: string, base: string
       throw e
     }
     // The build that was shown until now, from the names its rollback kept.
-    if (previous && result.status === 'ok' && old?.status === 'ok' && !old.quality?.degenerate && backups.has(manifest)) {
+    const otherKept = previous && result.status === 'ok' && old?.status === 'ok' && !old.quality?.degenerate && backups.has(manifest) &&
       await keepOther(dir, base, join(backup,'file'+PLY), join(backup,'file'+manifest))
-    }
     if (result.status === 'ok' && !files.includes('.splat-train.log')) await rm(live+'.splat-train.log',{force:true}).catch(()=>{})
-    return { ...result, ...(outcome ? { outcome } : {}) }
+    return { ...result, otherKept, ...(previous && result.status === 'ok' && !chosen ? { outcome: buildOutcomeText(old, result.manifest, 'made', { otherKept }) } : {}) }
   } finally {
     await rm(folder,{recursive:true,force:true})
   }

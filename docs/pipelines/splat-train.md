@@ -555,7 +555,8 @@ What happens with the scores (`server/splat/splat_candidate.ts`, `src/shared/spl
 - **The other stays.** `<base>.splat-other.ply` and `<base>.splat-other.manifest.json` hold the one that is not shown,
   until the next build. `payload.useOther: true` swaps the two, and
   `payload.otherBuild` (when it was trained) says which is meant, so a swap that is started again doesn't swap back. It trains nothing and needs no photos. The scan's splat
-  takes twice the room on disk. Both go when the scan is deleted.
+  takes twice the room on disk. Both go when the scan is deleted. Only the full splat is kept: the small copies
+  `splat-finish` made of it go, and a swap makes them again.
 - **A second walk of the same room is another scan.** Its photos are its own, so this does not choose between two scans.
 
 The check photos come from the same walk, so a good score says little about views far from where the person walked. On a

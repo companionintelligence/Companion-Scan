@@ -74,18 +74,17 @@ export function otherBuildText(shown: SplatFit, other: SplatFit): string {
   return `Another version is kept. It matches the same ${result.photos} photos ${how} (${theirs}, this one ${mine}).`
 }
 
-/** What a finished build says about the one it was made to replace. */
-export function buildOutcomeText(previous: SplatFit, made: SplatFit, kept: 'made' | 'previous'): string {
-  const result = compareFits(previous, made)
-  if (result.basis === 'shape') {
-    return kept === 'previous'
-      ? 'Kept the photo-real 3D you had: the new one failed its size and shape check.'
-      : 'It replaces one that failed its size and shape check.'
-  }
+/**
+ * What a finished build says about the one it was made to replace. `previous` is null when nothing readable says how that
+ * one was made. `unfinished`: the new build's photo check did not finish. `otherKept`: the one not shown is still there.
+ */
+export function buildOutcomeText(previous: SplatFit | null, made: SplatFit, kept: 'made' | 'previous', { unfinished = false, otherKept = true } = {}): string {
+  if (kept === 'previous' && failed(made)) return 'Kept the photo-real 3D you had: the new one failed its size and shape check.'
+  const result: FitComparison = previous ? compareFits(previous, made) : { better: 'unknown', basis: 'none' }
+  if (result.basis === 'shape') return 'It replaces one that failed its size and shape check.'
   if (result.basis === 'none') {
-    return kept === 'previous'
-      ? 'Kept the photo-real 3D you had: the new one did less well in its photo check.'
-      : 'It could not be compared with the one before, so that one is kept too.'
+    if (kept === 'made') return `It could not be compared with the one before${otherKept ? ', so that one is kept too' : ''}.`
+    return `Kept the photo-real 3D you had: the new one ${unfinished ? 'did not finish its photo check' : 'did less well in its photo check'}.`
   }
   const [now, before] = scoresText(result.second, result.first)
   const photos = `the same ${result.photos} photos`
