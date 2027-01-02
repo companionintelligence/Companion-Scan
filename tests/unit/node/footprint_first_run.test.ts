@@ -41,8 +41,8 @@ import { ROOM_ART_ALT, ROOM_ART_THINGS, fpRoomArt } from '../../../src/ui/fp/roo
 import { SIGN_IN_COPY, SIGN_IN_ERRORS, foundLine, serverName, signInErrorView } from '../../../src/ui/fp/sign-in-page.ts'
 import { asDocument, fake, FakeDocument, FakeHistory } from '../../support/fake-dom.ts'
 
-const ORIGIN = 'https://beta-red.capybara-ulmer.ts.net:18443'
-const HOST = 'beta-red.capybara-ulmer.ts.net:18443'
+const ORIGIN = 'https://beta-red.tail1234.ts.net:18443'
+const HOST = 'beta-red.tail1234.ts.net:18443'
 const PORTAL = 'hub.ci.computer'
 
 // ── A01 and No server yet? ───────────────────────────────────────────────────────────────────────────────────────
@@ -109,7 +109,7 @@ test('A03 says what the design says and its http error keeps today\'s words, whi
 })
 
 test('a pasted https:// folds into the prefix; another scheme hides the prefix so the field reads as typed', () => {
-  assert.deepEqual(foldAddress('beta-red.capybara-ulmer.ts.net'), { value: 'beta-red.capybara-ulmer.ts.net', prefix: true })
+  assert.deepEqual(foldAddress('beta-red.tail1234.ts.net'), { value: 'beta-red.tail1234.ts.net', prefix: true })
   assert.deepEqual(foldAddress(`  ${ORIGIN}`), { value: HOST, prefix: true })
   assert.deepEqual(foldAddress('HTTPS://Beta-Red.example.ts.net'), { value: 'Beta-Red.example.ts.net', prefix: true })
   assert.deepEqual(foldAddress('http://beta-red.example.ts.net'), { value: 'http://beta-red.example.ts.net', prefix: false })
@@ -121,7 +121,7 @@ test('a pasted https:// folds into the prefix; another scheme hides the prefix s
 test('what the field holds is an origin, or the error the design gives for it', () => {
   assert.deepEqual(typedAddress(HOST), { ok: true, origin: ORIGIN })
   assert.deepEqual(typedAddress(`${ORIGIN}`), { ok: true, origin: ORIGIN })
-  assert.deepEqual(typedAddress(' beta-red.capybara-ulmer.ts.net:18443 '), { ok: true, origin: ORIGIN })
+  assert.deepEqual(typedAddress(' beta-red.tail1234.ts.net:18443 '), { ok: true, origin: ORIGIN })
   const problem = (value: string) => {
     const address = typedAddress(value)
     assert.equal(address.ok, false, value)
@@ -240,7 +240,7 @@ test('A04 says what the design says, for a server that builds 3D', () => {
       title: 'Send photos for 3D?',
       body: 'While you walk, your phone sends camera photos and where it stood to your server, which builds the room in 3D from them. Photos can show people, screens and papers.',
       server: 'beta-red can build 3D now.',
-      where: 'They go only to beta-red.capybara-ulmer.ts.net:18443. To stop at any time, tap Sending on the camera. Photos already sent stay on your server until you delete them.',
+      where: 'They go only to beta-red.tail1234.ts.net:18443. To stop at any time, tap Sending on the camera. Photos already sent stay on your server until you delete them.',
       host: HOST,
     },
     given: null,
@@ -391,7 +391,7 @@ test('the first run\'s question keeps every claim of today\'s consent words, add
   assert.match(asked, /to your server/, 'where it goes')
   assert.match(asked, /builds the room in 3D/, 'what for')
   assert.match(asked, /people, screens and papers/, 'what a photo of a room can show')
-  assert.match(asked, /only to beta-red\.capybara-ulmer\.ts\.net:18443\./, 'the host, by name')
+  assert.match(asked, /only to beta-red\.tail1234\.ts\.net:18443\./, 'the host, by name')
   assert.match(asked, /To stop at any time/, 'that it can stop')
   assert.match(asked, /already sent stay on your server until you delete them/, 'and what happens to what was sent')
   for (const text of [...Object.values(KEYFRAME_CONSENT_COPY.firstRun), firstRunWhere(HOST)]) {

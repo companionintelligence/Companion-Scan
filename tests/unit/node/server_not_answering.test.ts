@@ -16,12 +16,12 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const MAIN = readFileSync(join(root, 'src/main.ts'), 'utf8')
 
 test('a tailnet server is named with the advice to check Tailscale', () => {
-  assert.equal(serverNotAnswering('beta-red', 'https://beta-red.capybara-ulmer.ts.net:18443/'), "✕ Can't reach beta-red\n• Check Tailscale is on")
+  assert.equal(serverNotAnswering('beta-red', 'https://beta-red.tail1234.ts.net:18443/'), "✕ Can't reach beta-red\n• Check Tailscale is on")
   assert.equal(serverNotAnswering('100.101.12.7', 'https://100.101.12.7:8443/'), "✕ Can't reach 100.101.12.7\n• Check Tailscale is on")
 })
 
 test('a proxy that answered for a tailnet server means Tailscale is on: the server is what to check', () => {
-  const said = serverNotAnswering('beta-red', 'https://beta-red.capybara-ulmer.ts.net:18443/', true)
+  const said = serverNotAnswering('beta-red', 'https://beta-red.tail1234.ts.net:18443/', true)
   assert.equal(said, "✕ Can't reach beta-red\n• Check that it's running")
 })
 
