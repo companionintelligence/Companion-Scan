@@ -8052,7 +8052,7 @@ function loadMeshInputs(refresh = false): void {
     const explain = () => {
       note.textContent = !input.length ? 'Run object masks on a scan with registered depth, then refresh objects.'
         : engine.value === 'observed' ? 'Export the visible surface from one depth view, in scan coordinates.'
-          : 'Generate a separate asset from one masked photo. Hidden sides are estimates and physical scale is unknown.'
+          : 'Generate a separate asset from one masked photo. Hidden sides are estimates. Its size is estimated when photos from two places show it with depth.'
     }
     engine.onchange = explain
     explain()

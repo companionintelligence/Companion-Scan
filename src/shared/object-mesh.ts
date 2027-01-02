@@ -16,3 +16,16 @@ export function meshRequestProblem(payload: Record<string, unknown>): string | n
   if (typeof payload.objectId !== 'string' || !/^rgbd-[a-f0-9]{24}$/.test(payload.objectId)) return 'Select a current depth-backed object tag.'
   return null
 }
+
+/** What the server could tell about the size of a generated object. Files from before it tried say nothing. */
+export function placementText(placement: unknown): string {
+  const p = (placement ?? {}) as Record<string, unknown>
+  const size = p.sizeM
+  if (p.accepted !== true || !Array.isArray(size) || size.length !== 3 || !size.every(n => Number.isFinite(n) && n >= 0) ||
+      !Number.isSafeInteger(p.views)) {
+    return p.reason === 'one-side' ? 'Its size is unknown, because the walk saw it from one side only.' : 'Its size is unknown.'
+  }
+  const [width, height, depth] = size.map(n => Math.round(n * 100))
+  return `Its size is estimated from ${p.views} photos with depth: about ${width} cm wide, ${height} cm high and ${depth} cm deep.` +
+    (p.facingUncertain === true ? ' It may face another way.' : '')
+}
