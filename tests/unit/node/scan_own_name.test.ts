@@ -251,11 +251,11 @@ function downloadNames(sent: ScanManifest): Record<string, string> {
   const document = { getElementById: link, querySelector: (selector: string) => link(selector.replace(/^#/, '')) }
   const [showLasDownloads, setSplatDownloadLink] = new Function(
     'document', 'world', 'scansRefused', 'accessToken', 'objectEarthFrame', 'signedHref', 'showPointCloudLasLinks',
-    'scanFilePath', 'splatPlyUrl', 'splatSogUrl', 'scanAccess', 'shownScanName', 'scanNameAbout', 'scanFileReady',
+    'scanFilePath', 'splatPlyUrl', 'splatSogUrl', 'scanAccess', 'showBlenderDownload', 'canEdit', 'shownScanName', 'scanNameAbout', 'scanFileReady',
     `${viewerFunction('showLasDownloads')}\n${viewerFunction('setSplatDownloadLink')}\nreturn [showLasDownloads, setSplatDownloadLink]`,
   )(
     document, { shareSlug: 'test-flat' }, false, '', () => true, (url: string) => url, () => {},
-    (url: string) => url, () => '/scans/a.splat.ply', () => '/scans/a.sog', () => null, shownScanName, scanNameAbout, scanFileReady,
+    (url: string) => url, () => '/scans/a.splat.ply', () => '/scans/a.sog', () => null, () => {}, () => false, shownScanName, scanNameAbout, scanFileReady,
   ) as [(scan: ScanManifest, points: number) => void, (scan: ScanManifest, layer: unknown) => void]
   showLasDownloads(sent, 0)
   setSplatDownloadLink(sent, { finish: { status: 'ok', sogPath: 'a.sog' } })
