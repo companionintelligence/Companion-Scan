@@ -100,18 +100,22 @@ test.describe('Settings', () => {
     await page.evaluate(() => document.fonts.ready)
     for (const width of [320, 393, 768]) {
       await page.setViewportSize({ width, height: 700 })
-      const layout = await rows.evaluateAll(items => items.map(item => ({
-        title: Math.round(item.querySelector('.fp-row-title')!.getBoundingClientRect().left),
-        icon: !!item.querySelector('.fp-row-lead svg'),
-        overflow: item.scrollWidth - item.clientWidth,
-        height: item.getBoundingClientRect().height,
-      })))
-      expect(new Set(layout.map(item => item.title)).size, JSON.stringify(layout)).toBe(1)
-      for (const item of layout) {
-        expect(item.icon).toBe(true)
-        expect(item.overflow).toBeLessThanOrEqual(1)
-        expect(item.height).toBeGreaterThanOrEqual(44)
-      }
+      // Settings redraws when the server's status arrives. Rows replaced during a reading measure 0, so read again.
+      await expect(async () => {
+        const layout = await rows.evaluateAll(items => items.map(item => ({
+          title: Math.round(item.querySelector('.fp-row-title')!.getBoundingClientRect().left),
+          icon: !!item.querySelector('.fp-row-lead svg'),
+          overflow: item.scrollWidth - item.clientWidth,
+          height: item.getBoundingClientRect().height,
+        })))
+        expect(layout.length).toBeGreaterThan(0)
+        expect(new Set(layout.map(item => item.title)).size, JSON.stringify(layout)).toBe(1)
+        for (const item of layout) {
+          expect(item.icon).toBe(true)
+          expect(item.overflow).toBeLessThanOrEqual(1)
+          expect(item.height).toBeGreaterThanOrEqual(44)
+        }
+      }).toPass({ timeout: 5_000 })
     }
   })
 
