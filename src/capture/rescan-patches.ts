@@ -19,6 +19,8 @@ export interface RescanPatch {
   origin?: Vec3
   /** A user-selected camera ray requires focused samples for depth evidence. */
   aimed?: true
+  /** A coherent disagreement in the previous depth grid. Only fresh focused depth can clear it. */
+  fitReview?: true
   /** A distinct wall spot requires new focused depth after an explicit skip. */
   nearby?: true
   otherWall?: true
@@ -52,7 +54,7 @@ function hidden(origin: Vec3, point: Vec3, planes: readonly ScenePlane[]) {
 
 // A photo projection alone says nothing about depth. Never use an invalid
 // registered sample to explain away a known obstruction or claim depth.
-function sighting(lens: PhotoLens, target: Vec3, planes: readonly ScenePlane[], pin?: {surface: ScenePlane, key: string}) {
+function sighting(lens: PhotoLens, target: Vec3, planes: readonly ScenePlane[], pin?: {surface: ScenePlane, key: string, fitReview?: true}) {
   const hit = projectToFrame(lens, target, { farM: 16 })
   if (!hit) return
   const x = hit.u / lens.intrinsics.width, y = hit.v / lens.intrinsics.height
@@ -71,18 +73,18 @@ function sighting(lens: PhotoLens, target: Vec3, planes: readonly ScenePlane[], 
 }
 
 function focusedSighting(grid: CoverageDepth, camera: Pose, hit: FramePixel, x: number, y: number,
-  pin: {surface: ScenePlane, key: string}) {
+  pin: {surface: ScenePlane, key: string, fitReview?: true}) {
   const focus = grid.focus
   if (!focus || focus.key !== pin.key || Math.floor(x*focus.width) !== focus.x ||
       Math.floor(y*focus.height) !== focus.y) return 'uncertain'
-  return surfaceSighting(focus, grid.lens, camera, hit, pin.surface)
+  return surfaceSighting(focus, grid.lens, camera, hit, pin.surface, pin.fitReview)
 }
 
 // A sloping wall can span a large depth range in one coarse cell. Require
 // all 25 native samples to match the mapped plane along their own rays.
 // No plane fitting from these pixels, hole filling or average across edges.
 function surfaceSighting(focus: NonNullable<CoverageDepth['focus']>, k: CoverageDepth['lens'],
-  camera: Pose, hit: FramePixel, plane: ScenePlane) {
+  camera: Pose, hit: FramePixel, plane: ScenePlane, fitReview = false) {
   const normal = planeNormal(plane.pose)
   const n = rotateInverse(camera.rotation, normal)
   const distance = dot(normal, sub(plane.pose.position,camera.position))
@@ -91,7 +93,7 @@ function surfaceSighting(focus: NonNullable<CoverageDepth['focus']>, k: Coverage
     return Math.abs(divisor) > .05 ? distance/divisor : NaN
   }
   const matches = (m: number, z: number) =>
-    m >= .12 && m <= 16 && z >= .12 && z <= 16 && Math.abs(m-z) <= Math.max(.025, .01*z)
+    m >= .12 && m <= 16 && z >= .12 && z <= 16 && Math.abs(m-z) <= (fitReview ? .03 : Math.max(.025, .01*z))
   if (!matches(hit.depthM,expected(hit.u,hit.v))) return 'uncertain'
   let supported = true, foreground = true
   for (let b=-2; b<=2; b++) for (let a=-2; a<=2; a++) {
@@ -314,6 +316,35 @@ function cue(pose: Pose | null, patch: RescanPatch) {
   return 'Hold steady on this spot.'
 }
 
+// The thumbnail keeps the farthest of several returns, not raw pixels. Treat
+// a coherent offset as a reason to inspect, never as proof of a bad plane.
+// Near-normal incidence limits bias from using a cell centre on a slope.
+function suspectPatch(plane: ScenePlane, point: Vec3, lens: PhotoLens) {
+  const g = lens.grid
+  if (!g) return false
+  const hit = projectToFrame(lens,point,{farM: 6})
+  if (!hit) return false
+  const normal = rotateInverse(lens.pose.rotation,planeNormal(plane.pose))
+  if (Math.abs(normal.z) < .985) return false
+  const k = g.lens
+  const x = Math.floor(hit.u / lens.intrinsics.width * g.width)
+  const y = Math.floor(hit.v / lens.intrinsics.height * g.height)
+  if (x < 2 || x >= g.width - 2 || y < 2 || y >= g.height - 2) return false
+  const constant = dot(normal, poseInverseApply(lens.pose, plane.pose.position))
+  let low = Infinity, high = -Infinity
+  for (let j=y-1;j<=y+1;j++) for (let i=x-1;i<=x+1;i++) {
+    const cell = j*g.width+i
+    const z = g.farthest[cell]! / 1000
+    if (!z || (g.mixed[cell>>3]! & (1 << (cell&7)))) return false
+    const dx = ((i+.5)*k.width/g.width - k.cx)/k.fx
+    const dy = (k.cy - (j+.5)*k.height/g.height)/k.fy
+    const offset = z*(normal.x*dx + normal.y*dy - normal.z) - constant
+    low = Math.min(low,offset)
+    high = Math.max(high,offset)
+  }
+  return high-low <= .02 && (low > .04 || high < -.04) && Math.max(Math.abs(low),Math.abs(high)) <= .12
+}
+
 /** The caller supplies only sharp, acknowledged metric lenses in this tracking frame. */
 export function rescanPatches(
   planes: readonly ScenePlane[], lenses: readonly PhotoLens[], epoch: number, run: string,
@@ -398,6 +429,23 @@ export function rescanPatches(
       return best
     },
     choose(skip) {
+      // Select on demand when the guide needs a new goal, never each render.
+      // An upload can still be in flight, or an older photo can arrive last.
+      // Only consider the latest accepted exposure, at most one shutter behind.
+      const last = lenses.reduce<PhotoLens | undefined>((recent, lens) =>
+        Number.isSafeInteger(lens.requested) && (lens.requested ?? -1) > (recent?.requested ?? -1) ? lens : recent, undefined)
+      if (last?.grid && !last.grid.focus && last.requested !== undefined &&
+          last.requested >= requested - 1 && last.requested <= requested) {
+        for (const plane of surfaces()) {
+          if (!['wall','ceiling','floor'].includes(plane.semanticLabel!)) continue
+          for (const { key, point } of candidates(plane)) {
+            if (skip.has(key) || !suspectPatch(plane,point,last) || openingAt(planes,epoch,plane,point) ||
+                hidden(last.pose.position,point,surfaces())) continue
+            return { key, point, epoch, run, label:plane.semanticLabel!, planeId:plane.id, since: requested,
+              fitReview:true, need:'angle', origin:last.pose.position }
+          }
+        }
+      }
       let angle: RescanPatch | undefined
       for (const plane of planes.slice(0, 64)) {
         if (!usable(plane, epoch)) continue
@@ -430,6 +478,8 @@ export function rescanPatches(
           plane.semanticLabel !== target.label || !contains(plane, target.point)) {
         return { title: 'Room map changed', detail: 'Skip to pick a new spot.', changed: true }
       }
+      if (target.fitReview && Math.abs(poseInverseApply(plane.pose,target.point).y) > .03)
+        return {title:'Room map changed',detail:'Skip to pick a new spot.',changed:true}
       const opening = openingAt(planes,epoch,plane,target.point)
       if (opening) return {
         title:'Pan both ways, then skip.',
@@ -445,10 +495,11 @@ export function rescanPatches(
         ? target.origin : undefined
       for (const lens of lenses) {
         if (lens.requested === undefined || !Number.isSafeInteger(lens.requested) || lens.requested <= target.since) continue
-        if (target.nearby && !lens.grid?.focus) continue
+        if ((target.nearby || target.fitReview) && !lens.grid?.focus) continue
+        if (target.fitReview && target.origin && !sideView(target.point,target.origin,lens.pose.position)) continue
         if (target.aimed && lens.grid && !lens.grid.focus) continue
         if (lens.grid?.focus && lens.grid.focus.key !== target.key) continue
-        const seen = sighting(lens, target.point, surfaces(), {surface:plane, key:target.key})
+        const seen = sighting(lens, target.point, surfaces(), {surface:plane, key:target.key, fitReview:target.fitReview})
         if (!seen) continue
         if (seen === 'hidden' || seen === 'blocked' || seen === 'uncertain') {
           const separate = (prior: PhotoLens) => prior.requested !== lens.requested &&
@@ -490,6 +541,10 @@ export function rescanPatches(
         title: cue(pose, { ...target, origin: first.pose.position }),
         detail: target.label + ' · Need side view',
         evidence: 'image', photo: photoNumber(first),
+      }
+      if (target.fitReview) return {
+        title: cue(pose,target),
+        detail: target.label + (unsure || blocked ? ' · Depth still differs' : ' · Check depth from the side'),
       }
       const reason = unsure ? 'Depth unclear' : blocked || obstructed ? 'View blocked' : anchor ? 'Need side view' : 'Need photo'
       return { title: cue(pose, blocked ? { ...target, origin: blocked } : target), detail: target.label + ' · ' + reason }

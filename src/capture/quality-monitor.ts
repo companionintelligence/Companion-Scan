@@ -11,7 +11,7 @@
  *                      passes to `summary()`
  *   lighting         — mean frame luminance, in two tiers: 'dim' (advisory) and
  *                      'too-dark' (SLAM has nothing to track at all)
- *   reflectiveSurface— high luminance variance suggests reflective material
+ *   reflectiveSurface— widespread clipped highlights obscure detail
  *
  * Usage:
  *   const monitor = new ScanQualityMonitor()
@@ -21,6 +21,7 @@
  *   const { lowLight, reflective } = await monitor.analyseFrame(blob)
  */
 
+import { detailLuma, photoSignal } from './photo-detail.ts'
 import type { ARProvider } from '../ar/provider'
 import { trackingIsUsable } from '../ar/tracking-quality.ts'
 import type { PointCloud } from '../scene/pointcloud'
@@ -58,7 +59,7 @@ export interface QualitySnapshot {
   lighting: LightingLevel
   /** Whether the camera is moving fast enough to risk SLAM drift */
   driftRisk: DriftRisk
-  /** Whether last frame contained likely-reflective surface (high luminance variance) */
+  /** Whether widespread glare obscured the last frame */
   reflectiveSurface: boolean
   /** Number of floor-plane cells with near-zero point density */
   missingAreas: number
@@ -90,6 +91,8 @@ export interface FrameQuality {
   /** `lowLight` split into its two tiers; 'dim' and 'too-dark' both set lowLight. */
   lighting: LightingLevel
   reflective: boolean
+  /** Too few textured tiles to support the room pass. Unknown when the thumbnail was unavailable. */
+  insufficientDetail?: boolean
   /** True when the decoded image is effectively a single flat colour. */
   uniformFrame: boolean
   meanLuminance: number
@@ -109,7 +112,7 @@ export interface FrameQuality {
  * and is kept. Doubt favours keeping the photograph.
  */
 export function isFrameUnusable(q: FrameQuality): boolean {
-  return q.lowLight || q.reflective || q.uniformFrame
+  return q.lowLight || q.reflective || q.uniformFrame || q.insufficientDetail === true
 }
 
 /**
@@ -136,7 +139,7 @@ export function uniformFrameStatus(q: FrameQuality): { text: string, toast: bool
  * says why every time, as they wait to hear what came of that tap. `reset` as each walk starts.
  */
 export class NoServerPhotoLines {
-  private readonly said = new Set<'reflective' | 'low-light'>()
+  private readonly said = new Set<'reflective' | 'low-light' | 'detail'>()
 
   reset(): void {
     this.said.clear()
@@ -156,6 +159,10 @@ export class NoServerPhotoLines {
     if (quality.lowLight && quality.lighting !== 'too-dark' && (tapped || !this.said.has('low-light'))) {
       this.said.add('low-light')
       return '⚠ Low light\n• Add lighting'
+    }
+    if (quality.insufficientDetail && (tapped || !this.said.has('detail'))) {
+      this.said.add('detail')
+      return 'Too little detail\n• Hold steady and include an edge'
     }
     return null
   }
@@ -209,7 +216,6 @@ const LUMI_LOW   = 0.22   // mean luminance below this = too dark
  * tracking works, this is the number to move.
  */
 const LUMI_DARK  = 0.10
-const LUMI_REFL  = 0.17   // luminance stddev above this (with mean > 0.30) = reflective
 const LUMI_UNIFORM = 0.012 // solid canvas/camera placeholder, not a usable room view
 /**
  * How long tracking has to be unusable, in milliseconds, before the verdict saved with a
@@ -469,22 +475,26 @@ export class ScanQualityMonitor {
 
   /**
    * Analyse a captured image Blob for lighting and surface quality.
-   * Cheap: downsamples to 64×64 before computing luminance statistics.
+   * Reuse the decoded bitmap for global lighting and a 4 × 3 tile check.
    */
   async analyseFrame(blob: Blob): Promise<FrameQuality> {
     this._counts.totalFrames++
+    let bitmap: ImageBitmap | undefined
     try {
-      const bitmap = await createImageBitmap(blob)
+      bitmap = await createImageBitmap(blob)
       const { mean, stddev } = this._measure(bitmap)
-      bitmap.close()
-
-      // A camera permission/startup failure can still produce a decodable JPEG,
-      // but its pixels are nearly identical. Do not send that placeholder to
-      // inference as if it were a photograph of the room.
+      let signal: ReturnType<typeof photoSignal> | undefined
+      try {
+        const luma = detailLuma(bitmap)
+        if (luma) signal = photoSignal(luma)
+      } catch {
+        // Keep the global dark/placeholder verdict even if the detail canvas failed.
+      }
       const uniformFrame = stddev < LUMI_UNIFORM
-      const lighting  = lightingLevel(mean)
-      const lowLight  = lighting !== 'ok'
-      const reflective = stddev > LUMI_REFL && mean > 0.30
+      const lighting = lightingLevel(mean)
+      const lowLight = lighting !== 'ok'
+      const reflective = !lowLight && !uniformFrame && !!signal?.overexposed
+      const insufficientDetail = !lowLight && !uniformFrame && !reflective && signal?.enoughDetail === false
 
       if (lowLight)   this._counts.lowLightFrames++
       if (lighting === 'too-dark') this._tooDarkSeen++
@@ -493,9 +503,11 @@ export class ScanQualityMonitor {
       this._lastLighting   = lighting
       this._lastLowLight   = lowLight
       this._lastReflective = reflective
-      return { lowLight, lighting, reflective, uniformFrame, meanLuminance: mean, luminanceStddev: stddev }
+      return { lowLight, lighting, reflective, insufficientDetail, uniformFrame, meanLuminance: mean, luminanceStddev: stddev }
     } catch {
       return { lowLight: false, lighting: 'ok', reflective: false, uniformFrame: false, meanLuminance: 0.5, luminanceStddev: 0 }
+    } finally {
+      bitmap?.close()
     }
   }
 
@@ -544,8 +556,11 @@ export class ScanQualityMonitor {
    * Shared by the capture path and the live sampler so both use one definition.
    */
   private _measure(source: CanvasImageSource): { mean: number; stddev: number } {
-    const oc  = new OffscreenCanvas(64, 64)
-    const ctx = oc.getContext('2d') as OffscreenCanvasRenderingContext2D
+    const oc = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(64, 64) : document.createElement('canvas')
+    oc.width = 64
+    oc.height = 64
+    const ctx = oc.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null
+    if (!ctx) throw new Error('Lighting sample unavailable')
     ctx.drawImage(source, 0, 0, 64, 64)
 
     const data = ctx.getImageData(0, 0, 64, 64).data

@@ -69,6 +69,7 @@ export async function placeGlb(place: Place, edit: boolean, send: Send, wait: ()
 }
 
 interface ExportHost {
+  cadground?(): import('./cadground-mesh.ts').RoomSource[]
   place(): Place | null
   canEdit(): boolean
   unsaved(): boolean
@@ -81,7 +82,32 @@ export function mountPlaceExport(host: ExportHost, doc: Document = document) {
   const note = doc.getElementById('place-export-note')!
   const menu = doc.getElementById('place-menu')!
   let active: AbortController | null = null
+  const cad = doc.querySelector<HTMLButtonElement>('#cadground-export')
+  let review: AbortController | null = null
+  cad?.addEventListener('click', async () => {
+    const place = host.place()
+    if (!place || !host.canEdit() || !host.cadground || review) return
+    if (host.unsaved()) {
+      note.textContent = 'Save your changes before exporting.'
+      return
+    }
+    const run = review = new AbortController()
+    try {
+      const { reviewCadground } = await import('./cadground-review.ts')
+      const current = () => !run.signal.aborted && host.place() === place && host.canEdit() && !host.unsaved()
+      if (!current()) return
+      await reviewCadground(doc, () => current() ? host.cadground!() : [], run.signal)
+    } catch {
+      if (!run.signal.aborted) host.notify('Could not open CADground review. Reload the editor and try again.', true)
+    } finally {
+      if (review === run) review = null
+    }
+  })
   function refresh() {
+    if (cad) {
+      cad.hidden = !host.cadground || !host.place()?.scans.length || !host.canEdit()
+      if (cad.hidden) review?.abort()
+    }
     if (active) return
     const place = host.place()
     button.hidden = note.hidden = !place?.scans.length
@@ -132,6 +158,9 @@ export function mountPlaceExport(host: ExportHost, doc: Document = document) {
   return {
     refresh,
     reset() {
+      review?.abort()
+      review = null
+      if (cad) cad.hidden = true
       active?.abort()
       active = null
       button.disabled = false

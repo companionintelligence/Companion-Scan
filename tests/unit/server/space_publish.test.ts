@@ -43,6 +43,11 @@ test('photo-only Quest sessions publish retained evidence, never a guessed objec
         assert.equal(result.status,200,result.text)
         return sent.at(-1)!
       }
+      const current=(await server.get(route,owner)).json<{revision:number;version:string}>()
+      const request={expectedRevision:current.revision,expectedVersion:current.version,observation:{thingId:'unknown'}}
+      assert.equal((await server.post(route+'/publish-observation',request,owner)).status,409)
+      assert.equal((await server.post(route+'/publish',request,owner)).status,400)
+      assert.equal(sent.length,0)
       const first=await publish()
       assert.deepEqual(first.objects,[])
       assert.deepEqual(first.sightings.map(s=>[s.frame,s.label]),[[0,'chair'],[2,'chair']])
@@ -71,6 +76,7 @@ test('sign-in off: a request that is not the owner\'s is told that publishing ne
     const view = (await server.get('/worlds/default/scene-graph')).json<{revision:number;version:string}>()
     const body = { expectedRevision: view.revision, expectedVersion: view.version }
     const needsSignIn = { error: 'Publishing needs sign-in, which is off on this server.' }
+    assert.equal((await server.post(PUBLISH+'-observation',body,{token:tokens['viewer']!})).status,403)
     const none = await server.post(PUBLISH, body)
     assert.deepEqual([none.status, none.json()], [403, needsSignIn], none.text)
     for (const role of ['editor', 'commenter', 'viewer', 'scanner']) {

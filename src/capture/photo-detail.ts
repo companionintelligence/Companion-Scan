@@ -21,23 +21,30 @@ export async function readDetail(jpeg: Blob, view: AcceptedView): Promise<Detail
   if (!isUsablePose(view.pose) || !jpeg.size) return
   const bitmap = await createImageBitmap(jpeg)
   try {
-    const canvas =
-      typeof OffscreenCanvas === 'function'
-        ? new OffscreenCanvas(width, height)
-        : document.createElement('canvas')
-    canvas.width = width
-    canvas.height = height
-    const ctx = canvas.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null
-    if (!ctx) return
-    ctx.drawImage(bitmap, 0, 0, width, height)
-    const rgba = ctx.getImageData(0, 0, width, height).data
-    const luma = new Uint8Array(width * height)
-    for (let i = 0; i < luma.length; i++)
-      luma[i] = (77 * rgba[4 * i] + 150 * rgba[4 * i + 1] + 29 * rgba[4 * i + 2]) >> 8
+    const luma = detailLuma(bitmap)
+    if (!luma) return
     return { luma, view }
   } finally {
     bitmap.close()
   }
+}
+
+/** The same bounded thumbnail for retention and the live detail map. */
+export function detailLuma(bitmap: ImageBitmap): Uint8Array | undefined {
+  const canvas =
+    typeof OffscreenCanvas === 'function'
+      ? new OffscreenCanvas(width, height)
+      : document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null
+  if (!ctx) return
+  ctx.drawImage(bitmap, 0, 0, width, height)
+  const rgba = ctx.getImageData(0, 0, width, height).data
+  const luma = new Uint8Array(width * height)
+  for (let i = 0; i < luma.length; i++)
+    luma[i] = (77 * rgba[4 * i] + 150 * rgba[4 * i + 1] + 29 * rgba[4 * i + 2]) >> 8
+  return luma
 }
 
 function quality(luma: Uint8Array, x: number, y: number): PatchQuality {
@@ -101,19 +108,35 @@ function overlaps(current: Uint8Array, previous: Uint8Array, x: number, y: numbe
   return shift >= 2 && best < 64 * 14 && best < second * 0.8
 }
 
-export function photoDetail(current: DetailSample, previous?: DetailSample): DetailMap {
+/**
+ * Count clipped pixels across the entire plane as well as the tiles, whose
+ * edge detector skips borders. The half-frame limits are conservative
+ * heuristics. Three textured tiles matches the existing room pass minimum.
+ */
+export function photoSignal(luma: Uint8Array) {
+  if (luma.length !== width * height) throw Error('Invalid photo sample')
   const tiles: PatchQuality[] = []
-  const compare = previous && sideways(previous.view, current.view) && previous.luma.length === width * height
-  if (current.luma.length !== width * height) throw Error('Invalid photo sample')
   for (let y = 0; y < height; y += tile)
-    for (let x = 0; x < width; x += tile) {
-      const status = quality(current.luma, x, y)
-      tiles.push(
-        status === 'detail' && compare && overlaps(current.luma, previous.luma, x, y) ? 'overlap' : status,
-      )
+    for (let x = 0; x < width; x += tile) tiles.push(quality(luma, x, y))
+
+  let clipped = 0
+  for (const value of luma) if (value > 244) clipped++
+  const glare = tiles.filter((t) => t === 'glare').length
+  const detail = tiles.filter((t) => t === 'detail').length
+  return { tiles, overexposed: clipped * 2 >= luma.length || glare * 2 >= tiles.length, enoughDetail: detail >= 3 }
+}
+
+export function photoDetail(current: DetailSample, previous?: DetailSample): DetailMap & { useful: boolean } {
+  const { tiles, enoughDetail, overexposed } = photoSignal(current.luma)
+  if (previous && sideways(previous.view, current.view) && previous.luma.length === width * height) {
+    for (let i = 0; i < tiles.length; i++) {
+      const x = i % 4 * tile, y = Math.floor(i / 4) * tile
+      if (tiles[i] === 'detail' && overlaps(current.luma, previous.luma, x, y)) tiles[i] = 'overlap'
     }
+  }
   const pairs = tiles.filter((v) => v === 'overlap').length
-  const problem = tiles.findIndex((v) => v === 'dark' || v === 'glare' || v === 'soft')
+  const glare = tiles.indexOf('glare')
+  const problem = glare >= 0 ? glare : tiles.findIndex((v) => v === 'dark' || v === 'soft')
   const spot =
     ['Upper', 'Middle', 'Lower'][Math.floor(problem / 4)] +
     ' ' +
@@ -130,5 +153,5 @@ export function photoDetail(current: DetailSample, previous?: DetailSample): Det
           : tiles[problem] === 'glare'
             ? 'Change angle to reduce glare.'
             : 'Hold steady and include an edge.')
-  return { tiles, advice, pairs }
+  return { tiles, advice, pairs, useful: enoughDetail && !overexposed }
 }

@@ -32,12 +32,13 @@ interface Detail {
   index: number
   fingerprint: number
   mask: number
+  glare: boolean
   pair?: number
 }
 
 // A coarse 90° square, level with the first usable forward view. Fixed for
 // this segment so turning the camera cannot move holes out of the grid.
-// The trainer fits cameras separately and uses its own middle viewpoint.
+// The trainer fits cameras separately and selects its own opening viewpoint.
 function directions(ray: Vec3) {
   const level = normalize({ x: ray.x, y: 0, z: ray.z })!
   const right = cross(level, UP)
@@ -93,7 +94,7 @@ export class RoomPass {
       if (t === 'detail' || t === 'overlap') { mask |= 1 << i; count++ }
     })
     if (count >= 3) this.details.set(jpeg, {
-      index, fingerprint, mask, pair: map.pairs ? previous?.view.requested : undefined,
+      index, fingerprint, mask, glare: map.tiles.includes('glare'), pair: map.pairs ? previous?.view.requested : undefined,
     })
   }
 
@@ -120,6 +121,7 @@ export class RoomPass {
       (checkpoint.lens.width !== first.width || checkpoint.lens.height !== first.height)))
       return status('Photo size changed. Start a new room and keep one orientation.')
 
+    let glareRun = 0
     let recent = false
     let retry = false
     for (const [i, row] of rows.entries()) {
@@ -144,6 +146,9 @@ export class RoomPass {
         else { checks = 0; retry = true }
         continue
       }
+      // Repeated glare needs a translated pass, not just a change of heading.
+      // Never substitute that cue for a lost pose or a return instruction.
+      glareRun = ray && detail?.glare ? glareRun + 1 : 0
       if (!ray || !detail) continue
       if (detail.pair && included.has(detail.pair)) paired = true
       included.add(row.captureIndex)
@@ -173,6 +178,10 @@ export class RoomPass {
     if (!first || !usableLens(first)) return status('Angles unavailable. Overlap high, middle and low views.')
     if (training === 1) return status('If clear, shift sideways. Keep the same edge in view.')
     const gap = [4, 3, 5, 2, 1, 0, 6, 7, 8].find(i => cells[i] < 2)
+    if (glareRun >= 2 && paired) {
+      const area = gap === undefined ? 'Glare' : 'Revisit the ' + names[gap]
+      return status(area + '. If clear, step sideways. Frame the same edge from high and low.')
+    }
     if (gap !== undefined) return status('Revisit the ' + names[gap] + '. Keep an edge in view.')
     return status('Keep a fixed edge in view as you move sideways.')
   }

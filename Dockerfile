@@ -76,6 +76,8 @@ COPY *.ts ./
 COPY server/ ./server/
 COPY src/world/ ./src/world/
 COPY src/shared/ ./src/shared/
+# The scoped surface-fit tools use the same geometry filters as the web editor.
+COPY src/viewer/fit-source.ts src/viewer/measure-area.ts src/viewer/scene-nodes.ts ./src/viewer/
 # server/nanodet.ts loads the same offline preview detector as the Quest client.
 COPY meta/app/src/main/assets/nanodet.onnx ./meta/app/src/main/assets/nanodet.onnx
 COPY meta/app/src/main/assets/NANODET-LICENSE.txt ./meta/app/src/main/assets/NANODET-LICENSE.txt

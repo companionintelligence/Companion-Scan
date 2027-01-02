@@ -3,6 +3,18 @@
 export const MAX_TRAINED_BYTES = 128 * 1024 * 1024
 const MAX_GAUSSIANS = 500_000
 const MAX_REPORT = 256 * 1024
+const SCENERY = 'companion.directional-rgb.v1'
+
+export interface DirectionalScenery {
+  width: number
+  height: number
+  fx: number
+  fy: number
+  cx: number
+  cy: number
+  axes: number[][]
+  rgba: Uint8Array<ArrayBuffer>
+}
 
 export interface ImageScore {
   sample: number
@@ -15,8 +27,9 @@ export interface ImageScore {
 }
 export interface TrainedRoom {
   bytes: ArrayBuffer
+  scenery?: DirectionalScenery
   wideView?: { supported: number, samples: number, thinBands: string[] }
-  camera: { transform: number[][], fovY: number, height?: number }
+  camera: { transform: number[][], fovY: number, fovX?: number, height?: number }
   iterations: number
   trainingFrames: number
   quality: {
@@ -41,21 +54,74 @@ function requireReport(ok: unknown): asserts ok {
 const within = (v: number, low: number, high: number) => Number.isFinite(v) && v >= low && v <= high
 const count = (v: number, low: number, high: number) => Number.isSafeInteger(v) && within(v, low, high)
 
-function checkCamera({ transform: m, fovY, height }: TrainedRoom['camera']) {
+/** Keep the flat preview inside both recorded fields of view. XR supplies its
+ * own projection. Older reports only recorded the vertical angle. */
+export function previewFov({ fovX, fovY }: Pick<TrainedRoom['camera'], 'fovX' | 'fovY'>, aspect: number) {
+  if (fovX === undefined) return fovY
+  const halfDegree = Math.PI / 360
+  return Math.min(fovY, Math.atan(Math.tan(fovX * halfDegree) / aspect) / halfDegree)
+}
+
+function checkCamera({ transform: m, fovY, fovX, height }: TrainedRoom['camera']) {
   requireReport(height === undefined || count(height, 1, 32768))
+  requireReport(fovX === undefined || within(fovX, 1, 179))
   requireReport(within(fovY, 1, 179) && Array.isArray(m) && m.length === 4 &&
     m.every(row => Array.isArray(row) && row.length === 4 && row.every(n => within(n, -1e6, 1e6))))
   requireReport(m[3].every((v, i) => v === Number(i === 3)))
+  checkRotation(m, 0.002)
+}
+
+function checkRotation(m: number[][], tolerance: number) {
   for (let i = 0; i < 3; i++) {
     for (let j = 0; j < 3; j++) {
       const dot = m[i][0] * m[j][0] + m[i][1] * m[j][1] + m[i][2] * m[j][2]
-      requireReport(Math.abs(dot - Number(i === j)) < 0.002)
+      requireReport(Math.abs(dot - Number(i === j)) < tolerance)
     }
   }
   const [a, b, c] = m
   const det = a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) +
     a[2] * (b[0] * c[1] - b[1] * c[0])
   requireReport(det > 0)
+  return det
+}
+
+const hex = (bytes: Uint8Array) => Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('')
+
+async function readScenery(data: Omit<DirectionalScenery, 'rgba'> & {
+  schema: string, sha256: string, rgba: string
+}, modelDigest: Uint8Array): Promise<DirectionalScenery> {
+  requireReport(data?.schema === SCENERY && Object.keys(data).length === 10 &&
+    typeof data.sha256 === 'string' && /^[a-f0-9]{64}$/.test(data.sha256))
+  const { width, height, fx, fy, cx, cy, axes } = data
+  requireReport(count(width, 1, 512) && count(height, 1, 512) && width * height <= 45_000 &&
+    within(fx, 1, 8192) && within(fy, 1, 8192) && within(cx, 0, width) && within(cy, 0, height))
+  requireReport(Array.isArray(axes) && axes.length === 3 &&
+    axes.every(row => Array.isArray(row) && row.length === 3 && row.every(Number.isFinite)))
+  requireReport(Math.abs(checkRotation(axes, 1e-5) - 1) < 1e-5)
+  const length = width * height * 4
+  requireReport(typeof data.rgba === 'string' && data.rgba.length === 4 * Math.ceil(length / 3))
+  const raw = atob(data.rgba)
+  requireReport(raw.length === length && btoa(raw) === data.rgba)
+
+  // Bind the atlas and its projection to this PLY. Match the trainer's
+  // little-endian binary layout independently of JSON number formatting.
+  const params = [fx, fy, cx, cy, ...axes.flat()]
+  const offset = 32 + 8 + 8 * params.length
+  const buffer = new ArrayBuffer(offset + length)
+  new Uint8Array(buffer).set(modelDigest)
+  const header = new DataView(buffer)
+  header.setUint32(32, width, true)
+  header.setUint32(36, height, true)
+  params.forEach((n, i) => header.setFloat64(40 + i * 8, n, true))
+  const rgba = new Uint8Array(buffer, offset)
+  let visible = false
+  for (let i = 0; i < length; i += 4) {
+    for (let c = 0; c < 4; c++) rgba[i + c] = raw.charCodeAt(i + c)
+    if (rgba[i + 3] === 255) visible = true
+    else requireReport(rgba[i + 3] === 0 && !rgba[i] && !rgba[i + 1] && !rgba[i + 2])
+  }
+  requireReport(visible && hex(new Uint8Array(await crypto.subtle.digest('SHA-256', buffer))) === data.sha256)
+  return { width, height, fx, fy, cx, cy, axes, rgba }
 }
 
 function checkQuality(q: TrainedRoom['quality']) {
@@ -90,11 +156,13 @@ function checkQuality(q: TrainedRoom['quality']) {
 
 // Validate before dispatching to Spark's binary decoder. Only one vertex table,
 // bounded float fields and no trailer, alternate element counts or list data.
-function checkPly(bytes: ArrayBuffer, q: TrainedRoom['quality']) {
+function checkPly(bytes: ArrayBuffer, q: TrainedRoom['quality'], hasScenery: boolean) {
   const data = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 8192))
   const header = new TextDecoder('latin1').decode(data).match(/^ply\r?\n[\x20-\x7e\r\n]+?\nend_header\r?\n/)
   requireReport(header)
-  const lines = header[0].trim().split(/\r?\n/).filter(line => !line.startsWith('comment '))
+  const all = header[0].trim().split(/\r?\n/)
+  requireReport(all.filter(line => line === 'comment ' + SCENERY).length === Number(hasScenery))
+  const lines = all.filter(line => !line.startsWith('comment '))
   requireReport(lines[1] === 'format binary_little_endian 1.0' && lines[2] === 'element vertex ' + q.count)
   const properties = lines.slice(3, -1).map(line => {
     requireReport(line.startsWith('property float '))
@@ -127,7 +195,9 @@ export async function readTrainedRoom(files: File[]): Promise<TrainedRoom> {
   const json = files.find(f => /\.json$/i.test(f.name))
   requireReport(files.length === 2 && ply && json && ply.size <= MAX_TRAINED_BYTES && json.size <= MAX_REPORT)
   const report = JSON.parse(await json.text())
-  requireReport(report?.schema === 'companion.trained-room.v1' && report.bytes === ply.size &&
+  const hasScenery = report?.schema === 'companion.trained-room.v2'
+  requireReport((hasScenery || report?.schema === 'companion.trained-room.v1') &&
+    hasScenery === (report.scenery !== undefined) && report.bytes === ply.size &&
     report.trainer === 'brush-cli 0.3.0' && report.split === 'tail-10' && report.measured === false &&
     count(report.trainingFrames, 8, 1e6) && count(report.iterations, 1, 1e7) &&
     typeof report.sha256 === 'string' && /^[a-f0-9]{64}$/.test(report.sha256))
@@ -144,15 +214,17 @@ export async function readTrainedRoom(files: File[]): Promise<TrainedRoom> {
   if (quality.passed) requireReport(iterations === 30_000 && quality.degree === 3)
   const bytes = await ply.arrayBuffer()
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
-  requireReport(Array.from(digest, n => n.toString(16).padStart(2, '0')).join('') === report.sha256)
-  checkPly(bytes, quality)
-  return { camera, quality, trainingFrames, iterations, bytes, wideView }
+  requireReport(hex(digest) === report.sha256)
+  checkPly(bytes, quality, hasScenery)
+  const scenery = hasScenery ? await readScenery(report.scenery, digest) : undefined
+  return { camera, quality, trainingFrames, iterations, bytes, wideView, scenery }
 }
 
-export function angleAdvice({ wideView: w }: TrainedRoom) {
-  if (!w) return 'Check the edges in VR. This report has no wide view estimate.'
+export function angleAdvice({ wideView: w, scenery }: TrainedRoom) {
+  const note = scenery ? 'Distant scenery follows your viewing direction only. It has no measured depth. ' : ''
+  if (!w) return note + 'Check the edges in VR. This report has no wide view estimate.'
   const extent = (w.supported * 100 / w.samples).toFixed(1) + '% of 90° view directions in two photos. '
-  return extent + (w.thinBands.length
+  return note + extent + (w.thinBands.length
     ? 'VR may show streaks. Overlap another pass toward the ' + w.thinBands.join(', ') + '.'
     : 'Check edges in VR. Camera angles alone cannot confirm visible detail.')
 }

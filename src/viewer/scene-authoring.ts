@@ -131,6 +131,7 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
   const drawPublish = () => {
     const why = options.publishRefusal()
     button('publish').disabled = why !== null
+    for (const one of at('evidence').querySelectorAll<HTMLButtonElement>('[data-publish-one]')) one.disabled = why !== null
     at('publish-note').textContent = why ?? ''
     at('publish-note').hidden = why === null
     return why
@@ -408,6 +409,53 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
       row.append(heading, position, provenance)
       at('evidence').append(row)
       offerSource(o, nodes.indexOf(n) + 1, row)
+      if (current && n.thingId && !o.stale) {
+        const choice = document.createElement('details')
+        const title = document.createElement('summary')
+        title.textContent = 'Publish just this observation'
+        choice.append(title)
+        function field(name: string) {
+          const label = document.createElement('label')
+          const value = document.createElement('input')
+          value.type = 'text'
+          value.maxLength = 140
+          value.autocomplete = 'off'
+          label.append(name,value)
+          choice.append(label)
+          return value
+        }
+        const alias = field('Also called (optional)')
+        const room = field('Room at capture (optional)')
+        const spatial = document.createElement('input')
+        spatial.type = 'checkbox'
+        if (o.metric && o.placed) {
+          const label = document.createElement('label')
+          label.append(spatial, n.earthPosition && n.observations.length === 1
+            ? 'Include scene and map coordinates' : 'Include scene coordinates')
+          choice.append(label)
+        }
+        const one = document.createElement('button')
+        one.type = 'button'
+        one.dataset.publishOne = ''
+        one.disabled = options.publishRefusal() !== null
+        one.textContent = 'Review and publish'
+        one.onclick = () => {
+          if (drawPublish() !== null || !n.thingId) return
+          const observation = {
+            thingId:n.thingId, scanId:o.scanId, objectId:o.objectId, alias:alias.value.trim(), room:room.value.trim(),
+            spatial:spatial.checked,
+          }
+          const names = [n.label,observation.alias,observation.room].filter(Boolean).join(' · ')
+          const location = observation.spatial ? 'Include the selected coordinates.' : 'No coordinates.'
+          if (window.confirm('Publish to the connected Companion Memory account?\n' + names + '\n' +
+            'One observation with its object and scan IDs, source, capture time and confidence. ' + location +
+            ' No images, other observations or camera sightings. This is a separate Place. Existing Place recipients keep their current access.')) {
+            void publish(observation)
+          }
+        }
+        choice.append(one)
+        row.append(choice)
+      }
       if (o.canSplit) {
         const split = document.createElement('button')
         split.type = 'button'
@@ -677,6 +725,12 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
     if (saving || !graph || outdated) return message('Refresh the Place before publishing.', true)
     if (drafts.size) return message('Save or discard your drafts before publishing.', true)
     if (!window.confirm('Publish this Place to the Hub’s connected Memory account? This includes reviewed objects, available coordinates, evidence references and retained Quest sightings. Existing recipients see the new revision. No images are sent.')) return
+    await publish()
+  }
+  async function publish(observation?: {thingId:string;scanId:string;objectId:string;alias:string;room:string;spatial:boolean}) {
+    if (drawPublish() !== null) return
+    if (saving || !graph || outdated) return message('Refresh the Place before publishing.', true)
+    if (drafts.size) return message('Save or discard your drafts before publishing.', true)
     const gen = generation
     const link = at<HTMLAnchorElement>('memory')
     link.hidden = true
@@ -684,14 +738,15 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
     controls.disabled = true
     message('Publishing to Memory…')
     try {
-      const response = await fetch(options.url('/worlds/' + encodeURIComponent(slug) + '/scene-graph/publish'), {
+      const path = observation ? '/scene-graph/publish-observation' : '/scene-graph/publish'
+      const response = await fetch(options.url('/worlds/' + encodeURIComponent(slug) + path), {
         method:'POST',headers:{'Content-Type':'application/json',...noQueueHeaders()},
-        body: JSON.stringify({expectedVersion:graph.version,expectedRevision:graph.revision}),
+        body: JSON.stringify({expectedVersion:graph.version,expectedRevision:graph.revision,observation}),
       })
       const data = await response.json()
       if (gen !== generation) return
       if (!response.ok) return message(data.error || 'Only the Place owner can publish.',true)
-      message('Memory revision ' + data.revision + ' · ' + data.objects + ' objects · ' + data.sightings + ' sightings. Open Places in Memory to ask and share.')
+      message(observation ? 'Published this observation separately. Open Scanned Places in Companion Memory to preview and share it.' : 'Memory revision ' + data.revision + ' · ' + data.objects + ' objects · ' + data.sightings + ' sightings. Open Places in Memory to ask and share.')
       const { memoryPlaceLink } = await import('../shared/memory-place-link.ts')
       const href = await memoryPlaceLink(data.id)
       if (gen === generation && href) { link.href = href; link.hidden = false }

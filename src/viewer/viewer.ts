@@ -266,6 +266,8 @@ import { urgentReply } from './guide/urgentReply.ts'
 import { resolveSighting } from '../agents/scene-evidence.ts'
 import { askScene, SceneRequestError } from '../agents/scene-client.ts'
 import { companionEdits } from './companion-edits.ts'
+import { exclusion as cadExclusion, placePose as cadPose } from './cadground-mesh.ts'
+import { mountFitPanel } from './fit-panel.ts'
 import { mountVisitMemory } from './visit-memory.ts'
 import './companion-edits.css'
 import './editor-chrome.css'
@@ -1228,6 +1230,33 @@ async function ensureSplat4DLayer(scanId: string, scan: ScanManifest) {
 // Splat-detect object-box overlays attached per scan (splat-detect job output).
 const scanDetectLayers = new Map<string, ScanDetectLayer>()
 let scanDetectVisible = false
+const fitPanel = mountFitPanel(document.querySelector<HTMLDetailsElement>('#surface-fit')!, {
+  placeMatrix: () => {
+    const scan = world?.scans.find(s => s.scanId === selectedScanId)
+    const loaded = scan && loadedScans.get(scan.scanId)
+    if (!world || !scan || !loaded || !currentProject || currentProject.projectId !== world.projectId ||
+        unsavedChangeCount() > 0 || editSaves.inFlight || settingSaves > 0 ||
+        cadExclusion({scan, root:loaded.root, frame:currentProject.spatialFrame, moved:isHandPlaced(world.editPatches ?? [], scan)})) return null
+    return cadPose(scan) ?? null
+  },
+  scene: () => scene,
+  current: () => {
+    const loaded = selectedScanId && loadedScans.get(selectedScanId)
+    return loaded && loaded.glb && scanRendered(loaded) ? loaded : null
+  },
+  focus(point) {
+    setPlan(false, false)
+    framed = null
+    if (sheetLayout()) panels.setRight(false)
+    const eye = point.clone().addScaledVector(camera.getWorldDirection(new THREE.Vector3()), -ITEM_FOCUS_DISTANCE_M)
+    glide.to({ position: eye.toArray(), target: point.toArray() })
+  },
+  overview: (root) => {
+    setPlan(false, false)
+    glide.stop()
+    fitCamera(root)
+  },
+})
 const splatReviewPanel = document.querySelector<HTMLDetailsElement>('#splat-object-review')
 const splatReview = splatReviewPanel && createSplatObjectReview(splatReviewPanel, (box) => {
   if (planOn) slideTo(box.getWorldPosition(new THREE.Vector3()))
@@ -1604,6 +1633,7 @@ function resetScanOverlayPanels(): void {
 }
 
 function initWorldScene(): void {
+  fitPanel.close()
   spaceViews.reset(false)
   openedRow = null
   clearLabels()
@@ -1745,6 +1775,7 @@ function startRenderLoop(): void {
     if (viewSlide.frame(now)) aimLens(renderer.domElement.clientWidth, renderer.domElement.clientHeight)
     controls.update()
     if (scene) {
+      fitPanel.frame(planOn, camera)
       spaceViews.tick(camera.position)
       updatePointCloudLOD()
       mapPlane.frame()
@@ -6131,6 +6162,15 @@ function renderSenseNovaPanel(): void {
 // A scoped view may contain fewer scans than the server would export. Never offer a broader download there.
 let exportWhole = false
 const placeExport = !DESK_ON ? null : mountPlaceExport({
+  cadground: () => {
+    if (!placeWriteScope?.current() || !world || !currentProject || currentProject.projectId !== world.projectId) return []
+    return world.scans.flatMap(scan => {
+      const loaded = loadedScans.get(scan.scanId)
+      if (!loaded?.glb || !loaded.loaded || loaded.error || !scanRendered(loaded) ||
+        loaded.manifest.filename !== scan.filename || scanLoadChains.has(scan.scanId)) return []
+      return [{ scan, root: loaded.root, frame: currentProject?.spatialFrame, moved: isHandPlaced(world?.editPatches ?? [], scan) }]
+    })
+  },
   place: () => placeIsRead() && exportWhole ? world : null,
   canEdit,
   unsaved: () => unsavedChangeCount() > 0 || editSaves.inFlight || settingSaves > 0,
@@ -9663,6 +9703,7 @@ document.getElementById('preview-open')!.addEventListener('click', () => {
     return
   }
   ;(document.getElementById('show-menu') as HTMLDetailsElement).open = false
+  fitPanel.close()
   scenePreview = openScenePreview({
     scene: source, renderer, camera, controls, framed, plan: planOn, current,
     bounds: () => scansBox(scansOnScreen().map(scan => scan.manifest.scanId)),
@@ -12702,6 +12743,7 @@ function drawPicked(sheet = false): void {
   const page = pickedPage()
   // The crop must never outlive its return control.
   if (page !== 'scan' && splatReviewPanel?.open) splatReviewPanel.open = false
+  fitPanel.select(page === 'scan')
   const view = page ? pageView(page) : null
   // Reserving photos changes a fit. Keep that choice local to this scan.
   const checkViews = document.querySelector<HTMLInputElement>('#splat-check-views')
@@ -13616,6 +13658,9 @@ async function removePlace(place: Project): Promise<void> {
 /** The panel's own controls: what its forms don't bind themselves. */
 function mountPickedPanel(): void {
   pickedPanel = createPickedPanel(document)
+  // Crossing into a phone layout collapses the drawer. Keep a way back to
+  // the selected scan and its open inspection, even after a rotation.
+  window.matchMedia(SHEET_LAYOUT_QUERY).addEventListener('change', schedulePicked)
   tagMenu = createTagMenu(document.getElementById('thing-tags')!, (fields) => {
     const node = pickedThing()?.node
     return node ? saveObjectFields(node, fields) : Promise.resolve(false)

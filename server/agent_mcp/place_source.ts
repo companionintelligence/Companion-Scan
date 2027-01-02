@@ -307,7 +307,9 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
     for (const { scan } of await scanInputsCached(world)) {
       const manifest = await readJson(path.join(deps.scansDir, `${baseOf(scan.filename)}.manifest.json`)) as { artifacts?: { optimized?: { filename?: unknown } } } | null
       const optimized = manifest?.artifacts?.optimized?.filename
-      for (const name of [typeof optimized === 'string' && /^[^\\/.][^\\/]*\.glb$/i.test(optimized) ? optimized : scan.filename, scan.filename]) {
+      // A sidecar may refer only to this scan's own optimized copy.
+      const names = optimized === `${baseOf(scan.filename)}.opt.glb` ? [optimized, scan.filename] : [scan.filename]
+      for (const name of names) {
         const file = path.join(deps.scansDir, name)
         try {
           const stat = await fs.stat(file)

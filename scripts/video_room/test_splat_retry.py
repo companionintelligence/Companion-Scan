@@ -14,7 +14,7 @@ from .test_splat_input import room_walk
 
 
 class RetryTest(unittest.TestCase):
-    def test_tail_ten_can_register_after_flow_fails_without_touching_training(self):
+    def test_tail_ten_register_from_training_landmarks_before_flow(self):
         with TemporaryDirectory() as root:
             source, work = Path(root)/'photos', Path(root)/'work'
             source.mkdir()
@@ -22,7 +22,7 @@ class RetryTest(unittest.TestCase):
             room_walk(source)
             with patch.object(si, '_locate', return_value=None) as flow:
                 train, checks, metrics = si.prepare_splat(source, True, work)
-            self.assertEqual(flow.call_count, 10)
+            flow.assert_not_called()
             self.assertEqual(metrics['trainingFrames'], 18)
             self.assertEqual(metrics['registeredChecks'], 10, metrics['failures'])
             self.assertEqual(len(checks), 10)
@@ -43,7 +43,33 @@ class RetryTest(unittest.TestCase):
         identical = np.ones((3, 128), np.float32)
         self.assertEqual(retry._mutual(identical, (identical, np.arange(3))), [])
 
-    def test_retry_cannot_override_a_repeat_or_replace_a_missing_view(self):
+    def test_validated_pose_wins_even_if_flow_would_return_a_plausible_offset(self):
+        k = np.array([[100., 0., 64.], [0., 100., 64.], [0., 0., 1.]])
+        _, maps = si._projection(dict(width=128, height=128, K=k, dist=np.zeros(5)))
+        image = np.zeros((128, 128, 3), np.uint8)
+        points = np.array([[x/8, y/8, 2.] for x in range(-3, 4) for y in range(-3, 4)])
+        training = dict(R=np.eye(3), t=np.zeros(3))
+        solution = dict(points=points, cameras=[training, training])
+        walk = Walk([None, None], [(None, [])]*10, {})
+        failures = []
+        # Even with more apparent inliers, a one-anchor flow result can
+        # misplace a return camera. Both positions would pass novelty.
+        offset = dict(R=np.eye(3), t=np.array([.26, 0., 0.]))
+        confirmed = dict(R=np.eye(3), t=np.array([.10, 0., 0.]))
+        with patch.object(si, '_read', return_value=image), \
+                patch.object(si, '_locate', return_value=(image, offset, 90)) as flow, \
+                patch.object(si, 'make_retry') as make:
+            make.return_value.return_value = (image, confirmed, 40)
+            views = si._views(solution, walk, [si._thumb(image)]*2, k, maps, failures)
+        np.testing.assert_array_equal(views[0]['t'], confirmed['t'])
+        self.assertEqual(make.return_value.call_count, 10)
+        # A duplicate camera is final. The alternative fit cannot rescue it.
+        self.assertEqual(views[1:], [None]*9)
+        self.assertEqual(failures, [dict(sample=i, reason='insufficient-new-view')
+                                    for i in range(2, 11)])
+        flow.assert_not_called()
+
+    def test_flow_fallback_cannot_override_a_repeat_or_replace_a_missing_view(self):
         image = np.zeros((128, 128, 3), np.uint8)
         camera = dict(R=np.eye(3), t=np.zeros(3))
         same = (image, camera, 40)
@@ -53,11 +79,12 @@ class RetryTest(unittest.TestCase):
         failures = []
         maps = (np.zeros((128, 128), dtype='f'),)*2
         with patch.object(si, '_read', return_value=image), \
-                patch.object(si, '_locate', side_effect=[same]+[None]*9), \
+                patch.object(si, '_locate', side_effect=[same]+[None]*8) as flow, \
                 patch.object(si, 'make_retry') as make:
-            make.return_value.side_effect = [same, cv2.error()]+[None]*7
+            make.return_value.side_effect = [same, cv2.error()]+[None]*8
             views = si._views(solution, walk, [si._thumb(image)]*2, np.eye(3), maps, failures)
-        self.assertEqual(make.return_value.call_count, 9)
+        self.assertEqual(make.return_value.call_count, 10)
+        self.assertEqual(flow.call_count, 9)
         self.assertEqual(views, [None]*10)
         self.assertEqual([f['sample'] for f in failures], list(range(1, 11)))
         self.assertEqual([f['reason'] for f in failures], ['insufficient-new-view']*2+['pose']*8)
