@@ -1,4 +1,5 @@
 import { PLACE_ACCESS_ENDED } from '../shared/place-access.ts'
+import { briefKind } from '../shared/scene-tasks.ts'
 import { sceneModel } from './scene-model.ts'
 import { lucideIcon, type LucideName } from '../ui/icons.ts'
 import { failureText } from '../ui/fp/failure-text.ts'
@@ -14,6 +15,7 @@ import { askScene, FINISH_QUESTION, GUIDE_QUESTION, PLAN_QUESTION, REVIEW_QUESTI
   observationSummary, type PreviousLive, type WalkTarget } from './scene-client.ts'
 import { localWalkChange } from './walk-context.ts'
 import { liveTagPicker } from './live-tag-picker.ts'
+import { asksForChecks, sceneHandoff } from './scene-handoff.ts'
 import { renderSighting, type EvidenceView, type SightingCard } from './scene-evidence.ts'
 import { shotControls, type SaveShot, type Shot } from './scene-shot.ts'
 import './scene-companion.css'
@@ -78,7 +80,7 @@ export type SceneCompanionOptions = {
   guiding?: () => boolean
   surface: 'editor' | 'scanner'
   /** Change the key when the conversation would refer to another Place, visit, walk or account. */
-  scope: () => { key: string; label: string; walkKey?: string; limitedMs?: number; canCompare?: boolean; preview?: boolean; allowModels?: boolean } | null
+  scope: () => { key: string; label: string; slug?: string; scanIds?: string[] | null; checkOwner?: Promise<import('../shared/scan-destination.ts').ScanDestination | null>; walkKey?: string; limitedMs?: number; canCompare?: boolean; preview?: boolean; allowModels?: boolean } | null
   /** Live tag names for the on-device picker only. Never add them to a turn. */
   walkLabels?: () => string[]
   saveShot?: SaveShot
@@ -180,10 +182,15 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   mic.className = 'sc-mic'
   mic.hidden = true
   form.querySelector('.sc-composer')!.append(mic, submit, stop)
+  let followUps: ReturnType<typeof sceneHandoff> | null = null
+  const resumeChecks = control('My follow-ups', 'grid-2x2-check')
+  resumeChecks.hidden = true
+  resumeChecks.onclick = () => followUps?.open()
   const clear = control('Clear conversation', 'trash-2')
   const dismiss = control('Close companion', 'x')
   const orb = makeOrb()
   header.prepend(orb)
+  if (surface === 'editor' && onSighting) header.append(resumeChecks)
   header.append(clear)
   if (!drawer) header.append(dismiss)
   const reader = localReader(orb)
@@ -220,9 +227,35 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     previous = undefined
     log.querySelector('.sc-compare')?.remove()
   }
+  // Never carry a reply, a camera action or a follow-up about one instance
+  // over to another of the same kind. Keep unsent text for review.
+  let boundSelection: string | undefined
+  function syncSelection() {
+    if (!focus) return
+    const selected = focus.snapshot().focus
+    const next = selected && selected.token + '/' + selected.ordinal
+    if (next === boundSelection) return
+    boundSelection = next
+    const waiting = !!active
+    cancel(!!panel.hidden)
+    forgetComparison()
+    reader.stop()
+    shown?.stop()
+    xr?.retireAnswer()
+    history.length = 0
+    log.replaceChildren()
+    status.textContent = waiting ? 'Selection changed. Review your question before sending.' : ''
+    update()
+  }
+  function trackingLost() {
+    focus?.trackingLost()
+    forgetComparison()
+    if (boundSelection) syncSelection()
+  }
   const lifetime = new AbortController()
   const xr = immersiveHost && focus && walkLabels && surface === 'scanner' ? connectConversation(immersiveHost, {
     focus, reader, models, labels: walkLabels, clear: reset, onGap: forgetComparison, guiding,
+    selectionChanged: syncSelection, showSelected: () => onAction?.('show-selected'),
     guide: () => onAction?.('guide'),
     available() {
       if (!panel.hidden || lifetime.signal.aborted || document.hidden) return false
@@ -237,13 +270,39 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   const hold = document.createElement('button')
   hold.type = 'button'
   hold.hidden = true
-  if (focus && surface === 'scanner') scroller.prepend(hold)
+  const targetBar = document.createElement('div')
+  targetBar.className = 'sc-selected'
+  const pick = document.createElement('button')
+  const selectedLabel = document.createElement('strong')
+  const unpick = control('Clear selection', 'x')
+  pick.type = 'button'
+  targetBar.append(pick, selectedLabel, unpick)
+  if (focus && surface === 'scanner') scroller.prepend(targetBar, hold)
+  unpick.onclick = () => {
+    if (!focus || !key || scope()?.key !== key || active || listening) return
+    focus.select()
+    syncSelection()
+  }
   function showHold() {
-    if (!focus || panel.hidden || !key || active || listening) { hold.hidden = true; return }
-    const { selectedKey, heldKey, spatial } = focus.snapshot()
+    if (!focus || panel.hidden || !key || active || listening) { targetBar.hidden = hold.hidden = true; return }
+    const { selectedKey, heldKey, spatial, focus: selected, centered } = focus.snapshot()
+    const name = centered && briefKind(centered.name)
+    targetBar.hidden = !selected && (!name || name === 'object')
+    unpick.hidden = selectedLabel.hidden = !selected
+    pick.hidden = !!selected
+    const caption = selected ? 'Selected · ' + selected.kind + ' tag ' + selected.ordinal : name ? 'Select centered ' + name : ''
+    const labelNode = selected ? selectedLabel : pick
+    if (labelNode.textContent !== caption) labelNode.textContent = caption
+    pick.onclick = () => {
+      if (!key || key !== scope()?.key || active || listening || panel.hidden) return
+      if (centered && focus.selectCentered(centered)) syncSelection()
+      else status.textContent = 'The view changed. Point at a single tag and try again.'
+      showHold()
+    }
     hold.hidden = !selectedKey && !heldKey
     if (hold.hidden) return
-    const label = heldKey ? 'Release ' + spatial.held : 'Mark ' + spatial.selected + ' as held'
+    const label = heldKey ? 'Release ' + spatial.held : 'Mark ' + spatial.selected +
+      (selected ? ' tag ' + selected.ordinal : '') + ' as held'
     if (hold.textContent !== label) hold.textContent = label
     hold.onclick = () => {
       if (!key || key !== scope()?.key || active || listening || panel.hidden) return
@@ -421,6 +480,9 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     log.inert = !!listening
     if (!reader.playing()) orb.dataset.state = active ? 'thinking' : listening || input.value ? 'listening' : 'idle'
     ideas.hidden = !key || !!log.childElementCount || !!status.textContent
+    // Keep the checks accessible after the initial suggestions collapse.
+    resumeChecks.hidden = !ideas.hidden || !key || !followUps?.available()
+    resumeChecks.disabled = !!active || !!listening
   }
   function cancelDictation() {
     if (!listening) return
@@ -455,10 +517,22 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
       scroller.scrollTop = scroller.scrollHeight
     })
   }
+  followUps = surface === 'editor' && onSighting ? sceneHandoff({
+    scope, log, inspect,
+    enabled: () => !active && !listening && !panel.hidden && !document.hidden && !!key && key === scope()?.key,
+    reveal(entry) {
+      status.textContent = ''
+      update()
+      scroller.scrollTop += entry.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 8
+    },
+  }) : null
   function reset() {
+    followUps?.reset()
     models.reset()
     checking?.abort()
     xr?.reset()
+    focus?.trackingLost()
+    boundSelection = undefined
     hidePicker()
     forgetComparison()
     cancelDictation()
@@ -495,6 +569,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
         status.textContent = 'Tracking changed. Review your question before sending.'
       }
     }
+    if (key) syncSelection()
     const label = current?.label ?? (surface === 'editor' ? 'No Place selected' : 'No active walk')
     if (title.textContent !== label) title.textContent = label
     // Some headset browsers keep the flat window visible during immersion.
@@ -536,6 +611,11 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     const score = (hints: string[]) => hints.filter(tag => labels.has(tag)).length
     const ranked = examples.slice().sort((a, b) => score(b[3]) - score(a[3]))
     let slots = 3
+    const checks = followUps?.shortcut()
+    if (checks) {
+      more.before(checks)
+      slots--
+    }
     if (empty) {
       addPrompt('scan-line', 'Plan a room scan', PLAN_QUESTION, false)
       slots = 0
@@ -600,7 +680,9 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
       title.append('Saved sightings (' + reply.citations.length + ')')
       group.append(title)
       for (const citation of reply.citations) {
-        group.append(renderSighting(document, citation, view => void inspect(entry, citation, view)))
+        const card = renderSighting(document, citation, view => void inspect(entry, citation, view))
+        followUps?.add(card, citation.reference)
+        group.append(card)
       }
       entry.append(group)
     }
@@ -638,7 +720,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
         if (!log.contains(button) || !key || active) return
         useTool(action.id)
       }
-      if (surface === 'scanner' && action.id.startsWith('find:')) {
+      if (surface === 'scanner' && (action.id.startsWith('find:') || action.id === 'show-selected')) {
         button.className = 'sc-highlight'
         answer.before(button)
       } else entry.append(button)
@@ -686,9 +768,21 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   async function submitQuestion(question: string, immersive = false): Promise<string | undefined> {
     checking?.abort()
     const previousScope = key
+    const previousSelection = boundSelection
     refresh()
     if (!key || key !== previousScope || !question || active || listening || document.hidden || (!immersive && panel.hidden)) return
+    if (previousSelection !== boundSelection) {
+      const message = 'Selection changed. Review your question before sending.'
+      if (immersive) xr?.error(message)
+      else status.textContent = message
+      return
+    }
     reader.stop()
+    if (!immersive && followUps?.available() && asksForChecks(question)) {
+      input.value = ''
+      followUps.open()
+      return
+    }
     const request = new AbortController()
     active = request
     pendingQuestion = question
@@ -728,6 +822,8 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
       forgetComparison()
       const started = continuity
       const target = walkTarget?.()
+      if (target && boundSelection && !target.focus)
+        throw new SceneRequestError('Tracking changed. Select the tag again.')
       const difference = target && localWalkChange(question, prior?.summary, target)
       const reply: SceneReply = difference ? {
         answer: difference.answer, local: true, source: 'Current walk · On this device',
@@ -843,6 +939,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
         const current = scope()
         if (current?.key !== key || current?.limitedMs !== limitedMs || (current && current.label !== title.textContent)) refresh()
         tags?.refresh()
+        syncSelection()
         updateGuideControl()
         showHold()
       }, 750)
@@ -904,7 +1001,17 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     if (document.hidden) { checking?.abort(); xr?.close(); forgetComparison(); cancel(); cancelDictation(); reader.stop(); shown?.stop() }
   }, { signal: lifetime.signal })
   return {
-    open, close, reset, refresh, hideFigure, focus: focusPanel, trackingLost: forgetComparison,
+    open, close, reset, refresh, hideFigure, focus: focusPanel, trackingLost,
+    openTag(id: string) {
+      refresh()
+      if (!key || !focus || lifetime.signal.aborted || document.hidden) return false
+      focus.select(id)
+      if (!focus.snapshot().focus) return false
+      open()
+      scroller.scrollTop = 0
+      return true
+    },
+    checkSelection() { if (boundSelection) syncSelection() },
     destroy() {
       hideFigure()
       window.clearInterval(watch)

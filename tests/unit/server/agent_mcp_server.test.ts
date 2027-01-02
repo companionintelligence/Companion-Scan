@@ -25,6 +25,7 @@ import {
 import type { ScanInput } from '../../../server/agent_mcp/place_facts.ts'
 import { compareVisits } from '../../../server/agent_mcp/compare_visits.ts'
 import { savedMemoryAnswer } from '../../../server/scene_agent/saved_memory.ts'
+import { checkpoint, revisitIndex } from '../../../server/scene_agent/revisit.ts'
 import { savedSightings } from '../../../server/scene_agent/saved_sightings.ts'
 import { analyzeAlignment } from '../../../src/viewer/visit-alignment.ts'
 import { placementTransform } from '../../../src/world/scan-placement.ts'
@@ -1471,6 +1472,33 @@ test('compare_visits pages current matched IDs and cites both observations witho
     assertEquals((await call(args))['rows'], [])
   }
   await client.close()
+})
+
+test('a follow-up requires capture metadata for both dates and reports the weaker measurement', () => {
+  const inputs = structuredClone(INPUTS['flat']!)
+  for (const { scan, meta } of inputs) {
+    scan.calibrationFrameId = 'same'
+    meta['capturedAt'] = scan.capturedAt
+  }
+  const memory = savedSightings(FLAT, inputs, HOME_AREAS)
+  const lamps = memory.rows.filter(row => row.citation.kind === 'lamp')
+  const first = lamps.at(-1)!, end = lamps[0]!
+  assert(first.point && end.point)
+  first.point.confidence = first.citation.confidence = 'medium'
+  end.point.confidence = end.citation.confidence = 'high'
+  const id = checkpoint(FLAT, first)
+  const compare = revisitIndex(FLAT, memory)(id)
+  assert(compare?.state === 'compare')
+  assertEquals(compare.later.confidence, 'medium')
+  assertEquals(end.citation.confidence, 'high')
+  for (const row of [first, end]) {
+    const visits = structuredClone(inputs)
+    const visit = visits.find(v => v.scan.scanId === row.observation.scanId)!
+    delete visit.meta['capturedAt']
+    const pending = revisitIndex(FLAT, savedSightings(FLAT, visits, HOME_AREAS))(id)
+    assert(pending?.state === 'pending')
+    assert(!('change' in pending))
+  }
 })
 
 test('saved Ask, compare_visits and the editor apply the same displacement and uncertainty gates', async () => {

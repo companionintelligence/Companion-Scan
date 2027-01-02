@@ -2505,6 +2505,19 @@ html:has(> body.page-scan) .fp-stage {
       }
 /* The status line is read out only while Scan a room waits: once it can be pressed its name is Scan a room alone. */
 .page-scan #start-ar-btn:not(:disabled) .start-path-status { display: none; }
+/* Keep manual recovery usable even when the scanner module cannot load. */
+.page-scan #start-ar-btn:has(+ #scanner-stalled:not([hidden])) { display: none; }
+.page-scan #scanner-stalled:not([hidden]) {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  width: min(320px, calc(100% - 40px));
+  margin: clamp(48px, 22vh, 220px) auto 24px;
+  text-align: center;
+}
+.page-scan #scanner-stalled svg { color: var(--primary); }
+.page-scan #scanner-stalled h2 { margin: 0; font: 700 22px/28px var(--font-sans); }
+.page-scan #scanner-stalled p { margin: 0 0 8px; font: 500 16px/24px var(--font-sans); color: var(--muted-foreground); }
 /* Scan a room shows it is still being readied: dimmed and pulsing, so the wait reads as not yet rather than broken. */
 .page-scan #start-ar-btn[aria-busy="true"]:disabled { cursor: progress; animation: fp-preparing 1.7s ease-in-out infinite; }
 @keyframes fp-preparing { 0%, 100% { opacity: 0.55; } 50% { opacity: 0.85; } }

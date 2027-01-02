@@ -1,3 +1,4 @@
+import { registerChecks } from './checks.ts'
 import type { Context, Hono } from 'hono'
 import type { WorldProject } from '../../src/world/types.ts'
 import { wantsPreviousLive } from '../../src/shared/previous-live.ts'
@@ -14,9 +15,12 @@ import { savedMemoryAnswer } from './saved_memory.ts'
 import { describedAnswer, describedNote, describedSubject, personDescriptions, withoutDescriptions } from './described.ts'
 import { captureAnswer } from './capture.ts'
 import { savedSightings, sightingQuery, supportingExamples, type SavedSightings } from './saved_sightings.ts'
-import { liveFacts, liveQuestion, savedFacts, savedQuestion, sceneTurn, taskFor } from './scene.ts'
+import { focusAnswer, liveFacts, liveQuestion, savedFacts, savedQuestion, sceneTurn, taskFor } from './scene.ts'
 
-interface Dependencies {
+export interface Dependencies {
+  worldsDir: string
+  agentAvailable(world: WorldProject): boolean
+  checkOwner(c: Context): Promise<string | undefined>
   env: (name: string) => string | undefined
   signedIn(c: Context): Promise<boolean>
   findWorld(slug: string): Promise<WorldProject | null>
@@ -30,6 +34,7 @@ const unconfigured = { error: new SceneHubError('unconfigured').message, code: '
 
 /** The client supplies either a bounded live snapshot or a saved scan selector, never a model destination. */
 export function registerSceneAgent(app: Hono, deps: Dependencies) {
+  registerChecks(app, deps)
   app.get('/capture/ask/models', async c => {
     c.header('Cache-Control', 'private, no-store')
     if (c.req.query('token') !== undefined) return c.json({ error: 'Use a session or Authorization header.' }, 403)
@@ -66,6 +71,7 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
     const source = deps.source(c, canRead)
     const worlds = world ? [world] : []
     const turn = parsed.data
+    const correlation = 'live' in turn && turn.live.focus ? { focus: turn.live.focus } : {}
     let changed = false
     try {
       // A fresh request for a room idea resets an earlier inventory topic.
@@ -106,10 +112,10 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
           source: 'Your request', evidence: [], actions: [], toolsUsed: [], mode: 'evidence',
         }, worlds)
         if (!await check()) return c.json(stale, 409)
-        return c.json(reply)
+        return c.json({ ...reply, ...correlation })
       }
       const earlier = followUp(task, safe.question, safe.history, memory ? describedSubject(memory) : undefined)
-      const focus = earlier?.kind
+      const focus = ('live' in turn ? turn.live.focus?.kind : undefined) ?? earlier?.kind
       const current = async () => {
         if (!await check()) changed = true
         return !changed
@@ -125,7 +131,8 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
       const recall = memory && !diagnostic && task !== 'workshop'
         ? describedAnswer(memory, said, safe.question, earlier, limit) ?? savedMemoryAnswer(memory, safe.question, focus, said)
         : null
-      const direct: ReturnType<typeof evidenceAnswer> = previous ?? diagnostic ?? recall ?? (compare && task !== 'workshop' && asksForChanges(safe.question)
+      const selected = 'live' in turn && task !== 'workshop' ? focusAnswer(turn.live, safe.question) : null
+      const direct: ReturnType<typeof evidenceAnswer> = selected ?? previous ?? diagnostic ?? recall ?? (compare && task !== 'workshop' && asksForChanges(safe.question)
         ? compare() : evidenceAnswer(facts, safe.question, focus, safe.history))
       const subject = focus && facts.index.find(row => row.kind === focus)
       if (direct?.kind) await call('find_kind', { kind: direct.kind }, c.req.raw.signal)
@@ -153,7 +160,7 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
         actions: result === replyFromScene ? actions() : sceneTurn(facts, current).actions(),
       }, worlds)
       if (!await current()) return c.json(stale, 409)
-      return c.json(reply)
+      return c.json({ ...reply, ...correlation })
     } catch (error) {
       if (changed || (error instanceof SceneHubError && error.code === 'stale')) return c.json(stale, 409)
       if (error instanceof SceneHubError) {

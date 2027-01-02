@@ -52,7 +52,11 @@ export function savedSightings(world: WorldProject, inputs: readonly ScanInput[]
         area: rooms.get(input.scan.areaId ?? '') ?? null, device: deviceFamily(input),
         measured: !!point, confidence: point?.confidence ?? 'low', needsReview: !!object.needsReview,
       }
-      return [{ citation, point, time, objectId: object.id, observation: s }]
+      // Imported files can inherit a file date. Require the capture record itself
+      // to corroborate visit order before comparing positions across walks.
+      const actual = input.meta?.['capturedAt']
+      const dated = typeof actual === 'string' && Date.parse(actual) === time
+      return [{ citation, point, time, dated, objectId: object.id, observation: s }]
     })
   }).sort((a, b) => b.time - a.time)
   const undated = new Set(inputs.filter(({ scan }) => !ends.has(scan.scanId) && !Number.isFinite(Date.parse(scan.capturedAt ?? '')))

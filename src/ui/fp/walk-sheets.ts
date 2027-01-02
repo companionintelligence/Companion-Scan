@@ -201,6 +201,7 @@ export interface ThingCard {
 }
 
 export interface ThingCardActions {
+  ask?(): void
   rescan?(): void
   rename(): void
   confirm(): void
@@ -218,15 +219,23 @@ export function openThingCard(doc: Document, card: ThingCard, actions: ThingCard
     action()
   }
   const buttons: HTMLElement[] = []
+  let askAfterClose = false
   if (card.unsure) {
     body.push(fpPill(doc, { label: notSureLine(card.confidence), kind: 'warning', icon: 'circle-help' }))
     body.push(h(doc, 'p', 'fp-walk-card-ask', {}, [isItA(card.label)]))
     buttons.push(smallButton(doc, WALK_COPY.yes, run(actions.confirm)))
   }
+  if (actions.ask) buttons.push(smallButton(doc, 'Ask about this', () => {
+    if (!sheet?.open) return
+    askAfterClose = true
+    sheet.close()
+  }))
   if (actions.rescan) buttons.push(smallButton(doc, 'Rescan', run(actions.rescan), 'scan-line'))
   buttons.push(smallButton(doc, WALK_COPY.rename, run(actions.rename)), removeButton(doc, run(actions.remove)))
   body.push(h(doc, 'div', 'fp-walk-card-actions', {}, buttons))
-  sheet = openSheet(doc, { title: thingTitle(card.label), body, className: 'fp-thing-card' }, stack)
+  sheet = openSheet(doc, { title: thingTitle(card.label), body, className: 'fp-thing-card',
+    onRemoved() { if (askAfterClose) actions.ask?.() },
+  }, stack)
   return sheet
 }
 

@@ -27,6 +27,12 @@ To compare visits, set `earlierScan` to a different dated session in the same Ar
 
 The tools return estimated summaries and sample positions. They cannot change a model. Clutter and occlusion can produce discrepancies. Use the [editor and capture guide](../pipelines/surface-fit.md) to investigate. Inventory-only and unscoped connections do not expose these tools.
 
+## Resume a check
+
+When the server enables spatial MCP for this Place, open [My follow-ups](SCENE_COMPANION.md#pick-up-a-saved-check), expand **Use another agent** and select **Copy agent request**. Read the proposed message before sending it to an assistant connected with a private spatial Place key. The message includes the selected goal, Place slug, checkpoint and optional walk references. Treat these as private. Keep the key in your client configuration. [Editor controls](../../tests/mock-editor-checks.spec.ts) · [MCP tests](../../tests/unit/server/scene_checks.test.ts)
+
+The read-only tool `resume_check` takes `place`, `checkpoint` and, for a filtered view, `walks`. Pass the copied arguments unchanged. The current spatial grant decides access. Selecting a subset in the editor limits this request while the key continues to cover the entire Place. Revoke the key to end that access. Deleting a personal check leaves the underlying observations available to an authorized reader. The tool returns historical evidence and a suggested check. It cannot read your private list or mark a task complete. Facts-only clients do not get this tool. [Scope and revocation tests](../../tests/unit/server/scene_checks.test.ts)
+
 ## Place endpoint
 
 The Scan server can answer an AI agent's questions about the owner's scanned Places over MCP: roughly how much floor a
