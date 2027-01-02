@@ -1,4 +1,5 @@
 /** Registration for spatial MCP queries. Call only when a grant permits geometry. */
+import { checkDoorProposal } from './door_proposal.ts'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { figureSchema, pageOf, positionFigureSchema, sizeFigureSchema } from './answer_contract.ts'
@@ -289,7 +290,7 @@ export function registerSpatialTools(server: McpServer, source: PlaceSource, hel
       title: 'Check an upright item',
       annotations: annotations('Check an upright item'),
       description:
-        'Estimate upright floor placement and room-side straight entry separately. Check each door verdict before using its margins. Dimensions are metres. Default clearance is 0.1 m per side. Use footprintWithClearance for the full reserved space, never add clearance a second time. Unknown means more evidence is needed.',
+        'Estimate upright floor placement and room-side straight entry separately. Check each door verdict before using its margins. Dimensions are metres. Default clearance is 0.1 m per side. Use footprintWithClearance for the full reserved space, never add clearance a second time. Unknown means more evidence is needed. Optional swing checks a hypothetical extra item at a centre in this frame, length along X and width along Z. Supply confirmed hinge and side relative to the mapped start-to-end direction, +Z down. Never infer missing door hardware.',
       inputSchema: {
         ...common,
         room,
@@ -297,10 +298,18 @@ export function registerSpatialTools(server: McpServer, source: PlaceSource, hel
         widthM: dimension,
         heightM: dimension,
         clearanceM: z.number().min(0).max(1).optional(),
+        swing: z.object({
+          doorId: selector, hinge:z.enum(['start','end']),side:z.enum(['left','right','slide']),
+          travel:z.number().min(1).max(180),at:waypoint,toleranceM:z.number().min(0).max(.5)
+        }).strict().optional(),
       },
       outputSchema: {
         ...result,
         space: spaceOutput.optional(),
+        swing:z.object({
+          doorId:id,scan:id.optional(),note:id,outcome:z.enum(['unknown','no-swing','remeasure','possible-contact','no-modeled-contact']),
+          angleDegrees:z.number().optional(),blocker:z.enum(['proposed-item','observed-box','wall']).optional(),objectId:id.optional()
+        }).optional(),
         fit: z
           .object({
             fits: z.boolean().nullable(),
@@ -318,7 +327,10 @@ export function registerSpatialTools(server: McpServer, source: PlaceSource, hel
     async (args) =>
       query(args, (f) => {
         const r = selectRoom(f, args.room)
-        return r ? planSpace(f, r, args) : unknown('Select one measured room and supply all three dimensions in metres.')
+        if(!r)return unknown('Select one measured room and supply all three dimensions in metres.')
+        const answer=planSpace(f,r,args)
+        if(!args.swing || answer.status==='unknown')return answer
+        return {...answer,swing:checkDoorProposal(f,r,args,args.swing)}
       }),
   )
 

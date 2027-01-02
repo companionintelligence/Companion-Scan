@@ -3,7 +3,7 @@ import sharp from 'sharp'
 import { SCAN_SERVER_KEY } from '../src/shared/storage-keys'
 import { openSampleHome, sampleHome } from './support/sample-home'
 
-test.use({ serviceWorkers: 'block', reducedMotion: 'reduce' })
+test.use({ serviceWorkers: 'block', contextOptions: { reducedMotion: 'reduce' } })
 
 async function preview(page: Page) {
   await page.locator('#show-menu > summary').click()

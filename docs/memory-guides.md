@@ -49,11 +49,13 @@ npx playwright test --project=chromium-mock tests/mock-guide-*.spec.ts
 
 Simulated headset and speech tests exercise lifecycle and motion. Use a physical device for a final check of floor tracking, microphone permissions, acoustic echo and lip timing.
 
-## What if — comparing private kitchen layouts
+## Compare private layouts in What if
+
+[Correct a drawing, attach the first plans, check a door and preview in Compass](product/PLAN_REVIEW.md).
 
 [Preview the finishes and export editable furniture](product/EDITABLE_DESIGN.md) to try the design in Blender.
 
-1. In Memory, open two visits with attached scan plans. Enable **Save conversations with my guides in Memory** and **Save What if kitchen designs in Memory**. Choose a guide, open the Scan editor and verify your Memory origin. Saving room models is independent.
+1. In Memory, open two visits with attached scan plans. Enable **Save conversations with my guides in Memory** and **Save What if layouts in Memory**. Choose a guide, open the Scan editor and verify your Memory origin. Saving room models is independent.
 2. Pick Record A or B and **What if**. Add an item, then use **Move item** and tap the plan. You can also enter exact center coordinates. Dimensions and the shared aisle are in centimetres. Replace example sizes with measured ones, enter the combined uncertainty and apply changes. The white line shows the front. Open the appliance panel or rotate it to test the projected footprint.
 3. Duplicate a layout to compare up to three options. Choosing or editing an option returns the selection to draft. Record a note, mark a preference and **Save design** before leaving. A matching version confirms the write. Reload to retrieve another device's edits. A conflict preserves your copy in this tab until you intentionally reload or end access.
 4. Ask Oscar, June or Iris about the gap, compare options or ask what you decided. What if questions and replies stay in this tab. Memory saves the layout, preference and note, plus the optional floor points and guide spot described below. **Saved decisions** shows the latest 12 save summaries and lets you clear all options and their history for the selected record.
@@ -63,7 +65,7 @@ Verified by [design checks](../tests/unit/node/guide_design.test.ts) and [editor
 
 ## What if in the physical room
 
-1. Open the same visits from Memory with the guide conversation, **Save 3D rooms and guide placement in Memory**, and **Save What if kitchen designs in Memory** enabled. With only design access, edits preserve private placement information and the editor cannot see the floor points. Open with both permissions to remove an anchored layout.
+1. Open the same visits from Memory with the guide conversation, **Save 3D rooms and guide placement in Memory**, and **Save What if layouts in Memory** enabled. With only design access, edits preserve private placement information and the editor cannot see the floor points. Open with both permissions to remove an anchored layout.
 2. Choose a record and **What if**. Choose **Set floor points**. Tap three permanent floor features in order. Use an uneven triangle with points at least 75 cm apart. **Use room points** can copy marks from the same plan. A separately framed 3D model cannot supply those points. Optionally **Set guide spot** outside the proposed furniture.
 3. Resolve highlighted conflicts, choose **Save design**, then confirm the version. **View layout in AR** needs an immersive AR browser with tracked floor support. Keep the Memory tab open. Recheck the same numbered features in your kitchen. On a new device, select all three. On a returning device that recovers its own anchor, two corroborating checks can suffice.
 4. **Hide layout** and **Show layout** compare the proposal with the room. Ask Oscar, June or Iris “Where is the dishwasher?” or “What if I close the dishwasher?” The measurements come from the plan. Stay clear of real obstacles. A proposed box cannot establish a walkable path. Tracking loss or detected drift hides the proposal until alignment is checked again.

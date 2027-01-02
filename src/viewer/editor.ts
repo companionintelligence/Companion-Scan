@@ -542,6 +542,11 @@ export class SceneEditor {
     this._selected = null
   }
 
+  /** The capture material, even while the editor shows semantic colours or a wireframe. */
+  captureMaterial(mesh: THREE.Mesh): THREE.Material | THREE.Material[] {
+    return this._origMaterials.get(mesh) ?? mesh.material
+  }
+
   private _saveOriginalMaterial(obj: Drawn): void {
     if (!this._origMaterials.has(obj)) {
       this._origMaterials.set(obj,

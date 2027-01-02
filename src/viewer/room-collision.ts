@@ -1,4 +1,5 @@
 import { Quaternion, ShapeUtils, Vector2, Vector3 } from 'three'
+import { doorUsd, type DoorReplay } from './room-door.ts'
 import type { Anchor, Plan } from '../explore/model.ts'
 
 export interface BodyReview {
@@ -79,7 +80,8 @@ function intersects(a: Vector2, b: Vector2, c: Vector2, d: Vector2) {
   if (
     (['x', 'y'] as const).some((key) => {
       return (
-        Math.max(a[key], b[key]) < Math.min(c[key], d[key]) || Math.max(c[key], d[key]) < Math.min(a[key], b[key])
+        Math.max(a[key], b[key]) < Math.min(c[key], d[key]) ||
+        Math.max(c[key], d[key]) < Math.min(a[key], b[key])
       )
     })
   )
@@ -173,7 +175,7 @@ export type Body = ReturnType<typeof checkBodies>[number]
 
 // Only numbers and generated identifiers reach USDA. Labels, paths and
 // arbitrary scene strings belong in the JSON manifest, never in executable syntax.
-export function stageUsd(shell: Shell, bodies: Body[]) {
+export function stageUsd(shell: Shell, bodies: Body[], door?: DoorReplay) {
   const coords = (arr: number[]) => '(' + arr.join(', ') + ')'
   const points = Array.from({ length: shell.xyz.length / 3 }, (_, i) =>
     coords(Array.from(shell.xyz.slice(i * 3, i * 3 + 3))),
@@ -183,7 +185,7 @@ export function stageUsd(shell: Shell, bodies: Body[]) {
     defaultPrim = "Room"
     metersPerUnit = 1
     kilogramsPerUnit = 1
-    upAxis = "Y"
+    upAxis = "Y"${door ? '\n    startTimeCode = 0\n    endTimeCode = 120\n    timeCodesPerSecond = 60' : ''}
 )
 def Xform "Room"
 {
@@ -205,6 +207,7 @@ def Xform "Room"
         uniform bool doubleSided = true
         bool physics:collisionEnabled = true
     }
+${door ? doorUsd(door) : ''}
 ${bodies
   .map(
     ({ q, size, seated, review: r }, i) => `    def Material "Material_${i}" (

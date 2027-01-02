@@ -101,6 +101,9 @@ export interface PhotoInventoryHost {
   openThing(node: THREE.Object3D): void
   /** Put the 3D camera where the photo was taken. */
   viewFrom(scanId: string, frame: FrameObservation): void
+  /** Private automated comparison of a photo and its reconstructed view. */
+  review?(scanId: string, frame: FrameObservation): void
+  canReview?(): boolean
   /** The same, with the 3D view behind the photo lined up with it, so one can be faded into the other. `stage` is the photo on the page. */
   compare(scanId: string, frame: FrameObservation, stage: HTMLElement): void
   /** A photo was chosen from the list: what was picked before is let go. */
@@ -528,6 +531,16 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
         renderViewer()
       })
       strip.append(button)
+    }
+    if (host.review && host.canEdit() && host.canReview?.()) {
+      const review = el('button', 'ed-btn is-text is-small', 'Check reconstruction')
+      review.type = 'button'
+      review.addEventListener('click', () => {
+        stopPlaying()
+        renderViewer()
+        host.review?.(scan.scanId, frame)
+      })
+      strip.append(review)
     }
     strip.append(says)
     const dismiss = el('button', 'ed-btn is-text is-small', 'Close')

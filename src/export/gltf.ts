@@ -210,6 +210,7 @@ export interface SimulationExport {
     environment: string
     source: string
     depth: 'estimated' | 'simulator-geometry'
+    surfaceRepair?: import('../simulation/surface-repair').SurfaceRepair
     origin: { lat: number; lon: number; altitude: number }
     [key: string]: unknown
   }

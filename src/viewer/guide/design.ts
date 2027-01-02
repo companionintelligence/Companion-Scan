@@ -1,5 +1,6 @@
 export type DesignItem = {
   id: string
+  observedId?: string
   kind: 'dishwasher' | 'fridge' | 'oven' | 'cabinet' | 'island' | 'table' | 'chair' | 'counter'
   x: number
   z: number
@@ -10,7 +11,7 @@ export type DesignItem = {
   projection: number
   open: boolean
 }
-export type Layout = { name: string; items: DesignItem[] }
+export type Layout = { name: string; items: DesignItem[]; doors?: Door[] }
 export type Registration = { marks: [Point, Point, Point]; position: Point | null }
 export type Design = {
   registration?: Registration | null
@@ -31,6 +32,7 @@ export type DesignState = {
   history: { version: number; name: string; decision: 'draft' | 'preferred'; note: string }[]
 }
 
+import { auditDoors, aperture, type Door } from './designSwing.ts'
 import type { Plan, Point } from './guideChannel.ts'
 import type { Guide } from './guideDialogue.ts'
 import { insideFloor, validPoint } from './roomStorage.ts'
@@ -104,12 +106,49 @@ export function validateDraft(d: unknown): asserts d is Design {
   )
   requireValid((d.aisle === null || number(d.aisle, 0.05, 10)) && number(d.tolerance, 0, 1))
   for (const layout of d.layouts) {
-    exact(layout, 'items name')
+    const reviewed = layout && typeof layout === 'object' && Object.hasOwn(layout, 'doors')
+    exact(layout, reviewed ? 'doors items name' : 'items name')
+    if (reviewed) {
+      list(layout.doors, 12)
+      const openings = new Set<number>()
+      for (const door of layout.doors) {
+        exact(door, 'height hinge opening side source travel width')
+        requireValid(
+          number(door.opening, 0, 127) &&
+            Number.isInteger(door.opening) &&
+            !openings.has(Number(door.opening)),
+        )
+        openings.add(Number(door.opening))
+        requireValid(
+          (door.side === 'left' || door.side === 'right' || door.side === 'slide') &&
+            (door.hinge === 'start' || door.hinge === 'end') &&
+            (door.source === 'plan' || door.source === 'tape') &&
+            number(door.width, 0.1, 6) &&
+            number(door.height, 0.1, 6) &&
+            number(door.travel, 1, 180),
+        )
+      }
+    }
     requireValid(layout.name && text(layout.name, 48))
     list(layout.items, 24)
     const ids = new Set()
+    const observedIds = new Set<string>()
     for (const item of layout.items) {
-      exact(item, 'depth height id kind open projection rotation width x z')
+      const linked = item && typeof item === 'object' && Object.hasOwn(item, 'observedId')
+      exact(
+        item,
+        linked
+          ? 'depth height id kind observedId open projection rotation width x z'
+          : 'depth height id kind open projection rotation width x z',
+      )
+      if (linked) {
+        requireValid(
+          typeof item.observedId === 'string' &&
+            /^[a-f0-9]{32}$/.test(item.observedId) &&
+            !observedIds.has(item.observedId),
+        )
+        observedIds.add(item.observedId)
+      }
       requireValid(
         uuid(item.id) &&
           !ids.has(String(item.id).toLowerCase()) &&
@@ -267,6 +306,10 @@ export function auditLayout(design: Design, plan: Plan, index = design.selected)
       }
     }
   })
+  const { swings, warnings: doorWarnings } = auditDoors(design.layouts[index], plan, design.tolerance)
+  for (const swing of swings)
+    for (const contact of swing.contacts) if (contact.itemId) conflicts.add(contact.itemId)
+  for (const message of doorWarnings) warnings.add(message)
   // Only a single door can be subtracted from one supplied cross-section.
   // Two open appliances may be opposite each other or at different positions.
   const doors = items.filter((i) => i.open)
@@ -292,6 +335,7 @@ export function auditLayout(design: Design, plan: Plan, index = design.selected)
   )
     warnings.add('A draft item leaves less room than the stated aisle')
   return {
+    swings,
     conflicts: [...conflicts],
     warnings: [...warnings],
     gap,
@@ -299,6 +343,25 @@ export function auditLayout(design: Design, plan: Plan, index = design.selected)
   }
 }
 
+// Search a bounded set of nearby placements only when the user asks.
+// Never mutate the original proposal. Every candidate is checked against
+// the complete layout and the measured walls, openings and floor outline.
+export function alternativePosition(d: Design, plan: Plan, index: number): Point | null {
+  const trial = structuredClone(d)
+  const item = trial.layouts[trial.selected].items[index]
+  if (!item) return null
+  const { x, z } = item
+  for (let step = 1; step <= 20; step++) {
+    for (let dir = 0; dir < 8; dir++) {
+      item.x = Math.round(1000 * (x + 0.15 * step * Math.cos((dir * Math.PI) / 4))) / 1000
+      item.z = Math.round(1000 * (z + 0.15 * step * Math.sin((dir * Math.PI) / 4))) / 1000
+      if (Math.abs(item.x) > 500 || Math.abs(item.z) > 500) continue
+      const audit = auditLayout(trial, plan)
+      if (!audit.conflicts.includes(item.id)) return [item.x, item.z]
+    }
+  }
+  return null
+}
 export function tally(count: number, noun: 'item' | 'warning') {
   return count + ' ' + noun + (count === 1 ? '' : 's')
 }
@@ -367,6 +430,57 @@ export function designReply(d: Design, plan: Plan, guide: Guide, question: strin
         : guide === 'iris'
           ? 'The floor points belong to this visit. All its options share them. Check the layout against the actual room each time you open it.'
           : 'Check the three numbered points in your kitchen. A returning headset can use two checks if its local anchor agrees. This is a proposed layout.')
+    )
+  }
+  if (!simulated && /\b(door|doorway|swing|hinge|threshold)\b/i.test(question)) {
+    if (!report.swings.length)
+      return first + 'Confirm the opening width, hinge and direction before checking a door swing.'
+    const named = question.match(/\b(?:door|opening)\s+(\d+)\b/i)
+    const swing = named
+      ? report.swings.find((s) => s.door.opening + 1 === Number(named[1]))
+      : report.swings.length === 1
+        ? report.swings[0]
+        : undefined
+    if (!swing) return first + 'Choose a reviewed door by number.'
+    const hits = swing.contacts[0],
+      door = swing.door
+    const issue = swing.discrepancy
+      ? 'Check the width against the plan. '
+      : swing.shared.length
+        ? 'Another door shares this swing. '
+        : ''
+    const msg =
+      door.side === 'slide'
+        ? 'Sliding door. Verify the track and handle.'
+        : hits
+          ? 'Door ' +
+            (door.opening + 1) +
+            (hits.uncertain ? ' may touch ' : ' meets ') +
+            hits.label +
+            ' at ' +
+            Math.round(hits.angle * 10) / 10 +
+            '°.'
+          : 'No modeled contact through ' + door.travel + '°. Verify the handle and unmarked obstacles.'
+    const matches = layout.items.filter((item) => question.toLowerCase().includes(item.kind))
+    const fit =
+      matches.length === 1 && /\b(through|pass|fit|enter)\b/i.test(question)
+        ? aperture(swing, layout.items, matches[0], d.tolerance)
+        : null
+    return (
+      first +
+      issue +
+      msg +
+      (fit
+        ? ' Upright threshold estimate · ' +
+          cm(fit.gap) +
+          ' cm clear. ' +
+          (fit.result === 'blocked'
+            ? 'The proposed item is too large.'
+            : fit.result === 'uncertain'
+              ? 'Remeasure this tight gap.'
+              : 'Check the approach on both sides.')
+        : '') +
+      ' This does not confirm a route.'
     )
   }
   if (/\b(where|how far)\b/i.test(question) && !simulated) {
@@ -553,9 +667,10 @@ export function designStore(api: DesignAPI, current: () => boolean, changed: () 
     state: () => state,
   }
 }
+type Report = ReturnType<typeof auditLayout>
 export type Proposal = {
   furnished?: boolean
   items: DesignItem[]
   focus?: string
-  report: ReturnType<typeof auditLayout>
+  report: Omit<Report, 'swings'> & Partial<Pick<Report, 'swings'>>
 }

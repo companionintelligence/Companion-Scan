@@ -5,7 +5,13 @@ import { KHRMaterialsUnlit } from '@gltf-transform/extensions'
 import { strFromU8, strToU8, unzipSync } from 'fflate'
 import sharp from 'sharp'
 import { Vector2, Vector3 } from 'three'
-import { alignedPly, buildPackage, cameraMap, cutMesh, packageSource } from '../../../src/viewer/room-package.ts'
+import {
+  alignedPly,
+  buildPackage,
+  cameraMap,
+  cutMesh,
+  packageSource,
+} from '../../../src/viewer/room-package.ts'
 import { collisionShell, inside, checkBodies, stageUsd } from '../../../src/viewer/room-collision.ts'
 import type { Anchor } from '../../../src/explore/model.ts'
 
@@ -144,7 +150,13 @@ test('a cut across a wall inserts interpolated texture coordinates', () => {
   }
 })
 test('physics requires explicit mass, bounded friction and restitution, floor support and collision clearance', () => {
-  for (const p of [{ massKg: 0 }, { massKg: NaN }, { friction: -1 }, { restitution: 2 }, { reviewed: false }]) {
+  for (const p of [
+    { massKg: 0 },
+    { massKg: NaN },
+    { friction: -1 },
+    { restitution: 2 },
+    { reviewed: false },
+  ]) {
     assert.throws(() => checkBodies(shell, [chair], [{ ...review, ...p } as typeof review]))
   }
   for (const p of [
@@ -160,7 +172,11 @@ test('physics requires explicit mass, bounded friction and restitution, floor su
     /overlap/,
   )
   assert.throws(() => checkBodies(shell, [chair, chair], [review]))
-  const reviewed = checkBodies(shell, [{ ...chair, center: [1, 0.51, 1], tag: '" } def "injected"' }], [review])
+  const reviewed = checkBodies(
+    shell,
+    [{ ...chair, center: [1, 0.51, 1], tag: '" } def "injected"' }],
+    [review],
+  )
   assert.equal(reviewed[0].seated.y, 0.5)
   const usd = stageUsd(shell, reviewed)
   assert.match(usd, /physics:mass = 4/)
@@ -189,7 +205,10 @@ test('package uses one epoch, excludes sidecars and omits simulation unless revi
     'room.glb',
   ])
   assert.ok(!Buffer.from(zip).includes(Buffer.from('never-copy')))
-  assert.deepEqual(JSON.parse(strFromU8(files['cameras.json'])).cameras[0].cameraToRoom.slice(12), [1, 1.5, 1, 1])
+  assert.deepEqual(
+    JSON.parse(strFromU8(files['cameras.json'])).cameras[0].cameraToRoom.slice(12),
+    [1, 1.5, 1, 1],
+  )
 })
 test('GLB round trip preserves metric cut height and includes only supported crop triangles', async () => {
   const source = packageSource(await room(), 0)
@@ -215,7 +234,9 @@ test('GLB round trip preserves metric cut height and includes only supported cro
   await assert.rejects(buildPackage(source, [camera], options), /No complete surface triangle/)
 })
 test('solver fit requires every camera, the same coordinate frame, intact PLY and stable identifiers', () => {
-  const fields = 'x y z scale_0 scale_1 scale_2 opacity rot_0 rot_1 rot_2 rot_3 f_dc_0 f_dc_1 f_dc_2'.split(' ')
+  const fields = 'x y z scale_0 scale_1 scale_2 opacity rot_0 rot_1 rot_2 rot_3 f_dc_0 f_dc_1 f_dc_2'.split(
+    ' ',
+  )
   const header = strToU8(
     [
       'ply',
@@ -267,4 +288,42 @@ test('solver fit requires every camera, the same coordinate frame, intact PLY an
   assert.ok(alignedPly(fit, [camera], views))
   new DataView(bytes.buffer).setFloat32(header.length, NaN, true)
   assert.throws(() => alignedPly(fit, [camera], views))
+})
+
+test('only reviewed metric openings cut the shell and drive the USD hinge', async () => {
+  const source = packageSource(await room(), 0)
+  const door = {
+    reviewed: true as const,
+    edge: 0,
+    offset: 0.15,
+    width: 0.8,
+    height: 2,
+    hinge: 'start' as const,
+    travel: 90,
+  }
+  const opts = { cutHeightM: 1.5, simulation: { reviewed: true as const, bodies: [], door } }
+  const original = source.shell.xyz.slice()
+  const result = await buildPackage(source, [camera], opts)
+  const files = unzipSync(result.bytes)
+  const text = strFromU8(files['simulation.usda'])
+  assert.match(text, /def Xform "ReviewedDoor"/)
+  assert.match(text, /physics:kinematicEnabled = true/)
+  const hit = result.manifest.doorReplay!
+  assert.equal(hit.frame, 'capture')
+  assert.equal(hit.requestedDegrees, 90)
+  assert.ok(hit.finalDegrees <= 90)
+  assert.deepEqual(source.shell.xyz, original)
+  const mesh = (await new NodeIO().readBinary(files['collision.glb'])).getRoot().listMeshes()[0]
+  assert.equal(mesh.listPrimitives()[0].getAttribute('POSITION')!.getCount(), original.length / 3 + 12)
+  await assert.rejects(
+    buildPackage(source, [camera], {
+      ...opts,
+      simulation: { ...opts.simulation, door: { ...door, width: 10 } },
+    }),
+    /measurements/,
+  )
+  await assert.rejects(
+    buildPackage(packageSource(await room('estimated-metric'), 0), [camera], opts),
+    /measured scale/,
+  )
 })

@@ -278,6 +278,7 @@ import { mountVisitMemory } from './visit-memory.ts'
 import './companion-edits.css'
 import './editor-chrome.css'
 import { beginShellSignIn } from '../shared/shell-sign-in.ts'
+import { showBlenderDownload } from './blender-download.ts'
 import { noQueueHeaders, readCreatedPlace } from '../project/frame-sync.ts'
 import { isProxyRefusal } from '../shared/offline-queue.ts'
 import { heldNoteId, NOT_SENT_YET, NotesNotSent, type NoteNotSent } from './notes-not-sent.ts'
@@ -4995,6 +4996,7 @@ function showLasDownloads(scan: ScanManifest | null, lingbotPoints: number): voi
       a.download = (scan.name || scan.scanId) + '.' + ext
     }
   }
+  showBlenderDownload(built && !accessToken && !scansRefused && canEdit() ? world?.shareSlug ?? null : null, scan?.scanId ?? null)
   const tagged = document.getElementById('scan-tagged-glb') as HTMLAnchorElement | null
   if (tagged) {
     tagged.hidden = !scan || !world || scansRefused || !built
@@ -11293,6 +11295,40 @@ const photoInventory = createPhotoInventory({
     dropPicked()
   },
   openThing: (node) => selectEditableObject(node),
+  canReview: () => !accessToken && !scansRefused && Boolean(world?.shareSlug),
+  async review(scanId, selected) {
+    const loaded = loadedScans.get(scanId)
+    const frames = inventoryFrames.get(scanId)
+    const slug = world?.shareSlug
+    if (!loaded?.loaded || !frames || !slug || accessToken || scansRefused || !canEdit()) return
+    const gen = worldGen
+    const revision = world?.patchRevision
+    const current = () => gen === worldGen && canEdit() && !scansRefused && !accessToken &&
+      world?.shareSlug === slug && world?.patchRevision === revision && loadedScans.get(scanId) === loaded &&
+      scanRendered(loaded) && inventoryFrames.get(scanId) === frames
+    const { reviewPhotos } = await import('./photo-review.ts')
+    if (!current()) return
+    reviewPhotos({
+      scanId, slug, root: loaded.root, frames, selected, current,
+      material: mesh => editor.captureMaterial(mesh),
+      meshes: [...(loaded.layerNodes.get('mesh') ?? [])].filter(node => !hiddenByPatch(node)),
+      objects: photoObjects(scanId),
+      title: shownScanName(loaded.manifest, scanNameAbout(loaded.manifest)),
+      stage: DESK_ON && floorHandles && transformControls ? ({ id, node }, position) => {
+        if (!current() || doing || !node.parent || stitch?.isUnsaved(node) || stitch?.isUnsaved(loaded.root) ||
+          !photoObjects(scanId).some(item => item.id === id && item.node === node)) {
+          throw Error('Finish any open move and reopen this photo before staging a correction.')
+        }
+        selectEditableObject(node)
+        if (pickedThing()?.node !== node) throw Error('Select this tag in the editor to move it.')
+        startMove()
+        if (!doing || selectedTransformTarget !== node) throw Error('Open this tag in the editor to move it.')
+        node.position.copy(node.parent.worldToLocal(position))
+        node.updateMatrixWorld(true)
+        transformControls?.dispatchEvent({ type: 'objectChange' })
+      } : undefined,
+    })
+  },
   compare(scanId, frame, stage) {
     const loaded = loadedScans.get(scanId)
     const pinhole = framePinhole(frame)

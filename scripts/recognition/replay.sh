@@ -13,6 +13,10 @@ export SCAN_RECOGNITION_SCENES="$file" SCAN_FIXTURES="$run/exports" SCAN_COMPASS
 export SCAN_RECOGNITION_RECEIPTS="$run/markers.json" COMPASS_SIM_SCREENSHOTS="$run"
 mkdir "$SCAN_COMPASS_FEEDS"
 (cd "$SCAN_SOURCE" && node scripts/test-simulation.mjs --out "$SCAN_FIXTURES")
+if [[ -n "${SCAN_BLENDER_TEST_BIN:-}" ]]; then
+    node "$SCAN_SOURCE/scripts/recognition/blender-replay.mjs" "$SCAN_FIXTURES" "$run/blender"
+    export SCAN_FIXTURES="$run/blender"
+fi
 (cd "$MEMORY_SOURCE" && bash scripts/scanned-places/check.sh)
 (cd "$COMPASS_SOURCE" && node scripts/test-simulation.mjs)
 shift 2

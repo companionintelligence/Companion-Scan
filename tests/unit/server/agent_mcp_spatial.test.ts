@@ -414,6 +414,13 @@ test('MCP SDK validates and redacts every spatial result and exposes only read-o
     assert.equal((await ask('objects_near', { object: 'cup' })).neighbors[0].other.label, 'desk')
     assert.equal((await ask('object_relations', { object: 'cup', other: 'desk' })).relations[0].relation, 'on')
     assert.equal((await ask('free_space', {})).space.freeFloor.unit, 'm2')
+    const doorId=map.items.find((i:any)=>i.boundary?.kind==='door').boundary.id
+    const swing={doorId,hinge:'start',side:'right',travel:90,at:{x:2.24,z:.58},toleranceM:.02}
+    const proposal={lengthM:.32,widthM:.32,heightM:.8}
+    const hit=(await ask('will_it_fit',{...proposal,swing})).swing
+    assert.deepEqual([hit.outcome,hit.blocker,hit.angleDegrees],['possible-contact','proposed-item',46.4])
+    assert.equal((await ask('will_it_fit',{...proposal,swing:{...swing,doorId:'other'}})).swing.outcome,'unknown')
+    assert.equal((await ask('will_it_fit',{...proposal,swing:{...swing,side:'slide'}})).swing.outcome,'no-swing')
     assert.equal((await ask('will_it_fit', { lengthM: 1.2, widthM: 0.6, heightM: 1.5 })).fit.fits, true)
     for (const clearanceM of [undefined, 0, 0.15]) {
       const { fit } = await ask('will_it_fit', { lengthM: 1.8, widthM: 0.6, heightM: 0.75, clearanceM })

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { decodeGrid } from './geometry';
 import { readRoom } from './room';
-import { poseAt, type Environment, type Frame, type SimulationApp, type SimulationLayer } from './studio';
+import { poseAt, type Environment, type Frame, type SimulationApp, type SimulationLayer, type SimulationSurface } from './studio';
 
 const rad = Math.PI / 180;
 const folder = new URL('./simulation/', document.baseURI);
@@ -61,7 +61,7 @@ function createSurface(canvas: HTMLCanvasElement) {
   return {
     camera,
     available: Boolean(renderer),
-    use(geometry: ReturnType<typeof decodeGrid>, image: HTMLImageElement, wrap: boolean) {
+    use(geometry: SimulationSurface, image: HTMLImageElement, wrap: boolean) {
       panorama = wrap;
       mesh.geometry.dispose();
       mesh.geometry = new THREE.BufferGeometry();
@@ -70,6 +70,7 @@ function createSurface(canvas: HTMLCanvasElement) {
       mesh.geometry.setIndex(new THREE.BufferAttribute(geometry.indices, 1));
       // WebGL texture storage is immutable after the first upload. The
       // panorama, anchor palette and apartment atlas have different sizes.
+      if (photo.map?.image === image) return;
       photo.map?.dispose();
       photo.map = new THREE.Texture(image);
       photo.map.colorSpace = THREE.SRGBColorSpace;
@@ -335,11 +336,24 @@ export async function mountStudio(app: SimulationApp) {
         if (signal.aborted) return;
         grid = decodeGrid(bytes);
       }
-      const next = await app.mount({ env, overlay, positions: grid.positions, indices: grid.indices, texture: { image, uv: grid.uv }, actions: nextActions });
+      let preview: SimulationSurface | undefined;
+      // The panorama backdrop would conceal exactly the gaps the mesh switch compares.
+      const previewSurface = (geometry: SimulationSurface) => {
+        if (signal.aborted) return;
+        preview = geometry;
+        if (current === env) {
+          surface.use(geometry, image, false);
+          draw();
+        }
+      };
+      const next = await app.mount({
+        env, overlay, positions: grid.positions, indices: grid.indices,
+        texture: { image, uv: grid.uv }, actions: nextActions, previewSurface,
+      });
       if (signal.aborted) { next.dispose(); return; }
       layer = next;
       if (next.objects.length !== env.objects.length || (!env.room && !next.objects.length)) throw new Error('Unexpected object count');
-      surface.use(grid, image, !env.room);
+      surface.use(preview ?? grid, image, !env.room && !preview);
       element('credit').textContent = env.room === 'quest' ? 'Quest · Anchor layout' :
         env.room === 'pico' ? 'PICO · Camera model' : 'Poly Haven · 360°';
       element('note').textContent = env.room

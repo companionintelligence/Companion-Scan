@@ -12,10 +12,8 @@
  *   POSITION   float32 × 3   metres, the AR session's world, as `point-cloud`'s are
  *   COLOR_0    uint8 × 3     normalized: the camera's colour at the point
  *   _CONFIDENCE uint8        normalized: 0 low, 128 medium (0.5), 255 high (1.0)
- * and its node's extras say `type` (below), `epoch` and `count`. **Never a 16-bit custom attribute**: the server's optimize pass
- * (`quantize()` in server/pipeline.ts) rewrites 16-bit custom attributes as normalized 16-bit values, and an epoch of 0 or 1 comes out
- * as 0 or 65535; the epoch is in the node's extras for that reason, and the test that holds the shape through an optimize pass is
- * tests/unit/node/lidar_layer_glb.test.ts.
+ * and its node's extras say `type` (below), `epoch` and `count`. The optimizer leaves custom attributes at their
+ * original precision, including per-point confidence. See tests/unit/node/lidar_layer_optimize.test.ts.
  *
  * Pure: no three.js, so the viewer, the exporter, the audit and the tests all read the same names.
  */

@@ -1,0 +1,91 @@
+.sg-editor dialog.sg-plan-attach {
+  color: inherit;
+  background: #102a38;
+  border: 1px solid var(--sg-line);
+  border-radius: 18px;
+  width: min(500px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  padding: clamp(16px, 4vw, 24px);
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: auto;
+}
+.sg-plan-attach::backdrop {
+  background: #02131dcc;
+}
+.sg-plan-attach h2 {
+  margin: 0;
+  font:
+    700 21px/1.25 Manrope,
+    system-ui;
+  color: inherit;
+}
+.sg-plan-attach p {
+  margin: 10px 0;
+}
+.sg-plan-attach fieldset {
+  min-width: 0;
+  margin: 14px 0;
+  padding: 8px 14px 10px;
+  background: #071e29;
+  border: 1px solid var(--sg-line);
+  border-radius: 12px;
+}
+.sg-plan-attach legend {
+  color: var(--sg-mint);
+  padding: 0 6px;
+  font-weight: 700;
+}
+.sg-plan-attach input[type='file'] {
+  width: 100%;
+  margin: 8px 0 0;
+  color: inherit;
+}
+.sg-plan-attach input::file-selector-button {
+  color: inherit;
+  background: #143747;
+  border: 1px solid var(--sg-line);
+  border-radius: 9px;
+  margin-right: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+.sg-plan-attach label,
+.sg-plan-result:not(:empty) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 13px;
+}
+.sg-plan-attach label {
+  cursor: pointer;
+}
+.sg-plan-attach input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--sg-mint);
+}
+.sg-plan-result svg {
+  width: 76px;
+  height: 56px;
+  flex: none;
+}
+.sg-plan-result .outline {
+  fill: #20404d;
+  stroke: #8baebb;
+}
+.sg-plan-result .wall {
+  stroke: var(--sg-mint);
+  stroke-width: 2;
+}
+.sg-plan-result .opening {
+  stroke: #ffbc71;
+  stroke-width: 3;
+}
+.sg-plan-attach .sg-row {
+  justify-content: flex-end;
+  margin-top: 16px;
+}
