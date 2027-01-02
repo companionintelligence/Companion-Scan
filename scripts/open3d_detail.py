@@ -292,6 +292,21 @@ def refine_silhouettes(frames, support, v, faces, original, *, interior=False):
     return guarded_shift(v, faces, support, ids, shift, original, 22 if interior else 10)
 
 
+def vertex_indices(count, triangles):
+    """Compact mesh indices in vertex order without sorting every face corner."""
+    # Internal mesh indices already occupy [0, count). A prefix sum
+    # gives exactly the sorted ranks of the retained vertices. Avoid
+    # allocating that table for a sparse subset of a large mesh.
+    if count > triangles.size:
+        used, ids = np.unique(triangles.ravel(), return_inverse=True)
+        return used, ids.reshape(triangles.shape)
+    retained = np.zeros(count, dtype=bool)
+    retained[triangles] = True
+    rank = np.cumsum(retained, dtype=np.intp)
+    rank -= 1
+    return np.flatnonzero(retained), rank[triangles]
+
+
 def fit_patch_budget(points, triangles, base_count, max_faces):
     """Recover room for complete, independently measured pairs of triangles."""
     from open3d_budget import compact_flats
@@ -299,8 +314,8 @@ def fit_patch_budget(points, triangles, base_count, max_faces):
     base = compact_flats(points, triangles[:base_count], len(triangles) - max_faces)
     keep = (max_faces - len(base)) // 2 * 2
     combined = np.vstack((base, triangles[base_count:base_count + keep]))
-    used, inverse = np.unique(combined.ravel(), return_inverse=True)
-    return points[used], inverse.reshape(-1, 3)
+    used, inverse = vertex_indices(len(points), combined)
+    return points[used], inverse
 
 
 def edge_samples(folder, frames):
@@ -640,8 +655,8 @@ def exchange_patch_pairs(points, triangles, base_count, visible, limit):
     # Preserve the TSDF and prefer earlier (steep) sweeps.
     keep = np.ones(len(triangles), dtype=bool)
     keep[base_count + 2 * spare[-needed:, None] + np.arange(2)] = False
-    used, remap = np.unique(triangles[keep].ravel(), return_inverse=True)
-    return points[used], remap.reshape(-1, 3)
+    used, remap = vertex_indices(len(points), triangles[keep])
+    return points[used], remap
 
 
 def recover_detail(folder, frames, support, v, faces, voxel_m, ids, max_faces):
@@ -664,8 +679,8 @@ def recover_detail(folder, frames, support, v, faces, voxel_m, ids, max_faces):
         # Score the exact patch pairs that the old budget would admit.
         # The fallback is the refined surface if that pass was rejected.
         capped = tris[:len(faces) + (max_faces - len(faces)) // 2 * 2]
-        used, inv = np.unique(capped.ravel(), return_inverse=True)
-        limited, capped = points[used], inv.reshape(-1, 3)
+        used, capped = vertex_indices(len(points), capped)
+        limited = points[used]
         baseline = first_hits(folder, frames, limited, capped)
         fallback = refined, faces, ids
         if improves(original, baseline):

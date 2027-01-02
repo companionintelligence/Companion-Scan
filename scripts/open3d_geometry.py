@@ -260,15 +260,15 @@ def integrate(folder, frames, support, voxel_m):
     faces = faces[(distance[faces] <= .055).all(axis=1)]
     if not 20 <= len(faces) <= MAX_FACES:
         raise SurfaceBudget("Supported surface outside face budget")
-    used, inverse = np.unique(faces.ravel(), return_inverse=True)
-    from open3d_detail import CaptureViews, recover_detail
-    checkpoint_surface(folder, v[used], inverse.reshape(-1, 3), ids[used], voxel_m)
+    from open3d_detail import CaptureViews, recover_detail, vertex_indices
+    used, inverse = vertex_indices(len(v), faces)
+    checkpoint_surface(folder, v[used], inverse, ids[used], voxel_m)
     # Only the primary and repeated overhead walks retain evidence.
     # Keep these local so a coarse retry, another room, or a different
     # account can never reuse measurements from an earlier attempt.
     frames = CaptureViews(folder, frames)
     points, triangles, colors = recover_detail(
-        folder, frames, support, v[used], inverse.reshape(-1, 3), voxel_m, ids[used], MAX_FACES)
+        folder, frames, support, v[used], inverse, voxel_m, ids[used], MAX_FACES)
     if len(triangles) > len(faces):
         checkpoint_surface(folder, points, triangles, colors, voxel_m, detailed=True)
     from open3d_completion import complete_detail

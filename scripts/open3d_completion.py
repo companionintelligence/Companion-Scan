@@ -95,10 +95,10 @@ def fit_completion(points, faces, base_count, max_faces, *, already_bounded=Fals
     if len(base) + len(faces) - base_count > limit:
         return None
     combined = np.vstack([base, faces[base_count:]])
-    used, indices = np.unique(combined.ravel(), return_inverse=True)
+    used, indices = detail.vertex_indices(len(points), combined)
     if len(used) > 750000:
         return None
-    return points[used].astype("f4"), indices.reshape(-1, 3)
+    return points[used].astype("f4"), indices
 
 
 def valid_gain(folder, frames, source, faces, points, triangles, *, allow_equal=False,
