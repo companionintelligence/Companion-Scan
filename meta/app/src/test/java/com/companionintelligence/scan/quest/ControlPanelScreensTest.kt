@@ -2843,12 +2843,14 @@ class ControlPanelScreensTest {
         val c = context()
         val calls = mutableListOf<String>()
         val guide = PinnedRescan()
+        var clearedChat = false
         val first = SceneAnchor(11L, "cabinet", 1f, true, Vec3.Z * 2.0, Quat.IDENTITY, Vec3.X)
         val boxes = listOf(first, first.copy(id = 12L, center = Vec3(.5, 0.0, 2.0)))
         var selectedId = first.id
         val actions = object : ControlPanel.Actions by Recorder(calls) {
             override fun hasPinnedRescan() = guide.active
             override fun onClearCompanion() = guide.clear()
+            override fun onClearChatForWristGuide() { clearedChat = true }
             override fun onLocalRescan(question: String): CompanionReply =
                 guide.answer(requireNotNull(rescanCommand(question)), 100L, 0, RigidPose.IDENTITY, selectedId, boxes, emptyList())
         }
@@ -2864,6 +2866,17 @@ class ControlPanelScreensTest {
         press(root, "Ask locally")
         assertTrue(guide.active)
         companionSnapshot(root, "quest-pin")
+        press(root, "Wrist guide")
+        assertTrue(clearedChat && guide.active)
+        val cue = requireNotNull(guide.liveCue(110L, 0, RigidPose.IDENTITY, boxes, emptyList()))
+        panel.render(live.copy(scanGuide = cue))
+        companionSnapshot(root, "quest-wrist-guide")
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("sideways to your right") })
+        val left = RigidPose(Vec3.X * -.05, Quat.IDENTITY)
+        panel.render(live.copy(scanGuide = guide.liveCue(115L, 0, left, boxes, emptyList())))
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("sideways to your left") })
+        companionSnapshot(root, "quest-wrist-left")
+        press(root, "Ask")
         guide.accept(120L, 0, RigidPose(Vec3.X * .35, Quat.IDENTITY),
             PinholeIntrinsics(500.0, 500.0, 500.0, 250.0, 1000, 500))
         press(root, "Check view")
@@ -2922,6 +2935,7 @@ class ControlPanelScreensTest {
         draft.setText("Rescan selected")
         press(root, "Ask locally")
         assertTrue(guide.active)
+        press(root, "Wrist guide")
         panel.render(live.copy(scene = scene.copy(canAsk = true, askEpoch = 1)))
         assertFalse(guide.active)
         assertTrue(calls.isEmpty())

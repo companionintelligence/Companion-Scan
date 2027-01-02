@@ -47,6 +47,10 @@ for (const dir of await readdir(rooms, { withFileTypes: true })) {
   const reference = asFaces(JSON.parse(await boundedFile(join(rooms, room, 'room.json'), 64 << 20)).mesh)
   assert(reference.length, 'Missing simulator geometry')
   const doc = await io.readBinary(await boundedFile(join(models, room, 'room.glb'), 128 << 20))
+  // A timed-out checkpoint still has a valid Fused depth scene. Standalone
+  // scorers may see only the GLB, without its original summary.json.
+  assert.equal(doc.getRoot().getExtras().roomReconstruction?.depthFallback, undefined,
+    room + ': incomplete depth refinement. Cannot score a preview.')
   const scene = doc.getRoot().listScenes().find(s => s.getName() === 'Fused depth')
   assert(scene && scene.listChildren().length === 1, 'Missing or ambiguous fused layer in ' + room)
   const node = scene.listChildren()[0]

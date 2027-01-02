@@ -476,6 +476,124 @@ def _extend_backed(groups, v, stable, pieces, use, faces, mask, widths, complete
     pieces[ids[~veto]] = trial[ids[~veto]]
 
 
+def _background_cells(mesh, view):
+    """Return measured pixel centres with two same-surface tangent vectors.
+
+    Work on the farther side of a depth break. A nearer mesh hit may be a
+    provisional occluder, so the measured back layer is useful even there.
+    """
+    from scipy.ndimage import minimum_filter
+
+    depth, pose, fx, fy, cx, cy = view
+    nearest = minimum_filter(np.where(depth > .1, depth, np.inf), size=3)
+    interior = (depth <= 6.) & (depth > nearest + .055)
+    interior[[0, -1], :] = False
+    interior[:, [0, -1]] = False
+    if np.count_nonzero(interior) > 65536:
+        return None
+    y, x = np.nonzero(interior)
+    if not len(x):
+        return np.empty((0, 3, 3))
+    origin = pose[:3, 3]
+    directions = np.column_stack(((x + .5 - cx) / fx, (cy - y - .5) / fy, -np.ones(len(x)))) @ pose[:3, :3].T
+    hit, _ = sweep.cast(mesh, np.column_stack((np.broadcast_to(origin, directions.shape), directions)))
+    missing = np.abs(hit - depth[y, x]) > .055
+    y, x = y[missing], x[missing]
+
+    def point(u, v):
+        z = depth[v, u]
+        local = np.column_stack(((u + .5 - cx) * z / fx, (cy - v - .5) * z / fy, -z))
+        return local @ pose[:3, :3].T + origin
+
+    p = point(x, y)
+    axes = []
+    for dx, dy in ((1, 0), (0, 1)):
+        forward = point(x + dx, y + dy) - p
+        backward = p - point(x - dx, y - dy)
+        nearer = np.linalg.norm(forward, axis=1) <= np.linalg.norm(backward, axis=1)
+        axes.append(np.where(nearer[:, None], forward, backward))
+    u, v = axes
+    cross = np.cross(u, v)
+    area = np.linalg.norm(cross, axis=1)
+    facing = np.abs(np.sum(cross * (p - origin), axis=1))
+    valid = ((np.maximum(np.linalg.norm(u, axis=1), np.linalg.norm(v, axis=1)) < .015)
+             & (area > 1e-8) & (facing > .4 * area * np.linalg.norm(p - origin, axis=1)))
+    return np.stack((p, u, v), axis=1)[valid]
+
+
+def _background_visibility(mesh, points, observations):
+    """Require an existing back-layer witness and preserve foreground occlusions."""
+    visible = np.zeros(len(points), bool)
+    safe = np.ones(len(points), bool)
+    for depth, pose, fx, fy, cx, cy in observations:
+        origin = pose[:3, 3]
+        local = (points - origin) @ pose[:3, :3]
+        d = -local[:, 2]
+        x = cx + local[:, 0] * fx / np.maximum(d, .1)
+        y = cy - local[:, 1] * fy / np.maximum(d, .1)
+        k = np.flatnonzero((x >= 0) & (y >= 0) & (d > .1) & (x < depth.shape[1]) & (y < depth.shape[0]))
+        if not len(k):
+            continue
+        measured = depth[y[k].astype(int), x[k].astype(int)]
+        directions = points[k] - origin
+        hit, _ = sweep.cast(mesh, np.column_stack((np.broadcast_to(origin, directions.shape), directions)))
+        matches = np.abs(measured - hit * d[k]) <= .055
+        visible[k] |= (np.abs(measured - d[k]) < .015) & matches
+        safe[k] &= ~((measured > .1) & (measured < d[k] - .055) & ~matches)
+    return safe, visible
+
+
+def _recover_background(groups, proposal, max_faces, support, observations):
+    """Add only independently observed subpixel fragments before testing a cut."""
+    import open3d as o3d
+    from open3d_detail import scene, RAY_THREADS
+    from open3d_occlusion import _clip_supported
+
+    v, f = proposal
+    budget = min(8192, max_faces - len(f))
+    if (not groups or budget < 2 or not 4 <= len(observations) <= 96
+            or sum(z.size for z, *_ in observations) > 21000000):
+        return proposal
+    mesh = scene(v, f)
+    samples, count = [], 0
+    for view in observations:
+        cells = _background_cells(mesh, view)
+        if cells is None or count + len(cells) > 65536:
+            return proposal
+        if len(cells):
+            samples.append(cells)
+            count += len(cells)
+    if not samples:
+        return proposal
+    cells = np.concatenate(samples)
+    centres = cells[:, 0]
+    agree, through = parallax._votes(centres, observations)
+    distance = mesh.compute_distance(o3d.core.Tensor(centres.astype('f4')), nthreads=RAY_THREADS).numpy()
+    # Avoid coplanar duplicates and free-floating islands far from the mesh.
+    cells = cells[(agree >= 4) & (through == 0) & (distance > .005) & (distance < .025)]
+    if not 0 < len(cells) <= 8192:
+        return proposal
+    safe, visible = _background_visibility(mesh, cells[:, 0], observations)
+    cells = cells[safe & visible]
+    if not len(cells):
+        return proposal
+    p, u, w = cells.transpose(1, 0, 2)
+    offsets = np.stack((u + w, u - w, -u - w, -u + w), axis=1)
+    # Cover the central half pixel, checking an additional perimeter
+    # beyond it so a grazing foreground edge also vetoes the fragment.
+    perimeter = p[:, None] + .32 * offsets
+    safe, _ = _background_visibility(mesh, perimeter.reshape(-1, 3), observations)
+    keep = safe.reshape(-1, 4).all(1)
+    if not keep.any() or 2 * keep.sum() > budget:
+        return proposal
+    corners = p[keep, None] + .25 * offsets[keep]
+    triangles = corners[:, [[0, 1, 2], [0, 2, 3]]].reshape(-1, 3, 3).astype('f4')
+    patches = _clip_supported(mesh, triangles, groups, support, p[keep], extension=True)
+    if patches is None or not len(patches) or len(v) + 3 * len(patches) > 750000:
+        return proposal
+    return sweep.extend(v, f, patches)
+
+
 def _inset_edges(groups, proposal, start, witnessed, support, observations, origins):
     """Recheck retained sweep edges whose midpoints project into open space."""
     # This pass must run the captured-depth guard. Never accept a cut
@@ -511,11 +629,23 @@ def _inset_edges(groups, proposal, start, witnessed, support, observations, orig
         return proposal
     edge = np.stack((b[chosen], c[chosen]), axis=1)
     tip = a[chosen]
-    # This is a secondary correction on an intact face. Only inset
-    # one eighth and keep the opposite vertex, preserving the winding.
+    # Keep the opposite vertex and winding in every candidate.
     inset = edge + (tip[:, None] - edge) / 8
-    trial = np.stack((tip, inset[:, 0], inset[:, 1]), axis=1)
     ok = _rim_evidence((edge.mean(1) + inset.mean(1)) * .5, observations, minimum=.0005)
+    if len(observations) >= 3 and not ok.all():
+        # The midpoint can hit a different depth pixel at a subpixel
+        # boundary. Require both the centre of the wider strip and its
+        # new rim to be independently clear before trying it. Keep the
+        # short inset whenever available, never retry a vetoed cut.
+        candidates = np.flatnonzero(~ok)
+        deeper = edge[candidates] + (tip[candidates, None] - edge[candidates]) / 4
+        clear = _rim_evidence(inset[candidates].mean(1), observations, minimum=.0005)
+        if clear.any():
+            clear[clear] = _rim_evidence(deeper[clear].mean(1), observations,
+                                         minimum=.0005, directional=True)
+            inset[candidates[clear]] = deeper[clear]
+            ok[candidates[clear]] = True
+    trial = np.stack((tip, inset[:, 0], inset[:, 1]), axis=1)
     if not ok.any():
         return proposal
     ids = start + parent[chosen]
@@ -545,7 +675,7 @@ def _inset_edges(groups, proposal, start, witnessed, support, observations, orig
     return np.vstack((v, points)), output
 
 
-def trim_corners(groups, proposal, start, witnessed, max_faces, support, observations):
+def trim_corners(groups, proposal, start, witnessed, max_faces, support, observations, *, fallback=None):
     """Check protruding corners on sweep parents whose centres were retained."""
     v, f = proposal
     end = start + len(witnessed)
@@ -645,4 +775,11 @@ def trim_corners(groups, proposal, start, witnessed, max_faces, support, observa
         return proposal
     # sweep.extend appends the accepted corner splits. Only the retained
     # parents in the original contiguous span are eligible for a rim cut.
-    return _inset_edges(groups, result, start, witnessed[keep[start:end]], support, observations, origins)
+    retained = witnessed[keep[start:end]]
+    filled = _recover_background(groups, result, max_faces, support, observations)
+    if fallback is not None and filled is not result:
+        # Keep the original rim check available if the joint candidate
+        # fails validation. Do not raycast both surfaces on the happy path.
+        from functools import partial
+        fallback.append(partial(_inset_edges, groups, result, start, retained, support, observations, origins))
+    return _inset_edges(groups, filled, start, retained, support, observations, origins)

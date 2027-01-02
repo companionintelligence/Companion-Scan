@@ -550,6 +550,7 @@ import { handleAgentModelRequest } from './agent_mcp/model_export.ts'
 import { photoSessionMatches } from './photo_session.ts'
 import { readPhotoCandidates } from './agent_mcp/spatial_candidates.ts'
 import { createFilePlaceSource } from './agent_mcp/place_source.ts'
+import { registerDraftReview } from './scene_agent/draft_review.ts'
 import { registerSceneAgent } from './scene_agent/routes.ts'
 import { transferRequest, visitPair, versionPair } from './scene_agent/visit_transfer.ts'
 import { sceneHubConfigured } from './scene_agent/hub.ts'
@@ -8801,6 +8802,7 @@ async function _runRoomReconstructJob(slug: string, jobId: string, signal?: Abor
       : null
     if (tryMap) await verifyQuotedJob(slug, scan, start.payload)
     const result = await reconstructRoom({ scansDir: SCANS_DIR, filename, sessionDir: sessionDir ?? undefined, metadata, signal,
+      background: start.payload?.source === 'auto-build',
       beforePublish: publicationClaim(slug, jobId, start.payload, scan) })
     const capture = !!sessionDir && result.cameras > 0 && await hasCaptureMetadata(sessionDir)
     const estimate = capture && publishEstimate ? await publishEstimate().catch(() => null) : null
@@ -8811,7 +8813,7 @@ async function _runRoomReconstructJob(slug: string, jobId: string, signal?: Abor
       job.updatedAt = new Date().toISOString()
       job.result = roomBuiltNote(result)
       job.artifacts = [{
-        type: 'room-model', label: '3D room', url: `/scans/${encodeURIComponent(filename)}/room.glb`,
+        type: 'room-model', label: result.depthFallback ? '3D room preview' : '3D room', url: `/scans/${encodeURIComponent(filename)}/room.glb`,
         metadata: { ...result, ...(requestedMap ? { mapAnything: estimate ? 'ready' : 'unavailable' } : {}) },
       }, ...roomArtifacts(filename, result.triangles > 0, capture, !!process.env.ROOM_BLENDER)]
       if (estimate && capture) {
@@ -10477,6 +10479,10 @@ function parseVisitRequest(text: string): unknown {
 
 // Questions spend Hub capacity and disclose scene facts. Even on an open
 // installation, require a signed-in person or a saved Place's editing grant.
+registerDraftReview(app, HUB_LINK.env, async c => {
+  const owner = (await accountOf(c))?.owner
+  return owner && destinationMatches(c, owner) ? owner.sub : undefined
+})
 registerSceneAgent(app, {
   worldsDir: WORLDS_DIR,
   agentAvailable: world => AGENT_MCP && (!PRIVATE_AGENT_MCP || (!!world.projectId && world.projectId !== 'proj-default')),

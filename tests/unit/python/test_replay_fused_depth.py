@@ -23,6 +23,12 @@ def digest(data):
 
 
 class SupplementalReplayTests(unittest.TestCase):
+    def test_preview_never_counts_as_a_finished_replay(self):
+        for fallback in ('checkpoint', 'samples'):
+            (self.out/'summary.json').write_text(json.dumps(dict(depthFallback=fallback)))
+            with self.assertRaisesRegex(ValueError, 'incomplete depth refinement'):
+                replay['verify'](self.out, 48)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

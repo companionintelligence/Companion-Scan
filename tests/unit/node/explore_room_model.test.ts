@@ -113,6 +113,11 @@ test('jobs are matched to the exact scan and relative model URL, preserving a pr
   assert.equal(source.latest, skipped)
   assert.match(roomStatus(source.latest, model), /Missing files/)
   assert.equal(roomStatus(good, model), 'Too few frames')
+  for (const depthFallback of ['checkpoint', 'samples']) {
+    const preview = { ...good, artifacts: [{ type: 'room-model' as const, url: model, label: 'room',
+      metadata: { depthFallback, mapAnything: 'unavailable' } }] }
+    assert.match(roomStatus(preview, model), /^Preview only/)
+  }
   assert.match(roomStatus({ ...good, status: 'failed', error: 'timed out' }, model), /timed out/)
   assert.equal(roomPending({ ...good, status: 'queued' }), true)
   assert.equal(roomSource('place', 's', '../scan.glb'), undefined)

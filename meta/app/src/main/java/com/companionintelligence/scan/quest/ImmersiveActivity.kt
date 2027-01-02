@@ -2265,8 +2265,12 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     override fun onDictate(ready: () -> Unit, done: (String?, SpeechIssue?) -> Unit) = speech.dictate(ready, done)
 
     override fun onClearCompanion() {
-        if (questionCall != null) onCancelCompanion()
         if (::capture.isInitialized) capture.rescan.clear()
+        onClearChatForWristGuide()
+    }
+
+    override fun onClearChatForWristGuide() {
+        if (questionCall != null) onCancelCompanion()
         conversation.clear()
         readback.stop()
     }
@@ -2314,19 +2318,28 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             return CompanionReply("Start a walk to guide a rescan.", answered = false)
         onCancelCompanion()
         val now = SystemClock.elapsedRealtimeNanos()
+        return capture.rescan.answer(command, now, epochs.current(), rescanCamera(now), selection,
+            rescanTags(capture.sceneSnapshot(now)), rescanPlanes())
+    }
+
+    private fun rescanCamera(now: Long): RigidPose? {
         val head = freshHead()?.takeIf { now - lastPoseNs in -100_000_000L..200_000_000L }
-        val camera = head?.let { pose ->
+        return head?.let { pose ->
             capture.calibration?.takeIf { it.hasLensPose }?.let {
                 CoordinateConversions.cameraPoseInScene(pose, it.headFromCamera)
             }
         }
-        val current = capture.sceneSnapshot(now)?.takeUnless { it.doorwayPreview }
+    }
+
+    private fun rescanTags(snapshot: SceneSnapshot?): List<SceneAnchor> {
+        val current = snapshot?.takeUnless { it.doorwayPreview }
         // The scene graph can retain markers between photos. Only a current detection or an
         // explicitly edited box may supply a local target. Never turn the edited name into chat.
         val tags = current?.anchors.orEmpty().filter { tag -> current?.nodes?.any { it.id == tag.id } == true }
-        return capture.rescan.answer(command, now, epochs.current(), camera, selection,
-            liveEditor()?.merged(tags) ?: tags, if (room.loaded && room.permitted()) room.planes else emptyList())
+        return liveEditor()?.merged(tags) ?: tags
     }
+
+    private fun rescanPlanes() = if (room.loaded && room.permitted()) room.planes else emptyList()
 
     private fun canChooseFor(user: SentAs?) = !capture.isCapturing || (user != null && user == uploader.questionOwner())
 
@@ -2794,6 +2807,10 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             PanelInputs(
                 mode = settings.walkMode,
                 capture = c,
+                pinnedCue = if (c.capturing && capture.rescan.active) {
+                    val now = SystemClock.elapsedRealtimeNanos()
+                    capture.rescan.liveCue(now, epochs.current(), rescanCamera(now), rescanTags(current), rescanPlanes())
+                } else null,
                 upload = upload,
                 serverAddress = settings.serverAddress,
                 recordLocalDataset = settings.recordLocalDataset && queuedGuest?.guest == null && activeGuest == null,

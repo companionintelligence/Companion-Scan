@@ -85,6 +85,12 @@ export function roomStatus(job: RoomJob | undefined, model: string) {
   const file = roomArtifact(job, model)
   if (!file) return 'Could not verify the room file. Check processing in the editor.'
   const note = file.metadata?.fieldNote
+  if (file.metadata?.depthFallback === 'checkpoint')
+    return file.metadata.checkpointStage === 'detail'
+      ? 'Detailed preview. Refinement timed out. Rebuild to finish the remaining surfaces.'
+      : 'Preview only. Depth refinement timed out. Rebuild for the full mesh.'
+  if (file.metadata?.depthFallback === 'samples')
+    return 'Preview only. Depth fusion was unavailable. Review depth coverage and worker availability before rebuilding.'
   if (file.metadata?.mapAnything === 'unavailable')
     return 'Room saved. No photo estimate. Check the worker and capture three overlapping, calibrated views.'
   return typeof note === 'string' ? note : ''
