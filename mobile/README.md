@@ -1,6 +1,6 @@
 # Scan mobile shell
 
-[Prepare 0.2.10 build 44](../docs/release/README.md) · [Foreground location and export](../docs/release/location-behavior.md) · [Check save and recovery](../docs/release/device-load.md)
+[Prepare 0.2.11 build 45](../docs/release/README.md) · [Foreground location and export](../docs/release/location-behavior.md) · [Check save and recovery](../docs/release/device-load.md)
 
 Capacitor 8 iOS and Android shell around the Scan web app in the repo root.
 
@@ -93,7 +93,7 @@ The app icon and both launch screens are drawn from `scripts/icon-source/scan-ro
 | Android permissions for Quick capture | `ACCESS_NETWORK_STATE`, `MODIFY_AUDIO_SETTINGS` | The first lets its background sending wait for a connection. The WebView needs the second, as well as the microphone, to record a voice note. Android shows no prompt for either. A Play build accepts only the set in [play-manifest.py](../scripts/release/play-manifest.py), so compare a new permission with the store answers first, then add it there too ([test](../tests/unit/node/release_rehearsal.test.ts)). |
 | Android backup | Off: `allowBackup="false"`, and `res/xml/data_extraction_rules.xml` excludes every domain from cloud backup and device-to-device transfer | The WebView's storage holds the scans, and the session token on a phone whose Keystore refuses it. `allowBackup="false"` alone still lets Android 12 and later copy them to a new phone. |
 | iOS backup | On for the WebView's storage; the session token is a Keychain item that never leaves the phone (`AfterFirstUnlockThisDeviceOnly`) | The WebView's storage holds the person's scans, Places, settings and the upload queue (IndexedDB `companion-scan-offline-queue`), which a restored phone should keep, and no token: the queue never stores the Authorization header (`tests/unit/node/wp-14-scanner-ui-page-queue.test.ts`). A backup restored to another phone holds no session, so the app there asks to sign in (`tests/unit/node/mobile_shell_config.test.ts`, `tests/unit/node/shell_session_keychain.test.ts`). |
-| Version | Android and iOS 0.2.10, build 44 in the [source version checks](../tests/unit/node/native_release.test.ts) | In step with the desktop app (`scripts/native/check-versions.mjs`). Raise the Android and Quest version codes with the iOS build number. Verify the compiled package before signing. |
+| Version | Android and iOS 0.2.11, build 45 in the [source version checks](../tests/unit/node/native_release.test.ts) | In step with the desktop app (`scripts/native/check-versions.mjs`). Raise the Android and Quest version codes with the iOS build number. Verify the compiled package before signing. |
 | Release signing | Four environment variables, or `keystore.properties` | See *Publishing*. The release build type is never debuggable. |
 
 ## Server address
