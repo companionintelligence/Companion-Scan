@@ -7,3 +7,7 @@ Scan now fills an iPad's screen and turns with it during a walk. Pop-ups open as
 The editor has a Scan button that goes back to scanning. It opens on outlines over the street map.
 
 When a photo and the measured depth disagree, the rescan guide asks for a fresh view from the side.
+
+Tap a tag during a walk to ask about that one thing, or to scan it again.
+
+The editor can draw your home as clean walls, doors, windows and simple furniture. Sizes that weren't measured are marked as guesses.
