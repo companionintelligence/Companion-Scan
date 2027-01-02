@@ -75,7 +75,8 @@ def visible_surface(image, mask, grid, out):
     indices.astype('<u4').tofile(out/'indices')
 
 
-def prepare(folder, view, out, observed):
+def evidence(folder, view):
+    """One verified mask with its picture, its depth samples and its pose record."""
     file = view['file']
     if not re.fullmatch(r'kf-[0-9]{5}\.jpg', file):
         raise ValueError("Unsupported frame name")
@@ -103,6 +104,11 @@ def prepare(folder, view, out, observed):
     grid = samples(folder, frame, row)
     if frame['depthSha256'] != view['depthSha256'] or support(item, grid) is None:
         raise ValueError("Depth is stale or insufficient")
+    return image, mask, grid, row
+
+
+def prepare(folder, view, out, observed):
+    image, mask, grid, _ = evidence(folder, view)
     if observed:
         visible_surface(image, mask, grid, out)
     else:

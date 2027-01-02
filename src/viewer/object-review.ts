@@ -1,6 +1,6 @@
 import { inspectRoom, readRoomResponse } from '../explore/room-model.ts'
 import { Scene, type Shading } from '../explore/scene.ts'
-import { OBJECT_MESH_ENGINES, type ObjectMeshEngine } from '../shared/object-mesh.ts'
+import { OBJECT_MESH_ENGINES, placementText, type ObjectMeshEngine } from '../shared/object-mesh.ts'
 
 /** Keep generated geometry outside the calibrated scene and its edit history. */
 export async function reviewObject(
@@ -79,7 +79,7 @@ export async function reviewObject(
       dialog.append(source)
     }
     status.textContent = (observed ? 'Visible surface from one depth view. Hidden sides may be missing.'
-      : 'Generated from one masked photo. Hidden sides are estimates and physical scale is unknown.') +
+      : 'Generated from one masked photo. Hidden sides are estimates. ' + placementText(evidence.placement)) +
       ' Drag to rotate. Scroll to zoom. The saved room stays unchanged.'
   } catch {
     if (dialog.open) {

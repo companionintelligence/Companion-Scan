@@ -30,9 +30,9 @@ coverage score does not certify dimensions or mask accuracy.
 [geometry tests](../../tests/unit/python/test_object_mesh.py).
 
 The optional models receive one padded RGBA crop. RGB and alpha outside
-the selected mask are zero. Their outputs use object coordinates with
-unknown physical scale. Compare novel surfaces to other views before
-placing a result. No generated parts, articulation, placement or collision
+the selected mask are zero. Their outputs have no size and no place of
+their own, so the server [fits them to the scan](#size-and-place-of-a-generated-object).
+Compare novel surfaces to other views before placing a result. No generated parts, articulation, placement or collision
 geometry enter the parent scan or Place. [Worker](../../server/object_mesh.ts)
 and [input tests](../../tests/unit/python/test_object_mesh.py).
 
@@ -40,12 +40,36 @@ Look in `scene.extras.companionScan` for the basis, object and scan IDs,
 source image, mask, pose-record and depth hashes, scores, selected observation,
 supporting view count, triangle count and review flags. For generated assets,
 the observation's position and visible extent describe the source scan.
-They are not a transform for the returned mesh. Use the object ID to look
+They are not a transform for the returned mesh. `placement` says whether the fit
+was accepted. If it was, the file is in the scan frame in metres, with
+`scaleKind: "estimated-metric"`. If not, `frame` is `object` and the scale is `unknown`. Use the object ID to look
 up `observations3D[].meshInputId` in a [tagged export](scan-tags.md).
 The server rechecks the files at extraction time. The job uses the current
 evidence for the requested ID when execution begins. Save the original
 mask result and tagged GLB if comparing different models.
 [Queue and round-trip test](../../tests/unit/server/scan_tags.test.ts).
+
+## Size and place of a generated object
+
+The [fit](../../scripts/place_object_mesh.py) turns the object about the vertical,
+moves it and scales it evenly until it covers the masks and meets the measured
+depth of up to five frames. It never changes the mesh. It needs no model and no GPU.
+
+- **Refused** when the frames come from one spot (under 10 cm apart), when the
+  outline overlap is under 60%, or when the surfaces are over 3 cm apart on average.
+  The object then keeps its unknown scale.
+- **Least sure for thin things.** In tests a floor lamp was refused in 10 of 30 rooms, and its size was up to 25% off in the rest.
+- **Checked on a frame it hasn't seen** when three or more frames show the object.
+- **Direction in doubt.** The near side can match as well with the hidden side
+  somewhere else, as with a kettle whose handle no frame shows. The file then has
+  `facingUncertain: true` and the review says "It may face another way".
+- **Hidden parts are ignored.** Something measured in front of the object doesn't count against it.
+- **Upright only.** It assumes the generator returned the object standing up.
+- **Animals are never placed.** They move between frames.
+
+The fit follows section 4.6 of the [ReconViaGen-Agent report](https://arxiv.org/abs/2612.48539).
+The code is our own. Its [tests](../../tests/unit/python/test_place_object_mesh.py) use
+ray-traced rooms with a known answer. It hasn't been tried on a generated object from a real walk.
 
 ## Optional local generation
 
@@ -122,4 +146,5 @@ Inspect the two outputs for fidelity before enabling the engine for users.
 ```sh
 node --test tests/unit/server/object_mesh.test.ts
 .runtime/grounded-sam2/bin/python tests/unit/python/test_object_mesh.py
+.runtime/grounded-sam2/bin/python tests/unit/python/test_place_object_mesh.py
 ```

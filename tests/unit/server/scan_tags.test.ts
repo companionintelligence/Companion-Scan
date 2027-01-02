@@ -521,8 +521,8 @@ for (const real of [false, true]) {
           assert.equal(info.maskSha256, meta.maskSha256)
           assert.equal(info.engine, generator)
           assert.equal(info.basis, 'generated')
-          assert.equal(info.frame, 'object')
-          assert.equal(info.scaleKind, 'unknown')
+          const placed = (info.placement as {accepted: boolean}).accepted
+          assert.deepEqual([info.frame, info.scaleKind], placed ? ['scan','estimated-metric'] : ['object','unknown'])
           assert.equal(info.collision, false)
           assert.equal(info.reviewRequired, true)
           assert(Number(info.triangles) > 0)

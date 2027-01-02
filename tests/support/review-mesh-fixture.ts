@@ -20,6 +20,7 @@ export async function reviewMeshFixture(input: {objectId: string, scanId: string
       objectId: input.objectId, scanId: input.scanId, schemaVersion: 1, label: 'Cup',
       engine: input.observed ? 'observed' : 'sam-3d-objects',
       basis: input.observed ? 'visible-depth' : 'generated',
+      ...(input.observed ? {} : { placement: { accepted: true, views: 2, facingUncertain: true, sizeM: [.08, .11, .08] } }),
       supportingViews: 2, depthCoverage: .93, observation: { keyframe: 'kf-00001.jpg' },
     } }).addChild(shape(4))
   }
