@@ -224,7 +224,7 @@ def build(source, folder, target, binary, limit, *, pane_file=None, pick=False):
         model = fit(binary, train, work, count, layered=layer is not None)
         removed = outliers.filter_unsupported(model, train, seed) if layer is not None else 0
         if removed:
-            print(f"Removed {removed} oversized splats outside all training views.", flush=True)
+            print(f"Removed {removed} oversized splats without visible training support.", flush=True)
         digest, metadata, background = _pair(model, layer)
         print('Rendering the saved model at the withheld cameras…', flush=True)
         result = score(model, views, seed=seed, background=background)

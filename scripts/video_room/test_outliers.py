@@ -84,3 +84,75 @@ class OutlierTest(unittest.TestCase):
                 self.clean()
             self.assertEqual(self.ply.read_bytes(), before)
             self.frames.pop()
+
+    def _occlusion_scene(self, positions, depth=20., origin=2.):
+        # Aim down -Z beside the seed cloud. At one fifth of the target
+        # depth the two camera rays cross x = origin and origin + 0.4.
+        for frame, offset in zip(self.frames, positions, strict=True):
+            frame['transform_matrix'][0][3] = origin + offset
+        self.save_frames()
+        self.giant = gaussian((origin, 0, -depth), scale=(.1, 12, .1))
+        self.blockers = [gaussian((origin+x, 0, -depth/5), scale=(.1,)*3, opacity=.85)
+                         for x in (0., .4) for _ in range(2)]
+
+    def _retained(self, rows):
+        original = write(self.ply, *self.rows, *rows, self.giant)
+        self.assertTrue(splat_score._geometry(original, self.seed))
+        before = self.ply.read_bytes()
+        self.assertEqual(self.clean(), 0)
+        self.assertEqual(self.ply.read_bytes(), before)
+
+    def test_two_displaced_views_both_blocked_by_compact_foreground(self):
+        self._occlusion_scene([0., .5]*4)
+        write(self.ply, *self.rows, *self.blockers)
+        expected = self.ply.read_bytes()
+        write(self.ply, self.giant, *self.rows, *self.blockers)
+        self.assertEqual(self.clean(), 1)
+        self.assertEqual(self.ply.read_bytes(), expected)
+
+    def test_one_clear_view_or_one_border_observation_protects_the_centre(self):
+        self._occlusion_scene([0., .5]*3 + [0., 2.])
+        self._retained(self.blockers)
+        self._occlusion_scene([0., .5]*3 + [0., 0.])
+        self.frames[-1]['cx'] = self.frames[-1]['w']
+        self.save_frames()
+        self._retained(self.blockers)
+
+    def test_duplicate_tiny_baseline_or_offscreen_positions_cannot_confirm_occlusion(self):
+        for offset in (0., .01, 30.):
+            with self.subTest(offset=offset):
+                self._occlusion_scene([0., offset]*4)
+                self._retained(self.blockers)
+
+    def test_weak_or_distant_blockers_and_giants_cannot_support_removal(self):
+        self._occlusion_scene([0., .5]*4)
+        # Only the second view has a complete foreground layer.
+        self._retained(self.blockers[1:])
+        # Dense foreground beyond half the target's depth is insufficient.
+        self._retained([gaussian((2+x, 0, -12), scale=(.15,)*3, opacity=.99)
+                        for x in (0., .2) for _ in range(2)])
+        # An oversized axis along depth can have a small projected footprint.
+        self._retained([dict(row, scale_2=0.) for row in self.blockers])
+        # Two oversized splats along the same ray cannot certify each other.
+        self._retained([gaussian((2, 0, -9), scale=(12., 12., .1), opacity=.999)])
+
+    def test_near_centre_outside_seed_is_retained_even_when_hidden(self):
+        self._occlusion_scene([0., .5]*4, depth=2.5, origin=6.)
+        self._retained(self.blockers)
+
+    def test_each_observation_must_exceed_the_opacity_gate_and_have_strict_depth_separation(self):
+        self._occlusion_scene([0., .5]*4)
+        for opacity, removed in ((.949, 0), (.951, 1)):
+            blockers = [gaussian((2+x, 0, -4), scale=(.1,)*3, opacity=opacity) for x in (0., .4)]
+            write(self.ply, *self.rows, *blockers, self.giant)
+            self.assertEqual(self.clean(), removed)
+        # Exactly half the target depth is insufficient even at high opacity.
+        self._retained([gaussian((2+x, 0, -10), scale=(.1,)*3, opacity=.999) for x in (0., .25)])
+
+    def test_hidden_and_offscreen_candidates_share_one_removal_limit(self):
+        self._occlusion_scene([0., .5]*4)
+        write(self.ply, *self.rows, *self.blockers, self.giant, self.far)
+        before = self.ply.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'Too many unsupported'):
+            self.clean()
+        self.assertEqual(self.ply.read_bytes(), before)
