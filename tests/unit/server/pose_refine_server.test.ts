@@ -90,8 +90,9 @@ test('pose-refine on the server: accepted poses are served beside the recorded o
       assertEquals(manifest.status, 200, server.log())
       return manifest.json<{ refinedPoses?: unknown }>().refinedPoses
     }
-    assertEquals(await used(), undefined, 'off unless asked')
+    assertEquals(await used({ useRefinedPoses: false }), undefined, 'the recorded poses, asked for by name')
     assertEquals(await used({ useRefinedPoses: true }), { used: true, frames: 24 })
+    assertEquals(await used(), { used: true, frames: 24 }, 'and the refined ones without asking')
   } finally {
     await server.stop()
     await fs.rm(tools, { recursive: true })

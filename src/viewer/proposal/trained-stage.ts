@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { SplatFileType, SplatMesh, SparkRenderer } from '@sparkjsdev/spark'
-import type { TrainedRoom } from './trained-report.ts'
+import { previewFov, type TrainedRoom } from './trained-report.ts'
+import { trainedScenery } from './trained-scenery.ts'
 
 /** A private, camera-relative 3DGS preview. No placement or metric scale is inferred. */
 export async function trainedStage(
@@ -24,6 +25,7 @@ export async function trainedStage(
   let renderer: THREE.WebGLRenderer | undefined
   let controls: OrbitControls | undefined
   let spark: SparkRenderer | undefined
+  let scenery: ReturnType<typeof trainedScenery> | undefined
   let resize: ResizeObserver | undefined
   let frame = 0
   let started = false
@@ -42,6 +44,7 @@ export async function trainedStage(
     controls?.dispose()
     renderer?.domElement.remove()
     scene.clear()
+    scenery?.dispose()
     mesh.dispose()
     const release = () => {
       spark?.dispose()
@@ -73,7 +76,12 @@ export async function trainedStage(
 
     // Express all gaussians in the training camera's frame. A median positive
     // depth is less sensitive to isolated floaters than the bounding box.
-    const view = new THREE.Matrix4().fromArray(room.camera.transform.flat()).transpose().invert()
+    const worldFromPreview = new THREE.Matrix4().fromArray(room.camera.transform.flat()).transpose()
+    if (room.scenery) {
+      scenery = trainedScenery(room.scenery, worldFromPreview)
+      scene.add(scenery.mesh)
+    }
+    const view = worldFromPreview.invert()
     const depths: number[] = []
     const sample = new THREE.Vector3()
     const skip = Math.ceil(mesh.numSplats / 4096)
@@ -99,7 +107,8 @@ export async function trainedStage(
           gl.render(scene, camera)
           // Decoding can finish well before the first sorted splats reach
           // the canvas. Present one further frame on deferred compositors.
-          if (!started && spark?.activeSplats && gl.info.render.triangles > 0) {
+          // The optional scenery triangle alone must never signal readiness.
+          if (!started && spark?.activeSplats && gl.info.render.triangles > (scenery ? 1 : 0)) {
             started = true
             clearTimeout(timeout)
             draw()
@@ -147,6 +156,7 @@ export async function trainedStage(
       gl.setPixelRatio(Math.min(window.devicePixelRatio, 1.5, Math.sqrt(2_000_000 / (w * h))))
       gl.setSize(w, h, false)
       camera.aspect = w / h
+      camera.fov = previewFov(room.camera, camera.aspect)
       camera.updateProjectionMatrix()
       filter(canvas.height, camera.projectionMatrix.elements[5])
       draw()

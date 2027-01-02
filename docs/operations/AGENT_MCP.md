@@ -15,6 +15,18 @@ For the green orb in the scanner and editor, see [Ask Companion](SCENE_COMPANION
 
 A prompt can narrow an answer. Only the connection limits which scans the assistant can request. See the [five-client check](../testing/SCAN_LIBRARY.md) for the difference between a direct connection and a test adapter.
 
+## Inspect a surface
+
+Use a scoped key with a current spatial grant for one Place. Ask “Which part of the ceiling needs another view? Show the supporting samples and explain what is uncertain.” The [tool tests](../../tests/unit/server/agent_mcp_surface_fit.test.ts) exercise these requests through the MCP SDK.
+
+1. Call `evaluate_fit` with `place`, `scan` and an optional `toleranceMm` from 5 to 250. Read the two distributions separately. Keep the revision.
+2. Pass the same arguments and revision to `inspect_deviation`. Filter on `direction` using `observation` or `model`. Use the returned `nextOffset` for the next page. Restart the check if the revision changes.
+3. Call `next_best_view` with that revision. The suggested patch uses the requested scan's coordinates. Report whether it lacks support or disagrees with a return. Relocalize before showing a marker in a new walk.
+
+To compare visits, set `earlierScan` to a different dated session in the same Area. The reference supplies the planes and the newer walk supplies observations. Both must retain their original verified placement in a common frame with multi-mark fit evidence and acceptable combined uncertainty. A spacing-only calibration cannot establish that alignment. Missing evidence or stale access stops the check.
+
+The tools return estimated summaries and sample positions. They cannot change a model. Clutter and occlusion can produce discrepancies. Use the [editor and capture guide](../pipelines/surface-fit.md) to investigate. Inventory-only and unscoped connections do not expose these tools.
+
 ## Place endpoint
 
 The Scan server can answer an AI agent's questions about the owner's scanned Places over MCP: roughly how much floor a

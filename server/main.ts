@@ -137,7 +137,7 @@ import {
 import { KEEP_VERSION, type KeepRule, keepCounts, keepHolds, keepVersion, type KeptScans, MADE_LATER, memoryId, noteSent, scansDue } from './memory_keep.ts'
 import { MEMORY_KEEP_TERMS } from '../src/shared/memory-keep.ts'
 import { stampJobOutcome } from './world/job_outcome.ts'
-import { publishSpace, spaceSnapshot } from './space_publish.ts'
+import { observationSnapshot, observationSource, publishSpace, spaceSnapshot } from './space_publish.ts'
 import { attachmentDisposition, scanDownloadName } from './download_name.ts'
 import { retainedFrameTags } from '../src/shared/quest-frame-tags.ts'
 import { tryWithWorldLock, withWorldLock } from './world/world_lock.ts'
@@ -8852,8 +8852,9 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
       // backend-agnostic.
       const trainOpts = {
         sessionDir: sessionPath,
-        // Opt-in, from the request: the poses a pose-refine job accepted instead of the recorded ones.
-        useRefinedPoses: payload?.['useRefinedPoses'] === true,
+        // The walk's positions corrected with COLMAP first, unless the request says (server/splat/auto_poses.ts): true for
+        // an earlier pose-refine job's and no new one, false for the recorded ones.
+        useRefinedPoses: typeof payload?.['useRefinedPoses'] === 'boolean' ? payload['useRefinedPoses'] : 'auto' as const,
         // Opt-in, from the request: hold every 8th frame out and score the splat on them. Brush and SplatKit
         // support this option (docs/pipelines/splat-train.md — Held-out scores).
         evalHoldout: payload?.['evalHoldout'] === true,
@@ -8889,7 +8890,9 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
           ? ''
           : refined.used
           ? ` Trained on refined poses for ${refined.frames} frame(s).`
-          : ` Refined poses were asked for and not used: ${refined.reason}.`) + holdoutNote(payload?.['evalHoldout'] === true, result.manifest)
+          : payload?.['useRefinedPoses'] === true
+          ? ` Refined poses were asked for and not used: ${refined.reason}.`
+          : ` Trained on the recorded poses: ${(refined.reason ?? 'they could not be refined').replace(/\.$/, '')}.`) + holdoutNote(payload?.['evalHoldout'] === true, result.manifest)
         currentJob.artifacts = jobArtifactsFor(currentJob, current)
         const plyName = `${base}.splat.ply`
         currentJob.artifacts ??= []
@@ -11690,9 +11693,12 @@ const PUBLISH_NEEDS_SIGN_IN = 'Publishing needs sign-in, which is off on this se
 /** What a member or account below the owner is told, with sign-in on, in place of the role check's own words. */
 const PUBLISH_NEEDS_OWNER = "Only the Place's owner can publish it to Memory."
 
-app.post('/worlds/:slug/scene-graph/publish', async c => {
+// A distinct endpoint keeps older Scan servers from treating a narrow request as a full publication.
+app.post('/worlds/:slug/scene-graph/publish', c => publishScene(c,false))
+app.post('/worlds/:slug/scene-graph/publish-observation', c => publishScene(c,true))
+async function publishScene(c:Context, single:boolean):Promise<Response> {
   c.header('Cache-Control','private, no-store')
-  const world = await findWorld(c.req.param('slug'))
+  const world = await findWorld(c.req.param('slug')!)
   if (!world) return c.json(WORLD_NOT_FOUND,404)
   const body = await jsonBody(c) as Record<string, unknown> | null
   try {
@@ -11740,25 +11746,32 @@ app.post('/worlds/:slug/scene-graph/publish', async c => {
         evidence.push({scanId:scan.scanId,simulated:meta['simulated']===true,capturedAt:scan.capturedAt??null,
           frames:retainedFrameTags(log ? {...meta,frameTags:log.frameTags}:meta,scan.sessionId,files)})
       }
-      const snapshot = spaceSnapshot(input.world,graph,evidence,input.tags)
+      if (!single && body && 'observation' in body) return c.json({error:'Use the single observation endpoint.'},400)
+      const snapshot = single
+        ? observationSnapshot(input.world,graph,evidence,body?.['observation'])
+        : spaceSnapshot(input.world,graph,evidence,input.tags)
+      if (!snapshot) return c.json({error:'Check the selected observation and review its name and room.'},409)
       if (!current.memorySpace) {
         current.memorySpace = {source:crypto.randomUUID(),revision:0}
         // Persist the idempotency key before making a request whose reply could be lost.
         await writeWorldUnlocked(current)
       }
-      const receipt = await publishSpace(memoryPushCfg,current.memorySpace,snapshot).catch(()=>null)
+      const ref = single ? observationSource(current.memorySpace,snapshot) : current.memorySpace
+      const receipt = await publishSpace(memoryPushCfg,ref,snapshot).catch(()=>null)
       if (receipt === 'conflict') return c.json({error:'Memory has a different revision or the Place was removed. Check Memory.'},409)
       if (receipt === 'unsupported') return c.json({error:'The connected Memory can\'t take Places yet. Update Companion Memory, then publish again.'},502)
       if (!receipt || receipt === 'rejected') return c.json({error:'Publication unconfirmed. Check the Memory connection and capture permission, then retry.'},502)
-      current.memorySpace = {...current.memorySpace,...receipt}
-      await writeWorldUnlocked(current)
+      if (!single) {
+        current.memorySpace = {...current.memorySpace,...receipt}
+        await writeWorldUnlocked(current)
+      }
       return c.json({...receipt,objects:snapshot.objects.length,sightings:snapshot.sightings.length,simulated:snapshot.simulated})
     })
   } catch (error) {
     if (error instanceof SceneGraphError) return c.json({error:error.message},error.status)
     throw error
   }
-})
+}
 
 app.get('/worlds/:slug/scene-graph', sceneGraphRequest)
 app.post('/worlds/:slug/scene-graph', sceneGraphRequest)

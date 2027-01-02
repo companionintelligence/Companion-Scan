@@ -1,0 +1,28 @@
+.page-viewer .cad-review {
+  box-sizing: border-box;
+  width: min(480px, 94vw);
+  max-height: 94dvh;
+  margin: auto;
+  padding: 18px;
+  border: 1px solid var(--scan-fx-edge);
+  border-radius: 16px;
+  background: var(--ed-glass);
+  color: var(--foreground);
+  box-shadow: var(--scan-fx-panel);
+  font: inherit;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.cad-review::backdrop { background: rgb(4 10 18 / 75%); }
+.page-viewer .cad-review h2 { margin: 0; color: var(--primary); font-size: 1.2rem; }
+.page-viewer .cad-review p { line-height: 1.5; margin: 12px 0; }
+.cad-review fieldset { min-width: 0; margin: 0; padding: 0; border: none; max-height: 23dvh; overflow: auto; }
+.cad-review label { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.cad-review input { flex: none; width: 18px; height: 18px; accent-color: var(--primary); }
+.cad-review label:has(:disabled) { color: var(--muted-foreground); }
+.cad-review canvas { width: 100%; height: auto; background: var(--background); border-radius: 10px; }
+.cad-review footer { display: flex; justify-content: flex-end; padding-bottom: 6px; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.page-viewer .cad-review .ed-btn { min-height: 44px; }
+.cad-review [role=status] { font-variant-numeric: tabular-nums; color: var(--primary); }
+
+@media (max-width: 420px) { .page-viewer .cad-review .ed-btn { padding-inline: 8px; } }

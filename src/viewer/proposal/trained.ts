@@ -28,7 +28,7 @@ function describe(room: TrainedRoom) {
     : difficult
       ? 'Keep a cabinet edge in view as you move sideways. Repeat the return pass from a second height.'
       : 'Try another angle with steady light. Keep the same lens and move slowly across the weakest area.'
-  if (room.wideView) line(angleAdvice(room))
+  if (room.wideView || room.scenery) line(angleAdvice(room))
   const w = q.worst
   el('region').textContent = w
     ? 'Largest patch error in the scored images was ' + w.patchErrorPct.toFixed(1) +

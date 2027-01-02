@@ -38,7 +38,7 @@ def layers(path, *, with_colors=False):
     return (*result, read(surface['attributes']['COLOR_0'])) if with_colors else result
 
 
-def first_hit(scene, session):
+def first_hit(scene, session, *, on_view=None):
     """Compare the frontmost triangle along each measured ray with camera Z."""
     rows = (session / 'keyframes.jsonl').read_text().splitlines()
     # The second camera ring was kept out of TSDF parameter selection.
@@ -74,6 +74,9 @@ def first_hit(scene, session):
         rays[:, :3] = [pose['position'][k] for k in 'xyz']
         rays[:, 3:] = rotation.apply(camera)
         t = scene.cast_rays(o3d.core.Tensor(rays), nthreads=2)['t_hit'].numpy()
+        if on_view is not None:
+            # Compare a candidate on these exact rays, including its misses.
+            on_view(index, rays, z[v, u] * .001, t)
         hit = np.isfinite(t)
         error = np.abs(t[hit] - z[v, u][hit] * .001)
         measured += len(u)

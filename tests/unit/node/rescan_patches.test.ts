@@ -549,3 +549,39 @@ test('a narrow exposed strip is a planning hint after Skip and still needs a new
   assert.ok(!probe(3,spot.key,1).done)
   assert.equal(probe(3,spot.key,4).evidence,'depth')
 })
+
+test('guide prioritizes a coherent 50 mm mismatch and requires fresh side-on depth within 30 mm', () => {
+  const source = rescanPatches(room,[{pose:pose(),intrinsics:lens,requested:1,grid:depth(4.05)}],2,'run',1,pose())
+  const patch = source.choose(new Set())!
+  assert.equal(patch.fitReview,true)
+  const current = {pose:pose(),intrinsics:lens,requested:2,grid:depth(4.05)}
+  const older = {...current,requested:1,grid:depth(4)}
+  const propose = (n:number, frames: typeof current[]) => rescanPatches(room,frames,2,'run',n,pose()).choose(new Set())
+  assert.ok(propose(3,[current,older])?.fitReview)
+  assert.ok(!propose(4,[current])?.fitReview)
+  assert.ok(!propose(3,[current,{...older,requested:3}])?.fitReview)
+  const initial: GuideSample = {scope:'walk',captureIndex:1,requested:1,tracking:true,tags:[],seen:1,patches:source}
+  const retry = RescanGuide.pin(initial,patch).retry({...initial,requested:2})!.markedSpot()!
+  assert.equal(retry.need,'angle')
+  assert.deepEqual(retry.origin,patch.origin)
+  assert.equal(retry.since,2)
+  assert.equal(patch.label,'wall')
+  assert.match(source.check(patch).detail,/Check depth from the side/)
+  const x = .45
+  function check(z:number, shift=x, key=patch.key, requested=2) {
+    const grid = coverageDepth({meters:new Float32Array(128*96).fill(z),width:128,height:96,
+      registration:'color-frame',intrinsics:lens},lens,{
+      key,u:320+480*(patch.point.x-shift)/4, v:240-480*patch.point.y/4,depthM:4,
+    })!
+    return rescanPatches(room,[{pose:pose(shift),intrinsics:lens,requested,grid}],2,'run',2,pose(shift)).check(patch)
+  }
+  assert.ok(!check(4.05).done)
+  assert.ok(!check(4.035).done)
+  assert.ok(!check(4,0).done)
+  assert.ok(!check(4,x,'other').done)
+  assert.ok(!check(4,x,patch.key,1).done)
+  assert.ok(!rescanPatches(room,[{pose:pose(x),intrinsics:lens,grid:depth(4),requested:2}],2,'run',2,pose(x)).check(patch).done)
+  assert.equal(check(4.01).evidence,'depth')
+  assert.equal(rescanPatches([wall('wall-a',0,-4.04)],[],2,'run',2,pose(x)).check(patch).changed,true)
+  assert.ok(!rescanPatches(room,[{pose:pose(),intrinsics:lens,requested:1,grid:depth(4.02)}],2,'run',1,pose()).choose(new Set())?.fitReview)
+})
